@@ -57,7 +57,7 @@ export {
 } from "../utils.js";
 export { isZod4Schema, isZod3Schema, toJsonSchema } from "./zodCompat.js";
 
-export { connectToMCPServer } from "./mcp/connection.js";
+export { connectToMCPServer, connectToWebMCP } from "./mcp/connection.js";
 export { V3Evaluator } from "../v3Evaluator.js";
 export { tool } from "ai";
 export { getAISDKLanguageModel } from "./llm/LLMProvider.js";
