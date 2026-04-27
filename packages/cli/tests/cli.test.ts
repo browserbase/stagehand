@@ -307,6 +307,69 @@ describe("Browse CLI", () => {
       }
     });
 
+    it("should click a selector with click options", async () => {
+      const html = `<!doctype html><html><body><button id="btn">Click</button><script>window.clicks=0;document.getElementById('btn').addEventListener('click',()=>{window.clicks++})</script></body></html>`;
+      const dataUrl = `data:text/html,${encodeURIComponent(html)}`;
+
+      await browse(`open "${dataUrl}"`);
+      const result = await browse('click "#btn" --count 2');
+      const data = parseJson(result.stdout);
+      expect(data.clicked).toBe(true);
+
+      const countResult = await browse('eval "window.clicks"');
+      const countData = parseJson(countResult.stdout);
+      expect(countData.result).toBe(2);
+    });
+
+    it("should force click an element without layout", async () => {
+      const html = `<!doctype html><html><body><button id="hidden" style="display:none">Hidden</button><script>window.forceClicks=0;document.getElementById('hidden').addEventListener('click',()=>{window.forceClicks++})</script></body></html>`;
+      const dataUrl = `data:text/html,${encodeURIComponent(html)}`;
+
+      await browse(`open "${dataUrl}"`);
+      const result = await browse('click "#hidden" --force');
+      const data = parseJson(result.stdout);
+      expect(data.clicked).toBe(true);
+
+      const countResult = await browse('eval "window.forceClicks"');
+      const countData = parseJson(countResult.stdout);
+      expect(countData.result).toBe(1);
+    });
+
+    it("should fill an input by selector", async () => {
+      const html = `<!doctype html><html><body><input id="name"><script>window.inputEvents=0;document.getElementById('name').addEventListener('input',()=>{window.inputEvents++})</script></body></html>`;
+      const dataUrl = `data:text/html,${encodeURIComponent(html)}`;
+
+      await browse(`open "${dataUrl}"`);
+      const result = await browse(
+        'fill "#name" "Ada Lovelace" --no-press-enter',
+      );
+      const data = parseJson(result.stdout);
+      expect(data.filled).toBe(true);
+      expect(data.pressedEnter).toBe(false);
+
+      const valueResult = await browse(
+        'eval "document.getElementById(\\"name\\").value"',
+      );
+      const valueData = parseJson(valueResult.stdout);
+      expect(valueData.result).toBe("Ada Lovelace");
+    });
+
+    it("should select an option by selector", async () => {
+      const html = `<!doctype html><html><body><select id="choice"><option value="a">A</option><option value="b">B</option></select></body></html>`;
+      const dataUrl = `data:text/html,${encodeURIComponent(html)}`;
+
+      await browse(`open "${dataUrl}"`);
+      const result = await browse('select "#choice" b');
+      const data = parseJson<{ selected: string[] }>(result.stdout);
+      expect(data.selected).toEqual(["b"]);
+
+      const valueResult = await browse(
+        'eval "document.getElementById(\\"choice\\").value"',
+      );
+      const valueData = parseJson(valueResult.stdout);
+      expect(valueData.result).toBe("b");
+    });
+
     it("should type text", async () => {
       await browse("open https://example.com");
       const result = await browse('type "Hello World"');

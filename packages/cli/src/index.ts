@@ -9,14 +9,14 @@
  */
 
 import { Command, Option } from "commander";
-import { Stagehand, type Page as BrowsePage } from "@browserbasehq/stagehand";
+import { Stagehand } from "@browserbasehq/stagehand";
+import { V3Context } from "@browserbasehq/stagehand/lib/v3/understudy/context.js";
 import { promises as fs } from "fs";
 import * as path from "path";
 import * as os from "os";
 import * as net from "net";
 import { spawn } from "child_process";
 import * as readline from "readline";
-import type { Protocol } from "devtools-protocol";
 import WebSocket from "ws";
 import { version as VERSION } from "../package.json";
 import {
@@ -29,7 +29,15 @@ import {
 } from "./local-strategy";
 import { discoverLocalCdp } from "./local-cdp-discovery";
 import { resolveWsTarget } from "./resolve-ws";
-import { NodeHtmlMarkdown } from "node-html-markdown";
+import {
+  executeCdpCommand,
+  parseRef,
+  type CdpExecuteEnv,
+  type RefMap,
+} from "./cdp-actions";
+import { setBrowseCliContext } from "./cdp-context";
+import type { CDPSession } from "./cdp-injected.js";
+import { setNetworkSessionLabel } from "./cdp-network";
 
 const program = new Command();
 
@@ -149,10 +157,6 @@ function getWsPath(session: string): string {
 
 function getChromePidPath(session: string): string {
   return path.join(SOCKET_DIR, `browse-${session}.chrome.pid`);
-}
-
-function getNetworkDir(session: string): string {
-  return path.join(SOCKET_DIR, `browse-${session}-network`);
 }
 
 function getModePath(session: string): string {
@@ -511,6 +515,9 @@ async function runDaemon(session: string, headless: boolean): Promise<void> {
 
       await stagehand.init();
 
+      setBrowseCliContext({ isRemote: useBrowserbase });
+      setNetworkSessionLabel(session);
+
       context = stagehand.context;
 
       // Clear cached state when the browser connection dies so the next
@@ -527,9 +534,6 @@ async function runDaemon(session: string, headless: boolean): Promise<void> {
         const wsUrl = stagehand.connectURL();
         await fs.writeFile(getWsPath(session), wsUrl);
       } catch {}
-
-      // Store session name for network capture
-      networkSession = session;
 
       return { stagehand, context };
     } finally {
@@ -548,15 +552,9 @@ async function runDaemon(session: string, headless: boolean): Promise<void> {
         const request: DaemonRequest = JSON.parse(line);
 
         // Lazy browser initialization on first command (like agent-browser)
-        const { stagehand: sh, context: ctx } =
-          await ensureBrowserInitialized();
+        const { context: ctx } = await ensureBrowserInitialized();
 
-        const result = await executeCommand(
-          ctx,
-          request.command,
-          request.args,
-          sh,
-        );
+        const result = await executeCommand(ctx, request.command, request.args);
         response = { success: true, result };
       } catch (e) {
         response = {
@@ -623,144 +621,8 @@ let refMap: {
   urlMap: {},
 };
 
-// ==================== NETWORK CAPTURE STATE ====================
+// ==================== COMMAND EXECUTION (raw CDP, snapshot via Page.snapshot) ====================
 
-interface PendingRequest {
-  id: string;
-  timestamp: string;
-  method: string;
-  url: string;
-  headers: Record<string, string>;
-  body: string | null;
-  resourceType: string;
-}
-
-let networkEnabled = false;
-let networkDir: string | null = null;
-let networkCounter = 0;
-let networkSession: string | null = null;
-const pendingRequests = new Map<string, PendingRequest>();
-
-/** Sanitize a string for use in a filename */
-function sanitizeForFilename(str: string, maxLen: number = 30): string {
-  return str
-    .replace(/[^a-zA-Z0-9.-]/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, maxLen);
-}
-
-/** Generate a directory name for a request */
-function getRequestDirName(
-  counter: number,
-  method: string,
-  url: string,
-): string {
-  try {
-    const parsed = new URL(url);
-    const domain = sanitizeForFilename(parsed.hostname, 30);
-    const pathPart = parsed.pathname.split("/").filter(Boolean)[0] || "root";
-    const pathSlug = sanitizeForFilename(pathPart, 20);
-    return `${String(counter).padStart(3, "0")}-${method}-${domain}-${pathSlug}`;
-  } catch {
-    return `${String(counter).padStart(3, "0")}-${method}-unknown`;
-  }
-}
-
-/** Write request data to filesystem */
-async function writeRequestToFs(
-  request: PendingRequest,
-): Promise<string | null> {
-  if (!networkDir) return null;
-
-  const dirName = getRequestDirName(
-    networkCounter++,
-    request.method,
-    request.url,
-  );
-  const requestDir = path.join(networkDir, dirName);
-
-  try {
-    await fs.mkdir(requestDir, { recursive: true });
-
-    const requestData = {
-      id: request.id,
-      timestamp: request.timestamp,
-      method: request.method,
-      url: request.url,
-      headers: request.headers,
-      body: request.body,
-      resourceType: request.resourceType,
-    };
-    await fs.writeFile(
-      path.join(requestDir, "request.json"),
-      JSON.stringify(requestData, null, 2),
-    );
-
-    return requestDir;
-  } catch (err) {
-    console.error("Failed to write request:", err);
-    return null;
-  }
-}
-
-/** Write response data to filesystem */
-async function writeResponseToFs(
-  requestDir: string,
-  response: {
-    id: string;
-    status: number;
-    statusText: string;
-    headers: Record<string, string>;
-    mimeType: string;
-    body: string | null;
-    duration: number;
-    error?: string;
-  },
-): Promise<void> {
-  try {
-    await fs.writeFile(
-      path.join(requestDir, "response.json"),
-      JSON.stringify(response, null, 2),
-    );
-  } catch (err) {
-    console.error("Failed to write response:", err);
-  }
-}
-
-/**
- * Parse a ref from a selector argument.
- * Supports: @0-3, @[0-3], [0-3], 0-3, ref=0-3
- */
-function parseRef(selector: string): string | null {
-  if (selector.startsWith("@")) {
-    const rest = selector.slice(1);
-    if (rest.startsWith("[") && rest.endsWith("]")) {
-      return rest.slice(1, -1);
-    }
-    return rest;
-  }
-  if (
-    selector.startsWith("[") &&
-    selector.endsWith("]") &&
-    /^\[\d+-\d+]$/.test(selector)
-  ) {
-    return selector.slice(1, -1);
-  }
-  if (selector.startsWith("ref=")) {
-    return selector.slice(4);
-  }
-  if (/^\d+-\d+$/.test(selector)) {
-    return selector;
-  }
-  return null;
-}
-
-/**
- * Resolve a selector - if it's a ref, look up from refMap.
- * Always uses XPath since CSS selectors cannot cross shadow DOM boundaries
- * and can cause issues with dynamically generated class names.
- */
 function resolveSelector(selector: string): string {
   const ref = parseRef(selector);
   if (ref) {
@@ -775,623 +637,35 @@ function resolveSelector(selector: string): string {
   return selector;
 }
 
-// ==================== COMMAND EXECUTION ====================
-
 async function executeCommand(
   context: BrowseContext,
   command: string,
   args: unknown[],
-  stagehand?: Stagehand,
 ): Promise<unknown> {
-  // Use awaitActivePage() like stagehand.act() does - handles popups and waits for page to be ready
+  const allPages = context.pages();
   const page =
-    command !== "pages" && command !== "newpage"
-      ? await context.awaitActivePage()
-      : context.activePage();
+    command === "pages" || command === "newpage"
+      ? context.activePage() ?? allPages[0] ?? null
+      : await context.awaitActivePage();
   if (!page && command !== "pages" && command !== "newpage") {
     throw new Error("No active page");
   }
 
-  switch (command) {
-    // Navigation
-    case "open": {
-      const [url, waitUntil, timeout] = args as [string, string?, number?];
-      await page!.goto(url, {
-        waitUntil: waitUntil as "load" | "domcontentloaded" | "networkidle",
-        timeoutMs: timeout ?? 30000,
-      });
-      return { url: page!.url() };
-    }
-    case "reload": {
-      await page!.reload();
-      return { url: page!.url() };
-    }
-    case "back": {
-      await page!.goBack();
-      return { url: page!.url() };
-    }
-    case "forward": {
-      await page!.goForward();
-      return { url: page!.url() };
-    }
+  const pageForCdp = page ?? allPages[0];
+  const pageCdp =
+    (pageForCdp?.mainFrame().session as CDPSession) ??
+    (context.conn as CDPSession);
 
-    // Click by ref - uses stagehand.act with Action type (skips LLM, uses deterministic path)
-    case "click": {
-      const [selector] = args as [string];
-      if (!stagehand) {
-        throw new Error("Stagehand instance not available");
-      }
-      const resolved = resolveSelector(selector);
+  const env: CdpExecuteEnv = {
+    context,
+    getRefMap: () => refMap,
+    setRefMap: (m: RefMap) => {
+      refMap = m;
+    },
+    resolveSelector,
+  };
 
-      // Construct an Action object (like observe() returns) to use the deterministic path
-      const action = {
-        selector: resolved,
-        description: "click element",
-        method: "click",
-        arguments: [],
-      };
-
-      await stagehand.act(action);
-      return { clicked: true };
-    }
-
-    // Click by coordinates
-    case "click_xy": {
-      const [x, y, opts] = args as [
-        number,
-        number,
-        { button?: string; clickCount?: number; returnXPath?: boolean },
-      ];
-      const result = await page!.click(x, y, {
-        button: (opts?.button as "left" | "right" | "middle") ?? "left",
-        clickCount: opts?.clickCount ?? 1,
-      });
-      if (opts?.returnXPath) {
-        return { clicked: true, xpath: result };
-      }
-      return { clicked: true };
-    }
-    case "hover": {
-      const [x, y, opts] = args as [number, number, { returnXPath?: boolean }];
-      const result = await page!.hover(x, y);
-      if (opts?.returnXPath) {
-        return { hovered: true, xpath: result };
-      }
-      return { hovered: true };
-    }
-    case "scroll": {
-      const [x, y, deltaX, deltaY, opts] = args as [
-        number,
-        number,
-        number,
-        number,
-        { returnXPath?: boolean },
-      ];
-      const result = await page!.scroll(x, y, deltaX, deltaY);
-      if (opts?.returnXPath) {
-        return { scrolled: true, xpath: result };
-      }
-      return { scrolled: true };
-    }
-    case "drag": {
-      const [fromX, fromY, toX, toY, opts] = args as [
-        number,
-        number,
-        number,
-        number,
-        {
-          steps?: number;
-          delay?: number;
-          button?: string;
-          returnXPath?: boolean;
-        },
-      ];
-
-      const [fromXpath, toXpath] = await page!.dragAndDrop(
-        fromX,
-        fromY,
-        toX,
-        toY,
-        {
-          button: (opts?.button as "left" | "right" | "middle") ?? "left",
-          steps: opts?.steps ?? 10,
-          delay: opts?.delay ?? 0,
-          returnXpath: opts?.returnXPath,
-        },
-      );
-
-      if (opts?.returnXPath) {
-        return {
-          dragged: true,
-          xpath: fromXpath,
-          fromXpath,
-          toXpath,
-        };
-      }
-      return { dragged: true };
-    }
-    // Keyboard
-    case "type": {
-      const [text, opts] = args as [
-        string,
-        { delay?: number; mistakes?: boolean },
-      ];
-      await page!.type(text, {
-        delay: opts?.delay,
-        withMistakes: opts?.mistakes,
-      });
-      return { typed: true };
-    }
-    case "press": {
-      const [key] = args as [string];
-      await page!.keyPress(key);
-      return { pressed: key };
-    }
-
-    // Element actions - use stagehand.act with Action type for reliable interaction
-    case "fill": {
-      const [selector, value, opts] = args as [
-        string,
-        string,
-        { pressEnter?: boolean }?,
-      ];
-      if (!stagehand) {
-        throw new Error("Stagehand instance not available");
-      }
-      const resolved = resolveSelector(selector);
-      const action = {
-        selector: resolved,
-        description: "fill element",
-        method: "fill",
-        arguments: [value],
-      };
-      await stagehand.act(action);
-      if (opts?.pressEnter) {
-        await page!.keyPress("Enter");
-      }
-      return { filled: true, pressedEnter: opts?.pressEnter ?? false };
-    }
-    case "select": {
-      const [selector, values] = args as [string, string[]];
-      if (!stagehand) {
-        throw new Error("Stagehand instance not available");
-      }
-      const resolved = resolveSelector(selector);
-      // selectOption takes the first value as argument
-      const action = {
-        selector: resolved,
-        description: "select option",
-        method: "selectOption",
-        arguments: [values[0] || ""],
-      };
-      await stagehand.act(action);
-      return { selected: values };
-    }
-    case "upload": {
-      const [selector, filePaths] = args as [string, string[]];
-      const resolved = resolveSelector(selector);
-      const files = filePaths.length === 1 ? filePaths[0] : filePaths;
-      await page!.deepLocator(resolved).setInputFiles(files);
-      return { uploaded: true, files: filePaths };
-    }
-    case "highlight": {
-      const [selector, duration] = args as [string, number?];
-      await page!
-        .deepLocator(resolveSelector(selector))
-        .highlight({ durationMs: duration ?? 2000 });
-      return { highlighted: true };
-    }
-    // Page info
-    case "get": {
-      const [what, selector] = args as [string, string?];
-      switch (what) {
-        case "url":
-          return { url: page!.url() };
-        case "title":
-          return { title: await page!.title() };
-        case "text":
-          return {
-            text: await page!
-              .deepLocator(resolveSelector(selector!))
-              .textContent(),
-          };
-        case "html":
-          return {
-            html: await page!
-              .deepLocator(resolveSelector(selector!))
-              .innerHtml(),
-          };
-        case "value":
-          return {
-            value: await page!
-              .deepLocator(resolveSelector(selector!))
-              .inputValue(),
-          };
-        case "box": {
-          const { x, y } = await page!
-            .deepLocator(resolveSelector(selector!))
-            .centroid();
-          return { x: Math.round(x), y: Math.round(y) };
-        }
-        case "visible":
-          return {
-            visible: await page!
-              .deepLocator(resolveSelector(selector!))
-              .isVisible(),
-          };
-        case "checked":
-          return {
-            checked: await page!
-              .deepLocator(resolveSelector(selector!))
-              .isChecked(),
-          };
-        case "markdown": {
-          const target = selector ? resolveSelector(selector) : "body";
-          const html = await page!.deepLocator(target).innerHtml();
-          return { markdown: NodeHtmlMarkdown.translate(html) };
-        }
-        default:
-          throw new Error(`Unknown get type: ${what}`);
-      }
-    }
-
-    // Screenshot
-    case "screenshot": {
-      const [opts] = args as [
-        {
-          path?: string;
-          fullPage?: boolean;
-          type?: string;
-          quality?: number;
-          clip?: object;
-          animations?: string;
-          caret?: string;
-        },
-      ];
-      const buffer = await page!.screenshot({
-        fullPage: opts?.fullPage,
-        type: opts?.type as "png" | "jpeg" | undefined,
-        quality: opts?.quality,
-        clip: opts?.clip as
-          | { x: number; y: number; width: number; height: number }
-          | undefined,
-        animations: opts?.animations as "disabled" | "allow" | undefined,
-        caret: opts?.caret as "hide" | "initial" | undefined,
-        timeout: 10000,
-      });
-      if (opts?.path) {
-        await fs.writeFile(opts.path, buffer);
-        return { saved: opts.path };
-      }
-      return { base64: buffer.toString("base64") };
-    }
-
-    // Snapshot
-    case "snapshot": {
-      const [compact] = args as [boolean?];
-      const snapshot = await page!.snapshot();
-
-      refMap = {
-        xpathMap: snapshot.xpathMap ?? {},
-        urlMap: snapshot.urlMap ?? {},
-      };
-
-      if (compact) {
-        return { tree: snapshot.formattedTree };
-      }
-      return {
-        tree: snapshot.formattedTree,
-        xpathMap: snapshot.xpathMap,
-        urlMap: snapshot.urlMap,
-      };
-    }
-
-    // Viewport
-    case "viewport": {
-      const [width, height, scale] = args as [number, number, number?];
-      await page!.setViewportSize(width, height, {
-        deviceScaleFactor: scale ?? 1,
-      });
-      return { viewport: { width, height } };
-    }
-
-    // Eval
-    case "eval": {
-      const [expr] = args as [string];
-      const result = await page!.evaluate(expr);
-      return { result };
-    }
-    // Element state
-    case "is": {
-      const [check, selector] = args as [string, string];
-      const locator = page!.deepLocator(resolveSelector(selector));
-      switch (check) {
-        case "visible":
-          return { visible: await locator.isVisible() };
-        case "checked":
-          return { checked: await locator.isChecked() };
-        default:
-          throw new Error(`Unknown check: ${check}`);
-      }
-    }
-    // Wait
-    case "wait": {
-      const [type, arg, opts] = args as [
-        string,
-        string?,
-        { timeout?: number; state?: string }?,
-      ];
-      switch (type) {
-        case "load":
-          await page!.waitForLoadState(
-            (arg as "load" | "domcontentloaded" | "networkidle") ?? "load",
-            opts?.timeout ?? 30000,
-          );
-          break;
-        case "selector":
-          await page!.waitForSelector(resolveSelector(arg!), {
-            state:
-              (opts?.state as "attached" | "detached" | "visible" | "hidden") ??
-              "visible",
-            timeout: opts?.timeout ?? 30000,
-          });
-          break;
-        case "timeout":
-          await page!.waitForTimeout(parseInt(arg!));
-          break;
-        default:
-          throw new Error(`Unknown wait type: ${type}`);
-      }
-      return { waited: true };
-    }
-
-    // Cursor
-    case "cursor": {
-      await page!.enableCursorOverlay();
-      return { cursor: "enabled" };
-    }
-
-    // Multi-page
-    case "pages": {
-      const pages = context.pages();
-      return {
-        pages: pages.map((p: BrowsePage, i: number) => ({
-          index: i,
-          url: p.url(),
-          targetId: p.targetId(),
-        })),
-      };
-    }
-    case "newpage": {
-      const [url] = args as [string?];
-      const newPage = await context.newPage(url);
-      return {
-        created: true,
-        url: newPage.url(),
-        targetId: newPage.targetId(),
-      };
-    }
-    case "tab_switch": {
-      const [index] = args as [number];
-      const pages = context.pages();
-      if (index < 0 || index >= pages.length) {
-        throw new Error(
-          `Tab index ${index} out of range (0-${pages.length - 1})`,
-        );
-      }
-      context.setActivePage(pages[index]);
-      return { switched: true, index, url: pages[index].url() };
-    }
-    case "tab_close": {
-      const [index] = args as [number?];
-      const pages = context.pages();
-      const targetIndex = index ?? pages.length - 1;
-      if (targetIndex < 0 || targetIndex >= pages.length) {
-        throw new Error(
-          `Tab index ${targetIndex} out of range (0-${pages.length - 1})`,
-        );
-      }
-      if (pages.length === 1) {
-        throw new Error("Cannot close the last tab");
-      }
-      await pages[targetIndex].close();
-      return { closed: true, index: targetIndex };
-    }
-
-    // Debug: show current ref map
-    case "refs": {
-      return {
-        count: Object.keys(refMap.xpathMap).length,
-        xpathMap: refMap.xpathMap,
-        urlMap: refMap.urlMap,
-      };
-    }
-
-    // Network capture commands
-    case "network_enable": {
-      if (networkEnabled && networkDir) {
-        return { enabled: true, path: networkDir, alreadyEnabled: true };
-      }
-
-      const session = networkSession || "default";
-      networkDir = getNetworkDir(session);
-      await fs.mkdir(networkDir, { recursive: true });
-      networkCounter = 0;
-      pendingRequests.clear();
-
-      const cdpSession = page!.mainFrame().session;
-      await cdpSession.send("Network.enable", {
-        maxTotalBufferSize: 10000000,
-        maxResourceBufferSize: 5000000,
-      });
-
-      // Set up CDP event listeners for network capture
-      const requestStartTimes = new Map<string, number>();
-      const requestDirs = new Map<string, string>();
-
-      cdpSession.on(
-        "Network.requestWillBeSent",
-        async (params: Protocol.Network.RequestWillBeSentEvent) => {
-          if (!networkEnabled || !networkDir) return;
-
-          const request: PendingRequest = {
-            id: params.requestId,
-            timestamp: new Date().toISOString(),
-            method: params.request.method,
-            url: params.request.url,
-            headers: params.request.headers || {},
-            body: params.request.postData || null,
-            resourceType: params.type || "Other",
-          };
-
-          pendingRequests.set(params.requestId, request);
-          requestStartTimes.set(params.requestId, Date.now());
-
-          const requestDir = await writeRequestToFs(request);
-          if (requestDir) {
-            requestDirs.set(params.requestId, requestDir);
-          }
-        },
-      );
-
-      cdpSession.on(
-        "Network.loadingFinished",
-        async (params: Protocol.Network.LoadingFinishedEvent) => {
-          if (!networkEnabled) return;
-
-          const requestDir = requestDirs.get(params.requestId);
-          const pending = pendingRequests.get(params.requestId);
-          if (!requestDir || !pending) return;
-
-          const startTime =
-            requestStartTimes.get(params.requestId) || Date.now();
-          const duration = Date.now() - startTime;
-
-          let body: string | null = null;
-          try {
-            const result =
-              await cdpSession.send<Protocol.Network.GetResponseBodyResponse>(
-                "Network.getResponseBody",
-                {
-                  requestId: params.requestId,
-                },
-              );
-            body = result.body || null;
-            if (result.base64Encoded && body) {
-              body = `[base64] ${body.slice(0, 100)}...`;
-            }
-          } catch {
-            // Body not available (e.g., for redirects)
-          }
-
-          const responseData = {
-            id: params.requestId,
-            status: 0,
-            statusText: "",
-            headers: {} as Record<string, string>,
-            mimeType: "",
-            body,
-            duration,
-          };
-
-          await writeResponseToFs(requestDir, responseData);
-
-          pendingRequests.delete(params.requestId);
-          requestStartTimes.delete(params.requestId);
-          requestDirs.delete(params.requestId);
-        },
-      );
-
-      cdpSession.on(
-        "Network.loadingFailed",
-        async (params: Protocol.Network.LoadingFailedEvent) => {
-          if (!networkEnabled) return;
-
-          const requestDir = requestDirs.get(params.requestId);
-          if (!requestDir) return;
-
-          const startTime =
-            requestStartTimes.get(params.requestId) || Date.now();
-          const duration = Date.now() - startTime;
-
-          const responseData = {
-            id: params.requestId,
-            status: 0,
-            statusText: "Failed",
-            headers: {},
-            mimeType: "",
-            body: null,
-            duration,
-            error: params.errorText || "Unknown error",
-          };
-
-          await writeResponseToFs(requestDir, responseData);
-
-          pendingRequests.delete(params.requestId);
-          requestStartTimes.delete(params.requestId);
-          requestDirs.delete(params.requestId);
-        },
-      );
-
-      networkEnabled = true;
-      return { enabled: true, path: networkDir };
-    }
-
-    case "network_disable": {
-      if (!networkEnabled) {
-        return { enabled: false, alreadyDisabled: true };
-      }
-
-      try {
-        await page!.mainFrame().session.send("Network.disable");
-      } catch {}
-
-      networkEnabled = false;
-      return { enabled: false, path: networkDir };
-    }
-
-    case "network_path": {
-      if (!networkDir) {
-        const session = networkSession || "default";
-        return { path: getNetworkDir(session), enabled: false };
-      }
-      return { path: networkDir, enabled: networkEnabled };
-    }
-
-    case "network_clear": {
-      if (!networkDir) {
-        return { cleared: false, error: "Network capture not enabled" };
-      }
-
-      try {
-        const entries = await fs.readdir(networkDir, { withFileTypes: true });
-        for (const entry of entries) {
-          if (entry.isDirectory()) {
-            await fs.rm(path.join(networkDir, entry.name), { recursive: true });
-          }
-        }
-        networkCounter = 0;
-        pendingRequests.clear();
-        return { cleared: true, path: networkDir };
-      } catch (err) {
-        return {
-          cleared: false,
-          error: err instanceof Error ? err.message : String(err),
-        };
-      }
-    }
-
-    // Daemon control
-    case "stop": {
-      process.nextTick(() => {
-        process.emit("SIGTERM");
-      });
-      return { stopping: true };
-    }
-
-    default:
-      throw new Error(`Unknown command: ${command}`);
-  }
+  return executeCdpCommand(env, page, pageCdp, command, args);
 }
 
 // ==================== CLIENT ====================
@@ -1659,22 +933,16 @@ async function runCommand(command: string, args: unknown[]): Promise<unknown> {
   const opts = program.opts<GlobalOpts>();
   const session = getSession(opts);
   const headless = isHeadless(opts);
-  // If --ws provided, bypass daemon and connect directly
+  // If --ws provided, bypass daemon and connect directly (raw V3Context — no Stagehand/LLM stack)
   if (opts.ws) {
+    setBrowseCliContext({ isRemote: false });
+    setNetworkSessionLabel(getSession(opts));
     const cdpUrl = await resolveWsTarget(opts.ws);
-    const stagehand = new Stagehand({
-      env: "LOCAL",
-      verbose: 0,
-      disablePino: true,
-      localBrowserLaunchOptions: {
-        cdpUrl,
-      },
-    });
-    await stagehand.init();
+    const ctx = await V3Context.create(cdpUrl, { env: "LOCAL" });
     try {
-      return await executeCommand(stagehand.context, command, args);
+      return await executeCommand(ctx, command, args);
     } finally {
-      await stagehand.close();
+      await ctx.close();
     }
   }
 
@@ -2421,8 +1689,6 @@ program
   .option("-t, --type <type>", "Image type: png, jpeg", "png")
   .option("-q, --quality <n>", "JPEG quality (0-100)")
   .option("--clip <json>", "Clip region as JSON")
-  .option("--no-animations", "Disable animations")
-  .option("--hide-caret", "Hide text caret")
   .action(async (filePath: string | undefined, cmdOpts) => {
     const opts = program.opts<GlobalOpts>();
     try {
@@ -2433,8 +1699,6 @@ program
           type: cmdOpts.type,
           quality: cmdOpts.quality ? parseInt(cmdOpts.quality) : undefined,
           clip: cmdOpts.clip ? JSON.parse(cmdOpts.clip) : undefined,
-          animations: cmdOpts.animations === false ? "disabled" : "allow",
-          caret: cmdOpts.hideCaret ? "hide" : "initial",
         },
       ]);
       output(result, opts.json ?? false);

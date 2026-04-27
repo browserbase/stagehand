@@ -51,6 +51,7 @@
     "test": "vitest run",
     "test:cli": "vitest run",
     "test:watch": "vitest",
+    "bench:mind2web": "tsx scripts/bench/run.ts",
     "prepublishOnly": "pnpm run build"
   },
   "dependencies": {
@@ -63,10 +64,14 @@
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.2.119",
     "@types/node": "^20.11.30",
+    "@types/seedrandom": "^3.0.8",
+    "zod": "^3.24.1",
     "@types/ws": "^8.5.13",
     "devtools-protocol": "^0.0.1464554",
     "eslint": "^10.0.2",
+    "seedrandom": "^3.0.5",
     "tsup": "^8.2.1",
     "tsx": "^4.10.5",
     "typescript": "5.8.3",
