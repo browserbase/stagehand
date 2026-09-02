@@ -1,0 +1,26 @@
+# BuildKit reads this in preference to the context root's .dockerignore
+# because it sits beside packages/mcp/Dockerfile.
+#
+# Every workspace package.json must stay in the context: `pnpm install
+# --frozen-lockfile` reads all of them to validate the lockfile, so pruning
+# whole package directories here would fail the build.
+
+**/node_modules
+**/dist
+**/.turbo
+**/.venv
+**/__pycache__
+**/*.tsbuildinfo
+.git
+.github
+.pnpm-store
+.ruff_cache
+downloads
+experiments
+media
+packages/extension/artifacts
+.env
+.env.*
+!.env.example
+*.log
+*.tgz
