@@ -1,52 +1,62 @@
 export {
-  FACADE_AGENT_INSTRUCTIONS,
-  FACADE_TOOLS,
+  BROWSER_TOOLS,
+  CodeModeRunInputSchema,
+  createStagehandMcpServer,
+  createStagehandTools,
+  FETCH_INPUT_SCHEMA,
+  FETCH_TOOL_DESCRIPTION,
+  FetchInputSchema,
   MIN_SCREENSHOT_BASE64_BUDGET,
   NAVIGATED_SNAPSHOT_ERROR,
   NO_HYDRATED_SNAPSHOT_ERROR,
+  RefActionSchema,
   RUN_INPUT_SCHEMA,
   RUN_TOOL_DESCRIPTION,
   SCREENSHOT_INPUT_SCHEMA,
   SCREENSHOT_TOOL_DESCRIPTION,
+  ScreenshotInputSchema,
+  SEARCH_INPUT_SCHEMA,
+  SEARCH_TOOL_DESCRIPTION,
+  SearchInputSchema,
+  SERVICE_TOOLS,
+  SERVICES_UNAVAILABLE_ERROR,
   SNAPSHOT_INPUT_SCHEMA,
   SNAPSHOT_TOOL_DESCRIPTION,
-  STALE_SNAPSHOT_ID_ERROR,
-  CodeModeRunInputSchema,
-  RefActionSchema,
-  ScreenshotInputSchema,
   SnapshotInputSchema,
-  staleSnapshotIdError,
-  type CodeModeRunInput,
-  type RefAction,
-} from "./facade/contract.js";
-export { StagehandFacadeTools, type StagehandFacadeScreenshot } from "./facade/tools.js";
-export {
-  captureScreenshotWithinBase64Budget,
-  type ScreenshotOptions,
-  type TransportSafeScreenshot,
-} from "./facade/screenshot-transport.js";
-export {
-  createStagehandTools,
-  STAGEHAND_MCP_TOOLS,
-  STAGEHAND_MCP_TOOL_NAMES,
-  type StagehandMcpToolName,
-  type StagehandTools,
-  type StagehandToolProvider,
-  type StagehandToolsOptions,
-} from "./tools.js";
-export {
-  createStagehandMcpServer,
   STAGEHAND_MCP_SERVER_NAME,
   STAGEHAND_MCP_SERVER_VERSION,
+  STAGEHAND_MCP_TOOL_NAMES,
+  STAGEHAND_MCP_TOOLS,
+  STALE_SNAPSHOT_ID_ERROR,
+  stagehandAgentInstructions,
+  stagehandMcpTools,
+  staleSnapshotIdError,
+  sanitizeErrorMessage,
+  captureScreenshotWithinBase64Budget,
+  type CodeModeRunInput,
+  type FetchInput,
+  type RefAction,
+  type ScreenshotOptions,
+  type SearchInput,
+  type StagehandBrowserTools,
   type StagehandMcpServerOptions,
-} from "./server.js";
+  type StagehandMcpToolName,
+  type StagehandScreenshot,
+  type StagehandServiceOperations,
+  type StagehandServicesProvider,
+  type StagehandToolProvider,
+  type StagehandTools,
+  type StagehandToolsOptions,
+  type TransportSafeScreenshot,
+} from "./tools.js";
 export {
-  createStagehandFetchHandler,
-  type StagehandFetchHandler,
-  type StagehandFetchHandlerOptions,
-  type StagehandSessionHandle,
-} from "./fetch-handler.js";
-export { StagehandBrowserSession } from "./session.js";
+  browserbaseServices,
+  closeAll,
+  SHUTDOWN_GRACE_MS,
+  StagehandBrowserSession,
+  StagehandFacadeTools,
+  type AsyncCloser,
+} from "./browser.js";
 export {
   stagehandBrowserConfigFromEnv,
   stagehandMcpConfigFromEnv,
@@ -55,13 +65,16 @@ export {
   type StagehandMcpConfig,
   type StagehandMcpTransport,
 } from "./config.js";
-export { closeAll, SHUTDOWN_GRACE_MS, type AsyncCloser } from "./lifecycle.js";
-export { sanitizeErrorMessage } from "./redact.js";
 export {
+  createStagehandFetchHandler,
   HEALTH_ENDPOINT,
   installShutdownHandlers,
   MCP_ENDPOINT,
+  runStagehandMcpStdio,
   startStagehandMcpHttpServer,
+  STDIO_READY_MESSAGE,
+  type StagehandFetchHandler,
+  type StagehandFetchHandlerOptions,
   type StagehandMcpHttpServer,
-} from "./serve.js";
-export { runStagehandMcpStdio, STDIO_READY_MESSAGE } from "./stdio.js";
+  type StagehandSessionHandle,
+} from "./server.js";

@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 
 import { stagehandMcpConfigFromEnv } from "./config.js";
-import { sanitizeErrorMessage } from "./redact.js";
-import { installShutdownHandlers, startStagehandMcpHttpServer } from "./serve.js";
-import { runStagehandMcpStdio } from "./stdio.js";
+import {
+  installShutdownHandlers,
+  runStagehandMcpStdio,
+  startStagehandMcpHttpServer,
+} from "./server.js";
+import { sanitizeErrorMessage } from "./tools.js";
 
 try {
   const config = stagehandMcpConfigFromEnv(process.env, process.argv.slice(2));

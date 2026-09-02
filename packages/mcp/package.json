@@ -1,7 +1,7 @@
 {
   "name": "@browserbasehq/stagehand-mcp",
   "version": "4.0.2",
-  "description": "Self-hostable MCP server exposing Stagehand's run, snapshot, and screenshot tools",
+  "description": "Self-hostable MCP server exposing Stagehand's run, snapshot, screenshot, search, and fetch tools",
   "license": "MIT",
   "repository": {
     "type": "git",

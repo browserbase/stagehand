@@ -4,7 +4,7 @@ import {
   type LocalBrowserLaunchOptions,
   type StagehandClientCreateConfig,
 } from "@browserbasehq/stagehand";
-import { MIN_SCREENSHOT_BASE64_BUDGET } from "./facade/contract.js";
+import { MIN_SCREENSHOT_BASE64_BUDGET } from "./tools.js";
 
 export class StagehandMcpConfigError extends Error {
   override readonly name = "StagehandMcpConfigError";
@@ -15,6 +15,12 @@ export type StagehandBrowserConfig = {
     | { type: "local"; launchOptions: LocalBrowserLaunchOptions }
     | { type: "browserbase"; launchOptions: BrowserbaseLaunchOptions };
   stagehand: StagehandClientCreateConfig;
+  /**
+   * Present whenever BROWSERBASE_API_KEY is set, including alongside a local
+   * browser. Its presence is what enables the `search` and `fetch` tools,
+   * which reach the Browserbase API directly and never open a page.
+   */
+  browserbaseApiKey: string | undefined;
 };
 
 export type StagehandMcpTransport = "stdio" | "http";
@@ -160,6 +166,7 @@ export function stagehandBrowserConfigFromEnv(
           }
         : { type: "local", launchOptions: localLaunchOptions(env) },
     stagehand: parsed.data,
+    browserbaseApiKey,
   };
 }
 
