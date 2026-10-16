@@ -40,6 +40,7 @@ export const integrationTestGroups = {
     "iframeLocatorReadiness",
     "iframeNetworkCapture",
     "locatorChaining",
+    "nativeMediaControls",
     "nestedDiv",
     "userAgentShadowXPaths",
   ],
