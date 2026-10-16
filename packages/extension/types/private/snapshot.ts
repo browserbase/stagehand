@@ -11,6 +11,13 @@ export type HybridSnapshot = {
   combinedTree: string;
   combinedXpathMap: Record<string, string>;
   combinedUrlMap: Record<string, string>;
+  /**
+   * EncodedId -> owning frame id for native media controls (play, mute, a time
+   * slider): nodes inside a `<video>` or `<audio>` element's user-agent shadow
+   * root. Their XPath is the media element's, so act clicks them by backend
+   * node id instead.
+   */
+  combinedMediaControls?: Record<string, string>;
   perFrame?: PerFrameSnapshot[];
 };
 
@@ -39,6 +46,8 @@ export type FrameDomMaps = {
   xpathMap: Record<string, string>;
   scrollableMap: Record<string, boolean>;
   urlMap: Record<string, string>;
+  /** Encoded ids of this frame's native media controls. */
+  mediaControlIds?: string[];
 };
 
 export type ResolvedLocation = {
