@@ -1,5 +1,11 @@
 export function normalizeUrlScheme(input: string): string {
   if (hasScheme(input)) return input;
+  if (input.startsWith("[")) {
+    const parsed = URL.parse(`http://${input}`);
+    if (!parsed?.hostname.startsWith("[") || parsed.username || parsed.password) return input;
+    const scheme = parsed.hostname === "[::1]" ? "http://" : "https://";
+    return scheme + input;
+  }
   if (!looksLikeHost(input)) return input;
   const scheme = needsHttp(input) ? "http://" : "https://";
   return scheme + input;

@@ -71,3 +71,15 @@ describe("normalizeUrlScheme", () => {
     expect(normalizeUrlScheme("EXAMPLE.COM")).toBe("https://EXAMPLE.COM");
   });
 });
+
+describe("bracketed IPv6 URL inputs", () => {
+  it.each([
+    ["[::1]:3000/health?full=1#result", "http://[::1]:3000/health?full=1#result"],
+    ["[0:0:0:0:0:0:0:1]", "http://[0:0:0:0:0:0:0:1]"],
+    ["[2001:db8::1]:3000/health", "https://[2001:db8::1]:3000/health"],
+    ["https://[::1]:3000/", "https://[::1]:3000/"],
+    ["[not-an-address]:3000/", "[not-an-address]:3000/"],
+  ])("normalizes %s to %s", (input, expected) => {
+    expect(normalizeUrlScheme(input)).toBe(expected);
+  });
+});
