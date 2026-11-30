@@ -238,7 +238,7 @@ Role and text locators also chain: `cards.getByRole("button")` or `checkout.getB
 #### Filtering
 
 <Note>
-`locator.filter()` is merged on `main` and ships in 4.6. It's not in 4.5.0 on npm.
+`locator.filter()` is not yet available. Use a `count()`/`nth()` loop instead:
 </Note>
 
 Until `filter()` ships, narrow results with `count()` and `nth()`, or [filter in the page](#filter-and-strict-mode):
@@ -699,7 +699,7 @@ Reach for `page.locator()` everywhere a selector is stable. A model call per ste
 | `page.getByPlaceholder()`, `getByAltText()`, `getByTitle()` | `page.locator('[placeholder*="..."]')`, and the same for `alt` and `title` |
 | `page.getByTestId()` | `page.locator("[data-testid=...]")` |
 | `locator.locator()` | Same (TS/Python only). Chain into iframes |
-| `locator.filter()` | Coming in 4.6. Use `count()` + `nth()` loop for now |
+| `locator.filter()` | Not yet available. Use `count()` + `nth()` loop |
 | `locator.and()`, `or()` | No equivalent. Use CSS `:is()`, `:not()`, or separate queries |
 | `locator.first()`, `nth()` | Same names |
 | `locator.last()` | `nth(count - 1)` |
@@ -858,7 +858,7 @@ SELECTORS
   Use *= because Playwright's default is a substring match.
 - locator.locator(x) -> same (TS/Python only). Chain into iframes:
   page.locator("iframe").locator("button.submit").
-- locator.filter({ hasText, hasNotText }) -> coming in 4.6. For now, use a
+- locator.filter({ hasText, hasNotText }) -> not yet available. Use a
   count() and nth() loop to filter matches.
 - No locator.and() or or(). Use CSS :is() or :not(), or separate queries.
 - first() and nth() exist. last() is nth(await locator.count() - 1).
@@ -1095,7 +1095,7 @@ DEBUGGING WHAT YOU PORTED
 
 **`Property 'getByRole' does not exist on type 'Page'`.** You're on a version older than 4.5. Upgrade to `@browserbasehq/stagehand@4.5.0` or later. In Go, which doesn't have `getBy*` yet, use CSS, `text=`, or the [tag-and-locate pattern](#the-tag-and-locate-pattern).
 
-**`Property 'filter' does not exist on type 'Locator'`.** `filter()` ships in 4.6. Until then, use the `count()`/`nth()` loop in [Filtering](#filtering).
+**`Property 'filter' does not exist on type 'Locator'`.** `filter()` is not yet available. Use the `count()`/`nth()` loop in [Filtering](#filtering).
 
 **Console handler collects nothing.** `onConsole()` passes a CDP event, not a `ConsoleMessage`. Read `event.params.args`, not `msg.text()`.
 
