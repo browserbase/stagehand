@@ -83,6 +83,9 @@ export class BrowserContext {
   pagesByTarget = new Map<TargetId, Page>();
   mainFrameToTarget = new Map<string, TargetId>();
   sessionOwnerPage = new Map<SessionId, Page>();
+  // Dedicated worker sessions, mapped to the session that attached them and to the page they belong to.
+  private readonly workerParentSession = new Map<SessionId, SessionId>();
+  private readonly workerOwnerPage = new Map<SessionId, Page | undefined>();
   frameOwnerPage = new Map<string, Page>();
   private readonly pendingNetworkCaptures = new Map<
     SessionId,
@@ -131,6 +134,7 @@ export class BrowserContext {
     this._targetSessionListeners.add(sessionId);
 
     session.on<Protocol.Target.AttachedToTargetEvent>("Target.attachedToTarget", (evt) => {
+      if (evt.targetInfo.type === "worker") this.workerParentSession.set(evt.sessionId, sessionId);
       void this.onAttachedToTarget(evt.targetInfo, evt.sessionId);
     });
     session.on<Protocol.Target.DetachedFromTargetEvent>("Target.detachedFromTarget", (evt) => {
@@ -294,6 +298,15 @@ export class BrowserContext {
 
     if (!sessions.length) return;
 
+    await Promise.all(
+      Array.from(this.workerOwnerPage, ([sessionId, owner]) =>
+        this.applyExtraHTTPHeadersToWorker(
+          sessionId,
+          owner ? owner.mergedExtraHTTPHeaders() : nextHeaders,
+        ),
+      ),
+    );
+
     const results = await Promise.allSettled(
       sessions.map(async (session) => {
         // Keep each page's own headers on top of the context's.
@@ -329,6 +342,17 @@ export class BrowserContext {
       });
       throw failures[0]!.reason;
     }
+  }
+
+  private async applyExtraHTTPHeadersToWorker(
+    sessionId: SessionId,
+    headers: Record<string, string>,
+  ): Promise<void> {
+    const session = this.conn.getSession(sessionId);
+    if (!session) return;
+    // A worker can end at any time, so failures here are ignored.
+    await session.send("Network.enable").catch(() => {});
+    await session.send("Network.setExtraHTTPHeaders", { headers }).catch(() => {});
   }
 
   public getDomainPolicy(): DomainPolicy | null {
@@ -456,6 +480,8 @@ export class BrowserContext {
           this.pagesByTarget.clear();
           this.mainFrameToTarget.clear();
           this.sessionOwnerPage.clear();
+          this.workerParentSession.clear();
+          this.workerOwnerPage.clear();
           this.frameOwnerPage.clear();
           this.pendingOopifByMainFrame.clear();
           this.pendingOopifParentByMainFrame.clear();
@@ -548,6 +574,17 @@ export class BrowserContext {
     if (isNonWebTarget(info)) {
       const session = this.conn.getSession(sessionId);
       if (session) {
+        if (info.type === "worker") {
+          // Both the parent session and the root connection report the attach.
+          if (this.workerOwnerPage.has(sessionId)) return;
+          const parentSessionId = this.workerParentSession.get(sessionId);
+          const owner = parentSessionId ? this.sessionOwnerPage.get(parentSessionId) : undefined;
+          this.workerOwnerPage.set(sessionId, owner);
+          owner?.workerSessions.set(sessionId, session);
+          const headers = owner ? owner.mergedExtraHTTPHeaders() : (this.extraHttpHeaders ?? {});
+          if (Object.keys(headers).length)
+            await this.applyExtraHTTPHeadersToWorker(sessionId, headers);
+        }
         await session.send("Runtime.runIfWaitingForDebugger").catch(() => {});
       }
       return;
@@ -932,6 +969,9 @@ export class BrowserContext {
 
   onDetachedFromTarget(sessionId: SessionId, targetId: string | null): void {
     this.disposePendingNetworkCapture(sessionId);
+    this.workerOwnerPage.get(sessionId)?.workerSessions.delete(sessionId);
+    this.workerOwnerPage.delete(sessionId);
+    this.workerParentSession.delete(sessionId);
     const closingPage = targetId ? this.pagesByTarget.get(targetId) : undefined;
     if (closingPage) this.removePendingOopifsForPage(closingPage);
 
