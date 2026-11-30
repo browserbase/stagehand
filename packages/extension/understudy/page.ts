@@ -434,11 +434,11 @@ export class Page {
     }
 
     this.networkManager.trackSession(childSession, networkCapture, childMainFrameId);
-    // The context already sent its headers before the child resumed. Only send when there
-    // is something to add, since an empty set would erase the context's headers.
+    // The context already sent its headers before the child resumed. Skip the extra
+    // write when both header layers are empty.
     const extraHTTPHeaders = this.mergedExtraHTTPHeaders();
     if (Object.keys(extraHTTPHeaders).length > 0)
-      void this.applyExtraHTTPHeadersToSession(childSession, extraHTTPHeaders).catch(() => {});
+      void this.applyExtraHTTPHeadersToSession(childSession).catch(() => {});
 
     void this.applyInitScriptsToSession(childSession).catch(() => {});
 
@@ -1194,13 +1194,11 @@ export class Page {
     return { ...merged, ...this.pageExtraHTTPHeaders };
   }
 
-  async applyExtraHTTPHeadersToSession(
-    session: CDPSessionLike,
-    headers: Record<string, string>,
-  ): Promise<void> {
+  async applyExtraHTTPHeadersToSession(session: CDPSessionLike): Promise<void> {
     await session.send("Network.enable");
+    // Another setter may have updated either layer while Network.enable was pending.
     await session.send("Network.setExtraHTTPHeaders", {
-      headers: headers,
+      headers: this.mergedExtraHTTPHeaders(),
     });
   }
 
@@ -1556,7 +1554,6 @@ export class Page {
 
   async setExtraHTTPHeaders(headers: Record<string, string>): Promise<void> {
     this.pageExtraHTTPHeaders = { ...headers };
-    const headersToSet = this.mergedExtraHTTPHeaders();
 
     const sessions: CDPSessionLike[] = [this.mainSession];
     for (const session of this.sessions.values()) {
@@ -1566,7 +1563,7 @@ export class Page {
 
     const results = await Promise.allSettled(
       sessions.map(async (session) => {
-        await this.applyExtraHTTPHeadersToSession(session, headersToSet);
+        await this.applyExtraHTTPHeadersToSession(session);
       }),
     );
 

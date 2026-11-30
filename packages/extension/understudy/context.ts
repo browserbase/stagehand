@@ -296,11 +296,11 @@ export class BrowserContext {
 
     const results = await Promise.allSettled(
       sessions.map(async (session) => {
+        await session.send("Network.enable");
         // Keep each page's own headers on top of the context's.
         const owner = session.id ? this.sessionOwnerPage.get(session.id) : undefined;
-        await session.send("Network.enable");
         await session.send("Network.setExtraHTTPHeaders", {
-          headers: owner ? owner.mergedExtraHTTPHeaders() : nextHeaders,
+          headers: owner ? owner.mergedExtraHTTPHeaders() : (this.extraHTTPHeaders ?? {}),
         });
       }),
     );
