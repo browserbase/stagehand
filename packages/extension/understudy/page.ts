@@ -201,7 +201,7 @@ export class Page {
   readonly networkManager: NetworkManager;
   readonly initScripts: string[] = [];
   /** Headers set with page.setExtraHTTPHeaders(). */
-  extraHTTPHeaders: Record<string, string> = {};
+  pageExtraHTTPHeaders: Record<string, string> = {};
   /** Headers set with context.setExtraHTTPHeaders(); the page's own headers win on a clash. */
   contextExtraHTTPHeaders: Record<string, string> = {};
   private readonly webMCPInvocations = new Map<string, WebMCPInvocationRecord>();
@@ -1185,13 +1185,13 @@ export class Page {
    */
   mergedExtraHTTPHeaders(): Record<string, string> {
     const pageHeaderNames = new Set(
-      Object.keys(this.extraHTTPHeaders).map((name) => name.toLowerCase()),
+      Object.keys(this.pageExtraHTTPHeaders).map((name) => name.toLowerCase()),
     );
     const merged: Record<string, string> = {};
     for (const [name, value] of Object.entries(this.contextExtraHTTPHeaders)) {
       if (!pageHeaderNames.has(name.toLowerCase())) merged[name] = value;
     }
-    return { ...merged, ...this.extraHTTPHeaders };
+    return { ...merged, ...this.pageExtraHTTPHeaders };
   }
 
   async applyExtraHTTPHeadersToSession(
@@ -1555,7 +1555,7 @@ export class Page {
   }
 
   async setExtraHTTPHeaders(headers: Record<string, string>): Promise<void> {
-    this.extraHTTPHeaders = { ...headers };
+    this.pageExtraHTTPHeaders = { ...headers };
     const headersToSet = this.mergedExtraHTTPHeaders();
 
     const sessions: CDPSessionLike[] = [this.mainSession];
