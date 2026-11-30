@@ -371,9 +371,12 @@ const responses = await page.onResponse(async (response) => {
 });
 
 // The handler gets the raw CDP Runtime.consoleAPICalled event, not a Playwright
-// ConsoleMessage. There is no msg.text(); read params.args instead.
+// ConsoleMessage. There is no msg.text(); read params.args instead. Object
+// arguments have no value—use description or preview.
 const consoleSub = await page.onConsole((event) => {
-  logs.push(event.params.args.map((arg) => arg.value).join(" "));
+  logs.push(event.params.args.map((arg) =>
+    String(arg.value ?? arg.description ?? "[object]")
+  ).join(" "));
 });
 
 await page.goto(url);
@@ -1016,9 +1019,10 @@ NAVIGATION AND WAITING
   Response has url(), status(), ok(), headers(), text(), json(). Subscribe
   BEFORE goto(). Both return a subscription; call unsubscribe() when done.
 - page.on("console", msg => ... msg.text()) -> page.onConsole(event =>
-  event.params.args.map(a => a.value).join(" ")). The handler receives the
-  raw CDP Runtime.consoleAPICalled event; there is NO msg.text(), msg.type()
-  is event.params.type. page.on("console") is deprecated.
+  event.params.args.map(a => String(a.value ?? a.description ?? "")).join(" ")).
+  The handler receives the raw CDP Runtime.consoleAPICalled event; there is NO
+  msg.text(), msg.type() is event.params.type. Object arguments have no value;
+  use description or preview. page.on("console") is deprecated.
 - Handler exceptions are swallowed silently. Never assume a handler ran.
 - No page.on() for request, requestfailed, download, dialog, popup, or
   pageerror events.
