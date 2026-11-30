@@ -30,6 +30,7 @@ function extensionProductionFile(file: string): boolean {
   return (
     inside(file, extensionRoot) &&
     !testFile(file) &&
+    !inside(file, `${extensionRoot}/scripts`) &&
     !extensionBuildFiles.has(posix.relative(extensionRoot, file).replace(/\.[cm]?[jt]s$/u, ""))
   );
 }
