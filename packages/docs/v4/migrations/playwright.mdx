@@ -303,7 +303,7 @@ A single wait isn't the same as Playwright's per-action retry. When a step races
 
 There are no default-timeout setters. `page.setDefaultTimeout()` and `setDefaultNavigationTimeout()` have no equivalent, so pass `timeout` per call: on `goto()`, `waitForSelector()`, `waitForFunction()`, `waitForLoadState()`, and on `act()`, `observe()`, and `extract()`. [`domSettleTimeoutMs`](/v4/configuration/browser#dom-settle-timeout) on `Stagehand.create()` sets how long the runtime waits for the DOM to settle.
 
-Event-based waits have no equivalent: no `waitForResponse()`, `waitForRequest()`, or `waitForEvent()`. `page.onConsole()` subscribes to console events; the older `page.on("console", handler)` form is deprecated. For navigation, `page.waitForFunction()` runs inside the browser and keeps waiting across the page load, so it stands in for `waitForNavigation()` and `waitForURL()`. Pass a `timeout`: unlike those methods, it has no deadline by default. You can also wait for something that only exists on the destination page.
+There's no `waitForResponse()`, `waitForRequest()`, or `waitForEvent()`. Subscribe with `page.onResponse()` or `page.onConsole()` and collect matches yourself (see [Network, storage, and files](#network-storage-and-files)). The older `page.on("console", handler)` form is deprecated. For navigation, `page.waitForFunction()` runs inside the browser and keeps waiting across the page load, so it stands in for `waitForNavigation()` and `waitForURL()`. Pass a `timeout`: unlike those methods, it has no deadline by default. You can also wait for something that only exists on the destination page.
 
 Where a wait condition is hard to express as a selector, `act()` absorbs it. The model reads the page when the call runs, so it sees whatever has rendered by then.
 
@@ -359,6 +359,32 @@ Dialogs have no handler. There's no `page.on("dialog")` and no `dialog.accept()`
 `locator.setInputFiles()` ports directly, and also accepts in-memory payloads. The SDK serializes each file in memory and caps it at 50 MiB.
 
 Stagehand configures downloads at launch rather than exposing them as events. Pass `acceptDownloads` and `downloadsPath` to `localBrowser.launch()`, and note that Stagehand requires `downloadsPath` whenever `acceptDownloads` is `true`. Stagehand emits no download event and provides no `download.saveAs()`, so watch the directory yourself instead of awaiting the download.
+
+Watch traffic and logs with subscriptions instead of `page.on()`. Subscribe before `goto()` so you catch requests the page makes on load:
+
+```typescript
+const bodies: unknown[] = [];
+const logs: string[] = [];
+
+const responses = await page.onResponse(async (response) => {
+  if (response.url().includes("/api/") && response.ok()) bodies.push(await response.json());
+});
+
+// The handler gets the raw CDP Runtime.consoleAPICalled event, not a Playwright
+// ConsoleMessage. There is no msg.text(); read params.args instead.
+const consoleSub = await page.onConsole((event) => {
+  logs.push(event.params.args.map((arg) => arg.value).join(" "));
+});
+
+await page.goto(url);
+// ...
+await responses.unsubscribe();
+await consoleSub.unsubscribe();
+```
+
+<Warning>
+An exception inside a subscription handler is swallowed. A ported `msg.text()` doesn't crash; it silently collects nothing.
+</Warning>
 
 ### Debugging
 
@@ -986,11 +1012,14 @@ NAVIGATION AND WAITING
   (url) => location.href === url, url, { timeout }). For a RegExp, pass
   [re.source, re.flags] and test with new RegExp(source, flags); convert
   globs to a RegExp first. Both keep waiting across the load.
-- page.onResponse(handler) delivers responses as headers arrive. Use it to
-  monitor API calls. waitForResponse and waitForRequest have no direct
-  equivalent; subscribe with onResponse and collect matches yourself.
-- page.onConsole(handler) delivers console messages. page.on("console") is
-  deprecated; use onConsole instead.
+- page.on("response", r => ...) -> await page.onResponse(r => ...). The
+  Response has url(), status(), ok(), headers(), text(), json(). Subscribe
+  BEFORE goto(). Both return a subscription; call unsubscribe() when done.
+- page.on("console", msg => ... msg.text()) -> page.onConsole(event =>
+  event.params.args.map(a => a.value).join(" ")). The handler receives the
+  raw CDP Runtime.consoleAPICalled event; there is NO msg.text(), msg.type()
+  is event.params.type. page.on("console") is deprecated.
+- Handler exceptions are swallowed silently. Never assume a handler ran.
 - No page.on() for request, requestfailed, download, dialog, popup, or
   pageerror events.
 - No setDefaultTimeout or setDefaultNavigationTimeout. Pass timeout per call.
@@ -1060,7 +1089,11 @@ DEBUGGING WHAT YOU PORTED
 
 **`page.click()` clicks the wrong thing, or nothing.** You passed a selector to the coordinate API. Use `page.locator(selector).click()`.
 
-**`Property 'getByRole' does not exist on type 'Page'`.** The `getBy*` family has no equivalent. Rewrite as CSS, use `text=`, or resolve the element with `observe()`.
+**`Property 'getByRole' does not exist on type 'Page'`.** You're on a version older than 4.5. Upgrade to `@browserbasehq/stagehand@4.5.0` or later. In Go, which doesn't have `getBy*` yet, use CSS, `text=`, or the [tag-and-locate pattern](#the-tag-and-locate-pattern).
+
+**`Property 'filter' does not exist on type 'Locator'`.** `filter()` ships in 4.6. Until then, use the `count()`/`nth()` loop in [Filtering](#filtering).
+
+**Console handler collects nothing.** `onConsole()` passes a CDP event, not a `ConsoleMessage`. Read `event.params.args`, not `msg.text()`.
 
 **A Playwright page won't type-check as `act()`'s `page` option.** v4 has no page interop, so that option only accepts a page from `browser.context`.
 
