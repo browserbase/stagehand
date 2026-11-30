@@ -8,7 +8,8 @@
     "test": "pnpm run build && vitest run --root ../.. packages/extension/tests",
     "test:unit": "vitest run --root ../.. packages/extension/tests packages/extension/understudy",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "generate:apc": "node scripts/generate-apc.mjs"
+    "generate:apc": "node scripts/generate-apc.mjs",
+    "test:apc-generation": "node --test scripts/generate-apc.test.mjs"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "catalog:",

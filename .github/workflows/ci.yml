@@ -222,6 +222,26 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
 
+      - name: Install pinned APC compiler
+        run: |
+          curl --fail --location --retry 3 \
+            https://github.com/protocolbuffers/protobuf/releases/download/v35.0/protoc-35.0-linux-x86_64.zip \
+            --output "$RUNNER_TEMP/protoc.zip"
+          echo "a45cda0989c17dd950db55f6fbe1e5814c50fda08e87aa422980ac1f89dddbbc  $RUNNER_TEMP/protoc.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/protoc.zip" -d "$RUNNER_TEMP/protoc"
+          echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
+
+      - name: Verify APC generation against pinned Chromium source
+        env:
+          APC_UPSTREAM: ${{ runner.temp }}/apc-upstream.proto
+        run: |
+          curl --fail --location --retry 3 \
+            https://raw.githubusercontent.com/chromium/chromium/de0f42384e7b53ba61eefe0ecda7f17f406bde13/components/optimization_guide/proto/features/common_quality_data.proto \
+            --output "$APC_UPSTREAM"
+          pnpm --filter ./packages/extension generate:apc --check
+          pnpm --filter ./packages/extension generate:apc --check --upstream="$APC_UPSTREAM"
+          pnpm --filter ./packages/extension test:apc-generation
+
       # Keep the legacy build command here so the generated protocol drift check
       # still compares freshly generated output with the committed schema.
       - run: pnpm build
