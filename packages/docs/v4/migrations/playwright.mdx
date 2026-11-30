@@ -78,7 +78,7 @@ Most of the work is mechanical, so consider handing it to a coding assistant wit
 
 1. Port one script end to end, keeping selectors exactly as they are. Get it launching, navigating, and closing on v4 first.
 2. Add explicit waits wherever you relied on Playwright's auto-waiting.
-3. Port `getBy*` locators. `getByRole()` and `getByText()` work directly in TypeScript and Python; the rest become attribute selectors.
+3. Update `getBy*` locators: keep `getByRole()` and `getByText()` as-is in TypeScript and Python; rewrite the rest as attribute selectors.
 4. Swap the selectors that break most often for `act()` and `extract()`.
 5. Turn on `cache` once the flow is stable.
 
