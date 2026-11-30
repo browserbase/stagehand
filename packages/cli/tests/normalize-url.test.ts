@@ -77,6 +77,11 @@ describe("bracketed IPv6 URL inputs", () => {
     ["[::1]:3000/health?full=1#result", "http://[::1]:3000/health?full=1#result"],
     ["[0:0:0:0:0:0:0:1]", "http://[0:0:0:0:0:0:0:1]"],
     ["[2001:db8::1]:3000/health", "https://[2001:db8::1]:3000/health"],
+    ["[::ffff:127.0.0.1]:3000", "http://[::ffff:127.0.0.1]:3000"],
+    ["[::ffff:7f00:1]:3000", "http://[::ffff:7f00:1]:3000"],
+    ["[::FFFF:127.255.255.254]", "http://[::FFFF:127.255.255.254]"],
+    ["[::ffff:128.0.0.1]", "https://[::ffff:128.0.0.1]"],
+    ["[::ffff:10.0.0.1]", "https://[::ffff:10.0.0.1]"],
     ["https://[::1]:3000/", "https://[::1]:3000/"],
     ["[not-an-address]:3000/", "[not-an-address]:3000/"],
   ])("normalizes %s to %s", (input, expected) => {
