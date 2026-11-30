@@ -196,7 +196,7 @@ Differences from Playwright:
 - **No regex** for `name` or `getByText()`. Strings only; use a substring match or `page.locator("text=...")` with the [leaf rule](#getbytext-and-the-smallest-match-rule) for patterns.
 - **No `includeHidden`**. `getByRole()` always excludes hidden elements.
 - **State filters**. `getByRole()` supports `checked`, `pressed`, `expanded`, `disabled`, `selected`, and `level`. An absent state does not match `false` (except `disabled`).
-- **Closed shadow roots** require an `http:` or `https:` page. `getByRole()` and `getByText()` are unavailable on `about:blank` or `data:` URLs.
+- **Closed shadow roots** require an `http:` or `https:` page. Closed-shadow-root traversal is unavailable on `about:blank` or `data:` URLs; ordinary DOM queries still work.
 
 See the [page reference](/v4/reference/page#getbyrole) for the full option set.
 
