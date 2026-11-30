@@ -6,7 +6,7 @@ icon: 'arrow-right-arrow-left'
 
 Stagehand v4 drives Chromium over the Chrome DevTools Protocol and has no Playwright dependency, so you can't hand a Playwright `Page` to `act()`. There is no interop; moving a flow to Stagehand means porting it.
 
-The deterministic API is familiar but smaller. `page.goto()`, `page.locator()`, `locator.fill()`, and `page.screenshot()` behave the way you expect, but auto-waiting, `expect()`, and route interception don't exist. The `getBy*` locators are available, though with some differences from Playwright—see [Locators](#locators).
+The deterministic API is familiar but smaller. `page.goto()`, `page.locator()`, `locator.fill()`, and `page.screenshot()` behave the way you expect, but auto-waiting, `expect()`, and route interception don't exist. The `getBy*` locators are available, though with some differences from Playwright. See [Locators](#locators).
 
 In exchange you get [`act()`](/v4/basics/act), [`extract()`](/v4/basics/extract), and [`observe()`](/v4/basics/observe): natural-language steps that survive the UI changes that break selectors, plus [server-side caching](/v4/best-practices/caching) that removes inference from a flow once it's stable.
 
@@ -78,7 +78,7 @@ Most of the work is mechanical, so consider handing it to a coding assistant wit
 
 1. Port one script end to end, keeping selectors exactly as they are. Get it launching, navigating, and closing on v4 first.
 2. Add explicit waits wherever you relied on Playwright's auto-waiting.
-3. Port `getBy*` locators—`getByRole()` and `getByText()` work directly in TypeScript and Python; the rest become attribute selectors.
+3. Port `getBy*` locators. `getByRole()` and `getByText()` work directly in TypeScript and Python; the rest become attribute selectors.
 4. Swap the selectors that break most often for `act()` and `extract()`.
 5. Turn on `cache` once the flow is stable.
 
@@ -183,20 +183,20 @@ A Stagehand browser has exactly one context, so there's no isolation-per-context
 
 #### getByRole and getByText
 
-Stagehand 4.5 adds `page.getByRole()` and `page.getByText()` with Playwright-compatible behavior in TypeScript and Python. `getByRole()` queries the accessibility tree; `getByText()` finds the smallest elements containing the text. Both support chaining and work inside iframes. The Go SDK does not yet have these methods—use CSS, XPath, or the [tag-and-locate pattern](#the-tag-and-locate-pattern).
+Stagehand 4.5 adds `page.getByRole()` and `page.getByText()` with Playwright-compatible behavior in TypeScript and Python. `getByRole()` queries the accessibility tree; `getByText()` finds the smallest elements containing the text. Both support chaining and work inside iframes. The Go SDK does not yet have these methods. Use CSS, XPath, or the [tag-and-locate pattern](#the-tag-and-locate-pattern).
 
 ```typescript
-// Direct port from Playwright—no model needed
+// Direct port from Playwright, no model needed
 await page.getByRole("button", { name: "Add to cart" }).click();
 await page.getByText("Save", { exact: true }).click();
 ```
 
 Differences from Playwright:
 
-- **No regex** for `name` or `getByText()`—strings only. Use a substring match or `page.locator("text=...")` with the [leaf rule](#getbytext-and-the-smallest-match-rule) for patterns.
-- **No `includeHidden`**—hidden elements are always excluded.
-- **State filters** like `checked`, `pressed`, `expanded`, `disabled`, `selected`, and `level` are supported; an absent state does not match `false` (except `disabled`).
-- **Closed shadow roots** require an `http:` or `https:` page; they're unavailable on `about:blank` or `data:` URLs.
+- **No regex** for `name` or `getByText()`. Strings only; use a substring match or `page.locator("text=...")` with the [leaf rule](#getbytext-and-the-smallest-match-rule) for patterns.
+- **No `includeHidden`**. `getByRole()` always excludes hidden elements.
+- **State filters**. `getByRole()` supports `checked`, `pressed`, `expanded`, `disabled`, `selected`, and `level`. An absent state does not match `false` (except `disabled`).
+- **Closed shadow roots** require an `http:` or `https:` page. `getByRole()` and `getByText()` are unavailable on `about:blank` or `data:` URLs.
 
 See the [page reference](/v4/reference/page#getbyrole) for the full option set.
 
@@ -209,11 +209,13 @@ The remaining Playwright locators port to attribute selectors:
 + page.locator("[data-testid=submit]")
 
 - page.getByPlaceholder("Search")
-+ page.locator("[placeholder*=Search]")
++ page.locator("[placeholder*=Search i]")
 
 - page.getByAltText("Logo"), page.getByTitle("Help")
-+ page.locator("[alt*=Logo]"), page.locator("[title*=Help]")
++ page.locator("[alt*=Logo i]"), page.locator("[title*=Help i]")
 ```
+
+The `i` flag makes the match case-insensitive, like Playwright's default.
 
 For `getByLabel()`, use `getByRole()` with the control's role, or the [tag-and-locate pattern](#the-tag-and-locate-pattern) if you need explicit label association.
 
@@ -246,7 +248,8 @@ const cards = page.locator(".card");
 const count = await cards.count();
 for (let i = 0; i < count; i++) {
   const text = await cards.nth(i).textContent();
-  if (text?.includes("Billing")) {
+  // Normalize whitespace and compare case-insensitively, like filter({ hasText })
+  if (text?.replace(/\s+/g, " ").trim().toLowerCase().includes("billing")) {
     await cards.nth(i).locator("button").click();
     break;
   }
@@ -607,7 +610,7 @@ Each of these is a direct substitution:
 | `mouse.wheel(dx, dy)` | `page.scroll(x, y, dx, dy)` |
 | `request.fetch(url)` | `page.evaluate(async (u) => (await fetch(u)).text(), url)` |
 
-What doesn't rebuild this way is anything that needs route interception: `page.route()` and request mocking. For response observation, `page.onResponse()` delivers responses as they arrive—use it to monitor API calls or wait for specific responses. `waitForResponse()` and `waitForRequest()` have no direct equivalent; subscribe with `onResponse()` and collect matches yourself. The `request` and `download` page events aren't available.
+What doesn't rebuild this way is anything that needs route interception: `page.route()` and request mocking. For response observation, `page.onResponse()` delivers responses as they arrive. Use it to monitor API calls or wait for specific responses. `waitForResponse()` and `waitForRequest()` have no direct equivalent; subscribe with `onResponse()` and collect matches yourself. The `request` and `download` page events aren't available.
 
 ## What to convert after the port
 
@@ -703,7 +706,10 @@ Reach for `page.locator()` everywhere a selector is stable. A model call per ste
 | `page.waitForLoadState()`, `waitForTimeout()` | Same names |
 | `page.setDefaultTimeout()`, `setDefaultNavigationTimeout()` | No equivalent. Pass `timeout` per call |
 | `page.waitForFunction()` | Same name, arguments, and defaults; returns a detached JSON value, not a `JSHandle`, and `arg` must be JSON, not a handle |
-| `page.waitForResponse()`, `waitForRequest()`, `waitForEvent()` | No direct equivalent. Use `page.onResponse()` to subscribe and collect matches |
+| `page.waitForResponse()`, `waitForRequest()` | No direct equivalent. Use `page.onResponse()` to subscribe and collect matches |
+| `page.waitForEvent("response")` | Use `page.onResponse()` and collect matches |
+| `page.waitForEvent("console")` | Use `page.onConsole()` and collect matches |
+| `page.waitForEvent("download")`, other events | No equivalent |
 | `page.on("response")` | `page.onResponse(handler)` delivers responses as headers arrive |
 | `page.on("console")` | `page.onConsole(handler)`. `page.on("console", handler)` is deprecated |
 | `page.on("request")`, `on("dialog")` | No equivalent |
