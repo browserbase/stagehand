@@ -375,7 +375,7 @@ const responses = await page.onResponse(async (response) => {
 // arguments have no value—use description or preview.
 const consoleSub = await page.onConsole((event) => {
   logs.push(event.params.args.map((arg) =>
-    String(arg.value ?? arg.description ?? "[object]")
+    String(arg.value !== undefined ? arg.value : arg.description ?? "[object]")
   ).join(" "));
 });
 
@@ -1019,7 +1019,7 @@ NAVIGATION AND WAITING
   Response has url(), status(), ok(), headers(), text(), json(). Subscribe
   BEFORE goto(). Both return a subscription; call unsubscribe() when done.
 - page.on("console", msg => ... msg.text()) -> page.onConsole(event =>
-  event.params.args.map(a => String(a.value ?? a.description ?? "")).join(" ")).
+  event.params.args.map(a => String(a.value !== undefined ? a.value : a.description ?? "")).join(" ")).
   The handler receives the raw CDP Runtime.consoleAPICalled event; there is NO
   msg.text(), msg.type() is event.params.type. Object arguments have no value;
   use description or preview. page.on("console") is deprecated.
