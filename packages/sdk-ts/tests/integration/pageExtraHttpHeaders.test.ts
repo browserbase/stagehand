@@ -106,3 +106,71 @@ describe("page.setExtraHTTPHeaders", () => {
     expect(headers["x-page-header"]).toBeUndefined();
   });
 });
+
+describe("extra HTTP headers in dedicated workers", () => {
+  let fixture: FixtureServer;
+  let stagehand: Stagehand;
+
+  beforeEach(async () => {
+    fixture = await startFixtureServer({
+      "/": "<!doctype html><title>worker</title>",
+      "/worker.js": {
+        headers: { "content-type": "text/javascript" },
+        body: 'onmessage = async () => postMessage(await (await fetch("/api/data")).json());',
+      },
+      "/api/data": (request) => ({
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(request.headers),
+      }),
+    });
+    stagehand = await createStagehand();
+  });
+
+  afterEach(async () => {
+    await closeStagehand(stagehand);
+    await fixture.close();
+  });
+
+  async function startWorker(page: Awaited<ReturnType<typeof firstPage>>): Promise<void> {
+    await page.evaluate(() => {
+      (window as unknown as { worker: Worker }).worker = new Worker("/worker.js");
+    });
+  }
+
+  async function workerFetchHeaders(
+    page: Awaited<ReturnType<typeof firstPage>>,
+  ): Promise<Record<string, string>> {
+    return await page.evaluate(() => {
+      const { worker } = window as unknown as { worker: Worker };
+      return new Promise<Record<string, string>>((resolve) => {
+        worker.onmessage = (event) => resolve(event.data as Record<string, string>);
+        worker.postMessage("fetch");
+      });
+    });
+  }
+
+  it("applies context and page headers to requests a worker makes", async () => {
+    await stagehand.browser.context.setExtraHTTPHeaders({ "x-context-header": "from-context" });
+    const page = await firstPage(stagehand);
+    await page.setExtraHTTPHeaders({ "x-page-header": "from-page" });
+    await page.goto(fixture.url);
+    await startWorker(page);
+
+    const headers = await workerFetchHeaders(page);
+    expect(headers["x-context-header"]).toBe("from-context");
+    expect(headers["x-page-header"]).toBe("from-page");
+  });
+
+  it("applies headers set after the worker started", async () => {
+    const page = await firstPage(stagehand);
+    await page.goto(fixture.url);
+    await startWorker(page);
+    expect((await workerFetchHeaders(page))["x-context-header"]).toBeUndefined();
+    await stagehand.browser.context.setExtraHTTPHeaders({ "x-context-header": "from-context" });
+    await page.setExtraHTTPHeaders({ "x-page-header": "from-page" });
+
+    const headers = await workerFetchHeaders(page);
+    expect(headers["x-context-header"]).toBe("from-context");
+    expect(headers["x-page-header"]).toBe("from-page");
+  });
+});

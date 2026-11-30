@@ -181,6 +181,8 @@ function webMCPToolResponse(event: Protocol.WebMCP.ToolRespondedEvent): WebMCPTo
 
 export class Page {
   readonly sessions = new Map<string, CDPSessionLike>();
+  /** Dedicated workers this page started. They send their own requests, so they need its headers. */
+  readonly workerSessions = new Map<string, CDPSessionLike>();
 
   readonly registry: FrameRegistry;
 
@@ -1148,6 +1150,7 @@ export class Page {
     for (const session of this.webMCPToolSessions.keys()) this.stopWebMCPToolTracking(session);
     this.teardownWebMCPInvocations();
     this.networkManager.dispose();
+    this.workerSessions.clear();
   }
 
   public async close(): Promise<void> {
@@ -1568,6 +1571,12 @@ export class Page {
       sessions.map(async (session) => {
         await this.applyExtraHTTPHeadersToSession(session, headersToSet);
       }),
+    );
+    // A worker can end at any time, so a failure there is not the caller's problem.
+    await Promise.all(
+      Array.from(this.workerSessions.values(), (session) =>
+        this.applyExtraHTTPHeadersToSession(session, headersToSet).catch(() => {}),
+      ),
     );
 
     const pairs = results.map((result, index) => ({
