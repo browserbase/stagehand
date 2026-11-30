@@ -8,6 +8,10 @@ import { type Progress, runLocatorStep, runWithProgress } from "./progress.js";
 import { FrameLocator } from "./frameLocator.js";
 import { deepLocatorFromPage, resolveLocatorTarget } from "./deepLocator.js";
 import { captureHybridSnapshot } from "./a11y/snapshot/index.js";
+import {
+  captureAnnotatedPageContent,
+  type AnnotatedPageContent,
+} from "./annotatedPageContent/index.js";
 import { FrameRegistry } from "./frameRegistry.js";
 import { executionContexts } from "./executionContextRegistry.js";
 import {
@@ -2104,6 +2108,11 @@ export class Page {
       throw error;
     }
   }
+
+  captureAnnotatedPageContent(progress: Progress): Promise<AnnotatedPageContent> {
+    return captureAnnotatedPageContent(this.mainSession, progress);
+  }
+
   async captureSnapshot(
     options?: SnapshotOptions,
     parentProgress?: Progress,
