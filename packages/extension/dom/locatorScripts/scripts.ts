@@ -100,34 +100,33 @@ export function scrollElementToPercent(this: Element, percent: number | string):
   // reaches the target or stops moving, capped so a page that never paints cannot hang.
   const waitForScrollToSettle = (readTop: () => number, targetTop: number): Promise<boolean> =>
     new Promise((resolve) => {
-      let settled = false;
-      const finish = () => {
-        if (settled) return;
-        settled = true;
+      const reached = (top: number) => Math.abs(top - targetTop) <= 1;
+      let last = readTop();
+      if (reached(last)) {
         resolve(true);
-      };
-      const reached = () => Math.abs(readTop() - targetTop) <= 1;
-      if (reached()) {
-        finish();
         return;
       }
-      let last = readTop();
+      let done = false;
       let stillFrames = 0;
+      const finish = () => {
+        done = true;
+        clearTimeout(cap);
+        resolve(true);
+      };
+      const cap = setTimeout(finish, 3000);
       const check = () => {
-        if (settled) return;
+        if (done) return;
         const current = readTop();
-        if (current === last) {
-          if (reached()) return finish();
-          stillFrames += 1;
-          if (stillFrames >= 5) return finish();
-        } else {
+        if (current !== last) {
+          last = current;
           stillFrames = 0;
+        } else if (reached(current) || ++stillFrames >= 5) {
+          finish();
+          return;
         }
-        last = current;
         requestAnimationFrame(check);
       };
       requestAnimationFrame(check);
-      setTimeout(finish, 3000);
     });
 
   try {
