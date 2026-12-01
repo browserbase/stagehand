@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { decodeAnnotatedPageContent } from "./decode.js";
+import type { ContentAttributeTypeJson } from "./common_quality_data_pb.js";
 
 const fixture = readFileSync(new URL("./fixtures/content.base64", import.meta.url), "utf8").trim();
 const expected = {
@@ -89,7 +90,7 @@ describe("APC protobuf decoding", () => {
     const bytes = Buffer.concat([Buffer.from(fixture, "base64"), Buffer.from([0x08, 0x02])]);
     expect(decodeAnnotatedPageContent(bytes.toString("base64"))).toStrictEqual({
       ...expected,
-      version: "ANNOTATED_PAGE_CONTENT_VERSION_MAX_VALID",
+      version: "ANNOTATED_PAGE_CONTENT_VERSION_ONLY_ACTIONABLE_ELEMENTS_1_0",
     });
   });
 
@@ -101,11 +102,31 @@ describe("APC protobuf decoding", () => {
       version: "ANNOTATED_PAGE_CONTENT_VERSION_1_0",
       rootNode: { contentAttributes: { attributeType: 99 } },
     });
+
+    const decoded = decodeAnnotatedPageContent(fixture);
+    type Node = NonNullable<typeof decoded.rootNode>;
+    type Attributes = NonNullable<Node["contentAttributes"]>;
+    expectTypeOf<Attributes["attributeType"]>().toEqualTypeOf<
+      ContentAttributeTypeJson | number | undefined
+    >();
+    expectTypeOf<Node["childrenNodes"]>().toEqualTypeOf<Node[] | undefined>();
+    type Reasons = NonNullable<NonNullable<Attributes["interactionInfo"]>["clickabilityReasons"]>;
+    expectTypeOf<Reasons[number]>().extract<number>().toEqualTypeOf<number>();
+    expectTypeOf<NonNullable<Attributes["textData"]>["textContent"]>().toEqualTypeOf<
+      string | undefined
+    >();
+    expectTypeOf(decoded.mainFrameData?.mediaData?.durationMilliseconds).toEqualTypeOf<
+      string | undefined
+    >();
   });
 
-  it.each(["", "CAA=", "CGM="])("rejects missing or unsupported versions: %s", (content) => {
+  it.each([
+    ["", "missing"],
+    ["CAA=", "0"],
+    ["CGM=", "99"],
+  ])("rejects missing or unsupported versions: %s", (content, version) => {
     expect(() => decodeAnnotatedPageContent(content)).toThrow(
-      "Unsupported annotated page content version",
+      `Unsupported annotated page content version: ${version}`,
     );
   });
 

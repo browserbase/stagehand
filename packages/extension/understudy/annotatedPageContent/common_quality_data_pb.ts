@@ -20,7 +20,6 @@ export const file_common_quality_data: GenFile =
   );
 
 /**
- * Generated APC dependency subset; regenerate with scripts/generate-apc.mjs --upstream=<path>.
  * The page content represented as a tree of semantic chunks and (in the
  * future) annotated with additional information about the page.
  * Next ID: 11
@@ -122,7 +121,6 @@ export type AnnotatedPageContent = Message<"optimization_guide.proto.AnnotatedPa
 };
 
 /**
- * Generated APC dependency subset; regenerate with scripts/generate-apc.mjs --upstream=<path>.
  * The page content represented as a tree of semantic chunks and (in the
  * future) annotated with additional information about the page.
  * Next ID: 11

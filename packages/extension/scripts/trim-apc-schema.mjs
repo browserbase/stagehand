@@ -62,7 +62,7 @@ export function trimApcSchema(source, file) {
   const header = lines.slice(0, blocks[0].first).join("\n").trimEnd();
   return (
     header +
-    "\n\n// Generated APC dependency subset; regenerate with scripts/generate-apc.mjs --upstream=<path>.\n" +
+    "\n\n// Generated APC dependency subset; regenerate with scripts/generate-apc.mjs --upstream=<path>.\n\n" +
     blocks
       .filter(({ name }) => retained.has(name))
       .map(({ first, end }) =>

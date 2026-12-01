@@ -70,7 +70,9 @@ jobs:
               - 'packages/extension/**'
               - 'packages/protocol/**'
               - 'packages/shared/browser-api/**'
+              - 'package.json'
               - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
               - 'turbo.json'
               - '.github/**'
             sdk-ts:
@@ -223,6 +225,7 @@ jobs:
           cache-dependency-glob: uv.lock
 
       - name: Install pinned APC compiler
+        if: needs.determine-changes.outputs.extension == 'true'
         run: |
           curl --fail --location --retry 3 \
             https://github.com/protocolbuffers/protobuf/releases/download/v35.0/protoc-35.0-linux-x86_64.zip \
@@ -232,6 +235,7 @@ jobs:
           echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
 
       - name: Verify APC generation against pinned Chromium source
+        if: needs.determine-changes.outputs.extension == 'true'
         env:
           APC_UPSTREAM: ${{ runner.temp }}/apc-upstream.proto
         run: |

@@ -13,6 +13,7 @@ option java_package = "org.chromium.components.optimization_guide.features.proto
 option optimize_for = LITE_RUNTIME;
 
 // Generated APC dependency subset; regenerate with scripts/generate-apc.mjs --upstream=<path>.
+
 // The page content represented as a tree of semantic chunks and (in the
 // future) annotated with additional information about the page.
 // Next ID: 11
