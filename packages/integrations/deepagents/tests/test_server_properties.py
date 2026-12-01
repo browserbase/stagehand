@@ -16,9 +16,16 @@ from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
 
 from stagehand_deepagents import server as server_module
 from stagehand_deepagents.runtime import BrowserTools, RuntimeConfig
-from stagehand_deepagents.server import _PROTOCOL_VERSION, TOOLS, StdioServer, serve
+from stagehand_deepagents.server import (
+    _PROTOCOL_VERSION,
+    _SUPPORTED_PROTOCOL_VERSIONS,
+    TOOLS,
+    StdioServer,
+    serve,
+)
 
-VALID_IDS: st.SearchStrategy[str | int | float] = st.one_of(
+VALID_IDS: st.SearchStrategy[str | int | float | None] = st.one_of(
+    st.none(),
     st.text(max_size=30),
     st.integers(min_value=-(10**9), max_value=10**9),
     st.floats(allow_nan=False, allow_infinity=False, width=64),
@@ -72,26 +79,50 @@ def test_handle_rejects_non_dict_requests(non_dict: object) -> None:
     _assert_strict_json(response)
 
 
-@given(
-    method=st.one_of(st.none(), st.text(max_size=30), st.integers()),
-    include_null_id=st.booleans(),
-)
-def test_handle_notifications_return_none_and_never_launch(
-    method: object,
-    include_null_id: bool,
-) -> None:
+@given(method=st.one_of(st.none(), st.text(max_size=30), st.integers()))
+def test_handle_notifications_return_none_and_never_launch(method: object) -> None:
     mp = pytest.MonkeyPatch()
     try:
         start = AsyncMock()
         mp.setattr(BrowserTools, "start", start)
         server = StdioServer(RuntimeConfig())
         req: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
-        if include_null_id:
-            req["id"] = None
         assert _run_coro(server.handle(req)) is None
         start.assert_not_awaited()
     finally:
         mp.undo()
+
+
+@pytest.mark.parametrize("method", ["ping", "tools/list", "initialize"])
+async def test_handle_explicit_null_id_returns_response_with_null_id(
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+) -> None:
+    start = AsyncMock()
+    monkeypatch.setattr(BrowserTools, "start", start)
+    server = StdioServer(RuntimeConfig())
+    response = await server.handle({"jsonrpc": "2.0", "id": None, "method": method})
+    assert response is not None
+    assert response["jsonrpc"] == "2.0"
+    assert response["id"] is None
+    assert "result" in response
+    start.assert_not_awaited()
+    _assert_strict_json(response)
+
+
+async def test_handle_explicit_null_id_returns_errors_for_invalid_and_unknown_methods() -> None:
+    server = StdioServer(RuntimeConfig())
+    invalid = await server.handle({"jsonrpc": "2.0", "id": None, "method": ""})
+    assert invalid is not None
+    assert invalid["id"] is None
+    assert invalid["error"]["code"] == -32600
+    _assert_strict_json(invalid)
+
+    unknown = await server.handle({"jsonrpc": "2.0", "id": None, "method": "does/not/exist"})
+    assert unknown is not None
+    assert unknown["id"] is None
+    assert unknown["error"]["code"] == -32601
+    _assert_strict_json(unknown)
 
 
 @given(bad_id=INVALID_IDS, method=st.sampled_from(["ping", "tools/list", "initialize"]))
@@ -142,6 +173,7 @@ def test_handle_unknown_method_returns_32601(req_id: object, method: str) -> Non
 @given(
     req_id=VALID_IDS,
     version=st.one_of(
+        st.sampled_from(sorted(_SUPPORTED_PROTOCOL_VERSIONS)),
         st.none(),
         st.text(max_size=30),
         st.integers(),
@@ -149,7 +181,7 @@ def test_handle_unknown_method_returns_32601(req_id: object, method: str) -> Non
         st.lists(st.text(max_size=5), max_size=3),
     ),
 )
-def test_initialize_protocol_version_coercion(req_id: object, version: object) -> None:
+def test_initialize_protocol_version_negotiation(req_id: object, version: object) -> None:
     mp = pytest.MonkeyPatch()
     try:
         start = AsyncMock()
@@ -166,13 +198,51 @@ def test_initialize_protocol_version_coercion(req_id: object, version: object) -
             )
         )
         assert response is not None
-        expected = version if isinstance(version, str) and version.strip() else _PROTOCOL_VERSION
-        assert response["result"]["protocolVersion"] == expected
-        assert isinstance(response["result"]["protocolVersion"], str)
+        negotiated = response["result"]["protocolVersion"]
+        assert negotiated in _SUPPORTED_PROTOCOL_VERSIONS
+        expected = (
+            version
+            if isinstance(version, str) and version in _SUPPORTED_PROTOCOL_VERSIONS
+            else _PROTOCOL_VERSION
+        )
+        assert negotiated == expected
         start.assert_not_awaited()
         _assert_strict_json(response)
     finally:
         mp.undo()
+
+
+@pytest.mark.parametrize(
+    ("requested", "expected"),
+    [
+        ("2024-11-05", "2024-11-05"),
+        ("2025-03-26", "2025-03-26"),
+        ("2025-06-18", "2025-06-18"),
+        ("2025-11-25", "2025-11-25"),
+        ("2099-01-01", _PROTOCOL_VERSION),
+        ("unsupported-version", _PROTOCOL_VERSION),
+        (" 2025-06-18 ", _PROTOCOL_VERSION),
+        ("", _PROTOCOL_VERSION),
+        ("   ", _PROTOCOL_VERSION),
+    ],
+)
+async def test_initialize_protocol_version_supported_and_fallback(
+    requested: str,
+    expected: str,
+) -> None:
+    server = StdioServer(RuntimeConfig())
+    response = await server.handle(
+        {
+            "jsonrpc": "2.0",
+            "id": "init",
+            "method": "initialize",
+            "params": {"protocolVersion": requested},
+        }
+    )
+    assert response is not None
+    assert response["result"]["protocolVersion"] == expected
+    assert response["result"]["protocolVersion"] in _SUPPORTED_PROTOCOL_VERSIONS
+    assert server._tools is None
 
 
 @given(
@@ -351,6 +421,7 @@ def test_server_error_responses_redact_all_secrets(
                 "   ",
                 "{invalid json",
                 '{"jsonrpc":"2.0","id":1,"method":"ping"}',
+                '{"jsonrpc":"2.0","id":null,"method":"ping"}',
                 '{"jsonrpc":"2.0","method":"notifications/initialized"}',
                 '{"jsonrpc":"2.0","id":NaN,"method":"ping"}',
                 '{"jsonrpc":"2.0","id":Infinity,"method":"ping"}',
@@ -402,6 +473,40 @@ def test_serve_wire_protocol_strict_json_and_error_codes(lines: list[str]) -> No
                 assert parsed["error"]["code"] == expected_code
     finally:
         mp.undo()
+
+
+async def test_serve_deeply_nested_json_returns_parse_error_without_crashing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    depth = 2000
+    deeply_nested = "[" * depth + "]" * depth
+    while depth <= 1_000_000:
+        try:
+            json.loads(deeply_nested)
+        except RecursionError:
+            break
+        depth *= 4
+        deeply_nested = "[" * depth + "]" * depth
+    else:
+        pytest.fail("Could not trigger RecursionError in json.loads")
+    follow_up = '{"jsonrpc":"2.0","id":1,"method":"ping"}'
+    stdin = io.StringIO(f"{deeply_nested}\n{follow_up}\n")
+    stdout = io.StringIO()
+    monkeypatch.setattr(server_module.sys, "stdin", stdin)
+    monkeypatch.setattr(server_module.sys, "stdout", stdout)
+
+    await serve()
+
+    out_lines = [line for line in stdout.getvalue().splitlines() if line]
+    assert len(out_lines) == 2
+
+    first = json.loads(out_lines[0], parse_constant=_reject_nan)
+    assert first["jsonrpc"] == "2.0"
+    assert first["id"] is None
+    assert first["error"]["code"] == -32700
+
+    second = json.loads(out_lines[1], parse_constant=_reject_nan)
+    assert second == {"jsonrpc": "2.0", "id": 1, "result": {}}
 
 
 async def test_concurrent_tools_call_starts_browser_once_and_close_does_not_race(

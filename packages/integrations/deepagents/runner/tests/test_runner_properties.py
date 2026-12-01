@@ -711,6 +711,39 @@ async def test_run_always_closes_stream_before_exit_stack_on_midstream_abort(
         _assert_strict_jsonl_roundtrip(event)
 
 
+async def test_run_closes_exit_stack_even_when_stream_aclose_raises_cancelled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    close_order: list[str] = []
+
+    class TrackingStack:
+        async def aclose(self) -> None:
+            close_order.append("stack")
+
+    class CancellingStream:
+        def __aiter__(self) -> AsyncIterator[dict[str, Any]]:
+            return self
+
+        async def __anext__(self) -> dict[str, Any]:
+            raise StopAsyncIteration
+
+        async def aclose(self) -> None:
+            close_order.append("stream")
+            raise asyncio.CancelledError()
+
+    class Agent:
+        def astream(self, *_args: object, **_kwargs: object) -> CancellingStream:
+            return CancellingStream()
+
+    monkeypatch.setattr(runner, "AsyncExitStack", TrackingStack)
+    cfg = runner.RunnerConfig("task", None, "fake:m", {}, 10, 5)
+    events: list[dict[str, Any]] = []
+    with pytest.raises(asyncio.CancelledError):
+        await runner.run(cfg, build_agent=lambda *_: Agent(), emit=events.append)
+
+    assert close_order == ["stream", "stack"]
+
+
 @given(
     wall=st.sampled_from([0.0, -1.0, float("nan"), float("inf"), float("-inf")]),
     inactivity=st.sampled_from([0.0, -1.0, float("nan"), float("inf"), float("-inf")]),

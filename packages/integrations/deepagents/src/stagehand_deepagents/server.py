@@ -13,6 +13,7 @@ from stagehand_middleware.facade.tools import sanitize_error_message
 from .runtime import BrowserTools, RuntimeConfig, stringify_result
 
 _PROTOCOL_VERSION = "2025-06-18"
+_SUPPORTED_PROTOCOL_VERSIONS = frozenset({"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"})
 
 TOOLS: list[dict[str, Any]] = facade_tools()
 
@@ -50,16 +51,16 @@ class StdioServer:
     async def handle(self, request: dict[str, Any]) -> dict[str, Any] | None:
         if not isinstance(request, dict):
             return self._rpc_error(None, -32600, "Invalid Request: request must be a JSON object")
-        request_id = request.get("id")
-        if request_id is None:
+        if "id" not in request:
             return None
-        if (
+        request_id = request["id"]
+        if request_id is not None and (
             isinstance(request_id, bool)
             or not isinstance(request_id, (str, int, float))
             or (isinstance(request_id, float) and not math.isfinite(request_id))
         ):
             return self._rpc_error(
-                None, -32600, "Invalid Request: id must be a string or finite number"
+                None, -32600, "Invalid Request: id must be a string, finite number, or null"
             )
         method = request.get("method")
         if not isinstance(method, str) or not method:
@@ -72,7 +73,7 @@ class StdioServer:
                 requested = params.get("protocolVersion") if isinstance(params, dict) else None
                 protocol_version = (
                     requested
-                    if isinstance(requested, str) and requested.strip()
+                    if isinstance(requested, str) and requested in _SUPPORTED_PROTOCOL_VERSIONS
                     else _PROTOCOL_VERSION
                 )
                 return self._success(
@@ -195,7 +196,7 @@ async def serve() -> None:
                 continue
             try:
                 parsed = json.loads(line, parse_constant=_reject_json_constant)
-            except (json.JSONDecodeError, ValueError) as error:
+            except (json.JSONDecodeError, ValueError, RecursionError) as error:
                 response: dict[str, Any] | None = StdioServer._rpc_error(
                     None, -32700, server._sanitize(str(error))
                 )

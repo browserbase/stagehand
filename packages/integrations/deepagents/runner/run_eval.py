@@ -85,6 +85,13 @@ async def _aclose_quietly(stream: object) -> None:
         pass
 
 
+async def _close_exit_stack(stack: AsyncExitStack) -> None:
+    try:
+        await _with_optional_timeout(stack.aclose(), CLEANUP_TIMEOUT_S)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 @dataclass(frozen=True)
 class McpServerConfig:
     command: str
@@ -781,12 +788,11 @@ async def run(
         emit_event({"type": "usage", **aggregate_usage(usages)})
         return 1
     finally:
-        if stream is not None:
-            await _aclose_quietly(stream)
         try:
-            await _with_optional_timeout(stack.aclose(), CLEANUP_TIMEOUT_S)
-        except Exception:  # noqa: BLE001
-            pass
+            if stream is not None:
+                await _aclose_quietly(stream)
+        finally:
+            await _close_exit_stack(stack)
 
     emit_event({"type": "final", "text": _final_text(last_text, structured)})
     emit_event({"type": "usage", **aggregate_usage(usages)})
