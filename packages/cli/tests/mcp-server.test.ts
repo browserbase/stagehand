@@ -92,7 +92,10 @@ it("advertises the middleware contract and instructions without launching a brow
 });
 
 it("reuses one middleware instance for code, actions, snapshots, and screenshots", async () => {
-  const { client, host } = await connect();
+  const { client, host } = await connect({
+    STAGEHAND_BROWSER: "local",
+    STAGEHAND_FACADE_ARTIFACT_ROOT: "browser-artifacts",
+  });
   expect(await client.callTool({ name: "run", arguments: { code: "return 42;" } })).toMatchObject({
     content: [{ type: "text", text: '{"answer":42}' }],
   });
@@ -112,6 +115,10 @@ it("reuses one middleware instance for code, actions, snapshots, and screenshots
   expect(mocks.localLaunch).toHaveBeenCalledTimes(1);
   expect(mocks.create).toHaveBeenCalledTimes(1);
   expect(mocks.construct).toHaveBeenCalledTimes(1);
+  expect(mocks.construct).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ artifactRoot: "browser-artifacts" }),
+  );
   expect(mocks.run).toHaveBeenCalledWith("return 42;");
   expect(mocks.runActions).toHaveBeenCalledWith([{ op: "click", id: "1-42" }]);
   expect(mocks.snapshot).toHaveBeenCalledWith({ includeIframes: false });

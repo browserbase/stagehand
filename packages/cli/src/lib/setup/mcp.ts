@@ -65,12 +65,20 @@ export function updateOpenCodeMcp(raw: string, entry: McpEntry): string {
   );
 }
 
-export function updateTomlMcp(raw: string, entry: McpEntry): string {
+export function updateTomlMcp(raw: string, entry: McpEntry, forwardEnv: string[]): string {
   const existing = parseToml(raw);
   if (existing.mcp_servers !== undefined && !isRecord(existing.mcp_servers)) {
     throw new Error("MCP config mcp_servers must be a table.");
   }
   const servers = existing.mcp_servers as Record<string, unknown> | undefined;
+  const server = servers?.stagehand;
+  const envVars = isRecord(server) ? server.env_vars : undefined;
+  if (
+    envVars !== undefined &&
+    (!Array.isArray(envVars) || !envVars.every((key) => typeof key === "string"))
+  )
+    throw new Error("Codex stagehand env_vars must be an array of strings.");
+  const forwarded = [...new Set([...(envVars ?? []), ...forwardEnv])];
   const expected = {
     ...existing,
     mcp_servers: {
@@ -79,7 +87,8 @@ export function updateTomlMcp(raw: string, entry: McpEntry): string {
         ...entry,
         startup_timeout_sec: 60,
         tool_timeout_sec: 180,
-        ...keptEnvironment(servers?.stagehand, "env"),
+        ...(forwarded.length && { env_vars: forwarded }),
+        ...keptEnvironment(server, "env"),
       },
     },
   };

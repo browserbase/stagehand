@@ -18,7 +18,7 @@ while [ $# -gt 0 ]; do
 done
 modules="$prefix/node_modules"
 mkdir -p "$modules/stagehand-middleware" "$modules/@browserbasehq/stagehand"
-printf '{"name":"stagehand-middleware","version":"%s","peerDependencies":{"@browserbasehq/stagehand":">=4.3.0 <5"}}' "\${FAKE_MIDDLEWARE_VERSION:-0.1.1}" > "$modules/stagehand-middleware/package.json"
+printf '{"name":"stagehand-middleware","version":"%s","peerDependencies":{"@browserbasehq/stagehand":">=4.3.0 <5"}}' "\${FAKE_MIDDLEWARE_VERSION:-0.1.2}" > "$modules/stagehand-middleware/package.json"
 printf '{"name":"@browserbasehq/stagehand","version":"4.3.0"}' > "$modules/@browserbasehq/stagehand/package.json"
 `,
   );

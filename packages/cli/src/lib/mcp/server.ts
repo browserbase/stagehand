@@ -40,6 +40,7 @@ export function createStagehandMcp(
       return {
         tools: new StagehandFacadeTools(stagehand, {
           quietWait: config.quietWait,
+          artifactRoot: config.artifactRoot,
         }),
       };
     } catch (error) {

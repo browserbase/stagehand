@@ -90,7 +90,7 @@ describe("browse setup", () => {
         "opencode",
         "--yes",
       ];
-      for (const version of ["0.1.1", "0.1.2"]) {
+      for (const version of ["0.1.2", "0.1.3"]) {
         const result = await runCli(args, {
           cwd: dir,
           env: { ...env, FAKE_MIDDLEWARE_VERSION: version },
@@ -101,7 +101,7 @@ describe("browse setup", () => {
       const { version: id } = JSON.parse(
         await readFile(join(runtimeDir(dir), "current.json"), "utf8"),
       );
-      expect(id).toMatch(/^0\.1\.2-/);
+      expect(id).toMatch(/^0\.1\.3-/);
       const entry = [join(runtimeDir(dir), "main.mjs"), "--local"];
       const codexRaw = await readFile(join(dir, ".codex/config.toml"), "utf8");
       expect(codexRaw).toContain("# Keep this comment");
@@ -155,7 +155,19 @@ describe("browse setup", () => {
       const { dir, env } = await fixture();
       await writeSetupConfigIn(env, { browser: "local" });
       const result = await runCli(
-        ["setup", "--mode", "mcp", "--browser", "cloud", "--agent", "claude", "--project", "--yes"],
+        [
+          "setup",
+          "--mode",
+          "mcp",
+          "--browser",
+          "cloud",
+          "--agent",
+          "claude",
+          "--agent",
+          "codex",
+          "--project",
+          "--yes",
+        ],
         { cwd: dir, env },
       );
       expect(result.exitCode, result.stderr).toBe(0);
@@ -165,6 +177,14 @@ describe("browse setup", () => {
       const raw = await readFile(join(dir, ".mcp.json"), "utf8");
       expect(JSON.parse(raw).mcpServers.stagehand.args.at(-1)).toBe("--remote");
       expect(raw).not.toContain("apiKey");
+      const codex = parseToml(await readFile(join(dir, ".codex/config.toml"), "utf8"));
+      expect(codex).toMatchObject({
+        mcp_servers: {
+          stagehand: {
+            env_vars: expect.arrayContaining(["BROWSERBASE_API_KEY", "BROWSERBASE_PROJECT_ID"]),
+          },
+        },
+      });
       await expect(stat(join(dir, ".claude/skills/browse/SKILL.md"))).rejects.toMatchObject({
         code: "ENOENT",
       });
@@ -479,8 +499,8 @@ describe("MCP config edits", () => {
   });
   it("replaces quoted TOML tables and scattered subtables, keeping the user's server env", () => {
     const raw =
-      '# keep\n[mcp_servers."stagehand"]\ncommand="old"\nargs=["old.js"]\n[mcp_servers.other]\ncommand="other"\n[mcp_servers."stagehand".env]\nSTAGEHAND_BROWSERBASE_PROXIES="true"\n';
-    const updated = updateTomlMcp(raw, entry);
+      '# keep\n[mcp_servers."stagehand"]\ncommand="old"\nargs=["old.js"]\nenv_vars=["CUSTOM_ENV"]\n[mcp_servers.other]\ncommand="other"\n[mcp_servers."stagehand".env]\nSTAGEHAND_BROWSERBASE_PROXIES="true"\n';
+    const updated = updateTomlMcp(raw, entry, ["BROWSERBASE_API_KEY"]);
     expect(updated).toContain("# keep");
     expect(parseToml(updated).mcp_servers).toEqual({
       other: { command: "other" },
@@ -488,10 +508,11 @@ describe("MCP config edits", () => {
         ...entry,
         startup_timeout_sec: 60,
         tool_timeout_sec: 180,
+        env_vars: ["CUSTOM_ENV", "BROWSERBASE_API_KEY"],
         env: { STAGEHAND_BROWSERBASE_PROXIES: "true" },
       },
     });
-    expect(updateTomlMcp(updated, entry)).toBe(updated);
+    expect(updateTomlMcp(updated, entry, ["BROWSERBASE_API_KEY"])).toBe(updated);
   });
   it("refreshes a moved JSON server entry while keeping the user's env", () => {
     const raw =
@@ -506,7 +527,7 @@ describe("MCP config edits", () => {
   });
   it("rejects ambiguous inline TOML instead of damaging the file", () => {
     expect(() =>
-      updateTomlMcp('mcp_servers = { stagehand = { command = "old" } }\n', entry),
+      updateTomlMcp('mcp_servers = { stagehand = { command = "old" } }\n', entry, []),
     ).toThrow();
   });
 });

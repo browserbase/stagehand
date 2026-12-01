@@ -7,14 +7,14 @@ description: "Connect coding agents to a persistent Stagehand browser with the M
 Give your coding agent a browser it can use alongside its coding tools. Stagehand's MCP adapter lets the agent navigate a running application, interact with its UI, and read page content without adding a browser tool loop to your project.
 
 <Note>
-**Using Claude Code, Cursor, or Codex interactively?** Install the `browse` CLI and skill instead of cloning this repository:
+For Claude Code, Codex, Cursor, or OpenCode v2, run the experimental setup command with Node.js 22.18 or newer and npm.
 
 ```bash
 npm install -g browse
-npx skills add browserbase/stagehand --skill browse
+browse setup
 ```
 
-The CLI gives your agent a local browser with no API keys required. See [Choosing Your Path](/v4/first-steps/choosing-your-path) for when to use the CLI vs the MCP adapter below.
+Choose the browse skill, Stagehand MCP, or both. Setup asks which agents to configure and whether to use local Chrome or Browserbase. Add `--project` to configure only the current project. Restart your agent after setup. To update the installed MCP runtime, run setup again and restart the agent. See [Choosing Your Path](/v4/first-steps/choosing-your-path) for guidance on choosing the CLI or MCP.
 </Note>
 
 CLI agents that support stdio MCP can connect to the Stagehand MCP adapter. One server process owns the browser session, so navigation, authentication, and page state remain available across tool calls.
@@ -25,13 +25,14 @@ CLI agents that support stdio MCP can connect to the Stagehand MCP adapter. One 
 | --- | --- | --- |
 | Claude Code | MCP server configured in a project `.mcp.json`. | [Claude Code](/v4/integrations/cli-agents/claude-code#connect-a-running-claude-code-cli) |
 | Codex | MCP server configured in `~/.codex/config.toml`. | [Codex](/v4/integrations/cli-agents/codex#connect-a-running-codex-cli) |
+| Cursor | MCP server configured in a project `.cursor/mcp.json`. | [Cursor](/v4/integrations/cli-agents/cursor#connect-a-running-cursor-cli) |
 | fx | MCP server configured in `~/.fx/mcp.json`. | [fx](/v4/integrations/cli-agents/fx) |
 | Pi | Native extension that registers Stagehand tools directly. | [Pi](/v4/integrations/cli-agents/pi) |
 
 Agents with a native extension integration can register the browser tools directly. Follow the individual agent guide for that setup; the steps below cover the MCP adapter.
 
 <Note>
-These integrations are experimental and run from the Stagehand repository. The shared adapter is not published as a standalone package.
+The following steps build the experimental MCP adapter from a Stagehand checkout. The `browse setup` command installs the published middleware and configures the server for you.
 </Note>
 
 ## Set up the MCP adapter

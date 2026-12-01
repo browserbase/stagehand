@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import {
   access,
   copyFile,
@@ -71,21 +72,19 @@ async function readManifest(path: string): Promise<PackageManifest> {
   return JSON.parse(await readFile(join(path, "package.json"), "utf8"));
 }
 
-async function writeAtomically(path: string, contents: string): Promise<void> {
-  const temporary = `${path}.${process.pid}.tmp`;
+async function writeAtomically(path: string, contents: string, installId: string): Promise<void> {
+  const temporary = `${path}.${installId}.tmp`;
   await writeFile(temporary, contents);
   await rename(temporary, path);
 }
 
 async function currentVersion(root: string): Promise<string | undefined> {
   try {
-    return (
-      JSON.parse(await readFile(join(root, "current.json"), "utf8")) as {
-        version?: string;
-      }
-    ).version;
-  } catch {
-    return undefined;
+    return JSON.parse(await readFile(join(root, "current.json"), "utf8")).version;
+  } catch (error) {
+    if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === "ENOENT")
+      return undefined;
+    throw error;
   }
 }
 
@@ -131,9 +130,8 @@ export async function installMcpRuntime(
         },
       );
     } catch (error) {
-      const detail = String((error as { stderr?: unknown }).stderr ?? "")
-        .trim()
-        .slice(-1000);
+      const stderr = (error as { stderr?: unknown }).stderr;
+      const detail = typeof stderr === "string" ? stderr.trim().slice(-1000) : "";
       throw new Error(`Could not install Stagehand MCP with npm${detail ? `: ${detail}` : "."}`, {
         cause: error,
       });
@@ -153,19 +151,30 @@ export async function installMcpRuntime(
       `${JSON.stringify({ ...manifest, name: "stagehand-mcp", version: middleware.version }, null, 2)}\n`,
     );
 
-    // A fresh directory name never collides, so publishing it is one rename.
     const id = `${middleware.version}-${basename(staging).replace(".install-", "")}`;
-    await rename(staging, join(versions, id));
+    const installed = join(versions, id);
+    // Moving this file activates the runtime and marks its directory eligible
+    // for cleanup in one operation. Overlapping installs can never prune a
+    // directory another installer is still preparing to activate.
+    const pointer = "current.json";
+    await writeFile(join(staging, pointer), `${JSON.stringify({ version: id })}\n`);
+    await rename(staging, installed);
+    const candidates = (await readdir(versions, { withFileTypes: true })).filter(
+      (entry) =>
+        entry.isDirectory() &&
+        !entry.name.startsWith(".") &&
+        !existsSync(join(versions, entry.name, pointer)),
+    );
     const previous = await currentVersion(root);
     await writeAtomically(
       mcpEntrypoint(env),
       await readFile(join(adapterDir(), "launcher.js"), "utf8"),
+      id,
     );
-    await writeAtomically(join(root, "current.json"), `${JSON.stringify({ version: id })}\n`);
-    // Keep the replaced version for agents that are still running it.
-    for (const entry of await readdir(versions)) {
-      if (entry !== id && entry !== previous && !entry.startsWith("."))
-        await rm(join(versions, entry), { recursive: true, force: true }).catch(() => {});
+    await rename(join(installed, pointer), join(root, pointer));
+    for (const entry of candidates) {
+      if (entry.name !== previous)
+        await rm(join(versions, entry.name), { recursive: true, force: true }).catch(() => {});
     }
     return { entrypoint: mcpEntrypoint(env), version: middleware.version };
   } finally {

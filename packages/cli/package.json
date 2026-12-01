@@ -1,6 +1,6 @@
 {
   "name": "browse",
-  "version": "0.11.3",
+  "version": "0.12.0",
   "private": false,
   "description": "Browser automation CLI for AI agents: local Chrome, Browserbase cloud, snapshots, and skills.",
   "keywords": [
@@ -62,8 +62,8 @@
     "prepublishOnly": "pnpm build"
   },
   "dependencies": {
-    "@browserbasehq/sdk": "^2.14.0",
-    "@browserbasehq/stagehand": "4.4.0",
+    "@browserbasehq/sdk": "^2.28.0",
+    "@browserbasehq/stagehand": "4.5.0",
     "@hpke/core": "^1.9.0",
     "@hpke/dhkem-x25519": "^1.8.0",
     "@inquirer/checkbox": "catalog:",
@@ -73,7 +73,6 @@
     "@vercel/detect-agent": "^1.2.3",
     "archiver": "^8.0.0",
     "cross-spawn": "catalog:",
-    "deepmerge": "^4.3.1",
     "dotenv": "^16.5.0",
     "fastest-levenshtein": "^1.0.16",
     "http-status-codes": "^2.3.0",
@@ -95,7 +94,7 @@
     "@types/semver": "^7.7.1",
     "@types/ws": "^8.18.1",
     "oclif": "^4.23.1",
-    "stagehand-middleware": "^0.1.1",
+    "stagehand-middleware": "^0.1.2",
     "typescript": "^5.8.3",
     "vitest": "catalog:"
   },

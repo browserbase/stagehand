@@ -3,7 +3,7 @@ import semver from "semver";
 export type Middleware = typeof import("stagehand-middleware");
 
 export const MIDDLEWARE_PACKAGE = "stagehand-middleware";
-export const MIDDLEWARE_RANGE = "^0.1.1";
+export const MIDDLEWARE_RANGE = "^0.1.2";
 export const MCP_SDK_PACKAGE = "@modelcontextprotocol/sdk";
 export const MCP_SDK_RANGE = "^1.32.2";
 export const NODE_RANGE = ">=22.18.0";

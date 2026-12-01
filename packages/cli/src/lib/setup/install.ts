@@ -18,6 +18,12 @@ import type { BrowserMode } from "./config.js";
 import { updateJsonMcp, updateOpenCodeMcp, updateTomlMcp } from "./mcp.js";
 
 const execFileAsync = promisify(execFile);
+const codexCloudEnv = [
+  "BROWSERBASE_API_KEY",
+  "BROWSERBASE_PROJECT_ID",
+  "BROWSERBASE_CONFIG_DIR",
+  "XDG_CONFIG_HOME",
+];
 
 export type SetupMode = "cli" | "mcp" | "both";
 
@@ -110,7 +116,7 @@ export async function prepareSetup(options: SetupOptions): Promise<SetupFile[]> 
         path,
         contents:
           agent === "codex"
-            ? updateTomlMcp(raw, entry)
+            ? updateTomlMcp(raw, entry, options.browser === "cloud" ? codexCloudEnv : [])
             : agent === "opencode"
               ? updateOpenCodeMcp(raw, entry)
               : updateJsonMcp(raw, entry, agent === "claude"),
