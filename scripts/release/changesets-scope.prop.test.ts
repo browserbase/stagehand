@@ -137,15 +137,38 @@ describe("check-changesets.ts validation properties", () => {
         lineEndingArb,
         fc.boolean(),
         fc.constantFrom("", " # release note", "   # comment"),
+        fc.constantFrom("empty", "flow", "flow-space", "flow-tab", "flow-multiline"),
         bodyWithPossibleHrArb,
-        (entries, eol, quoted, comment, body) => {
+        (entries, eol, quoted, comment, emptyVariant, body) => {
           const fmLines = entries.map(([name, bump]) =>
             formatYamlEntry(name, bump, quoted, comment),
           );
-          const contents =
-            fmLines.length === 0
-              ? `---${eol}---${eol}${body}${eol}`
-              : `---${eol}${fmLines.join(eol)}${eol}---${eol}${body}${eol}`;
+          let contents: string;
+          if (fmLines.length > 0) {
+            contents = `---${eol}${fmLines.join(eol)}${eol}---${eol}${body}${eol}`;
+          } else {
+            switch (emptyVariant) {
+              case "empty":
+                contents = `---${eol}---${eol}${body}${eol}`;
+                break;
+              case "flow":
+                contents = `---${eol}{}${comment}${eol}---${eol}${body}${eol}`;
+                break;
+              case "flow-space":
+                contents = `---${eol}{ }${comment}${eol}---${eol}${body}${eol}`;
+                break;
+              case "flow-tab":
+                contents = `---${eol}{\t}${comment}${eol}---${eol}${body}${eol}`;
+                break;
+              case "flow-multiline":
+                contents = `---${eol}{${comment}${eol}  }${eol}---${eol}${body}${eol}`;
+                break;
+              default: {
+                const exhaustive: never = emptyVariant;
+                throw new Error(`Unhandled emptyVariant: ${String(exhaustive)}`);
+              }
+            }
+          }
           expect(() => validateChangeset(contents, "valid.md")).not.toThrow();
         },
       ),

@@ -41,7 +41,7 @@ export function validateChangeset(contents: string, file: string): void {
 
   if (releases.length === 0 && anchoredMatch !== null) {
     const stripped = stripYamlCommentsAndWhitespace(anchoredMatch[1] ?? "");
-    if (stripped !== "" && stripped !== "{}") {
+    if (stripped !== "" && !/^\{[ \t]*\}$/.test(stripped)) {
       throw new Error(`${file} does not contain valid changeset frontmatter`);
     }
   }

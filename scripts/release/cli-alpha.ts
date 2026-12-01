@@ -14,10 +14,13 @@ export async function prepareCliAlpha(
   if (baseRef.startsWith("-")) {
     throw new Error(`Invalid git base ref: ${baseRef}`);
   }
-  const effectiveBaseRef = nullShaPattern.test(baseRef) ? "HEAD^" : baseRef;
+  const isZeroBase = nullShaPattern.test(baseRef);
   const git = (args: string[]) =>
     execFileSync("git", args, { cwd: repositoryRoot, encoding: "utf8" }).trim();
-  if (!git(["diff", "--name-only", effectiveBaseRef, "HEAD", "--", "packages/cli/"])) return;
+  const cliChanged = isZeroBase
+    ? git(["ls-tree", "-r", "--name-only", "HEAD", "--", "packages/cli/"]) !== ""
+    : git(["diff", "--name-only", baseRef, "HEAD", "--", "packages/cli/"]) !== "";
+  if (!cliChanged) return;
 
   const manifestPath = "packages/cli/package.json";
   const file = path.join(repositoryRoot, manifestPath);
@@ -25,10 +28,12 @@ export async function prepareCliAlpha(
     string,
     unknown
   >;
-  const previous = JSON.parse(git(["show", `${effectiveBaseRef}:${manifestPath}`])) as {
-    version?: unknown;
-  };
-  if (previous.version !== manifest.version) return;
+  if (!isZeroBase) {
+    const previous = JSON.parse(git(["show", `${baseRef}:${manifestPath}`])) as {
+      version?: unknown;
+    };
+    if (previous.version !== manifest.version) return;
+  }
   if (typeof manifest.version !== "string" || !stableVersionPattern.test(manifest.version)) {
     throw new Error("Expected a stable Browse version before preparing an alpha");
   }

@@ -81,46 +81,60 @@ async function writeTree(root: string, files: ReadonlyMap<string, Uint8Array>): 
 }
 
 describe("cli-alpha.ts & push-cli-release-tag.ts properties", () => {
-  it("prepares valid commit-addressed alphas that satisfy assertCliAlphaVersion and handles null-SHA baseRef", async () => {
+  it("prepares valid commit-addressed alphas that satisfy assertCliAlphaVersion across normal, root-commit, and multi-commit null-SHA pushes", async () => {
+    const { registry } = await createMockRegistry(() => 404);
     await fc.assert(
-      fc.asyncProperty(semverCoreArb, fc.boolean(), async (core, useNullSha) => {
-        const version = formatSemverCore(core);
-        const root = await mkdtemp(path.join(os.tmpdir(), "fv-cli-alpha-"));
-        cleanup.push(() => rm(root, { recursive: true, force: true }));
-        await mkdir(path.join(root, "packages/cli"), { recursive: true });
-        await writeFile(
-          path.join(root, "packages/cli/package.json"),
-          `${JSON.stringify({ name: "browse", version }, null, 2)}\n`,
-        );
-        await writeFile(path.join(root, "packages/cli/index.ts"), "export const v = 1;\n");
+      fc.asyncProperty(
+        semverCoreArb,
+        fc.constantFrom("normal", "null-root", "null-multi-trailing-docs"),
+        async (core, mode) => {
+          const version = formatSemverCore(core);
+          const root = await mkdtemp(path.join(os.tmpdir(), "fv-cli-alpha-"));
+          try {
+            await mkdir(path.join(root, "packages/cli"), { recursive: true });
+            await writeFile(
+              path.join(root, "packages/cli/package.json"),
+              `${JSON.stringify({ name: "browse", version }, null, 2)}\n`,
+            );
+            await writeFile(path.join(root, "packages/cli/index.ts"), "export const v = 1;\n");
 
-        const git = (...args: string[]) =>
-          execFileSync("git", args, {
-            cwd: root,
-            encoding: "utf8",
-            stdio: ["ignore", "pipe", "pipe"],
-          }).trim();
-        git("init", "-b", "main");
-        git("config", "user.name", "FV");
-        git("config", "user.email", "fv@example.com");
-        git("add", ".");
-        git("commit", "-m", "initial");
+            const git = (...args: string[]) =>
+              execFileSync("git", args, {
+                cwd: root,
+                encoding: "utf8",
+                stdio: ["ignore", "pipe", "pipe"],
+              }).trim();
+            git("init", "-b", "main");
+            git("config", "user.name", "FV");
+            git("config", "user.email", "fv@example.com");
+            git("add", ".");
+            git("commit", "-m", "initial");
 
-        await writeFile(path.join(root, "packages/cli/index.ts"), "export const v = 2;\n");
-        git("add", ".");
-        git("commit", "-m", "cli change");
-        const head = git("rev-parse", "HEAD");
+            if (mode === "normal" || mode === "null-multi-trailing-docs") {
+              await writeFile(path.join(root, "packages/cli/index.ts"), "export const v = 2;\n");
+              git("add", ".");
+              git("commit", "-m", "cli change");
+            }
+            if (mode === "null-multi-trailing-docs") {
+              await writeFile(path.join(root, "README.md"), "trailing docs commit\n");
+              git("add", ".");
+              git("commit", "-m", "docs change");
+            }
+            const head = git("rev-parse", "HEAD");
 
-        const { registry } = await createMockRegistry(() => 404);
-        const baseRef = useNullSha ? "0".repeat(40) : "HEAD^";
-        const prepared = await prepareCliAlpha(root, baseRef, `${registry}/`);
+            const baseRef = mode === "normal" ? "HEAD^" : "0".repeat(40);
+            const prepared = await prepareCliAlpha(root, baseRef, `${registry}/`);
 
-        expect(prepared).toBe(`${version}-alpha-${head}`);
-        await expect(assertCliAlphaVersion(root)).resolves.toBeUndefined();
-      }),
-      fcParams(5501, 10),
+            expect(prepared).toBe(`${version}-alpha-${head}`);
+            await expect(assertCliAlphaVersion(root)).resolves.toBeUndefined();
+          } finally {
+            await rm(root, { recursive: true, force: true });
+          }
+        },
+      ),
+      fcParams(5501, 12),
     );
-  });
+  }, 60_000);
 
   it("rejects leading-zero or prerelease Browse versions and option-like baseRef in prepareCliAlpha", async () => {
     await fc.assert(
@@ -128,40 +142,43 @@ describe("cli-alpha.ts & push-cli-release-tag.ts properties", () => {
         fc.constantFrom("01.0.0", "1.02.0", "1.2.03", "1.2.3-alpha.1", "1.2.3-rc.0"),
         async (badVersion) => {
           const root = await mkdtemp(path.join(os.tmpdir(), "fv-cli-alpha-bad-"));
-          cleanup.push(() => rm(root, { recursive: true, force: true }));
-          await mkdir(path.join(root, "packages/cli"), { recursive: true });
-          await writeFile(
-            path.join(root, "packages/cli/package.json"),
-            `${JSON.stringify({ name: "browse", version: badVersion }, null, 2)}\n`,
-          );
-          await writeFile(path.join(root, "packages/cli/index.ts"), "export const v = 1;\n");
+          try {
+            await mkdir(path.join(root, "packages/cli"), { recursive: true });
+            await writeFile(
+              path.join(root, "packages/cli/package.json"),
+              `${JSON.stringify({ name: "browse", version: badVersion }, null, 2)}\n`,
+            );
+            await writeFile(path.join(root, "packages/cli/index.ts"), "export const v = 1;\n");
 
-          const git = (...args: string[]) =>
-            execFileSync("git", args, {
-              cwd: root,
-              encoding: "utf8",
-              stdio: ["ignore", "pipe", "pipe"],
-            }).trim();
-          git("init", "-b", "main");
-          git("config", "user.name", "FV");
-          git("config", "user.email", "fv@example.com");
-          git("add", ".");
-          git("commit", "-m", "initial");
+            const git = (...args: string[]) =>
+              execFileSync("git", args, {
+                cwd: root,
+                encoding: "utf8",
+                stdio: ["ignore", "pipe", "pipe"],
+              }).trim();
+            git("init", "-b", "main");
+            git("config", "user.name", "FV");
+            git("config", "user.email", "fv@example.com");
+            git("add", ".");
+            git("commit", "-m", "initial");
 
-          await writeFile(path.join(root, "packages/cli/index.ts"), "export const v = 2;\n");
-          git("add", ".");
-          git("commit", "-m", "cli change");
+            await writeFile(path.join(root, "packages/cli/index.ts"), "export const v = 2;\n");
+            git("add", ".");
+            git("commit", "-m", "cli change");
 
-          await expect(prepareCliAlpha(root, "--cached")).rejects.toThrow("Invalid git base ref");
-          await expect(prepareCliAlpha(root, "HEAD^")).rejects.toThrow(
-            "Expected a stable Browse version before preparing an alpha",
-          );
-          expect(git("status", "--porcelain")).toBe("");
+            await expect(prepareCliAlpha(root, "--cached")).rejects.toThrow("Invalid git base ref");
+            await expect(prepareCliAlpha(root, "HEAD^")).rejects.toThrow(
+              "Expected a stable Browse version before preparing an alpha",
+            );
+            expect(git("status", "--porcelain")).toBe("");
+          } finally {
+            await rm(root, { recursive: true, force: true });
+          }
         },
       ),
       fcParams(5502, 5),
     );
-  });
+  }, 60_000);
 
   it("pushCliReleaseTag rejects malformed/glob-injection versions before invoking git and validates ref format for all valid versions", async () => {
     // Pure git check-ref-format property for valid SemVer tags.
@@ -220,7 +237,7 @@ describe("cli-alpha.ts & push-cli-release-tag.ts properties", () => {
       ),
       fcParams(5504, 8),
     );
-  });
+  }, 60_000);
 
   it("assertCliAlphaVersion rejects leading zeros, uppercase SHAs, wrong SHA lengths, and wrong commits", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "fv-cli-assert-alpha-"));

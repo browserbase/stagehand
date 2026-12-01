@@ -34,7 +34,7 @@ export function pinStagehandDependency(dependency: string, version: string): str
     while (cursor < dependency.length && /\s/.test(dependency[cursor] ?? "")) {
       cursor++;
     }
-    while (cursor < dependency.length && !/[\s;]/.test(dependency[cursor] ?? "")) {
+    while (cursor < dependency.length && !/\s/.test(dependency[cursor] ?? "")) {
       cursor++;
     }
     while (cursor < dependency.length && /\s/.test(dependency[cursor] ?? "")) {

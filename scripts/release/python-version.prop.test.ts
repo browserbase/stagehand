@@ -233,8 +233,12 @@ describe("pythonAlphaVersion properties", () => {
         .map(([c, sha]) => `${formatSemverCore(c)}-alpha-${sha}+build`),
       fc.tuple(semverCoreArb, hexShaArb).map(([c, sha]) => `${formatSemverCore(c)}-alpha-${sha}\n`),
       fc
-        .tuple(semverCoreArb, hexShaArb)
-        .map(([c, sha]) => `${formatSemverCore(c)}-alpha-${sha.toUpperCase()}G`),
+        .tuple(semverCoreArb, hexShaArb, fc.constantFrom("A", "B", "C", "D", "E", "F"))
+        .map(
+          ([c, sha, upperHex]) =>
+            `${formatSemverCore(c)}-alpha-${sha.slice(0, 39).toUpperCase()}${upperHex}`,
+        ),
+      fc.tuple(semverCoreArb, hexShaArb).map(([c, sha]) => `${formatSemverCore(c)}-alpha-${sha}g`),
       semverCoreArb.map((c) => `${formatSemverCore(c)}-alpha-`),
       fc
         .tuple(semverCoreArb, fc.nat({ max: 99 }))
@@ -286,6 +290,37 @@ describe("python-version.ts TOML scanner properties (differential against smol-t
         expect(readPythonProjectVersion(toml)).toBe(parsed.project.version);
       }),
       fcParams(5107),
+    );
+  });
+
+  it("matches smol-toml on multiline basic and literal strings containing embedded CRLF and line-ending backslashes", () => {
+    fc.assert(
+      fc.property(
+        pep440VersionArb,
+        fc.constantFrom('"""', "'''"),
+        fc.constantFrom("\n", "\r\n"),
+        fc.constantFrom("\n", "\r\n"),
+        (version, delimiter, leadingEol, innerEol) => {
+          const withEmbeddedNewline = `[project]${innerEol}version = ${delimiter}${leadingEol}${version}${innerEol}extra${delimiter}${innerEol}`;
+          const parsedEmbedded = parse(withEmbeddedNewline) as { project: { version: string } };
+          expect(readPythonProjectVersion(withEmbeddedNewline)).toBe(
+            parsedEmbedded.project.version,
+          );
+
+          if (delimiter === '"""') {
+            const [major, ...rest] = version.split(".");
+            const withLineContinuation = `[project]${innerEol}version = """${leadingEol}${major}.\\${innerEol}  ${rest.join(".")}"""${innerEol}`;
+            const parsedContinuation = parse(withLineContinuation) as {
+              project: { version: string };
+            };
+            expect(readPythonProjectVersion(withLineContinuation)).toBe(version);
+            expect(readPythonProjectVersion(withLineContinuation)).toBe(
+              parsedContinuation.project.version,
+            );
+          }
+        },
+      ),
+      fcParams(5113),
     );
   });
 
@@ -442,6 +477,61 @@ describe("sync-python-version.ts properties", () => {
         },
       ),
       fcParams(5112, 30),
+    );
+  });
+
+  it("rejects blank or surrounding-whitespace proxy versions without modifying pyproject.toml", async () => {
+    const surroundingWhitespaceVersionArb = fc.oneof(
+      fc.constantFrom("", " ", "  ", "\t", "\n"),
+      fc
+        .tuple(
+          pep440VersionArb,
+          fc.constantFrom(" ", "  ", "\t", "\n"),
+          fc.constantFrom("leading", "trailing", "both"),
+        )
+        .map(([version, ws, side]) => {
+          switch (side) {
+            case "leading":
+              return `${ws}${version}`;
+            case "trailing":
+              return `${version}${ws}`;
+            case "both":
+              return `${ws}${version}${ws}`;
+            default: {
+              const exhaustive: never = side;
+              throw new Error(`Unhandled side: ${String(exhaustive)}`);
+            }
+          }
+        }),
+    );
+
+    await fc.assert(
+      fc.asyncProperty(
+        surroundingWhitespaceVersionArb,
+        fc.boolean(),
+        async (badVersion, checkOnly) => {
+          const root = await mkdtemp(path.join(os.tmpdir(), "fv-sync-py-ws-"));
+          tempDirs.push(root);
+          const pyDir = path.join(root, "packages/sdk-python");
+          await mkdir(pyDir, { recursive: true });
+          await writeFile(
+            path.join(pyDir, "package.json"),
+            `${JSON.stringify({ version: badVersion }, null, 2)}\n`,
+          );
+          const initialToml = '[project]\nname = "stagehand"\nversion = "4.1.0"\n';
+          await writeFile(path.join(pyDir, "pyproject.toml"), initialToml);
+          await writeFile(
+            path.join(root, "uv.lock"),
+            '[[package]]\nname = "stagehand"\nversion = "4.1.0"\nsource = { editable = "packages/sdk-python" }\n',
+          );
+
+          await expect(syncPythonVersion({ checkOnly, repositoryRoot: root })).rejects.toThrow(
+            "Python version proxy does not define a string version",
+          );
+          expect(await readFile(path.join(pyDir, "pyproject.toml"), "utf8")).toBe(initialToml);
+        },
+      ),
+      fcParams(5114, 25),
     );
   });
 });

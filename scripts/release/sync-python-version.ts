@@ -40,7 +40,11 @@ export async function syncPythonVersion({
   const proxyManifest = JSON.parse(await readFile(proxyManifestPath, "utf8")) as {
     version?: unknown;
   };
-  if (typeof proxyManifest.version !== "string" || proxyManifest.version.trim() === "") {
+  if (
+    typeof proxyManifest.version !== "string" ||
+    proxyManifest.version.length === 0 ||
+    proxyManifest.version !== proxyManifest.version.trim()
+  ) {
     throw new TypeError("Python version proxy does not define a string version");
   }
   const expectedVersion = proxyManifest.version;

@@ -32,6 +32,35 @@ const bulletLineArb = fc.constantFrom(
   "- Update dependencies.",
 );
 
+function outsideFenceHeadings(markdown: string): string[] {
+  const headings: string[] = [];
+  let fence: { char: "`" | "~"; length: number } | undefined;
+  for (const rawLine of markdown.split(/\r?\n/)) {
+    if (fence !== undefined) {
+      const closePattern = fence.char === "`" ? /^ {0,3}(`{3,})[ \t]*$/ : /^ {0,3}(~{3,})[ \t]*$/;
+      const closeMatch = closePattern.exec(rawLine);
+      if (closeMatch?.[1] !== undefined && closeMatch[1].length >= fence.length) {
+        fence = undefined;
+      }
+      continue;
+    }
+    const openBacktick = /^ {0,3}(`{3,})[^`]*$/.exec(rawLine);
+    if (openBacktick?.[1] !== undefined) {
+      fence = { char: "`", length: openBacktick[1].length };
+      continue;
+    }
+    const openTilde = /^ {0,3}(~{3,}).*$/.exec(rawLine);
+    if (openTilde?.[1] !== undefined) {
+      fence = { char: "~", length: openTilde[1].length };
+      continue;
+    }
+    if (/^##\s+\S/.test(rawLine)) {
+      headings.push(rawLine.trimEnd());
+    }
+  }
+  return headings;
+}
+
 function buildSection(
   heading: string,
   bullets: string[],
@@ -140,15 +169,12 @@ describe("consolidate-changelogs.ts properties", () => {
           const withDupes = consolidateChangelog(root, [...sections, ...sections]);
           expect(withDupes).toBe(once);
 
-          // New headings appear in order and strictly ahead of existing history.
-          let prevPos = -1;
-          for (const v of newVersions) {
-            const pos = once.indexOf(`## TypeScript SDK ${v}`);
-            expect(pos).toBeGreaterThan(prevPos);
-            prevPos = pos;
-          }
-          const historyPos = once.indexOf(`## ${historyVersion!}`);
-          expect(historyPos).toBeGreaterThan(prevPos);
+          // New outside-fence headings appear in order and strictly ahead of existing history,
+          // even when a fenced code block contains a colliding `## 9.9.9` heading.
+          expect(outsideFenceHeadings(once)).toEqual([
+            ...newVersions.map((v) => `## TypeScript SDK ${v}`),
+            `## ${historyVersion!}`,
+          ]);
 
           // Fenced code blocks in intro and sections are preserved verbatim.
           if (hasIntro && introFence !== undefined) {

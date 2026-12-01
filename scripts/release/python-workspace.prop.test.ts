@@ -40,6 +40,8 @@ const versionSpecArb = fc.constantFrom(
   "!=4.1.0,>=4.0",
   "(>=4.0.0,<5)",
   " @ https://example.com/stagehand-4.0.0-py3-none-any.whl",
+  " @ https://host/file;param=x",
+  " @ https://host/archive.whl;a=1;b=2",
 );
 const markerArb = fc.constantFrom(
   "",
@@ -47,6 +49,18 @@ const markerArb = fc.constantFrom(
   '; sys_platform == "linux"',
   '; os_name != "nt" and python_version >= "3.12"',
 );
+
+function buildStagehandDependency(
+  leadingWs: string,
+  pkgName: string,
+  extras: string,
+  spec: string,
+  marker: string,
+): string {
+  // PEP 508 requires whitespace before a marker on direct-reference (`@ url`) requirements.
+  const markerSep = spec.trimStart().startsWith("@") && marker !== "" ? " " : "";
+  return `${leadingWs}${pkgName}${extras}${spec}${markerSep}${marker}`;
+}
 
 const unrelatedPackageArb = fc.constantFrom(
   "stagehand-middleware>=0.1.0",
@@ -69,7 +83,7 @@ describe("python-workspace.ts properties", () => {
         markerArb,
         pep440VersionArb,
         (leadingWs, pkgName, extras, spec, marker, version) => {
-          const dep = `${leadingWs}${pkgName}${extras}${spec}${marker}`;
+          const dep = buildStagehandDependency(leadingWs, pkgName, extras, spec, marker);
           const pinned = pinStagehandDependency(dep, version);
           expect(pinned).toBe(`stagehand${extras}==${version}${marker}`);
         },
@@ -97,13 +111,46 @@ describe("python-workspace.ts properties", () => {
         pep440VersionArb,
         pep440VersionArb,
         (pkgName, extras, spec, marker, v1, v2) => {
-          const dep = `${pkgName}${extras}${spec}${marker}`;
+          const dep = buildStagehandDependency("", pkgName, extras, spec, marker);
           const once = pinStagehandDependency(dep, v1);
           expect(pinStagehandDependency(once, v1)).toBe(once);
           expect(pinStagehandDependency(once, v2)).toBe(pinStagehandDependency(dep, v2));
         },
       ),
       fcParams(5203),
+    );
+  });
+
+  it("does not mistake semicolons inside direct-reference URLs for environment markers", () => {
+    const semicolonUrlArb = fc.constantFrom(
+      "https://host/file;param=x",
+      "https://example.com/pkg;foo=bar;baz=qux/stagehand-4.0.0-py3-none-any.whl",
+      "git+https://host/repo.git@main;ref=1",
+    );
+
+    fc.assert(
+      fc.property(
+        stagehandCaseArb,
+        extrasArb,
+        semicolonUrlArb,
+        fc.constantFrom(" ", "  ", "\t"),
+        markerArb,
+        pep440VersionArb,
+        (pkgName, extras, url, markerWs, marker, version) => {
+          const withoutMarker = `${pkgName}${extras} @ ${url}`;
+          expect(pinStagehandDependency(withoutMarker, version)).toBe(
+            `stagehand${extras}==${version}`,
+          );
+
+          if (marker !== "") {
+            const withMarker = `${pkgName}${extras} @ ${url}${markerWs}${marker}`;
+            expect(pinStagehandDependency(withMarker, version)).toBe(
+              `stagehand${extras}==${version}${marker}`,
+            );
+          }
+        },
+      ),
+      fcParams(5207),
     );
   });
 
