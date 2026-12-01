@@ -130,6 +130,48 @@ describe("CdpConnection browser WebSocket transport", () => {
     await expect(pending).rejects.toThrow("socket-message-error");
   });
 
+  it.each([
+    ["Page.getAnnotatedPageContent", -32601, true],
+    ["Page.getAnnotatedPageContent", -32000, false],
+    ["Page.getAnnotatedPageContent", -32602, false],
+    ["Runtime.evaluate", -32601, false],
+  ] as const)(
+    "preserves protocol errors & logs %s (%s) appropriately",
+    async (method, code, quiet) => {
+      const debug = vi.fn();
+      const error = vi.fn();
+      const connection = await CdpConnection.connect("ws://cdp.test", browserWebSocketFactory, {
+        debug,
+        error,
+      });
+      const socket = latestSocket();
+      const pending = connection.send(method);
+      const protocolError = { code, message: "Protocol failure", data: { detail: "test" } };
+      socket.receive(JSON.stringify({ id: requestId(socket, 0), error: protocolError }));
+
+      await expect(pending).rejects.toMatchObject({
+        message: `${code} Protocol failure`,
+        cause: protocolError,
+      });
+      const data = {
+        requestId: requestId(socket, 0),
+        method,
+        error: `${code} Protocol failure`,
+        targetId: null,
+      };
+      if (quiet) {
+        expect(debug).toHaveBeenCalledWith(
+          "CDP annotated page content capture is unavailable",
+          data,
+        );
+        expect(error).not.toHaveBeenCalled();
+      } else {
+        expect(error).toHaveBeenCalledExactlyOnceWith("CDP response failed", data);
+      }
+      await connection.close();
+    },
+  );
+
   it("only downgrades a missing-context releaseObject response", async () => {
     const debug = vi.fn();
     const error = vi.fn();
