@@ -245,22 +245,22 @@ describe("doctor command", () => {
 describe("doctor report builder", () => {
   it.each([
     {
-      fix: "browse stop --session default --force, then retry",
+      fix: undefined,
       name: "browser",
       target: { headless: true, kind: "managed-local" },
     },
     {
-      fix: "browse stop --session default --force, then retry",
+      fix: undefined,
       name: "browserbase",
       target: { kind: "remote" },
     },
     {
-      fix: "start Chrome with --remote-debugging-port=9222",
+      fix: "check that a browser is listening at ws://127.0.0.1:9222/devtools/browser/x, or pass the right --cdp <url|port>",
       name: "cdp",
       target: { endpoint: "ws://127.0.0.1:9222/devtools/browser/x", kind: "cdp" },
     },
     {
-      fix: "start Chrome with --remote-debugging-port=9222",
+      fix: "start Chrome with --remote-debugging-port=9222, or pass --cdp <url|port>",
       name: "cdp",
       target: { kind: "auto-connect" },
     },
@@ -295,16 +295,21 @@ describe("doctor report builder", () => {
       ).toEqual([
         {
           details: { error: "connect ECONNREFUSED 127.0.0.1:9222\nChrome stderr details" },
-          fix,
+          ...(fix === undefined ? {} : { fix }),
           message: "last start failed: connect ECONNREFUSED 127.0.0.1:9222",
           name,
           status: "fail",
         },
       ]);
-      expect(renderDoctorReport(report)).toContain(
+      const rendered = renderDoctorReport(report);
+      expect(rendered).toContain(
         `[fail] ${name.padEnd(7)} last start failed: connect ECONNREFUSED 127.0.0.1:9222`,
       );
-      expect(renderDoctorReport(report)).toContain(`Fix: ${fix}`);
+      if (fix === undefined) {
+        expect(rendered).not.toContain("\nFix:");
+      } else {
+        expect(rendered).toContain(`Fix: ${fix}`);
+      }
     },
   );
 
@@ -338,99 +343,150 @@ describe("doctor report builder", () => {
     ]);
   });
 
-  it("suggests checking the API key after a remote auth failure", async () => {
-    const report = await failedStartReport({
+  it.each([
+    {
+      code: "remote_auth_401",
       initError:
-        "Browserbase rejected your BROWSERBASE_API_KEY (401 Unauthorized). A set key makes browse default to remote mode.",
-      initErrorCode: "remote_auth_401",
+        "Browserbase rejected your BROWSERBASE_API_KEY (401 Unauthorized). A set key makes browse default to remote mode. Check the key at https://browserbase.com/settings, run without one using --local (browse open <url> --local), or diagnose with browse doctor.",
+      row: "Browserbase rejected your BROWSERBASE_API_KEY (401 Unauthorized).",
+    },
+    {
+      code: "remote_auth_403",
+      initError:
+        "Browserbase refused this request (403 Forbidden). Your BROWSERBASE_API_KEY may lack access to this project, or your plan may not allow this session type. Check the key at https://browserbase.com/settings, run without one using --local (browse open <url> --local), or diagnose with browse doctor.",
+      row: "Browserbase refused this request (403 Forbidden).",
+    },
+  ])("suggests a new key after a $code, with no daemon stop", async ({ code, initError, row }) => {
+    const report = await failedStartReport({
+      initError,
+      initErrorCode: code,
       target: { kind: "remote" },
     });
 
-    expect(report.checks).toContainEqual(
-      expect.objectContaining({
-        details: expect.objectContaining({ code: "remote_auth_401" }),
-        fix: "check BROWSERBASE_API_KEY, then run browse stop --session default and retry",
-        name: "browserbase",
-        status: "fail",
-      }),
-    );
-    expect(renderDoctorReport(report)).toContain(
-      "\nStatus: fail\nFix: check BROWSERBASE_API_KEY, then run browse stop --session default and retry",
-    );
+    const fix =
+      "export BROWSERBASE_API_KEY=<key from https://browserbase.com/settings>, or use --local";
+    expect(report.checks).toContainEqual({
+      details: { code, error: initError },
+      fix,
+      message: `last start failed: ${row}`,
+      name: "browserbase",
+      status: "fail",
+    });
+    const rendered = renderDoctorReport(report);
+    expect(rendered).toContain(`\nStatus: fail\nFix: ${fix}`);
+    expect(rendered).not.toContain("browse stop");
+    expect(rendered).not.toContain("diagnose with browse doctor");
   });
 
-  it("recognizes a remote auth failure from the message when the daemon sent no code", async () => {
+  it("gives no API-key hint for other remote failures, whatever their message says", async () => {
+    const initError =
+      "Failed to start a remote (Browserbase) session: upstream returned 403 Forbidden. Run browse doctor to diagnose remote connectivity.";
     const report = await failedStartReport({
-      initError: "403 Forbidden",
+      initError,
+      initErrorCode: "remote_session_create_failed",
       target: { kind: "remote", verified: true },
     });
 
-    expect(report.checks).toContainEqual(
-      expect.objectContaining({
-        details: { error: "403 Forbidden" },
-        fix: "check BROWSERBASE_API_KEY, then run browse stop --session default and retry",
-        name: "browserbase",
-      }),
-    );
+    expect(report.checks).toContainEqual({
+      details: { code: "remote_session_create_failed", error: initError },
+      message: `last start failed: ${initError}`,
+      name: "browserbase",
+      status: "fail",
+    });
+    expect(renderDoctorReport(report)).not.toContain("\nFix:");
   });
 
-  it("suggests installing Chrome when the local browser was not found", async () => {
+  it.each([
+    { code: "no_chrome_found", daemon: "the daemon sends the code" },
+    { code: undefined, daemon: "an older daemon sends only the message" },
+  ])(
+    "tells the user to stop the daemon after setting CHROME_PATH when $daemon",
+    async ({ code }) => {
+      const report = await failedStartReport({
+        initError:
+          "No Chrome or Chromium found on this machine. Install one or attach to a running browser with --cdp <port>.\nChrome stderr details",
+        ...(code === undefined ? {} : { initErrorCode: code }),
+        session: "research",
+        target: { headless: true, kind: "managed-local" },
+      });
+
+      const fix =
+        "install Chrome or export CHROME_PATH=<path to Chrome or Chromium>, then run browse stop --session research and retry";
+      expect(report.checks).toContainEqual(
+        expect.objectContaining({
+          fix,
+          message: "last start failed: No Chrome or Chromium found on this machine.",
+          name: "browser",
+        }),
+      );
+      expect(renderDoctorReport(report)).toContain(`Fix: ${fix}`);
+    },
+  );
+
+  it("names the endpoint when an explicit --cdp connection failed", async () => {
     const report = await failedStartReport({
-      initError: "No Chrome or Chromium found on this machine. Install one or attach with --cdp.",
-      initErrorCode: "no_chrome_found",
-      target: { headless: true, kind: "managed-local" },
+      initError: "Failed to open CDP WebSocket",
+      target: { endpoint: "ws://127.0.0.1:9555/devtools/browser/x", kind: "cdp" },
     });
 
+    const fix =
+      "check that a browser is listening at ws://127.0.0.1:9555/devtools/browser/x, or pass the right --cdp <url|port>";
     expect(report.checks).toContainEqual(
       expect.objectContaining({
-        fix: "install Chrome or Chromium, or set CHROME_PATH, then retry",
-        name: "browser",
-      }),
-    );
-  });
-
-  it("suggests remote debugging when a CDP connection was refused", async () => {
-    const refused = await failedStartReport({
-      initError: "Failed to open CDP WebSocket",
-      target: { endpoint: "ws://127.0.0.1:9222/devtools/browser/test", kind: "cdp" },
-    });
-    expect(refused.checks).toContainEqual(
-      expect.objectContaining({
-        fix: "start Chrome with --remote-debugging-port=9222",
+        fix,
+        message: "last start failed: Failed to open CDP WebSocket",
         name: "cdp",
       }),
     );
+    const rendered = renderDoctorReport(report);
+    expect(rendered).toContain(`Fix: ${fix}`);
+    expect(rendered).not.toContain("9222");
+  });
 
-    const undiscovered = await failedStartReport({
+  it("suggests remote debugging only when --auto-connect found no browser", async () => {
+    const report = await failedStartReport({
       initError:
         "No debuggable local browser found. Start Chrome with --remote-debugging-port=9222 or pass --cdp <url|port>.",
       target: { kind: "auto-connect" },
     });
-    expect(undiscovered.checks).toContainEqual(
+
+    expect(report.checks).toContainEqual(
       expect.objectContaining({
-        fix: "start Chrome with --remote-debugging-port=9222",
+        fix: "start Chrome with --remote-debugging-port=9222, or pass --cdp <url|port>",
+        message: "last start failed: No debuggable local browser found.",
         name: "cdp",
       }),
     );
   });
 
-  it("falls back to a force stop for other start failures, naming the session", async () => {
-    const report = await failedStartReport({
-      initError: "Failed to launch the browser process",
-      session: "research",
-      target: { headless: false, kind: "managed-local" },
-    });
+  it.each([
+    {
+      initError: "Chrome exited before its debugging port was ready with code 0",
+      name: "browser",
+      target: { headless: true, kind: "managed-local" },
+    },
+    {
+      initError: "Protocol error (Target.attachToTarget): No target with given id found",
+      name: "cdp",
+      target: { endpoint: "ws://127.0.0.1:9222/devtools/browser/x", kind: "cdp", targetId: "abc" },
+    },
+  ] as const)(
+    "attaches no fix when the cause is unknown ($name)",
+    async ({ initError, name, target }) => {
+      const report = await failedStartReport({ initError, session: "research", target });
 
-    expect(report.checks).toContainEqual(
-      expect.objectContaining({
-        fix: "browse stop --session research --force, then retry",
-        name: "browser",
-      }),
-    );
-    expect(renderDoctorReport(report)).toContain(
-      "Fix: browse stop --session research --force, then retry",
-    );
-  });
+      expect(report.verdict).toBe("fail");
+      expect(report.checks).toContainEqual({
+        details: { error: initError },
+        message: `last start failed: ${initError}`,
+        name,
+        status: "fail",
+      });
+      const rendered = renderDoctorReport(report);
+      expect(rendered).not.toContain("\nFix:");
+      expect(rendered).not.toContain("\nNext:");
+    },
+  );
 
   it("keeps the default session out of status suggestions", async () => {
     const report = await buildDoctorReport(

@@ -57,6 +57,14 @@ interface DaemonInspection {
 const DEFAULT_URL = "https://example.com";
 const CDP_DEBUG_PORT_FIX = "start Chrome with --remote-debugging-port=9222";
 const REMOTE_AUTH_CODES = new Set(["remote_auth_401", "remote_auth_403"]);
+/**
+ * Opening lines of the daemon's own failure messages, matched only when the
+ * failure carries no code: one from a daemon of an older build, or a CDP
+ * connection error, which arrives as a plain `Error`.
+ */
+const NO_CHROME_MESSAGE = /^No Chrome or Chromium found/;
+const NO_LOCAL_BROWSER_MESSAGE = /^No debuggable local browser found/;
+const CDP_CONNECT_MESSAGE = /^Failed to open CDP WebSocket|\bECONNREFUSED\b/;
 
 export async function buildDoctorReport(
   options: BuildDoctorReportOptions,
@@ -183,13 +191,16 @@ export async function buildDoctorReport(
     );
     if (modeCheck) checks.push(modeCheck);
   } else if (status?.initError) {
+    const fix = await startFailureFix(status, options.session);
+    const [firstLine = ""] = status.initError.split("\n");
     checks.push({
       details: {
         error: status.initError,
         ...(status.initErrorCode === undefined ? {} : { code: status.initErrorCode }),
       },
-      fix: await startFailureFix(status, options.session),
-      message: `last start failed: ${status.initError.split("\n")[0]}`,
+      ...(fix === undefined ? {} : { fix }),
+      // When a Fix line carries the advice, the row only names the failure.
+      message: `last start failed: ${fix === undefined ? firstLine : firstSentence(firstLine)}`,
       name: targetCheckName(status.target),
       status: "fail",
     });
@@ -339,41 +350,55 @@ async function checkTargetPrerequisite(
 }
 
 /**
- * Suggest the next step after a failed browser start. The daemon records a
- * stable code when the failure had one (a `DriverError` code such as
- * `remote_auth_401` or `no_chrome_found`, or a Node errno); a daemon from an
- * older build sends only the message, so each case also matches the text.
- * Only the remote case names the API key, and it reads that text from the
- * remote capability so the local-only build stays key-free.
+ * Suggest the next step after a failed browser start, or nothing when the
+ * cause is unknown: the daemon retries by itself once its backoff passes, and
+ * a forced stop would not address why the start failed. The hint keys off the
+ * code the daemon recorded (a `DriverError` code such as `remote_auth_401` or
+ * `no_chrome_found`, or a Node errno). Failures that carry no code are matched
+ * on the opening line of the daemon's own message, scoped to the target kind
+ * that produces it. Only the remote case names the API key, and it reads that
+ * text from the remote capability so the local-only build stays key-free.
  */
-async function startFailureFix(status: DriverStatus, session: string): Promise<string> {
+async function startFailureFix(status: DriverStatus, session: string): Promise<string | undefined> {
   const code = status.initErrorCode ?? "";
   const error = status.initError ?? "";
-  const { kind } = status.target;
+  const { target } = status;
 
-  if (
-    kind === "remote" &&
-    (REMOTE_AUTH_CODES.has(code) || /\b40[13]\b|Unauthorized|Forbidden/.test(error))
-  ) {
-    const hint = (await getRemote()).driverInitHints().remoteAuthFailure;
-    return `${hint}, then run browse stop --session ${session} and retry`;
+  if (target.kind === "remote" && REMOTE_AUTH_CODES.has(code)) {
+    // The next command forwards the new key, which clears the cached failure, so no stop.
+    return (await getRemote()).driverInitHints().remoteAuthFailure;
   }
 
   if (
-    kind === "managed-local" &&
-    (code === "no_chrome_found" || /No Chrome|CHROME_PATH/.test(error))
+    target.kind === "managed-local" &&
+    (code === "no_chrome_found" || NO_CHROME_MESSAGE.test(error))
   ) {
-    return "install Chrome or Chromium, or set CHROME_PATH, then retry";
+    // CHROME_PATH is not forwarded: the daemon keeps the environment it was started with.
+    return `install Chrome or export CHROME_PATH=<path to Chrome or Chromium>, then run browse stop --session ${session} and retry`;
+  }
+
+  if (target.kind === "cdp" && isCdpConnectFailure(code, error)) {
+    return `check that a browser is listening at ${target.endpoint}, or pass the right --cdp <url|port>`;
   }
 
   if (
-    (kind === "cdp" || kind === "auto-connect") &&
-    (code === "ECONNREFUSED" || /ECONNREFUSED|CDP|debuggable local browser/i.test(error))
+    target.kind === "auto-connect" &&
+    (NO_LOCAL_BROWSER_MESSAGE.test(error) || isCdpConnectFailure(code, error))
   ) {
-    return CDP_DEBUG_PORT_FIX;
+    return `${CDP_DEBUG_PORT_FIX}, or pass --cdp <url|port>`;
   }
 
-  return `browse stop --session ${session} --force, then retry`;
+  return undefined;
+}
+
+/** The daemon could not reach a CDP endpoint: the WebSocket never opened, or the connection was refused. */
+function isCdpConnectFailure(code: string, error: string): boolean {
+  return code === "ECONNREFUSED" || CDP_CONNECT_MESSAGE.test(error);
+}
+
+/** The first sentence of a message, or the whole message when it has no sentence break. */
+function firstSentence(message: string): string {
+  return /^.*?[.!?](?=\s|$)/.exec(message)?.[0] ?? message;
 }
 
 async function inspectDaemonFiles(
