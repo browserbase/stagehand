@@ -1,0 +1,239 @@
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Progress } from "../progress.js";
+import { prepareAnnotatedPageContent } from "./candidates.js";
+import { decodeAnnotatedPageContent } from "./decode.js";
+import type { ApcAttributes, ApcContentNode } from "./types.js";
+
+const text = (textContent: string): ApcContentNode => ({
+  contentAttributes: {
+    attributeType: "CONTENT_ATTRIBUTE_TEXT",
+    textData: { textContent },
+  },
+});
+function button(label: string, id = 42): ApcContentNode {
+  return {
+    contentAttributes: {
+      commonAncestorDomNodeId: id,
+      attributeType: "CONTENT_ATTRIBUTE_FORM_CONTROL",
+      formControlData: { formControlType: "FORM_CONTROL_TYPE_BUTTON_BUTTON" },
+      interactionInfo: {},
+    },
+    childrenNodes: [text(label)],
+  };
+}
+
+describe("APC candidate preparation", () => {
+  let progress: Progress;
+  beforeEach(() => {
+    progress = new Progress("prepare APC", 0);
+  });
+  afterEach(() => {
+    progress.dispose();
+    vi.restoreAllMocks();
+  });
+
+  it("prepares a decoded capture without mutating it or exposing redacted nodes", () => {
+    const content = decodeAnnotatedPageContent(
+      readFileSync(new URL("./fixtures/content.base64", import.meta.url), "utf8").trim(),
+    );
+    const before = structuredClone(content);
+    const result = prepareAnnotatedPageContent(content, progress);
+    expect(content).toEqual(before);
+    const actionable = result.nodes.filter((node) => node.actions.length);
+    expect(actionable.map(({ description }) => description)).toEqual([
+      'input_email [name="email"]',
+    ]);
+    expect(actionable[0]!.source).toBe(content.rootNode!.childrenNodes![1]);
+    expect(
+      result.documents.map((document) => document.data?.documentIdentifier?.serializedToken),
+    ).toEqual(["main-document", "child-document"]);
+    expect(
+      result.nodes.some((node) => node.source.contentAttributes?.redactionDecision !== undefined),
+    ).toBe(false);
+  });
+
+  it("assigns deterministic operation-local IDs & keeps iframe hosts in their parent document", () => {
+    const main = button("Main");
+    const child = button("Child");
+    const nested = button("Nested");
+    const iframe: ApcContentNode = {
+      contentAttributes: {
+        attributeType: "CONTENT_ATTRIBUTE_IFRAME",
+        iframeData: {
+          frameData: { url: "https://same.test", documentIdentifier: { serializedToken: "child" } },
+        },
+      },
+      childrenNodes: [
+        child,
+        {
+          contentAttributes: { attributeType: "CONTENT_ATTRIBUTE_IFRAME" },
+          childrenNodes: [nested],
+        },
+      ],
+    };
+    const content = {
+      mainFrameData: { url: "https://same.test" },
+      rootNode: { childrenNodes: [main, iframe] },
+    };
+    const result = prepareAnnotatedPageContent(content, progress);
+    const buttons = result.nodes.filter((node) => node.actions.includes("click"));
+    expect(buttons.map((node) => node.source)).toEqual([main, child, nested]);
+    expect(new Set(buttons.map((node) => node.id)).size).toBe(3);
+    expect(buttons.map((node) => node.document.id)).toEqual([
+      "document-1",
+      "document-2",
+      "document-3",
+    ]);
+    expect(result.documents[1]!.owner!.source).toBe(iframe);
+    expect(result.documents[1]!.owner!.document).toBe(result.documents[0]);
+    expect(result.documents[2]!.data).toBeUndefined();
+    expect(result.nodes.map((node) => node.id)).toEqual(
+      prepareAnnotatedPageContent(content, progress).nodes.map((node) => node.id),
+    );
+  });
+
+  it("combines descendant text & associated labels without mixing frame-local node IDs", () => {
+    const input: ApcContentNode = {
+      contentAttributes: {
+        commonAncestorDomNodeId: 42,
+        formControlData: {
+          formControlType: "FORM_CONTROL_TYPE_INPUT_TEXT",
+          fieldValue: "",
+          placeholder: "Enter name",
+        },
+        interactionInfo: {},
+      },
+    };
+    const label: ApcContentNode = {
+      contentAttributes: { labelForDomNodeId: 42 },
+      childrenNodes: [text("Full"), text(" name")],
+    };
+    const child = button("Child save");
+    const result = prepareAnnotatedPageContent(
+      {
+        rootNode: {
+          childrenNodes: [
+            label,
+            input,
+            { contentAttributes: { iframeData: {} }, childrenNodes: [child] },
+          ],
+        },
+      },
+      progress,
+    );
+    expect(result.nodes.find((node) => node.source === input)!.description).toBe(
+      'input_text: "Full name" [value=""; placeholder="Enter name"]',
+    );
+    expect(result.nodes.find((node) => node.source === child)!.description).toBe(
+      'button_button: "Child save"',
+    );
+  });
+
+  it("does not copy independent interactive text or child frame text into a container label", () => {
+    const container: ApcContentNode = {
+      contentAttributes: {
+        interactionInfo: {
+          clickabilityReasons: ["CLICKABILITY_REASON_CLICK_HANDLER"],
+        },
+      },
+      childrenNodes: [
+        text("Parent"),
+        button("Separate action"),
+        {
+          contentAttributes: { iframeData: {} },
+          childrenNodes: [text("Other document")],
+        },
+      ],
+    };
+    const scroll: ApcContentNode = {
+      contentAttributes: {
+        interactionInfo: {
+          scrollerInfo: { userScrollableVertical: true },
+        },
+      },
+      childrenNodes: [text("Entire page text")],
+    };
+    const result = prepareAnnotatedPageContent(
+      { rootNode: { childrenNodes: [container, scroll] } },
+      progress,
+    );
+    expect(result.nodes.find((node) => node.source === container)!.description).toBe(
+      'unknown: "Parent"',
+    );
+    expect(result.nodes.find((node) => node.source === scroll)!.description).toBe("unknown");
+  });
+
+  it("describes select metadata without inventing omitted values or states", () => {
+    const result = prepareAnnotatedPageContent(
+      {
+        rootNode: {
+          contentAttributes: {
+            label: " Plan ",
+            interactionInfo: {},
+            formControlData: {
+              formControlType: "FORM_CONTROL_TYPE_SELECT_ONE",
+              isRequired: true,
+              selectOptions: [
+                { text: "Choose" },
+                { text: "Free", value: "", isSelected: false },
+                { text: "Paid", value: "paid", isSelected: true, isDisabled: true },
+              ],
+            },
+          },
+        },
+      },
+      progress,
+    );
+    expect(result.nodes[0]!.description).toBe(
+      'select_one: "Plan" [required]\n  option: "Choose"\n  option: "Free" [value=""; unselected]\n  option: "Paid" [value="paid"; selected; disabled]',
+    );
+  });
+
+  it.each<ApcAttributes>([
+    { redactionDecision: "REDACTION_DECISION_REDACTED_HAS_BEEN_PASSWORD" },
+    { formControlData: { redactionDecision: "REDACTION_DECISION_REDACTED_IS_OTP" } },
+    { redactionDecision: 99 },
+    { iframeData: { redactedFrameMetadata: { reason: "REASON_CROSS_ORIGIN" } } },
+    { annotatedRoles: ["ANNOTATED_ROLE_CONTENT_HIDDEN"] },
+  ])("omits suppressed subtrees & their text: %j", (attributes) => {
+    const parent = button("Visible");
+    parent.childrenNodes!.push({
+      contentAttributes: attributes,
+      childrenNodes: [button("Secret")],
+    });
+    const result = prepareAnnotatedPageContent({ rootNode: parent }, progress);
+    expect(result.nodes.map((node) => node.description).join("\n")).not.toContain("Secret");
+    expect(result.nodes.filter((node) => node.actions.length)).toHaveLength(1);
+  });
+
+  it("retains missing identities for later resolution & does not promote native-control internals", () => {
+    const internal = button("Internal");
+    const native = button("Outer");
+    delete native.contentAttributes!.commonAncestorDomNodeId;
+    native.childrenNodes!.push(internal);
+    const result = prepareAnnotatedPageContent({ rootNode: native }, progress);
+    expect(result.nodes[0]!.source).toBe(native);
+    expect(result.nodes[0]!.actions).toEqual(["click"]);
+    expect(result.nodes.find((node) => node.source === internal)!.actions).toEqual([]);
+  });
+
+  it("honors stopped progress even for empty captures & while traversing", () => {
+    expect(prepareAnnotatedPageContent({}, progress)).toEqual({ nodes: [], documents: [] });
+    const stop = new Error("cancelled");
+    const check = vi.spyOn(progress, "throwIfStopped").mockImplementation(() => {
+      throw stop;
+    });
+    expect(() => prepareAnnotatedPageContent({}, progress)).toThrow(stop);
+    let checks = 0;
+    check.mockImplementation(() => {
+      if (++checks === 4) throw stop;
+    });
+    expect(() =>
+      prepareAnnotatedPageContent(
+        { rootNode: { childrenNodes: [button("One"), button("Two")] } },
+        progress,
+      ),
+    ).toThrow(stop);
+  });
+});
