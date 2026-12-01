@@ -8,7 +8,7 @@ import type {
   Action,
   CallbackBatchParams,
   CallbackBatchResult,
-  LocatorDescriptor,
+  LocatorRequestDescriptor,
   StagehandMetrics,
   StagehandRpcNotification,
 } from "@browserbasehq/stagehand-protocol/types";
@@ -156,7 +156,7 @@ export type CallbackStagehand = {
   page: Page;
   dispatchMouseEvent(pageId: string, event: BatchMouseEvent): Promise<void>;
   frameDragPoint(
-    descriptor: LocatorDescriptor,
+    descriptor: LocatorRequestDescriptor,
     functionSource: string,
     options: { position?: MousePoint; force: boolean; timeout: number },
   ): Promise<MousePoint | null>;
@@ -221,10 +221,14 @@ export function createCallbackBatchController(router: RPCRouter) {
         dispatchMouseEvent: (pageId, event) => mouse.dispatch(pageId, event),
         frameDragPoint: async (descriptor, functionSource, { timeout, ...options }) => {
           controller.signal.throwIfAborted();
-          const page = router.runtime.resolveUnderstudyPage(descriptor.pageId);
+          const locator = router.runtime.resolveLocator(descriptor);
           return runWithProgress(
             { name: "resolving frame drag point", timeout, signal: controller.signal },
-            (progress) => page.frameDragPoint(descriptor, functionSource, options, progress),
+            (progress) => {
+              if (!locator.frameDragPoint)
+                throw new Error("Frame drag is unavailable for this locator");
+              return locator.frameDragPoint(functionSource, options, progress);
+            },
           );
         },
         evaluateWithShadowRoots: async (pageId, functionSource) => {
@@ -337,7 +341,6 @@ function createCallbackContextFacade(context: BrowserContext): ExperimentalBatch
     }
 
     if (descriptor.get) {
-      // The facade intentionally invokes the prototype getter with the real context as `this`.
       // oxlint-disable-next-line typescript/unbound-method
       const getter = descriptor.get;
       Object.defineProperty(facade, property, {

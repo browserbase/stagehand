@@ -4,4 +4,4 @@
 "@browserbasehq/stagehand-python": patch
 ---
 
-Support locator drag and drop and real mouse button events in the Playwright facade.
+Add `locator.dragTo()` and `page.dragAndDrop()` to Playwright facade scripts.

@@ -359,29 +359,38 @@ describe("callback batch runner", () => {
   it("cancels frame geometry work when the enclosing callback times out", async () => {
     vi.useFakeTimers();
     try {
-      const frameDragPoint = vi.fn(async (_descriptor, _source, _options, progress: Progress) => {
+      const frameDragPoint = vi.fn(async (_source, _options, progress: Progress) => {
         await progress.delay(1_000);
         return { x: 10, y: 20 };
       });
+      const resolveLocator = vi.fn(() => ({ frameDragPoint }));
       const router = {
         handle: vi.fn(async () => ({ pageId: "page-1" })),
-        runtime: { resolveUnderstudyPage: () => ({ frameDragPoint }) },
+        runtime: { resolveLocator },
       } as unknown as RPCRouter;
       const pending = runCallbackBatch(
         router,
         (batch) =>
-          batch.frameDragPoint({ pageId: "page-1", selector: "#frame >> #target" }, "", {
-            force: false,
-            timeout: 0,
-          }),
+          batch.frameDragPoint(
+            batch.page.locator("#frame >> #target").filter({ hasText: "Target" }).descriptor,
+            "",
+            {
+              force: false,
+              timeout: 0,
+            },
+          ),
         null,
         { timeout: 100 },
       );
       const rejected = expect(pending).rejects.toThrow("timed out after 100ms");
       await vi.advanceTimersByTimeAsync(100);
       await rejected;
+      expect(resolveLocator).toHaveBeenCalledWith({
+        pageId: "page-1",
+        chain: { steps: expect.arrayContaining([{ type: "filter", hasText: "Target" }]) },
+      });
       expect(frameDragPoint).toHaveBeenCalledOnce();
-      expect(frameDragPoint.mock.calls[0]?.[3].signal.aborted).toBe(true);
+      expect(frameDragPoint.mock.calls[0]?.[2].signal.aborted).toBe(true);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();

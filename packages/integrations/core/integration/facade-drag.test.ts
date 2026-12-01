@@ -72,7 +72,9 @@ it("drags through facade run code and releases the mouse on failure", async () =
       `await page.locator("#source").dragTo(page.locator("#target"), { trial: true });`,
     );
     await expect(drops()).resolves.toBe(0);
-    await tools.run(`await page.locator("#source").dragTo(page.locator("#target"));`);
+    await tools.run(
+      `await page.locator("body").locator("div").filter({ hasText: "Source" }).dragTo(page.getByText("Target", { exact: true }));`,
+    );
     await expect(drops()).resolves.toBe(1);
     await tools.run(`
       const center = async (selector) => {
@@ -87,7 +89,7 @@ it("drags through facade run code and releases the mouse on failure", async () =
     await expect(drops()).resolves.toBe(2);
     await tools.run(`
       const frame = page.frameLocator("iframe");
-      await frame.locator("#source").dragTo(frame.locator("#target"), {
+      await frame.locator("body").locator("#source").dragTo(frame.locator("div").nth(1), {
         sourcePosition: {x: 15, y: 15},
         targetPosition: {x: 15, y: 15},
       });
