@@ -1926,6 +1926,17 @@ export class Page {
       await runLocatorStep(progress, "updating cursor", () =>
         this.updateCursor(toX, toY, progress),
       );
+      // The first move can initiate the native drag without delivering dragover.
+      // Move at the destination again so the target can accept the drop before release.
+      await runLocatorStep(progress, "dragging mouse", () =>
+        this.mainSession.send<never>("Input.dispatchMouseEvent", {
+          type: "mouseMoved",
+          x: toX,
+          y: toY,
+          button,
+          buttons: buttonMask(button),
+        } as Protocol.Input.DispatchMouseEventRequest),
+      );
       await runLocatorStep(progress, "releasing mouse", () => {
         pressed = false;
         return release();
