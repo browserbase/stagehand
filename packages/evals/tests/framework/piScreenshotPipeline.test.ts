@@ -4,12 +4,16 @@ import { piAdapter } from "../../framework/harnesses/piAdapter.js";
 
 describe("Pi screenshot evidence pipeline", () => {
   it("keeps explicit omission evidence without re-decoding an over-budget screenshot", () => {
+    const content = [
+      { type: "text", text: "Screenshot captured." },
+      { type: "image", data: "AAAA", mimeType: "image/png" },
+    ];
     const event = compactPiEvent(
       {
         type: "tool_execution_end",
         toolCallId: "oversize",
-        toolName: "screenshot",
-        result: { content: [{ type: "image", data: "AAAA", mimeType: "image/png" }] },
+        toolName: "mcp__stagehand__screenshot",
+        result: { content, structuredContent: { content } },
       },
       { remainingBytes: 0 },
     );

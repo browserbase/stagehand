@@ -46,14 +46,10 @@ export interface PreparedPiToolAdapter {
   startupProfile: StartupProfile;
   cwd: string;
   promptInstructions: string;
-  /** Browser behind the mounted surface, resolved before the agent starts. */
   browserSession: BrowserSessionInfo;
-  /** via:"mcp" mounts — connected by Pi's built-in MCP extension. */
   mcpServers?: Record<string, PiMcpServerSpec>;
-  /** via:"handles" mounts — the harness run tool hosted in-process by pi. */
   customTools?: PiToolDefinition[];
   captureEvidence?: () => Promise<ProbeEvidence>;
-  /** Set once the mounted browser is gone for the rest of the run. */
   browserSessionLoss?: () => BrowserSessionLoss | undefined;
   drainStepObservations?: () => Promise<StepObservation[]>;
   onToolResult?: (toolName: string) => void | Promise<void>;
@@ -228,7 +224,6 @@ export async function preparePiToolAdapter(
               readPositiveIntEnv("EVAL_AGENT_MOUNT_CLEANUP_TIMEOUT_MS", 30_000),
             );
           } catch {
-            // Cleanup is best-effort, but temp-dir cleanup must run.
           } finally {
             await fsp.rm(capturedCwd, { recursive: true, force: true });
           }
@@ -261,7 +256,6 @@ function boundedCaptureEvidence(
   };
 }
 
-// Duplicated from claudeCodeToolAdapter.ts (private there); consolidate when a third harness needs it.
 async function executeCodeExposureSnippet(input: {
   code: string;
   handles: Record<string, unknown>;

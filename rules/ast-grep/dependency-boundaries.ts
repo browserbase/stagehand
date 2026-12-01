@@ -30,16 +30,15 @@ function extensionProductionFile(file: string): boolean {
   return (
     inside(file, extensionRoot) &&
     !testFile(file) &&
+    !inside(file, `${extensionRoot}/scripts`) &&
     !extensionBuildFiles.has(posix.relative(extensionRoot, file).replace(/\.[cm]?[jt]s$/u, ""))
   );
 }
 
-/** Checks source imports without loading them, including type imports and dynamic imports. */
 export function dependencyBoundaryViolations(file: string, source: string): string[] {
   file = posix.normalize(file.replaceAll("\\", "/"));
   const sharedProduction = inside(file, `${sharedRoot}/src`) && !testFile(file);
   const extensionProduction = extensionProductionFile(file);
-  // Test coupling is intentionally outside this production boundary check.
   if (!sharedProduction && !extensionProduction) return [];
   const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const violations: string[] = [];

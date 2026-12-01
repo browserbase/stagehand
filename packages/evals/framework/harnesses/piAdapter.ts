@@ -1,9 +1,3 @@
-/**
- * piAdapter — converts pi AgentSession events into a verifier `Trajectory`.
- *
- * Assistant message_end events provide reasoning/tool calls/final text;
- * tool_execution_start/end events provide arguments, results, errors, and images.
- */
 import type { ProbeEvidence, TaskSpec, Trajectory } from "stagehand-v3";
 import type { StepObservation } from "../observationRecorder.js";
 import {
@@ -144,9 +138,17 @@ function normalizeResult(value: unknown): {
       }
     }
   }
-  const joined = text.join("\n");
-  // Native MCP keeps the wire result here; details contains only routing metadata.
+  // Pi may truncate the model-facing text and keep the complete MCP response here.
   const mcpResult = isRecord(value.structuredContent) ? value.structuredContent : undefined;
+  const wireContent = mcpResult?.content;
+  const joined =
+    Array.isArray(wireContent) &&
+    wireContent.length > 0 &&
+    wireContent.every(
+      (block) => isRecord(block) && block.type === "text" && typeof block.text === "string",
+    )
+      ? wireContent.map((block) => block.text).join("\n")
+      : text.join("\n");
   const hasStructuredDetails =
     value.details !== undefined &&
     (!isRecord(value.details) || Object.keys(value.details).length > 0);

@@ -30,7 +30,7 @@ describe("pi trajectory adapter", () => {
               toolCallId: "one",
               toolName: "mcp__stagehand__run",
               result: {
-                content: [{ type: "text", text: "browser output" }],
+                content: [{ type: "text", text: "shortened model-facing output" }],
                 details: { server: "stagehand", tool: "run" },
                 structuredContent: {
                   content: [{ type: "text", text: "browser output" }],
