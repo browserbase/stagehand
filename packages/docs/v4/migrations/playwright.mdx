@@ -193,7 +193,7 @@ await page.getByText("Save", { exact: true }).click();
 
 Differences from Playwright:
 
-- **No regex** for `name` or `getByText()`. Strings only; use a substring match or `page.locator("text=...")` with the [leaf rule](#getbytext-and-the-smallest-match-rule) for patterns.
+- **No regex** for `name` or `getByText()`. Strings only; use a substring match or `page.locator("text=...")` with the [smallest-match rule](#the-smallest-match-rule) for patterns.
 - **No `includeHidden`**. `getByRole()` always excludes hidden elements.
 - **State filters**. `getByRole()` supports `checked`, `pressed`, `expanded`, `disabled`, `selected`, and `level`. An absent state does not match `false` (except `disabled`).
 - **Closed shadow roots** require an `http:` or `https:` page. Closed-shadow-root traversal is unavailable on `about:blank` or `data:` URLs; ordinary DOM queries still work.
@@ -397,7 +397,7 @@ On Browserbase, the session inspector gives you live view, a full recording with
 
 ## Rebuilding the missing APIs
 
-TypeScript and Python now have built-in `getByRole()`, `getByText()`, and locator chaining. This section remains useful for the Go SDK, for custom queries the built-ins don't cover, and for understanding how role and text matching work under the hood. These are the implementations Browserbase uses for its own agent integrations.
+Use the built-in `getByRole()`, `getByText()`, and locator chaining when they fit. Tag-and-locate is the escape hatch for queries Stagehand doesn't support natively, like finding elements by computed style or geometry.
 
 ### The tag-and-locate pattern
 
@@ -407,67 +407,35 @@ One obstacle shapes every recipe here: `page.evaluate()` returns JSON, so it can
 Under `tsx` (esbuild with `keepNames`), functions declared inside an `evaluate()` callback get wrapped in a `__name()` helper that doesn't exist in the page, so the call fails with an opaque `Error: Uncaught`. Compile with `tsc` and run with `node`, or run `await browser.context.addInitScript("globalThis.__name = (fn) => fn;");` before any page loads.
 </Warning>
 
-That gives you an escape hatch for any query you can express as JavaScript. Here's `getByRole()`:
+Here's an example that finds visible elements by computed style (something the built-in locators can't do):
 
 ```typescript
+import type { Page, Locator } from "@browserbasehq/stagehand";
+
 const TAG = "data-sh-tag";
 
-// Tag every element matching a role and accessible name, then return one locator per match.
-async function locateByRole(page: Page, role: string, name?: string): Promise<Locator[]> {
+// Tag visible elements whose computed color matches, then return one locator per match.
+async function locateByColor(page: Page, color: string): Promise<Locator[]> {
   const count = await page.evaluate(
-    ({ tag, role, name }) => {
-      const normalize = (value: string) => value.replace(/\s+/g, " ").trim().toLowerCase();
-
-      const roleOf = (element: Element) => {
-        const explicit = element.getAttribute("role");
-        if (explicit) return explicit.trim().split(/\s+/)[0];
-        const tagName = element.tagName.toLowerCase();
-        if (tagName === "button") return "button";
-        if (tagName === "a") return element.hasAttribute("href") ? "link" : undefined;
-        if (/^h[1-6]$/.test(tagName)) return "heading";
-        if (tagName === "textarea") return "textbox";
-        if (tagName === "select") return element.hasAttribute("multiple") ? "listbox" : "combobox";
-        if (tagName !== "input") return undefined;
-        const type = (element.getAttribute("type") || "text").toLowerCase();
-        if (["button", "submit", "reset", "image"].includes(type)) return "button";
-        if (["checkbox", "radio"].includes(type)) return type;
-        return ["hidden", "file"].includes(type) ? undefined : "textbox";
-      };
-
-      const labelOf = (element: Element) => {
-        const id = element.getAttribute("id");
-        const explicit = id && document.querySelector(`label[for="${id}"]`);
-        return explicit?.textContent || element.closest("label")?.textContent || "";
-      };
-
-      const nameOf = (element: Element) =>
-        element.getAttribute("aria-label") ||
-        labelOf(element) ||
-        element.getAttribute("alt") ||
-        element.textContent ||
-        "";
-
-      const isVisible = (element: Element) => {
-        const style = getComputedStyle(element);
+    ({ tag, color }) => {
+      const isVisible = (el: Element) => {
+        const style = getComputedStyle(el);
         if (style.visibility === "hidden" || style.display === "none") return false;
-        const rect = element.getBoundingClientRect();
+        const rect = el.getBoundingClientRect();
         return rect.width > 0 && rect.height > 0;
       };
 
       const matches = [...document.querySelectorAll("*")].filter(
-        (element) =>
-          roleOf(element) === role &&
-          isVisible(element) &&
-          (name === undefined || normalize(nameOf(element)).includes(normalize(name))),
+        (el) => isVisible(el) && getComputedStyle(el).color === color,
       );
 
-      matches.forEach((element, index) => element.setAttribute(tag, String(index)));
+      matches.forEach((el, i) => el.setAttribute(tag, String(i)));
       return matches.length;
     },
-    { tag: TAG, role, name },
+    { tag: TAG, color },
   );
 
-  return Array.from({ length: count }, (_, index) => page.locator(`[${TAG}="${index}"]`));
+  return Array.from({ length: count }, (_, i) => page.locator(`[${TAG}="${i}"]`));
 }
 
 // Drop the attributes once you're done with the locators.
@@ -480,43 +448,21 @@ async function clearTags(page: Page): Promise<void> {
 ```
 
 ```typescript
-const [addToCart] = await locateByRole(page, "button", "Add to cart");
-await addToCart.click();
+// Find all elements rendered in red
+const redElements = await locateByColor(page, "rgb(255, 0, 0)");
+if (redElements.length > 0) await redElements[0].click();
 await clearTags(page);
 ```
 
 Worth knowing about the pattern:
 
 - Tag immediately before you act, and clear afterwards. A tag written before a re-render points at a detached node.
-- The role map above covers the tags that carry an implicit role in practice. `option`, `list`, `listitem`, `table`, `row`, `columnheader`, `cell`, `navigation`, `main`, `form`, `slider`, `spinbutton`, and `searchbox` follow the same shape if you need them.
-- Accessible name precedence is `aria-label`, then the associated label's text, then `alt` on an image, then `value` on an `<input>` of type `button`, `submit`, or `reset`, then `textContent`, then `title`. The snippet stops at `textContent`, which covers most targets. Add the rest when a page needs it. Playwright's `name` option is a case-insensitive substring match unless you pass `exact: true`.
 - `document.querySelectorAll()` stops at the main document. To reach shadow DOM, recurse through `element.shadowRoot`, which exposes open roots only. `page.locator()` pierces both open and closed roots, so prefer a plain selector when the target sits inside one.
+- For role and text queries, use the built-in `page.getByRole()` and `page.getByText()` instead of hand-rolling them.
 
-### getByText and the smallest-match rule
+### The smallest-match rule
 
-`page.locator("text=Add to cart")` matches every element whose text contains the string, including wrappers, so it can resolve a `<div>` around the button rather than the button. Playwright targets the smallest match. That rule is one line: keep an element only when no child also matches.
-
-```typescript
-async function locateByText(page: Page, text: string): Promise<Locator[]> {
-  const count = await page.evaluate(
-    ({ tag, text }) => {
-      const normalize = (value: string) => value.replace(/\s+/g, " ").trim().toLowerCase();
-      const target = normalize(text);
-      const hasText = (element: Element) => normalize(element.textContent).includes(target);
-
-      const matches = [...document.querySelectorAll("*")].filter(
-        (element) => hasText(element) && ![...element.children].some(hasText),
-      );
-
-      matches.forEach((element, index) => element.setAttribute(tag, String(index)));
-      return matches.length;
-    },
-    { tag: TAG, text },
-  );
-
-  return Array.from({ length: count }, (_, index) => page.locator(`[${TAG}="${index}"]`));
-}
-```
+`page.locator("text=Add to cart")` matches every element whose text contains the string, including wrappers, so it can resolve a `<div>` around the button rather than the button. The built-in `page.getByText()` handles this automatically by targeting the smallest match. Use it instead of hand-rolling the logic.
 
 ### filter() and strict mode
 
@@ -635,7 +581,7 @@ Each of these is a direct substitution:
 | `page.getByTestId(x)` | `page.locator('[data-testid="x"]')` |
 | `page.getByPlaceholder(x)` | `page.locator('[placeholder*="x"]')`, substring like Playwright's default |
 | `page.getByAltText(x)`, `getByTitle(x)` | `page.locator('[alt*="x"]')`, `page.locator('[title*="x"]')` |
-| `page.getByLabel(x)` | Tag with the `label[for]` and wrapping-label lookup from `locateByRole()` |
+| `page.getByLabel(x)` | Use `getByRole()` with the control's role, or tag-and-locate with `label[for]` and wrapping-label lookup |
 | `page.waitForNavigation()` | Mark the document with `page.evaluate(() => { document.documentElement.dataset.stagehandBefore = "1"; })`, then `page.waitForFunction(() => !document.documentElement.dataset.stagehandBefore, undefined, { timeout })`. This catches reloads and redirects back to the same URL. For `pushState` route changes, compare `location.href` instead |
 | `page.waitForFunction(fn, arg, options)` | `page.waitForFunction(fn, arg, options)` polls in the browser and returns the truthy JSON value, not a `JSHandle` |
 | `keyboard.press(key)`, `keyboard.type(text)` | `page.keyPress(key)`, `page.type(text)` |
@@ -874,36 +820,28 @@ SELECTORS
 - Go SDK: getByRole, getByText, and locator.locator() are not yet available.
   Use CSS, XPath, or tagAndLocate below.
 
-TAG AND LOCATE (Go SDK, or custom queries the built-ins don't cover)
-page.evaluate() returns JSON and cannot hand back an element, so run the query
-in the page, stamp matches with an attribute, then address them with a locator:
+TAG AND LOCATE (custom queries the built-ins don't cover)
+Use the built-in page.getByRole() and page.getByText() for role and text
+queries. For queries they don't support (computed style, geometry), stamp
+matches with an attribute in page.evaluate(), then address them with a locator:
 
   const TAG = "data-sh-tag";
-
-  // Write the query inline in the callback. Do not build it with new Function()
-  // or eval(): that is page-level eval and a strict CSP blocks it.
-  async function locateByRole(page, role, name) {
-    const count = await page.evaluate(
-      ({ tag, role, name }) => {
-        const normalize = (v) => v.replace(/\s+/g, " ").trim().toLowerCase();
-        const roleOf = (el) => { /* implicit role map, see below */ };
-        const nameOf = (el) => { /* accessible name precedence, see below */ };
-        const isVisible = (el) => { /* see below */ };
-
-        const matches = [...document.querySelectorAll("*")].filter(
-          (el) =>
-            roleOf(el) === role &&
-            isVisible(el) &&
-            (name === undefined || normalize(nameOf(el)).includes(normalize(name))),
-        );
-        matches.forEach((el, i) => el.setAttribute(tag, String(i)));
-        return matches.length;
-      },
-      { tag: TAG, role, name },
-    );
+  async function locateByColor(page, color) {
+    const count = await page.evaluate(({ tag, color }) => {
+      const isVisible = (el) => {
+        const style = getComputedStyle(el);
+        if (style.visibility === "hidden" || style.display === "none") return false;
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      };
+      const matches = [...document.querySelectorAll("*")].filter(
+        (el) => isVisible(el) && getComputedStyle(el).color === color,
+      );
+      matches.forEach((el, i) => el.setAttribute(tag, String(i)));
+      return matches.length;
+    }, { tag: TAG, color });
     return Array.from({ length: count }, (_, i) => page.locator(`[${TAG}="${i}"]`));
   }
-
   async function clearTags(page) {
     await page.evaluate(
       (tag) => document.querySelectorAll(`[${tag}]`).forEach((el) => el.removeAttribute(tag)),
@@ -911,26 +849,12 @@ in the page, stamp matches with an attribute, then address them with a locator:
     );
   }
 
-Rules for it:
+Rules for tag-and-locate:
 - page.evaluate() serializes the callback and JSON-stringifies its argument, so
   the callback captures nothing from the calling scope. Pass everything it needs
   as the second argument, and return only JSON.
-- Write one helper per query shape (role, label, leaf text) on this pattern.
 - Tag immediately before acting and clear afterwards. A tag written before a
   re-render points at a detached node.
-- Implicit roles: button->button, a[href]->link, h1-h6->heading,
-  textarea->textbox, select->combobox (listbox when multiple), input by type
-  (button/submit/reset/image->button, checkbox, radio, range->slider,
-  number->spinbutton, search->searchbox, otherwise textbox). An explicit
-  role attribute wins.
-- Accessible name precedence: aria-label, then associated label text
-  (aria-labelledby ids, then label[for=id], then a wrapping label), then alt,
-  then value on an <input> of type button, submit, or reset, then textContent,
-  then title. Playwright's name
-  option is a case-insensitive substring unless exact: true.
-- Normalize text before comparing: value.replace(/\s+/g, " ").trim() and
-  lowercase, matching Playwright.
-- Leaf rule for text queries: keep an element only when no child also matches.
 - Visibility: getComputedStyle display and visibility, plus a
   getBoundingClientRect with non-zero width and height.
 - document.querySelectorAll() stops at the main document. Recurse
