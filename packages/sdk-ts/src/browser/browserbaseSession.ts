@@ -74,6 +74,12 @@ type BrowserbaseSdkFactory = (
   clientOptions: BrowserbaseClientOptions,
 ) => BrowserbaseSdk;
 
+const BUILT_IN_EXTENSION_UNAVAILABLE_CODE = "stagehand_unavailable";
+
+const BUILT_IN_EXTENSION_FALLBACK_WARNING =
+  "Browserbase's built-in Stagehand extension is not available for this project or region, " +
+  "so Stagehand uploaded its bundled extension for this session.";
+
 const BUILT_IN_EXTENSION_HINT =
   "If Browserbase's built-in Stagehand extension is not available for this project or region " +
   "yet, remove `stagehand: true` to upload the bundled one.";
@@ -96,79 +102,97 @@ export function createBrowserbaseSessionClient(
   const provisionExtension = dependencies.provisionExtension ?? provisionBrowserbaseExtension;
   const readExtensionFingerprint = dependencies.readExtensionFingerprint ?? getExtensionFingerprint;
 
+  async function startSession(
+    params: Omit<BrowserbaseSessionCreateOptions, "stagehand">,
+    builtInExtension: BuiltInExtensionParams | undefined,
+  ): Promise<OwnedBrowserbaseSession> {
+    const callerExtensionId = params.extensionId ?? params.browserSettings?.extensionId;
+    const extension =
+      callerExtensionId === undefined && builtInExtension === undefined
+        ? await provisionExtension(browserbase)
+        : undefined;
+    let session: BrowserbaseSessionCreateResult;
+
+    try {
+      session = await browserbase.createSession({
+        ...params,
+        ...(extension === undefined ? {} : { extensionId: extension.extensionId }),
+        ...(builtInExtension === undefined ? {} : { stagehand: builtInExtension }),
+        userMetadata: {
+          ...params.userMetadata,
+          ...STAGEHAND_SESSION_METADATA,
+        },
+      });
+    } catch (error) {
+      await extension?.cleanup().catch(() => undefined);
+      if (
+        builtInExtension !== undefined &&
+        callerExtensionId === undefined &&
+        isBuiltInExtensionUnavailable(error)
+      ) {
+        process.emitWarning(BUILT_IN_EXTENSION_FALLBACK_WARNING, {
+          code: "STAGEHAND_BUILT_IN_EXTENSION_UNAVAILABLE",
+        });
+        return await startSession(params, undefined);
+      }
+      throw new BrowserbaseSessionError(
+        builtInExtension !== undefined &&
+          error instanceof Browserbase.APIError &&
+          error.status === 400
+          ? "Failed to create a Browserbase session. " + BUILT_IN_EXTENSION_HINT
+          : "Failed to create a Browserbase session",
+      );
+    }
+
+    const sessionId = session.id.trim();
+    const cdpUrl = session.connectUrl.trim();
+    if (sessionId.length === 0 || cdpUrl.length === 0) {
+      await cleanupInvalidSession(browserbase, sessionId, extension);
+      throw new Error(
+        sessionId.length === 0
+          ? "Browserbase session creation returned an empty session ID"
+          : "Browserbase session creation returned an empty connection URL",
+      );
+    }
+
+    let sessionReleased = false;
+    let extensionCleaned = extension === undefined;
+    const connection = BrowserbaseSessionConnectionSchema.parse({ sessionId, cdpUrl });
+    return {
+      ...connection,
+      async close() {
+        let releaseError: unknown;
+        if (!sessionReleased) {
+          try {
+            await browserbase.releaseSession(sessionId);
+            sessionReleased = true;
+          } catch (error) {
+            releaseError = error;
+          }
+        }
+
+        let extensionCleanupError: unknown;
+        if (!extensionCleaned && extension) {
+          try {
+            await extension.cleanup();
+            extensionCleaned = true;
+          } catch (error) {
+            extensionCleanupError = error;
+          }
+        }
+
+        if (releaseError) throw releaseError;
+        if (extensionCleanupError) throw extensionCleanupError;
+      },
+    };
+  }
+
   return {
     async createSession({ stagehand, ...params }) {
-      const builtInExtension =
-        stagehand === true ? await builtInExtensionParams(readExtensionFingerprint) : undefined;
-      const callerExtensionId = params.extensionId ?? params.browserSettings?.extensionId;
-      const extension =
-        callerExtensionId === undefined && builtInExtension === undefined
-          ? await provisionExtension(browserbase)
-          : undefined;
-      let session: BrowserbaseSessionCreateResult;
-
-      try {
-        session = await browserbase.createSession({
-          ...params,
-          ...(extension === undefined ? {} : { extensionId: extension.extensionId }),
-          ...(builtInExtension === undefined ? {} : { stagehand: builtInExtension }),
-          userMetadata: {
-            ...params.userMetadata,
-            ...STAGEHAND_SESSION_METADATA,
-          },
-        });
-      } catch (error) {
-        await extension?.cleanup().catch(() => undefined);
-        throw new BrowserbaseSessionError(
-          builtInExtension !== undefined &&
-            error instanceof Browserbase.APIError &&
-            error.status === 400
-            ? "Failed to create a Browserbase session. " + BUILT_IN_EXTENSION_HINT
-            : "Failed to create a Browserbase session",
-        );
-      }
-
-      const sessionId = session.id.trim();
-      const cdpUrl = session.connectUrl.trim();
-      if (sessionId.length === 0 || cdpUrl.length === 0) {
-        await cleanupInvalidSession(browserbase, sessionId, extension);
-        throw new Error(
-          sessionId.length === 0
-            ? "Browserbase session creation returned an empty session ID"
-            : "Browserbase session creation returned an empty connection URL",
-        );
-      }
-
-      let sessionReleased = false;
-      let extensionCleaned = extension === undefined;
-      const connection = BrowserbaseSessionConnectionSchema.parse({ sessionId, cdpUrl });
-      return {
-        ...connection,
-        async close() {
-          let releaseError: unknown;
-          if (!sessionReleased) {
-            try {
-              await browserbase.releaseSession(sessionId);
-              sessionReleased = true;
-            } catch (error) {
-              releaseError = error;
-            }
-          }
-
-          let extensionCleanupError: unknown;
-          if (!extensionCleaned && extension) {
-            try {
-              await extension.cleanup();
-              extensionCleaned = true;
-            } catch (error) {
-              extensionCleanupError = error;
-            }
-          }
-
-          if (releaseError) throw releaseError;
-          if (extensionCleanupError) throw extensionCleanupError;
-        },
-      };
+      return await startSession(
+        params,
+        stagehand === true ? await builtInExtensionParams(readExtensionFingerprint) : undefined,
+      );
     },
     async connectSession(sessionId) {
       const normalizedSessionId = sessionId.trim();
@@ -239,6 +263,16 @@ async function builtInExtensionParams(
     clientInfo: { ...STAGEHAND_SDK_CLIENT_INFO },
     ...(extensionFingerprint === undefined ? {} : { extensionFingerprint }),
   };
+}
+
+function isBuiltInExtensionUnavailable(error: unknown): boolean {
+  if (!(error instanceof Browserbase.APIError) || error.status !== 400) return false;
+  const body: unknown = error.error;
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    (body as { code?: unknown }).code === BUILT_IN_EXTENSION_UNAVAILABLE_CODE
+  );
 }
 
 async function cleanupInvalidSession(

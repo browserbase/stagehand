@@ -451,6 +451,149 @@ describe("Browserbase session creation", () => {
     },
   );
 
+  it("uploads the bundled extension once when the built-in extension is unavailable", async () => {
+    const emitWarning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    const cleanupExtension = vi.fn(async () => {});
+    const createSession = vi
+      .fn<BrowserbaseApiClient["createSession"]>()
+      .mockRejectedValueOnce(unavailableError())
+      .mockResolvedValueOnce({
+        id: "session_123",
+        connectUrl: "wss://connect.browserbase.com/devtools/browser/session_123",
+      });
+    const releaseSession = vi.fn(async () => {});
+    const provisionExtension = vi.fn(async () => ({
+      extensionId: "ext_stagehand",
+      cleanup: cleanupExtension,
+    }));
+    const client = createBrowserbaseSessionClient(
+      "bb_key",
+      "https://api.browserbase.com",
+      {},
+      {
+        browserbase: fakeBrowserbaseApiClient({ createSession, releaseSession }),
+        provisionExtension,
+        readExtensionFingerprint: async () => FINGERPRINT,
+      },
+    );
+
+    try {
+      const session = await client.createSession({
+        stagehand: true,
+        region: "eu-central-1",
+        userMetadata: { suite: "unit" },
+      });
+      await session.close?.();
+
+      expect(provisionExtension).toHaveBeenCalledOnce();
+      expect(createSession).toHaveBeenCalledTimes(2);
+      expect(createSession.mock.calls[0]![0]).toHaveProperty("stagehand");
+      expect(createSession).toHaveBeenLastCalledWith({
+        extensionId: "ext_stagehand",
+        region: "eu-central-1",
+        userMetadata: {
+          suite: "unit",
+          stagehand: "true",
+          stagehand_sdk_language: "typescript",
+          stagehand_sdk_version: STAGEHAND_SDK_VERSION,
+        },
+      });
+      expect(session.sessionId).toBe("session_123");
+      expect(releaseSession).toHaveBeenCalledWith("session_123");
+      expect(cleanupExtension).toHaveBeenCalledOnce();
+      expect(emitWarning).toHaveBeenCalledOnce();
+      expect(emitWarning).toHaveBeenCalledWith(
+        expect.stringContaining("not available for this project or region"),
+        { code: "STAGEHAND_BUILT_IN_EXTENSION_UNAVAILABLE" },
+      );
+    } finally {
+      emitWarning.mockRestore();
+    }
+  });
+
+  it("surfaces a failed upload-path create after the built-in extension is unavailable", async () => {
+    const emitWarning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    const cleanupExtension = vi.fn(async () => {});
+    const createSession = vi
+      .fn<BrowserbaseApiClient["createSession"]>()
+      .mockRejectedValueOnce(unavailableError())
+      .mockRejectedValueOnce(unavailableError());
+    const client = createBrowserbaseSessionClient(
+      "bb_key",
+      "https://api.browserbase.com",
+      {},
+      {
+        browserbase: fakeBrowserbaseApiClient({ createSession }),
+        provisionExtension: async () => ({
+          extensionId: "ext_stagehand",
+          cleanup: cleanupExtension,
+        }),
+        readExtensionFingerprint: async () => FINGERPRINT,
+      },
+    );
+
+    try {
+      const error = await client
+        .createSession({ stagehand: true })
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BrowserbaseSessionError);
+      expect((error as Error).message).toBe("Failed to create a Browserbase session");
+      expect(createSession).toHaveBeenCalledTimes(2);
+      expect(cleanupExtension).toHaveBeenCalledOnce();
+      expect(emitWarning).toHaveBeenCalledOnce();
+    } finally {
+      emitWarning.mockRestore();
+    }
+  });
+
+  it.each([
+    {
+      name: "a 400 without the code",
+      params: { stagehand: true },
+      error: () => apiError(400, "x"),
+    },
+    {
+      name: "another status with the code",
+      params: { stagehand: true },
+      error: () => apiError(403, "x", { code: "stagehand_unavailable" }),
+    },
+    {
+      name: "a caller extension",
+      params: { stagehand: true, extensionId: "ext_caller" },
+      error: unavailableError,
+    },
+    { name: "an opted-out launch", params: {}, error: unavailableError },
+  ])("does not fall back to an upload on $name", async ({ params, error }) => {
+    const emitWarning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    const createSession = vi.fn(async () => {
+      throw error();
+    });
+    const provisionExtension = vi.fn(async () => ({
+      extensionId: "ext_stagehand",
+      cleanup: async () => {},
+    }));
+    const client = createBrowserbaseSessionClient(
+      "bb_key",
+      "https://api.browserbase.com",
+      {},
+      {
+        browserbase: fakeBrowserbaseApiClient({ createSession }),
+        provisionExtension,
+        readExtensionFingerprint: async () => FINGERPRINT,
+      },
+    );
+
+    try {
+      await expect(client.createSession(params)).rejects.toBeInstanceOf(BrowserbaseSessionError);
+      expect(createSession).toHaveBeenCalledOnce();
+      expect(provisionExtension).toHaveBeenCalledTimes("stagehand" in params ? 0 : 1);
+      expect(emitWarning).not.toHaveBeenCalled();
+    } finally {
+      emitWarning.mockRestore();
+    }
+  });
+
   it.each([{}, { stagehand: false }])(
     "deletes the uploaded extension when session creation fails with %j",
     async (params) => {
@@ -576,8 +719,16 @@ describe("Browserbase session creation", () => {
   });
 });
 
-function apiError(status: number, message: string) {
-  return Browserbase.APIError.generate(status, { message }, undefined, {});
+function apiError(status: number, message: string, body: Record<string, unknown> = {}) {
+  return Browserbase.APIError.generate(status, { message, ...body }, undefined, {});
+}
+
+function unavailableError() {
+  return apiError(400, "stagehand is not enabled", {
+    statusCode: 400,
+    error: "Bad Request",
+    code: "stagehand_unavailable",
+  });
 }
 
 function fakeBrowserbaseApiClient(

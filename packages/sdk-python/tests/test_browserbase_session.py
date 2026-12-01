@@ -50,6 +50,7 @@ class FakeBrowserbaseAPI:
         self.upload_error: Exception | None = None
         self.create_result = ("session-id", "wss://browser")
         self.create_error: BaseException | None = None
+        self.create_errors: list[BaseException | None] = []
         self.retrieve_result: tuple[str, str | None, BrowserbaseRegion | None] = (
             "session-id",
             "wss://browser",
@@ -86,8 +87,9 @@ class FakeBrowserbaseAPI:
         extension_id: str | None,
     ) -> tuple[str, str]:
         self.create_calls.append((options, user_metadata, extension_id))
-        if self.create_error is not None:
-            raise self.create_error
+        error = self.create_errors.pop(0) if self.create_errors else self.create_error
+        if error is not None:
+            raise error
         return self.create_result
 
     async def retrieve_session(
@@ -381,10 +383,108 @@ async def test_create_failure_deletes_owned_extension_best_effort(
     assert fake_api.delete_calls == ["uploaded-extension"]
 
 
-def _api_status_error(status: int) -> APIStatusError:
+def _api_status_error(status: int, body: object | None = None) -> APIStatusError:
     request = httpx.Request("POST", "https://api.browserbase.com/v1/sessions")
     response = httpx.Response(status, json={"message": "rejected for secret"}, request=request)
-    return APIStatusError("rejected for secret", response=response, body=None)
+    return APIStatusError("rejected for secret", response=response, body=body)
+
+
+def _unavailable_error(status: int = 400) -> APIStatusError:
+    return _api_status_error(
+        status,
+        {
+            "statusCode": status,
+            "error": "Bad Request",
+            "code": "stagehand_unavailable",
+            "message": "stagehand is not enabled",
+        },
+    )
+
+
+async def test_unavailable_built_in_extension_falls_back_to_one_upload(
+    fake_api: FakeBrowserbaseAPI,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    fake_api.create_errors = [_unavailable_error()]
+    options = BrowserbaseSessionCreateParams(stagehand=True, user_metadata={"tenant": "acme"})
+
+    with caplog.at_level("WARNING", logger="stagehand.browserbase_session"):
+        session = await _BrowserbaseSessionClient(fake_api).create_session(options)
+    await session.close()
+
+    assert fake_api.upload_calls == [b"archive"]
+    assert len(fake_api.create_calls) == 2
+    assert fake_api.create_calls[0][0].stagehand is True
+    fallback_options, metadata, extension_id = fake_api.create_calls[1]
+    assert "extra_body" not in _session_create_kwargs(
+        fallback_options, user_metadata=metadata, extension_id=extension_id
+    )
+    assert extension_id == "uploaded-extension"
+    assert metadata == {
+        "tenant": "acme",
+        "stagehand": "true",
+        "stagehand_sdk_language": "python",
+        "stagehand_sdk_version": STAGEHAND_SDK_VERSION,
+    }
+    assert fake_api.release_calls == ["session-id"]
+    assert fake_api.delete_calls == ["uploaded-extension"]
+    warnings = [record for record in caplog.records if record.levelname == "WARNING"]
+    assert len(warnings) == 1
+    assert "not available for this project or region" in warnings[0].getMessage()
+
+
+async def test_failed_fallback_create_surfaces_normally(
+    fake_api: FakeBrowserbaseAPI,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    fake_api.create_errors = [_unavailable_error(), _unavailable_error()]
+
+    with (
+        caplog.at_level("WARNING", logger="stagehand.browserbase_session"),
+        pytest.raises(BrowserbaseSessionError, match="^Failed to create a Browserbase session$"),
+    ):
+        await _BrowserbaseSessionClient(fake_api).create_session(
+            BrowserbaseSessionCreateParams(stagehand=True)
+        )
+
+    assert len(fake_api.create_calls) == 2
+    assert fake_api.upload_calls == [b"archive"]
+    assert fake_api.delete_calls == ["uploaded-extension"]
+    assert len([record for record in caplog.records if record.levelname == "WARNING"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("options", "error"),
+    [
+        (BrowserbaseSessionCreateParams(stagehand=True), _api_status_error(400)),
+        (
+            BrowserbaseSessionCreateParams(stagehand=True),
+            _api_status_error(400, {"code": "something_else"}),
+        ),
+        (BrowserbaseSessionCreateParams(stagehand=True), _unavailable_error(403)),
+        (
+            BrowserbaseSessionCreateParams(stagehand=True, extension_id="caller-extension"),
+            _unavailable_error(),
+        ),
+        (BrowserbaseSessionCreateParams(), _unavailable_error()),
+    ],
+)
+async def test_create_does_not_fall_back_without_the_unavailable_code(
+    fake_api: FakeBrowserbaseAPI,
+    caplog: pytest.LogCaptureFixture,
+    options: BrowserbaseSessionCreateParams,
+    error: APIStatusError,
+) -> None:
+    fake_api.create_error = error
+    with (
+        caplog.at_level("WARNING", logger="stagehand.browserbase_session"),
+        pytest.raises(BrowserbaseSessionError),
+    ):
+        await _BrowserbaseSessionClient(fake_api).create_session(options)
+
+    assert len(fake_api.create_calls) == 1
+    assert len(fake_api.upload_calls) == (0 if options.stagehand else 1)
+    assert [record for record in caplog.records if record.levelname == "WARNING"] == []
 
 
 @pytest.mark.parametrize(

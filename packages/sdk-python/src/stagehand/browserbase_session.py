@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -16,6 +17,14 @@ if TYPE_CHECKING:
 
 DEFAULT_BROWSERBASE_URL = "https://api.browserbase.com"
 
+_LOGGER = logging.getLogger(__name__)
+
+_BUILT_IN_EXTENSION_UNAVAILABLE_CODE = "stagehand_unavailable"
+
+_BUILT_IN_EXTENSION_FALLBACK_WARNING = (
+    "Browserbase's built-in Stagehand extension is not available for this project or region, "
+    "so Stagehand uploaded its bundled extension for this session."
+)
 
 _BUILT_IN_EXTENSION_HINT = (
     "If Browserbase's built-in Stagehand extension is not available for this project or region "
@@ -31,6 +40,15 @@ def _is_bad_request(error: Exception) -> bool:
     from browserbase import APIStatusError
 
     return isinstance(error, APIStatusError) and error.status_code == 400
+
+
+def _is_built_in_extension_unavailable(error: Exception) -> bool:
+    from browserbase import APIStatusError
+
+    if not isinstance(error, APIStatusError) or error.status_code != 400:
+        return False
+    body = error.body
+    return isinstance(body, dict) and bool(body.get("code") == _BUILT_IN_EXTENSION_UNAVAILABLE_CODE)
 
 
 def _session_create_kwargs(
@@ -261,21 +279,32 @@ class _BrowserbaseSessionClient:
             **(options.user_metadata or {}),
             **STAGEHAND_SESSION_METADATA,
         }
+        created: tuple[str, str] | None = None
         try:
-            raw_session_id, raw_cdp_url = await self._api.create_session(
+            created = await self._api.create_session(
                 options,
                 user_metadata=user_metadata,
                 extension_id=extension_id,
             )
         except BaseException as error:
             await self._delete_extension_best_effort(owned_extension_id)
-            if isinstance(error, Exception):
+            if not isinstance(error, Exception):
+                raise
+            fall_back_to_upload = (
+                options.stagehand
+                and caller_extension_id is None
+                and _is_built_in_extension_unavailable(error)
+            )
+            if not fall_back_to_upload:
                 message = "Failed to create a Browserbase session"
                 if options.stagehand and _is_bad_request(error):
                     message += f". {_BUILT_IN_EXTENSION_HINT}"
                 raise BrowserbaseSessionError(message) from None
-            raise
+        if created is None:
+            _LOGGER.warning(_BUILT_IN_EXTENSION_FALLBACK_WARNING)
+            return await self.create_session(options.model_copy(update={"stagehand": None}))
 
+        raw_session_id, raw_cdp_url = created
         session_id = raw_session_id.strip()
         cdp_url = raw_cdp_url.strip()
         if not session_id or not cdp_url:
