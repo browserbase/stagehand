@@ -1,10 +1,17 @@
 /// <reference types="chrome" />
+import { RPCRouter } from "../../../extension/rpcRouter.js";
+import { createStagehandRuntime } from "../../../extension/runtime.js";
 
 import { trace } from "@opentelemetry/api";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LocatorChain, LocatorQueryStep } from "@browserbasehq/stagehand-protocol/types";
+import type {
+  LocatorChain,
+  RoleSelectorQuery,
+  LocatorQueryStep,
+  StagehandRpcRequest,
+} from "@browserbasehq/stagehand-protocol/types";
 import type { ElementChainResolution } from "../../../extension/dom/locatorScripts/resolveElementChain.js";
 import type { CDPSessionLike } from "../../../extension/understudy/cdp.js";
 import { StagehandLogger } from "../../../extension/logger.js";
@@ -12,13 +19,12 @@ import { browserWebSocketFactory } from "../../../extension/understudy/browserWe
 import { BrowserContext } from "../../../extension/understudy/context.js";
 import type { ElementChainTarget } from "../../../extension/understudy/elementChainResolver.js";
 import { FrameChainResolver } from "../../../extension/understudy/frameChainResolver.js";
-import { Locator } from "../../../extension/understudy/locator.js";
 import type { Page } from "../../../extension/understudy/page.js";
 import { Progress } from "../../../extension/understudy/progress.js";
 import { launchLocalBrowser } from "../../src/browser/localBrowser.js";
 import { startFixtureServer, type FixtureServer } from "../integration/_support.js";
 
-const query = (kind: "css" | "xpath" | "text", value: string): LocatorQueryStep => ({
+const query = (kind: "css" | "xpath" | "text" | "textMatch", value: string): LocatorQueryStep => ({
   type: "query",
   selector: { kind, value },
 });
@@ -249,22 +255,26 @@ describe("iframe chain resolution in Chrome", () => {
       expect(page.getSessionForFrame(target.frameId)).toBe(target.session);
       expect(await ids([target])).toEqual(["save"]);
       const frame = page.frameForId(target.frameId);
-      // Make selector re-resolution pick the wrong button.
-      await frame.evaluate(() => {
-        const duplicate = document.createElement("button");
-        duplicate.id = "save";
-        duplicate.textContent = "Wrong button";
-        document.body.prepend(duplicate);
+      const send = target.session.send.bind(target.session);
+      let inserted = false;
+      vi.spyOn(target.session, "send").mockImplementation(async (method, params) => {
+        if (
+          !inserted &&
+          method === "DOM.resolveNode" &&
+          (params as { backendNodeId?: number }).backendNodeId === target.backendNodeId
+        ) {
+          inserted = true;
+          await frame.evaluate(() => {
+            const duplicate = document.createElement("button");
+            duplicate.id = "save";
+            duplicate.textContent = "Wrong button";
+            document.body.prepend(duplicate);
+          });
+        }
+        return send(method, params);
       });
-      const locator = new Locator(frame, "#save");
-      locator.resolveNode = async () => {
-        const { object } = await target.session.send<{ object: { objectId: string } }>(
-          "DOM.resolveNode",
-          { backendNodeId: target.backendNodeId },
-        );
-        return { objectId: object.objectId, nodeId: null };
-      };
-      await locator.click();
+      await wireClient()("locator.click", { chain: { steps } });
+      expect(inserted).toBe(true);
       expect(
         await frame.evaluate(() =>
           Array.from(
@@ -275,6 +285,106 @@ describe("iframe chain resolution in Chrome", () => {
       ).toEqual(["no", "yes"]);
     },
   );
+  function wireClient() {
+    const runtime = createStagehandRuntime();
+    runtime.registerPage(page);
+    const router = new RPCRouter(runtime);
+    return (method: string, params: Record<string, unknown>) =>
+      router.route(
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method,
+          params: { page_id: page.pageId, ...params },
+        } as StagehandRpcRequest,
+        { logger: page.logger, telemetryScope: Symbol("chain-test") },
+      );
+  }
+
+  it("routes fill, type, selection & file upload options to exact chain targets", async () => {
+    await page.evaluate(() => {
+      document.body.innerHTML =
+        '<section><input id="text"><select><option value="a">A</option><option value="b">B</option></select><input type="file"></section>';
+    });
+    const send = wireClient();
+    const field = (selector: string) => ({ steps: [css("section"), css(selector)] });
+    await send("locator.fill", {
+      chain: field("#text"),
+      value: "hello",
+      options: { timeout: 5000 },
+    });
+    expect(await send("locator.input_value", { chain: field("#text") })).toBe("hello");
+    await send("locator.type", { chain: field("#text"), text: "!", options: { delay: 1 } });
+    expect(await send("locator.input_value", { chain: field("#text") })).toBe("hello!");
+    expect(await send("locator.select_option", { chain: field("select"), values: ["b"] })).toEqual([
+      "b",
+    ]);
+    await send("locator.set_input_files", {
+      chain: field("[type=file]"),
+      files: [{ name: "hello.txt", data: "aGVsbG8=" }],
+    });
+    expect(
+      await page.evaluate(
+        () => document.querySelector<HTMLInputElement>("[type=file]")!.files![0].name,
+      ),
+    ).toBe("hello.txt");
+  });
+
+  it("masks all chain targets in their owning documents & cleans the overlays", async () => {
+    await mixedScopes();
+    const [target] = await targets([css("iframe"), css("#save")]);
+    const child = page.frameForId(target.frameId);
+    const send = page.mainSession.send.bind(page.mainSession);
+    let masksAtCapture: number[] | undefined;
+    vi.spyOn(page.mainSession, "send").mockImplementation(async (method, params) => {
+      if (method === "Page.captureScreenshot") {
+        const count = () => document.querySelectorAll("[data-stagehand-mask]").length;
+        masksAtCapture = [await page.evaluate(count), await child.evaluate(count)];
+      }
+      return send(method, params);
+    });
+    const result = (await wireClient()("page.screenshot", {
+      options: {
+        mask: [{ page_id: page.pageId, chain: { steps: [css(".scope"), css("button")] } }],
+      },
+    })) as { data: string };
+    expect(result.data.length).toBeGreaterThan(0);
+    expect(masksAtCapture).toEqual([2, 3]);
+    expect(
+      await page.evaluate(() => document.querySelectorAll("[data-stagehand-mask]").length),
+    ).toBe(0);
+    expect(
+      await child.evaluate(() => document.querySelectorAll("[data-stagehand-mask]").length),
+    ).toBe(0);
+  });
+
+  it("scopes snapshots to the exact chain target & excludes all requested matches", async () => {
+    await addFrame("/child", true);
+    const operation = new Progress("chain snapshot", 10_000);
+    const chain: LocatorChain = { steps: [css("iframe"), css("section")] };
+    try {
+      const scoped = await page.captureSnapshot({ focusLocator: { chain } }, operation);
+      expect(scoped.combinedTree).toContain("Save");
+      expect(scoped.combinedTree).not.toContain("Outside");
+      expect(scoped.combinedTree).not.toContain("Shadow save");
+      expect(
+        Object.values(scoped.combinedXpathMap).some((path) => path.includes("/iframe[1]/html[1]")),
+      ).toBe(true);
+      const excluded = await page.captureSnapshot(
+        { ignoreLocators: [{ chain: { steps: [css("iframe"), css("button")] } }] },
+        operation,
+      );
+      expect(excluded.combinedTree).toContain("Outside");
+      expect(excluded.combinedTree).not.toContain("Save");
+      expect(excluded.combinedTree).not.toContain("Shadow save");
+      await expect(
+        page.captureSnapshot({ focusLocator: { chain: { steps: [css(".missing")] } } }, operation),
+      ).rejects.toThrow("scope did not match");
+    } finally {
+      operation.dispose();
+    }
+  });
+
   async function mixedScopes() {
     await page.evaluate(() => {
       document.body.innerHTML = '<section class="scope"><button id="a">Save</button></section>';
@@ -306,6 +416,29 @@ describe("iframe chain resolution in Chrome", () => {
     expect(await targets([css(".scope"), { type: "nth", index: 9 }, css("button")])).toEqual([]);
   });
 
+  it("preserves filtered order across documents in all, count & selected modes", async () => {
+    await mixedScopes();
+    const steps: LocatorChain["steps"] = [
+      css(".scope"),
+      css("button"),
+      { type: "filter", hasText: "save", hasNotText: "shadow" },
+    ];
+    const all = await targets(steps);
+    expect(await ids(all)).toEqual(["a", "save", "b"]);
+    expect(await resolve(steps, "count")).toEqual({ mode: "count", count: 3 });
+    expect(await resolve(steps, { mode: "selected", index: 1 })).toEqual({
+      mode: "selected",
+      targets: [all[1]],
+    });
+    expect(await ids(await targets([...steps, { type: "nth", index: 2 }]))).toEqual(["b"]);
+    expect(await targets([...steps, { type: "nth", index: 3 }])).toEqual([]);
+    expect(await ids(await targets([css(".scope, body"), css("button"), steps[2]!]))).toEqual([
+      "a",
+      "b",
+      "save",
+    ]);
+  });
+
   it("deduplicates overlapping scopes by document identity before selecting positions", async () => {
     await mixedScopes();
     await page.evaluate(() => {
@@ -316,7 +449,6 @@ describe("iframe chain resolution in Chrome", () => {
     });
     const steps: LocatorChain["steps"] = [css(".scope, body"), css("button")];
     const all = await targets(steps);
-    // body comes first, so its ordinary descendants precede the child document.
     expect(await ids(all)).toEqual(["a", "b", "same", "same", "save", "open-save", "closed-save"]);
     expect(all[2].backendNodeId).not.toBe(all[3].backendNodeId);
     expect(await ids(await targets([...steps, { type: "nth", index: 4 }]))).toEqual(["save"]);
@@ -346,7 +478,12 @@ describe("iframe chain resolution in Chrome", () => {
     return { calls, stop: () => spies.forEach((spy) => spy.mockRestore()) };
   }
 
-  it.each([query("css", "button"), query("text", "Save"), query("xpath", ".//button")])(
+  it.each([
+    query("css", "button"),
+    query("text", "Save"),
+    query("xpath", ".//button"),
+    query("textMatch", "Save"),
+  ])(
     "batches $selector.kind scopes at 500 & 1,000 matches per document",
     async (selector) => {
       await mixedScopes();
@@ -389,8 +526,7 @@ describe("iframe chain resolution in Chrome", () => {
           const queries = traffic.calls.filter((call) =>
             String(call.params?.functionDeclaration).includes("this.query("),
           );
-          expect(queries).toHaveLength(3); // initial main query, main scopes, child document
-          // One describe enters the iframe; only requested final targets add describes.
+          expect(queries).toHaveLength(3);
           expect(traffic.calls.filter((call) => call.method === "DOM.describeNode")).toHaveLength(
             1 + (mode.mode === "count" ? 0 : mode.mode === "all" ? 2 * size : 1),
           );
@@ -410,6 +546,82 @@ describe("iframe chain resolution in Chrome", () => {
     },
     30_000,
   );
+
+  it("batches text filters at 500 & 1,000 candidates per document", async () => {
+    await mixedScopes();
+    const [childTarget] = await targets([css("iframe"), css("#save")]);
+    const child = page.frameForId(childTarget.frameId);
+    for (const size of [500, 1000]) {
+      await page.evaluate((size) => {
+        for (const [side, section] of Array.from(document.querySelectorAll("section")).entries()) {
+          section.innerHTML = Array.from(
+            { length: size / 2 },
+            (_, i) =>
+              '<div class="card">Billing <button id="main-' +
+              ((side * size) / 2 + i) +
+              '">' +
+              (i % 2 ? "Archived" : "Pay") +
+              "</button></div>",
+          ).join("");
+        }
+      }, size);
+      await child.evaluate((size) => {
+        document.body.innerHTML = Array.from(
+          { length: size },
+          (_, i) =>
+            '<div class="card">Billing <button id="child-' +
+            i +
+            '">' +
+            (i % 2 ? "Archived" : "Pay") +
+            "</button></div>",
+        ).join("");
+      }, size);
+      const steps: LocatorChain["steps"] = [
+        css(".scope"),
+        css(".card"),
+        { type: "filter", hasText: "Billing", hasNotText: "Archived" },
+        css("button"),
+      ];
+      for (const mode of [
+        { mode: "count" },
+        { mode: "selected", index: size / 4 },
+      ] satisfies ElementChainResolution[]) {
+        const traffic = recordTraffic();
+        let result;
+        try {
+          result = await resolve(steps, mode);
+        } finally {
+          traffic.stop();
+        }
+        const filters = traffic.calls.filter((call) =>
+          String(call.params?.functionDeclaration).includes("this.filter("),
+        );
+        expect(filters).toHaveLength(2);
+        for (const call of filters) {
+          expect((call.params!.arguments as { value: unknown }[])[1].value).toHaveLength(size);
+          expect((call.result as { result: { value: unknown } }).result.value).toHaveLength(
+            size / 2,
+          );
+        }
+        expect(
+          traffic.calls.filter((call) =>
+            String(call.params?.functionDeclaration).includes("this.query("),
+          ),
+        ).toHaveLength(5);
+        expect(traffic.calls.filter(({ method }) => method === "DOM.describeNode")).toHaveLength(
+          mode.mode === "count" ? 1 : 2,
+        );
+        expect(
+          traffic.calls.filter(({ method }) => method === "Runtime.releaseObjectGroup"),
+        ).toHaveLength(2);
+        expect(
+          traffic.calls.filter(({ method }) => method === "Runtime.releaseObject"),
+        ).toHaveLength(0);
+        if (result.mode === "count") expect(result.count).toBe(size);
+        else expect(await ids(result.targets)).toEqual(["child-0"]);
+      }
+    }
+  }, 30_000);
 
   it("releases temporary objects in every session while consumer handles stay usable", async () => {
     await mixedScopes();
@@ -535,4 +747,389 @@ describe("iframe chain resolution in Chrome", () => {
       expect(releases).toEqual(expect.arrayContaining(["main", "child"]));
     },
   );
+  describe("role chains", () => {
+    const role = (
+      value: RoleSelectorQuery["value"],
+      options: Omit<RoleSelectorQuery, "kind" | "value"> = {},
+    ): LocatorQueryStep => ({
+      type: "query",
+      selector: { kind: "role", value, ...options },
+    });
+
+    it.each(["comment", "mark", "suggestion"] as const)(
+      "resolves scoped %s roles",
+      async (value) => {
+        await page.evaluate((value) => {
+          document.body.innerHTML =
+            `<section id="scope"><div id="target" role="${value}"><span role="deletion">Old</span><span role="insertion">New</span></div></section>` +
+            `<div role="${value}">Outside</div>`;
+        }, value);
+        expect(await ids(await targets([css("#scope"), role(value)]))).toEqual(["target"]);
+      },
+    );
+
+    it("preserves DOM scope/order despite AX ownership & supports later queries & indices", async () => {
+      await page.evaluate(() => {
+        document.body.innerHTML =
+          '<span id="label" hidden>Save</span>' +
+          '<section class="scope" role="group" aria-label="Editor"><button id="a" aria-owns="outside" aria-labelledby="label"><span id="inner">Save</span></button>' +
+          '<div class="scope"><button id="b">Save</button></div></section><button id="outside">Save</button>';
+        document.body.setAttribute("aria-owns", "outside a");
+      });
+      expect(await ids(await targets([role("button")]))).toEqual(["a", "b", "outside"]);
+      expect(await ids(await targets([css(".scope"), role("button")]))).toEqual(["a", "b"]);
+      expect(await resolve([css("#a"), role("button")], "count")).toEqual({
+        mode: "count",
+        count: 0,
+      });
+      expect(
+        await ids(
+          await targets([
+            role("group", { name: "Editor" }),
+            role("button", { name: "Save", exact: true }),
+            { type: "nth", index: 0 },
+            css("span"),
+          ]),
+        ),
+      ).toEqual(["inner"]);
+      expect(
+        await ids(await targets([css(".scope"), role("button"), { type: "nth", index: 1 }])),
+      ).toEqual(["b"]);
+      expect(await resolve([role("button"), { type: "nth", index: 99 }], "count")).toEqual({
+        mode: "count",
+        count: 0,
+      });
+    });
+
+    it.each(["open", "closed"] as const)("keeps CSS ordering across %s roots", async (mode) => {
+      await page.evaluate((mode) => {
+        document.body.innerHTML = '<div id="host"></div><button id="light">Light</button>';
+        document.getElementById("host")!.attachShadow({ mode }).innerHTML =
+          '<button id="shadow">Shadow</button>';
+      }, mode);
+      for (const selector of [css("button"), role("button")]) {
+        expect(await ids(await targets([selector]))).toEqual(["light", "shadow"]);
+        expect(await ids(await targets([selector, { type: "nth", index: 1 }]))).toEqual(["shadow"]);
+      }
+    });
+
+    it.each([
+      {
+        property: "checked",
+        html: '<input type="checkbox">',
+        query: role("checkbox", { checked: false }),
+        value: true,
+        count: 0,
+      },
+      {
+        property: "indeterminate",
+        html: '<input type="checkbox">',
+        query: role("checkbox", { checked: false }),
+        value: true,
+        count: 0,
+      },
+      {
+        property: "selected",
+        html: "<select multiple><option>Item</option></select>",
+        query: role("option", { selected: false }),
+        value: true,
+        count: 0,
+      },
+      {
+        property: "value",
+        html: '<input type="button" value="Before">',
+        query: role("button", { name: "Before" }),
+        value: "After",
+        count: 0,
+      },
+      {
+        property: "value",
+        html: "<textarea>Before</textarea>",
+        query: role("textbox"),
+        value: "After",
+        count: 1,
+      },
+    ])(
+      "reads current native $property on each query for $html",
+      async ({ property, html, query, value, count }) => {
+        await page.evaluate((html) => {
+          document.body.innerHTML = '<div id="host"></div>';
+          const root = document.getElementById("host")!.attachShadow({ mode: "closed" });
+          root.innerHTML = html;
+          (globalThis as unknown as { control: Element }).control =
+            root.querySelector("input,textarea,option")!;
+        }, html);
+        expect(await resolve([query], "count")).toEqual({ mode: "count", count: 1 });
+        await page.evaluate(
+          ({ property, value }) => {
+            const { control } = globalThis as unknown as { control: Element };
+            Reflect.set(control, property, value);
+          },
+          { property, value },
+        );
+        expect(await resolve([query], "count")).toEqual({ mode: "count", count });
+      },
+    );
+
+    it("restarts the prefix if its scope detaches before role capture", async () => {
+      await page.evaluate(() => {
+        document.body.innerHTML = '<section class="scope"><button id="old">Save</button></section>';
+      });
+      const session = page.mainFrame().session;
+      const send = session.send.bind(session);
+      let captures = 0;
+      vi.spyOn(session, "send").mockImplementation(async (method, params) => {
+        if (
+          method === "Runtime.callFunctionOn" &&
+          String((params as { functionDeclaration?: string }).functionDeclaration).includes(
+            "this.roleCandidates(",
+          ) &&
+          ++captures === 1
+        ) {
+          await page.evaluate(() => {
+            document.querySelector(".scope")!.outerHTML =
+              '<section class="scope"><button id="new">Save</button></section>';
+          });
+        }
+        return send(method, params);
+      });
+      expect(await ids(await targets([css(".scope"), role("button")]))).toEqual(["new"]);
+      expect(captures).toBe(2);
+    });
+
+    it.each([false, true])(
+      "keeps child documents separate & enters same/cross-origin frames: %s",
+      async (crossOrigin) => {
+        await addFrame("/child", crossOrigin);
+        expect(await ids(await targets([role("button")]))).toEqual(["outside"]);
+        expect(await ids(await targets([css("iframe"), role("button", { name: "save" })]))).toEqual(
+          ["save", "open-save", "closed-save"],
+        );
+        expect(
+          await ids(
+            await targets([
+              css("iframe"),
+              { type: "frame", selector: { kind: "role", value: "button", name: "Shadow save" } },
+            ]),
+          ),
+        ).toEqual(["open-save", "closed-save"]);
+        expect(await ids(await targets([css("iframe"), css("#closed"), role("button")]))).toEqual([
+          "closed-save",
+        ]);
+      },
+    );
+
+    it("interleaves documents & preserves all/count/selected result contracts", async () => {
+      await mixedScopes();
+      const steps: LocatorChain["steps"] = [css(".scope"), role("button")];
+      expect(await ids(await targets(steps))).toEqual([
+        "a",
+        "save",
+        "open-save",
+        "closed-save",
+        "b",
+      ]);
+      expect(await resolve(steps, "count")).toEqual({ mode: "count", count: 5 });
+      const selected = await resolve(steps, { mode: "selected", index: 4 });
+      if (selected.mode === "count") throw new Error("Expected selected target");
+      expect(await ids(selected.targets)).toEqual(["b"]);
+    });
+
+    it("matches native states & names through the role selector schema", async () => {
+      await page.evaluate(() => {
+        document.body.innerHTML =
+          '<input id="checked" type="checkbox" checked aria-label=" Ready ">' +
+          '<button id="disabled" disabled>Save</button><button hidden>Save</button>' +
+          '<img id="image" alt="Diagram"><h3 id="heading">Report</h3>' +
+          '<div role="listbox"><div role="option" aria-checked="true" id="option">Item</div></div>' +
+          '<div role="tree"><div role="treeitem" aria-checked="mixed" id="treeitem">Branch</div></div>' +
+          '<div role="grid"><div role="row"><div role="columnheader" aria-selected="true" id="header">Column</div></div></div>';
+      });
+      expect(
+        await ids(await targets([role("checkbox", { checked: true, name: "ready" })])),
+      ).toEqual(["checked"]);
+      expect(
+        await ids(await targets([role("button", { disabled: true, name: "Save", exact: true })])),
+      ).toEqual(["disabled"]);
+      expect(await ids(await targets([role("img", { name: "Diagram" })]))).toEqual(["image"]);
+      expect(await ids(await targets([role("heading", { level: 3 })]))).toEqual(["heading"]);
+      expect(await ids(await targets([role("option", { checked: true })]))).toEqual(["option"]);
+      expect(await ids(await targets([role("treeitem", { checked: "mixed" })]))).toEqual([
+        "treeitem",
+      ]);
+      expect(await ids(await targets([role("columnheader", { selected: true })]))).toEqual([
+        "header",
+      ]);
+    });
+
+    it("reads changed prefixes, external labels, & roles on fresh queries", async () => {
+      await page.evaluate(() => {
+        document.body.innerHTML =
+          '<span id="label" hidden>Before</span><section class="scope"><button id="old" aria-labelledby="label"></button></section>' +
+          '<section id="new"><div id="new-target" role="link" aria-labelledby="label"></div></section>';
+      });
+      expect(await ids(await targets([css(".scope"), role("button", { name: "Before" })]))).toEqual(
+        ["old"],
+      );
+      await page.evaluate(() => {
+        document.querySelector(".scope")!.classList.remove("scope");
+        document.getElementById("new")!.className = "scope";
+        document.getElementById("label")!.textContent = "After";
+        document.getElementById("new-target")!.setAttribute("role", "button");
+      });
+      expect(await ids(await targets([css(".scope"), role("button", { name: "After" })]))).toEqual([
+        "new-target",
+      ]);
+      expect(await resolve([css(".scope"), role("button", { name: "Before" })], "count")).toEqual({
+        mode: "count",
+        count: 0,
+      });
+    });
+
+    it.each(["open", "closed"] as const)(
+      "reads changed names & newly attached %s roots on fresh queries",
+      async (mode) => {
+        await page.evaluate((mode) => {
+          document.body.innerHTML = '<div id="host"></div><div id="new-host"></div>';
+          const root = document.getElementById("host")!.attachShadow({ mode });
+          root.innerHTML = '<button id="shadow">Before</button>';
+          (globalThis as unknown as { mutateRoot: () => void }).mutateRoot = () => {
+            root.querySelector("button")!.textContent = "After";
+            document.getElementById("new-host")!.attachShadow({ mode }).innerHTML =
+              '<button id="added">After</button>';
+          };
+        }, mode);
+        expect(await ids(await targets([role("button", { name: "Before" })]))).toEqual(["shadow"]);
+        await page.evaluate("globalThis.mutateRoot()");
+        expect(await ids(await targets([role("button", { name: "After" })]))).toEqual([
+          "shadow",
+          "added",
+        ]);
+        expect(await resolve([role("button", { name: "Before" })], "count")).toEqual({
+          mode: "count",
+          count: 0,
+        });
+      },
+    );
+
+    it.each(["until-deadline", "none"] as const)(
+      "resolves during unrelated animation with readiness retries %s",
+      async (readinessRetries) => {
+        resolver = new FrameChainResolver(page, page.mainFrame(), { readinessRetries });
+        await page.evaluate(() => {
+          document.body.innerHTML =
+            '<section class="scope"><button id="save">Save</button></section><div id="animated"></div>';
+          const state = { ticks: 0, frame: 0 };
+          (globalThis as unknown as { animation: typeof state }).animation = state;
+          const element = document.getElementById("animated")!;
+          const tick = () => {
+            element.style.transform = `translateX(${++state.ticks % 100}px)`;
+            state.frame = requestAnimationFrame(tick);
+          };
+          tick();
+        });
+        const session = page.mainFrame().session;
+        const send = session.send.bind(session);
+        let queries = 0;
+        let mutationsDuringQuery = 0;
+        vi.spyOn(session, "send").mockImplementation(async (method, params) => {
+          const result = await send(method, params);
+          if (method === "Accessibility.queryAXTree") {
+            queries++;
+            mutationsDuringQuery += await page.evaluate(async () => {
+              const { animation } = globalThis as unknown as { animation: { ticks: number } };
+              const before = animation.ticks;
+              await new Promise<void>((resolve) =>
+                requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+              );
+              return animation.ticks - before;
+            });
+          }
+          return result;
+        });
+        try {
+          expect(
+            await ids(await targets([css(".scope"), role("button", { name: "Save" })])),
+          ).toEqual(["save"]);
+          expect(mutationsDuringQuery).toBeGreaterThan(0);
+          expect(queries).toBe(1);
+        } finally {
+          await page.evaluate(() => {
+            const { animation } = globalThis as unknown as { animation: { frame: number } };
+            cancelAnimationFrame(animation.frame);
+          });
+        }
+      },
+    );
+
+    it("releases captured handles after an AX failure", async () => {
+      const session = page.mainFrame().session;
+      const send = session.send.bind(session);
+      const handles: string[] = [];
+      vi.spyOn(session, "send").mockImplementation(async (method, params) => {
+        if (method === "Accessibility.queryAXTree") throw new Error("test AX failure");
+        const result = await send(method, params);
+        const objectId = (result as { result?: { objectId?: string } }).result?.objectId;
+        if ((params as { objectGroup?: string })?.objectGroup && objectId) handles.push(objectId);
+        return result;
+      });
+      await expect(resolve([role("button")], "count")).rejects.toThrow("test AX failure");
+      expect(handles.length).toBeGreaterThan(1);
+      for (const objectId of handles) {
+        await expect(
+          send("Runtime.callFunctionOn", {
+            objectId,
+            functionDeclaration: "function() { return true; }",
+          }),
+        ).rejects.toThrow();
+      }
+    });
+
+    it.each(["button", "img"] as const)(
+      "keeps %s query call counts constant at 500 & 1,000 scopes, including role-to-CSS chains",
+      async (queryRole) => {
+        const callCounts: number[] = [];
+        const payloadSizes: number[] = [];
+        for (const size of [500, 1000]) {
+          await page.evaluate(
+            ({ size, queryRole }) => {
+              document.body.innerHTML = Array.from(
+                { length: size },
+                (_, i) =>
+                  `<section class="card"><div role="${queryRole}" aria-label="Save"><span id="label-${i}">Save</span></div></section>`,
+              ).join("");
+            },
+            { size, queryRole },
+          );
+          const traffic = recordTraffic();
+          try {
+            expect(
+              await resolve(
+                [css(".card"), role(queryRole, { name: "Save" }), css("span")],
+                "count",
+              ),
+            ).toEqual({ mode: "count", count: size });
+          } finally {
+            traffic.stop();
+          }
+          const queryCalls = traffic.calls.filter(({ method }) =>
+            ["Runtime.callFunctionOn", "Accessibility.queryAXTree"].includes(method),
+          );
+          callCounts.push(queryCalls.length);
+          expect(
+            traffic.calls.filter(({ method }) => method === "Accessibility.queryAXTree"),
+          ).toHaveLength(queryRole === "img" ? 2 : 1);
+          expect(
+            traffic.calls.some(({ method }) =>
+              ["DOM.resolveNode", "DOM.describeNode", "Runtime.getProperties"].includes(method),
+            ),
+          ).toBe(false);
+          payloadSizes.push(JSON.stringify(queryCalls.map(({ result }) => result)).length);
+        }
+        expect(callCounts[0]).toBe(callCounts[1]);
+        expect(callCounts[0]).toBeLessThanOrEqual(queryRole === "img" ? 7 : 6);
+        expect(payloadSizes[1]).toBeGreaterThan(payloadSizes[0]);
+      },
+    );
+  });
 });

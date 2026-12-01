@@ -1,13 +1,14 @@
-/**
- * Normalizes a URL-like string by adding a scheme if it looks like a bare host.
- *
- * Returns the input unchanged if it already has a scheme, contains spaces,
- * or doesn't look like a valid host (no dots, not localhost, not an IP).
- *
- * Uses http:// for localhost and 127.0.0.1, https:// for everything else.
- */
+// [::1] and IPv4-mapped 127.0.0.0/8, as canonicalized by URL (e.g. [::ffff:7f00:1]).
+const LOOPBACK_IPV6 = /^\[(?:::1|::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4})\]$/;
+
 export function normalizeUrlScheme(input: string): string {
   if (hasScheme(input)) return input;
+  if (input.startsWith("[")) {
+    const parsed = URL.parse(`http://${input}`);
+    if (!parsed?.hostname.startsWith("[") || parsed.username || parsed.password) return input;
+    const scheme = LOOPBACK_IPV6.test(parsed.hostname) ? "http://" : "https://";
+    return scheme + input;
+  }
   if (!looksLikeHost(input)) return input;
   const scheme = needsHttp(input) ? "http://" : "https://";
   return scheme + input;
