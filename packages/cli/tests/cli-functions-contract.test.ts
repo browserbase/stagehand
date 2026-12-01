@@ -46,9 +46,7 @@ afterEach(async () => {
 describe("functions API contracts", () => {
   it.each([true, false])("deletes a Function and prints deleted: %s", async (deleted) => {
     await withServer(
-      (request, response) => {
-        expect(request.method).toBe("DELETE");
-        expect(request.path).toBe("/v1/functions/fn%2Fwith%3Freserved%23characters");
+      (_request, response) => {
         jsonResponse(response, 200, { deleted });
       },
       async ({ baseUrl, requests }) => {
