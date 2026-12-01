@@ -450,7 +450,7 @@ async function clearTags(page: Page): Promise<void> {
 ```typescript
 // Find all elements rendered in red
 const redElements = await locateByColor(page, "rgb(255, 0, 0)");
-if (redElements.length > 0) await redElements[0].click();
+console.log(`Found ${redElements.length} visible red elements`);
 await clearTags(page);
 ```
 
@@ -820,10 +820,11 @@ SELECTORS
 - Go SDK: getByRole, getByText, and locator.locator() are not yet available.
   Use CSS, XPath, or tagAndLocate below.
 
-TAG AND LOCATE (custom queries the built-ins don't cover)
-Use the built-in page.getByRole() and page.getByText() for role and text
-queries. For queries they don't support (computed style, geometry), stamp
-matches with an attribute in page.evaluate(), then address them with a locator:
+TAG AND LOCATE (Go SDK, or custom queries the built-ins don't cover)
+In TypeScript/Python, use page.getByRole() and page.getByText() for role and
+text queries. In Go, or for queries the built-ins don't support (computed style,
+geometry), stamp matches with an attribute in page.evaluate(), then address them
+with a locator:
 
   const TAG = "data-sh-tag";
   async function locateByColor(page, color) {
