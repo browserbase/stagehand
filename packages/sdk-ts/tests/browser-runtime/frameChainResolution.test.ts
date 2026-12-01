@@ -461,21 +461,24 @@ describe("iframe chain resolution in Chrome", () => {
       params?: Record<string, unknown>;
       result?: unknown;
     }[] = [];
-    const spies = [...page.sessions.values()].map((session) => {
-      const send = session.send.bind(session);
-      return vi.spyOn(session, "send").mockImplementation(async (method, params) => {
+    // Observe the connection so sessions attached after recording starts are included.
+    const send = page.conn._sendViaSession.bind(page.conn);
+    const spy = vi
+      .spyOn(page.conn, "_sendViaSession")
+      .mockImplementation(async (sessionId, method, params) => {
+        const session = page.getSessionById(sessionId);
+        if (!session) return send(sessionId, method, params);
         const call: (typeof calls)[number] = {
           session,
           method,
           params: params as Record<string, unknown>,
         };
         calls.push(call);
-        const result = await send(method, params);
+        const result = await send(sessionId, method, params);
         call.result = result;
         return result;
       });
-    });
-    return { calls, stop: () => spies.forEach((spy) => spy.mockRestore()) };
+    return { calls, stop: () => spy.mockRestore() };
   }
 
   it.each([
@@ -624,11 +627,12 @@ describe("iframe chain resolution in Chrome", () => {
   }, 30_000);
 
   it("releases temporary objects in every session while consumer handles stay usable", async () => {
-    await mixedScopes();
     const steps: LocatorChain["steps"] = [css(".scope"), css("button")];
     const traffic = recordTraffic();
     let matches: ElementChainTarget[];
     try {
+      // Start recording before the child session exists to cover late iframe attachment.
+      await mixedScopes();
       matches = await targets(steps);
     } finally {
       traffic.stop();
