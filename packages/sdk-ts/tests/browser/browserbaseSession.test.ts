@@ -412,44 +412,59 @@ describe("Browserbase session creation", () => {
   });
 
   it.each([
-    { status: 400, hinted: true },
-    { status: 401, hinted: false },
-    { status: undefined, hinted: false },
-  ])(
-    "adds the built-in extension hint only to a 400 when stagehand is true (status $status)",
-    async ({ status, hinted }) => {
-      const client = createBrowserbaseSessionClient(
-        "bb_key",
-        "https://api.browserbase.com",
-        {},
-        {
-          browserbase: fakeBrowserbaseApiClient({
-            createSession: vi.fn(async () => {
-              throw status === undefined
-                ? new Error("socket hang up for bb_secret")
-                : apiError(status, "stagehand rejected for bb_secret");
-            }),
-          }),
-          provisionExtension: vi.fn(),
-          readExtensionFingerprint: async () => FINGERPRINT,
-        },
-      );
-
-      const error = await client
-        .createSession({ stagehand: true })
-        .catch((caught: unknown) => caught);
-
-      expect(error).toBeInstanceOf(BrowserbaseSessionError);
-      expect((error as Error).message).toBe(
-        hinted
-          ? "Failed to create a Browserbase session. If Browserbase's built-in Stagehand extension " +
-              "is not available for this project or region yet, remove `stagehand: true` to " +
-              "upload the bundled one."
-          : "Failed to create a Browserbase session",
-      );
-      expect((error as Error).cause).toBeUndefined();
+    {
+      name: "an unavailable built-in extension with a caller extension",
+      params: { stagehand: true, extensionId: "ext_caller" },
+      error: unavailableError,
+      hinted: true,
     },
-  );
+    {
+      name: "a plain 400 with stagehand",
+      params: { stagehand: true },
+      error: () => apiError(400, "stagehand rejected for bb_secret"),
+      hinted: false,
+    },
+    {
+      name: "a 401 with stagehand",
+      params: { stagehand: true },
+      error: () => apiError(401, "stagehand rejected for bb_secret"),
+      hinted: false,
+    },
+    {
+      name: "a transport error with stagehand",
+      params: { stagehand: true },
+      error: () => new Error("socket hang up for bb_secret"),
+      hinted: false,
+    },
+  ])("adds the built-in extension hint only on $name", async ({ params, error, hinted }) => {
+    const client = createBrowserbaseSessionClient(
+      "bb_key",
+      "https://api.browserbase.com",
+      {},
+      {
+        browserbase: fakeBrowserbaseApiClient({
+          createSession: vi.fn(async () => {
+            throw error();
+          }),
+        }),
+        provisionExtension: vi.fn(),
+        readExtensionFingerprint: async () => FINGERPRINT,
+      },
+    );
+
+    const caught = await client.createSession(params).catch((rejection: unknown) => rejection);
+
+    expect(caught).toBeInstanceOf(BrowserbaseSessionError);
+    expect((caught as Error).message).toBe(
+      hinted
+        ? "Failed to create a Browserbase session. Browserbase's built-in Stagehand extension is " +
+            "not available for this project or region yet, and Stagehand did not upload its " +
+            "bundled one because an `extensionId` was passed. Remove `stagehand: true` or the " +
+            "`extensionId`."
+        : "Failed to create a Browserbase session",
+    );
+    expect((caught as Error).cause).toBeUndefined();
+  });
 
   it("uploads the bundled extension once when the built-in extension is unavailable", async () => {
     const emitWarning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
@@ -547,6 +562,40 @@ describe("Browserbase session creation", () => {
     }
   });
 
+  it("surfaces a failed fallback upload without a second create", async () => {
+    const emitWarning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    const uploadError = new Error("upload failed");
+    const createSession = vi
+      .fn<BrowserbaseApiClient["createSession"]>()
+      .mockRejectedValueOnce(unavailableError());
+    const releaseSession = vi.fn(async () => {});
+    const deleteExtension = vi.fn(async () => {});
+    const provisionExtension = vi.fn(async () => {
+      throw uploadError;
+    });
+    const client = createBrowserbaseSessionClient(
+      "bb_key",
+      "https://api.browserbase.com",
+      {},
+      {
+        browserbase: fakeBrowserbaseApiClient({ createSession, releaseSession, deleteExtension }),
+        provisionExtension,
+        readExtensionFingerprint: async () => FINGERPRINT,
+      },
+    );
+
+    try {
+      await expect(client.createSession({ stagehand: true })).rejects.toBe(uploadError);
+      expect(provisionExtension).toHaveBeenCalledOnce();
+      expect(createSession).toHaveBeenCalledOnce();
+      expect(releaseSession).not.toHaveBeenCalled();
+      expect(deleteExtension).not.toHaveBeenCalled();
+      expect(emitWarning).toHaveBeenCalledOnce();
+    } finally {
+      emitWarning.mockRestore();
+    }
+  });
+
   it.each([
     {
       name: "a 400 without the code",
@@ -594,13 +643,20 @@ describe("Browserbase session creation", () => {
     }
   });
 
-  it.each([{}, { stagehand: false }])(
-    "deletes the uploaded extension when session creation fails with %j",
-    async (params) => {
+  it.each([
+    { params: {}, error: () => apiError(400, "stagehand rejected for bb_secret") },
+    {
+      params: { stagehand: false },
+      error: () => apiError(400, "stagehand rejected for bb_secret"),
+    },
+    { params: {}, error: () => new Error("concurrency limit reached") },
+  ])(
+    "deletes the uploaded extension when session creation fails with $params",
+    async ({ params, error: createError }) => {
       const cleanupExtension = vi.fn(async () => {});
       const browserbase = fakeBrowserbaseApiClient({
         createSession: vi.fn(async () => {
-          throw apiError(400, "stagehand rejected for bb_secret");
+          throw createError();
         }),
       });
       const client = createBrowserbaseSessionClient(

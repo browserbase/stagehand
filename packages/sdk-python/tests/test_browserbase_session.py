@@ -38,8 +38,9 @@ from stagehand.browserbase_session import (
     BrowserbaseSessionError,
     _BrowserbaseSessionClient,
     _session_create_kwargs,
+    _stagehand_session_params,
 )
-from stagehand.extension_assets import build_extension_archive
+from stagehand.extension_assets import _extension_fingerprint, build_extension_archive
 
 FINGERPRINT = "a" * 64
 
@@ -49,8 +50,7 @@ class FakeBrowserbaseAPI:
         self.upload_result = "uploaded-extension"
         self.upload_error: Exception | None = None
         self.create_result = ("session-id", "wss://browser")
-        self.create_error: BaseException | None = None
-        self.create_errors: list[BaseException | None] = []
+        self.create_errors: list[BaseException] = []
         self.retrieve_result: tuple[str, str | None, BrowserbaseRegion | None] = (
             "session-id",
             "wss://browser",
@@ -63,6 +63,7 @@ class FakeBrowserbaseAPI:
         self.create_calls: list[
             tuple[BrowserbaseSessionCreateParams, Mapping[str, Any], str | None]
         ] = []
+        self.create_stagehand: list[Mapping[str, Any] | None] = []
         self.retrieve_calls: list[str] = []
         self.release_calls: list[str] = []
         self.delete_calls: list[str] = []
@@ -85,11 +86,12 @@ class FakeBrowserbaseAPI:
         *,
         user_metadata: Mapping[str, Any],
         extension_id: str | None,
+        stagehand: Mapping[str, Any] | None,
     ) -> tuple[str, str]:
         self.create_calls.append((options, user_metadata, extension_id))
-        error = self.create_errors.pop(0) if self.create_errors else self.create_error
-        if error is not None:
-            raise error
+        self.create_stagehand.append(stagehand)
+        if self.create_errors:
+            raise self.create_errors.pop(0)
         return self.create_result
 
     async def retrieve_session(
@@ -216,48 +218,49 @@ def test_session_create_kwargs_omits_absent_optional_fields() -> None:
     assert kwargs["user_metadata"] == {"stagehand": "true"}
 
 
-def test_session_create_kwargs_sends_the_built_in_extension_details(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(browserbase_session, "_extension_fingerprint", lambda: FINGERPRINT)
+def test_session_create_kwargs_sends_the_built_in_extension_details() -> None:
+    stagehand = {"protocolVersion": STAGEHAND_PROTOCOL_VERSION, "extensionFingerprint": FINGERPRINT}
 
     kwargs = _session_create_kwargs(
         BrowserbaseSessionCreateParams(stagehand=True),
         user_metadata={},
         extension_id="caller-extension",
+        stagehand=stagehand,
     )
 
     assert "stagehand" not in kwargs
     assert kwargs["extension_id"] == "caller-extension"
-    assert kwargs["extra_body"] == {
-        "stagehand": {
-            "protocolVersion": STAGEHAND_PROTOCOL_VERSION,
-            "clientInfo": {"name": "stagehand-sdk-python", "version": STAGEHAND_SDK_VERSION},
-            "extensionFingerprint": FINGERPRINT,
-        }
+    assert kwargs["extra_body"] == {"stagehand": stagehand}
+
+
+def test_stagehand_session_params_carry_the_packaged_fingerprint() -> None:
+    assert _stagehand_session_params() == {
+        "protocolVersion": STAGEHAND_PROTOCOL_VERSION,
+        "clientInfo": {"name": "stagehand-sdk-python", "version": STAGEHAND_SDK_VERSION},
+        "extensionFingerprint": _extension_fingerprint(),
     }
 
 
-def test_session_create_kwargs_omits_an_unreadable_extension_fingerprint(
+@pytest.mark.parametrize("error", [OSError("missing build file"), ValueError("no fingerprint")])
+def test_stagehand_session_params_omit_an_unreadable_fingerprint(
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
 ) -> None:
     def unreadable() -> str:
-        raise OSError("missing build file")
+        raise error
 
     monkeypatch.setattr(browserbase_session, "_extension_fingerprint", unreadable)
 
-    kwargs = _session_create_kwargs(
-        BrowserbaseSessionCreateParams(stagehand=True),
-        user_metadata={},
-        extension_id=None,
-    )
+    with caplog.at_level("DEBUG", logger="stagehand.browserbase_session"):
+        params = _stagehand_session_params()
 
-    assert kwargs["extra_body"] == {
-        "stagehand": {
-            "protocolVersion": STAGEHAND_PROTOCOL_VERSION,
-            "clientInfo": {"name": "stagehand-sdk-python", "version": STAGEHAND_SDK_VERSION},
-        }
+    assert params == {
+        "protocolVersion": STAGEHAND_PROTOCOL_VERSION,
+        "clientInfo": {"name": "stagehand-sdk-python", "version": STAGEHAND_SDK_VERSION},
     }
+    assert [record.levelname for record in caplog.records] == ["DEBUG"]
+    assert str(error) in caplog.records[0].getMessage()
 
 
 @pytest.mark.parametrize("stagehand", [None, False])
@@ -268,6 +271,7 @@ def test_session_create_kwargs_sends_no_stagehand_key_without_opt_in(
         BrowserbaseSessionCreateParams(stagehand=stagehand),
         user_metadata={},
         extension_id="uploaded-extension",
+        stagehand=None,
     )
 
     assert "stagehand" not in kwargs
@@ -365,12 +369,22 @@ async def test_caller_extension_is_never_uploaded_or_deleted(
     assert fake_api.release_calls == ["session-id"]
 
 
-@pytest.mark.parametrize("stagehand", [None, False])
+@pytest.mark.parametrize(
+    ("stagehand", "error"),
+    [
+        (None, "bad-request"),
+        (False, "bad-request"),
+        (None, "generic"),
+    ],
+)
 async def test_create_failure_deletes_owned_extension_best_effort(
     fake_api: FakeBrowserbaseAPI,
     stagehand: bool | None,
+    error: str,
 ) -> None:
-    fake_api.create_error = _api_status_error(400)
+    fake_api.create_errors = [
+        _api_status_error(400) if error == "bad-request" else OSError("secret API failure")
+    ]
     fake_api.delete_errors = [OSError("cleanup failed")]
     with pytest.raises(
         BrowserbaseSessionError,
@@ -414,11 +428,10 @@ async def test_unavailable_built_in_extension_falls_back_to_one_upload(
 
     assert fake_api.upload_calls == [b"archive"]
     assert len(fake_api.create_calls) == 2
-    assert fake_api.create_calls[0][0].stagehand is True
+    assert fake_api.create_stagehand[0] is not None
+    assert fake_api.create_stagehand[1] is None
     fallback_options, metadata, extension_id = fake_api.create_calls[1]
-    assert "extra_body" not in _session_create_kwargs(
-        fallback_options, user_metadata=metadata, extension_id=extension_id
-    )
+    assert fallback_options.stagehand is False
     assert extension_id == "uploaded-extension"
     assert metadata == {
         "tenant": "acme",
@@ -453,6 +466,29 @@ async def test_failed_fallback_create_surfaces_normally(
     assert len([record for record in caplog.records if record.levelname == "WARNING"]) == 1
 
 
+async def test_failed_fallback_upload_surfaces_without_a_second_create(
+    fake_api: FakeBrowserbaseAPI,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    fake_api.create_errors = [_unavailable_error()]
+    fake_api.upload_error = OSError("upload failed")
+
+    with (
+        caplog.at_level("WARNING", logger="stagehand.browserbase_session"),
+        pytest.raises(RuntimeError, match="^Failed to upload the Stagehand extension") as raised,
+    ):
+        await _BrowserbaseSessionClient(fake_api).create_session(
+            BrowserbaseSessionCreateParams(stagehand=True)
+        )
+
+    assert raised.value.__cause__ is fake_api.upload_error
+    assert len(fake_api.upload_calls) == 1
+    assert len(fake_api.create_calls) == 1
+    assert fake_api.delete_calls == []
+    assert fake_api.release_calls == []
+    assert len([record for record in caplog.records if record.levelname == "WARNING"]) == 1
+
+
 @pytest.mark.parametrize(
     ("options", "error"),
     [
@@ -475,7 +511,7 @@ async def test_create_does_not_fall_back_without_the_unavailable_code(
     options: BrowserbaseSessionCreateParams,
     error: APIStatusError,
 ) -> None:
-    fake_api.create_error = error
+    fake_api.create_errors = [error]
     with (
         caplog.at_level("WARNING", logger="stagehand.browserbase_session"),
         pytest.raises(BrowserbaseSessionError),
@@ -488,27 +524,35 @@ async def test_create_does_not_fall_back_without_the_unavailable_code(
 
 
 @pytest.mark.parametrize(
-    ("error", "hinted"),
+    ("options", "error", "hinted"),
     [
-        (_api_status_error(400), True),
-        (_api_status_error(401), False),
-        (OSError("connection reset for secret"), False),
+        (
+            BrowserbaseSessionCreateParams(stagehand=True, extension_id="caller-extension"),
+            _unavailable_error(),
+            True,
+        ),
+        (BrowserbaseSessionCreateParams(stagehand=True), _api_status_error(400), False),
+        (BrowserbaseSessionCreateParams(stagehand=True), _api_status_error(401), False),
+        (
+            BrowserbaseSessionCreateParams(stagehand=True),
+            OSError("connection reset for secret"),
+            False,
+        ),
     ],
 )
-async def test_create_failure_with_stagehand_hints_only_on_a_bad_request(
+async def test_create_failure_hints_only_when_a_caller_extension_blocks_the_fallback(
     fake_api: FakeBrowserbaseAPI,
+    options: BrowserbaseSessionCreateParams,
     error: Exception,
     hinted: bool,
 ) -> None:
-    fake_api.create_error = error
+    fake_api.create_errors = [error]
     with pytest.raises(BrowserbaseSessionError) as raised:
-        await _BrowserbaseSessionClient(fake_api).create_session(
-            BrowserbaseSessionCreateParams(stagehand=True)
-        )
+        await _BrowserbaseSessionClient(fake_api).create_session(options)
     assert str(raised.value) == (
-        "Failed to create a Browserbase session. If Browserbase's built-in Stagehand extension "
-        "is not available for this project or region yet, remove `stagehand=True` to upload the "
-        "bundled one."
+        "Failed to create a Browserbase session. Browserbase's built-in Stagehand extension is "
+        "not available for this project or region yet, and Stagehand did not upload its bundled "
+        "one because an `extension_id` was passed. Remove `stagehand=True` or the `extension_id`."
         if hinted
         else "Failed to create a Browserbase session"
     )
@@ -520,7 +564,7 @@ async def test_create_failure_with_stagehand_hints_only_on_a_bad_request(
 async def test_create_cancellation_deletes_owned_extension(
     fake_api: FakeBrowserbaseAPI,
 ) -> None:
-    fake_api.create_error = asyncio.CancelledError()
+    fake_api.create_errors = [asyncio.CancelledError()]
     with pytest.raises(asyncio.CancelledError):
         await _BrowserbaseSessionClient(fake_api).create_session(BrowserbaseSessionCreateParams())
     assert fake_api.delete_calls == ["uploaded-extension"]

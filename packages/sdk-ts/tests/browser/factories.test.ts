@@ -7,6 +7,7 @@ import {
 import { attachStagehandBrowserContext } from "../../src/browser/index.js";
 import type { BrowserbaseClientOptions } from "../../src/clientSchemas.js";
 import { STAGEHAND_SDK_CLIENT_INFO } from "../../src/sdkIdentity.js";
+import { getExtensionFingerprint } from "../../src/extensionAssets.js";
 import { STAGEHAND_PROTOCOL_VERSION } from "@browserbasehq/stagehand-protocol/schemas";
 import type { BrowserContext } from "@browserbasehq/stagehand-browser-api/browserContext";
 import {
@@ -818,18 +819,92 @@ describe("Stagehand browser factories", () => {
     const [url, init] = fetch.mock.calls[0]!;
     expect(new URL(String(url)).pathname).toBe("/v1/sessions");
     const body = JSON.parse(init?.body as string);
-    expect(body.stagehand).toMatchObject({
+    expect(body.stagehand).toStrictEqual({
       protocolVersion: STAGEHAND_PROTOCOL_VERSION,
       clientInfo: { ...STAGEHAND_SDK_CLIENT_INFO },
+      extensionFingerprint: await getExtensionFingerprint(),
     });
     expect(body).not.toHaveProperty("extensionId");
     await invalidateStagehandBrowser(browser);
   });
 
-  it("hints at removing stagehand when Browserbase refuses it with a 400", async () => {
+  it("uploads the bundled extension when Browserbase reports the built-in one unavailable", async () => {
+    const emitWarning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    const requests: { method: string; path: string; body: unknown }[] = [];
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      const method = init?.method ?? "GET";
+      requests.push({ method, path, body: init?.body });
+      const json = (status: number, value: unknown) =>
+        new Response(JSON.stringify(value), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        });
+      if (method === "POST" && path === "/v1/extensions") return json(200, { id: "ext_uploaded" });
+      if (method === "DELETE") return new Response(null, { status: 204 });
+      if (method === "POST" && path === "/v1/sessions") {
+        if (requests.filter((request) => request.path === "/v1/sessions").length === 1) {
+          return json(400, {
+            statusCode: 400,
+            code: "stagehand_unavailable",
+            error: "Bad Request",
+            message: "stagehand is not available for this project or region yet",
+          });
+        }
+        return json(200, {
+          id: "session_123",
+          connectUrl: "wss://connect.browserbase.com/devtools/browser/session_123",
+        });
+      }
+      return json(200, {});
+    });
+    const { browserbase } = createBrowserFactoriesForTest({
+      connectCdp: vi.fn(async (_options: CDPClientOptions) => fakeCdpClient()),
+    });
+
+    try {
+      const browser = await browserbase.launch({
+        apiKey: "bb_key",
+        clientOptions: {
+          maxRetries: 0,
+          fetch: fetch as unknown as BrowserbaseClientOptions["fetch"],
+        },
+        stagehand: true,
+      });
+
+      const sessionCreates = requests.filter(
+        (request) => request.method === "POST" && request.path === "/v1/sessions",
+      );
+      expect(requests.filter((request) => request.path === "/v1/extensions")).toHaveLength(1);
+      expect(sessionCreates).toHaveLength(2);
+      expect(JSON.parse(sessionCreates[0]!.body as string)).toHaveProperty("stagehand");
+      const fallbackBody = JSON.parse(sessionCreates[1]!.body as string);
+      expect(fallbackBody).not.toHaveProperty("stagehand");
+      expect(fallbackBody.extensionId).toBe("ext_uploaded");
+      expect(emitWarning).toHaveBeenCalledOnce();
+      await invalidateStagehandBrowser(browser);
+    } finally {
+      emitWarning.mockRestore();
+    }
+  });
+
+  it.each([
+    {
+      name: "an unavailable built-in extension with a caller extension",
+      extensionId: "ext_caller",
+      body: { statusCode: 400, code: "stagehand_unavailable", message: "not available bb_secret" },
+      hinted: true,
+    },
+    {
+      name: "a plain 400",
+      extensionId: undefined,
+      body: { statusCode: 400, message: "not available for bb_secret" },
+      hinted: false,
+    },
+  ])("hints at the built-in extension only on $name", async ({ extensionId, body, hinted }) => {
     const fetch = vi.fn(
       async (_url: string, _init?: RequestInit) =>
-        new Response(JSON.stringify({ statusCode: 400, message: "not available for bb_secret" }), {
+        new Response(JSON.stringify(body), {
           status: 400,
           headers: { "Content-Type": "application/json" },
         }),
@@ -846,12 +921,18 @@ describe("Stagehand browser factories", () => {
           fetch: fetch as unknown as BrowserbaseClientOptions["fetch"],
         },
         stagehand: true,
+        ...(extensionId === undefined ? {} : { extensionId }),
       })
       .catch((caught: unknown) => caught);
 
-    expect((error as Error).message).toMatch(
-      /^Failed to create a Browserbase session\. .*remove `stagehand: true`/,
-    );
+    expect(fetch).toHaveBeenCalledOnce();
+    if (hinted) {
+      expect((error as Error).message).toMatch(
+        /^Failed to create a Browserbase session\. .*Remove `stagehand: true` or the `extensionId`\.$/,
+      );
+    } else {
+      expect((error as Error).message).toBe("Failed to create a Browserbase session");
+    }
     expect((error as Error).message).not.toContain("bb_secret");
     expect((error as Error).cause).toBeUndefined();
   });

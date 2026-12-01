@@ -36,6 +36,7 @@ from stagehand.browser_context import BrowserContext
 from stagehand.browserbase_session import BrowserbaseSessionError
 from stagehand.cdp_client import CDPConnectionClosedError
 from stagehand.client_models import LocalBrowserLaunchOptions, LocalViewport
+from stagehand.extension_assets import _extension_fingerprint
 
 EXPECTED_DEFAULT_CHROME_FLAGS = tuple(
     json.loads(
@@ -1099,14 +1100,78 @@ async def test_browserbase_launch_with_stagehand_skips_the_extension_upload(
     body = json.loads(requests[0].content)
     assert body["stagehand"]["protocolVersion"] == STAGEHAND_PROTOCOL_VERSION
     assert body["stagehand"]["clientInfo"]["name"] == "stagehand-sdk-python"
+    assert body["stagehand"]["extensionFingerprint"] == _extension_fingerprint()
     assert "extensionId" not in body
 
 
-async def test_browserbase_launch_hints_at_removing_stagehand_on_a_bad_request(
+async def test_browserbase_launch_uploads_the_bundled_extension_when_built_in_is_unavailable(
     fake_cdp: type[FakeCDPClient],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
+    requests: list[httpx.Request] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(400, json={"message": "not available for secret"})
+        requests.append(request)
+        if request.url.path == "/v1/extensions":
+            return httpx.Response(200, json={"id": "ext-uploaded"})
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        if request.url.path == "/v1/sessions":
+            if sum(r.url.path == "/v1/sessions" for r in requests) == 1:
+                return httpx.Response(
+                    400,
+                    json={
+                        "statusCode": 400,
+                        "code": "stagehand_unavailable",
+                        "error": "Bad Request",
+                        "message": "stagehand is not available for this project or region yet",
+                    },
+                )
+            return httpx.Response(200, json={"id": "session-id", "connectUrl": "wss://browser"})
+        return httpx.Response(200, json={"id": "session-id"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        with caplog.at_level("WARNING", logger="stagehand.browserbase_session"):
+            handle = await browserbase.launch(
+                api_key="api-key",
+                client_options={"http_client": http_client, "max_retries": 0},
+                stagehand=True,
+            )
+        await handle.close()
+
+    creates = [r for r in requests if r.method == "POST" and r.url.path == "/v1/sessions"]
+    assert [r.url.path for r in requests if r.url.path == "/v1/extensions"] == ["/v1/extensions"]
+    assert len(creates) == 2
+    assert "stagehand" in json.loads(creates[0].content)
+    fallback_body = json.loads(creates[1].content)
+    assert "stagehand" not in fallback_body
+    assert fallback_body["extensionId"] == "ext-uploaded"
+    assert ("DELETE", "/v1/extensions/ext-uploaded") in [(r.method, r.url.path) for r in requests]
+    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("body", "extension_id", "hinted"),
+    [
+        (
+            {"statusCode": 400, "code": "stagehand_unavailable", "message": "not available secret"},
+            "caller-extension",
+            True,
+        ),
+        ({"statusCode": 400, "message": "not available for secret"}, None, False),
+    ],
+)
+async def test_browserbase_launch_hints_at_the_built_in_extension_only_with_a_caller_extension(
+    fake_cdp: type[FakeCDPClient],
+    body: dict[str, object],
+    extension_id: str | None,
+    hinted: bool,
+) -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(400, json=body)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         with pytest.raises(BrowserbaseSessionError) as raised:
@@ -1114,10 +1179,15 @@ async def test_browserbase_launch_hints_at_removing_stagehand_on_a_bad_request(
                 api_key="api-key",
                 client_options={"http_client": http_client, "max_retries": 0},
                 stagehand=True,
+                extension_id=extension_id,
             )
 
-    assert str(raised.value).startswith("Failed to create a Browserbase session. ")
-    assert "remove `stagehand=True`" in str(raised.value)
+    assert len(requests) == 1
+    if hinted:
+        assert str(raised.value).startswith("Failed to create a Browserbase session. ")
+        assert str(raised.value).endswith("Remove `stagehand=True` or the `extension_id`.")
+    else:
+        assert str(raised.value) == "Failed to create a Browserbase session"
     assert "secret" not in str(raised.value)
     assert raised.value.__cause__ is None
     assert fake_cdp.instances == []

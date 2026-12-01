@@ -1,4 +1,6 @@
+import { debuglog } from "node:util";
 import Browserbase from "@browserbasehq/sdk";
+import { STAGEHAND_PROTOCOL_VERSION } from "@browserbasehq/stagehand-protocol/schemas";
 import {
   createBrowserbaseExtensionClient,
   provisionBrowserbaseExtension,
@@ -6,7 +8,6 @@ import {
   type BrowserbaseExtensionSdk,
   type ProvisionedBrowserbaseExtension,
 } from "../browserbaseExtension.js";
-import { STAGEHAND_PROTOCOL_VERSION } from "@browserbasehq/stagehand-protocol/schemas";
 import { getExtensionFingerprint } from "../extensionAssets.js";
 import { STAGEHAND_SDK_CLIENT_INFO, STAGEHAND_SESSION_METADATA } from "../sdkIdentity.js";
 import {
@@ -35,15 +36,15 @@ export type BrowserbaseSessionClientFactory = (
   clientOptions?: BrowserbaseClientOptions,
 ) => BrowserbaseSessionClient;
 
+type BuiltInExtensionParams = {
+  protocolVersion: string;
+  clientInfo: { name: string; version: string };
+  extensionFingerprint?: string;
+};
+
 // @browserbasehq/sdk does not type `stagehand` yet; use Browserbase.SessionCreateParams once it does.
 type BrowserbaseSessionCreateBody = Omit<Browserbase.SessionCreateParams, "stagehand"> & {
   stagehand?: BuiltInExtensionParams;
-};
-
-type BuiltInExtensionParams = {
-  protocolVersion?: string;
-  clientInfo?: { name: string; version: string };
-  extensionFingerprint?: string;
 };
 
 export type BrowserbaseApiClient = BrowserbaseExtensionClient & {
@@ -77,12 +78,15 @@ type BrowserbaseSdkFactory = (
 const BUILT_IN_EXTENSION_UNAVAILABLE_CODE = "stagehand_unavailable";
 
 const BUILT_IN_EXTENSION_FALLBACK_WARNING =
-  "Browserbase's built-in Stagehand extension is not available for this project or region, " +
-  "so Stagehand uploaded its bundled extension for this session.";
+  "Browserbase's built-in Stagehand extension is not available for this project or region; " +
+  "uploading the bundled extension instead.";
 
 const BUILT_IN_EXTENSION_HINT =
-  "If Browserbase's built-in Stagehand extension is not available for this project or region " +
-  "yet, remove `stagehand: true` to upload the bundled one.";
+  "Browserbase's built-in Stagehand extension is not available for this project or region yet, " +
+  "and Stagehand did not upload its bundled one because an `extensionId` was passed. " +
+  "Remove `stagehand: true` or the `extensionId`.";
+
+const debug = debuglog("stagehand");
 
 export class BrowserbaseSessionError extends Error {
   constructor(message: string) {
@@ -125,20 +129,16 @@ export function createBrowserbaseSessionClient(
       });
     } catch (error) {
       await extension?.cleanup().catch(() => undefined);
-      if (
-        builtInExtension !== undefined &&
-        callerExtensionId === undefined &&
-        isBuiltInExtensionUnavailable(error)
-      ) {
+      const builtInExtensionUnavailable =
+        builtInExtension !== undefined && isBuiltInExtensionUnavailable(error);
+      if (builtInExtensionUnavailable && callerExtensionId === undefined) {
         process.emitWarning(BUILT_IN_EXTENSION_FALLBACK_WARNING, {
           code: "STAGEHAND_BUILT_IN_EXTENSION_UNAVAILABLE",
         });
         return await startSession(params, undefined);
       }
       throw new BrowserbaseSessionError(
-        builtInExtension !== undefined &&
-          error instanceof Browserbase.APIError &&
-          error.status === 400
+        builtInExtensionUnavailable
           ? "Failed to create a Browserbase session. " + BUILT_IN_EXTENSION_HINT
           : "Failed to create a Browserbase session",
       );
@@ -257,7 +257,10 @@ export function createBrowserbaseApiClient(
 async function builtInExtensionParams(
   readExtensionFingerprint: () => Promise<string>,
 ): Promise<BuiltInExtensionParams> {
-  const extensionFingerprint = await readExtensionFingerprint().catch(() => undefined);
+  const extensionFingerprint = await readExtensionFingerprint().catch((error: unknown) => {
+    debug("sending the built-in extension request without a fingerprint: %O", error);
+    return undefined;
+  });
   return {
     protocolVersion: STAGEHAND_PROTOCOL_VERSION,
     clientInfo: { ...STAGEHAND_SDK_CLIENT_INFO },

@@ -499,7 +499,7 @@ browser = await browserbase.launch(
 </Tab>
 </Tabs>
 
-The built-in extension may not be available for every project or region yet. When Browserbase reports that it isn't available and you haven't passed an `extensionId`, Stagehand logs a warning, uploads its bundled extension, and launches the session as it would without the option. If Browserbase rejects the option for another reason, launch fails with "Failed to create a Browserbase session" followed by a hint to remove it. Other failures show the message without the hint. Without the option and without an `extensionId`, Stagehand uploads its bundled extension as described above.
+The built-in extension may not be available for every project or region yet. When it isn't, Stagehand logs one warning, uploads its bundled extension, and launches the session as it would without the option. If you also passed an `extensionId`, Stagehand doesn't fall back: launch fails with "Failed to create a Browserbase session" followed by a hint to remove the option or the `extensionId`.
 
 With the option set, Browserbase loads an extension you pass through `extensionId` next to its built-in one. Don't pass the ID of an uploaded Stagehand extension together with it: Stagehand can't connect to a session that has two Stagehand extensions.
 
