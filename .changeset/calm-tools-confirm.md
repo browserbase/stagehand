@@ -4,4 +4,4 @@
 "@browserbasehq/stagehand-python": patch
 ---
 
-expose the WebMCP `consequentialHint` annotation as `consequential` and preserve the `debugging` annotation across all SDKs
+Expose the WebMCP `consequential` and `debugging` annotations on tools returned by the TypeScript and Python SDKs.
