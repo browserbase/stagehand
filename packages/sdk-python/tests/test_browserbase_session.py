@@ -466,27 +466,37 @@ async def test_failed_fallback_create_surfaces_normally(
     assert len([record for record in caplog.records if record.levelname == "WARNING"]) == 1
 
 
-async def test_failed_fallback_upload_surfaces_without_a_second_create(
+@pytest.mark.parametrize(
+    ("stagehand", "creates", "warnings"),
+    [(True, 1, 1), (None, 0, 0)],
+    ids=["fallback", "ordinary"],
+)
+async def test_failed_upload_surfaces_the_same_way_on_the_fallback(
     fake_api: FakeBrowserbaseAPI,
     caplog: pytest.LogCaptureFixture,
+    stagehand: bool | None,
+    creates: int,
+    warnings: int,
 ) -> None:
     fake_api.create_errors = [_unavailable_error()]
     fake_api.upload_error = OSError("upload failed")
 
     with (
         caplog.at_level("WARNING", logger="stagehand.browserbase_session"),
-        pytest.raises(RuntimeError, match="^Failed to upload the Stagehand extension") as raised,
+        pytest.raises(RuntimeError) as raised,
     ):
         await _BrowserbaseSessionClient(fake_api).create_session(
-            BrowserbaseSessionCreateParams(stagehand=True)
+            BrowserbaseSessionCreateParams(stagehand=stagehand)
         )
 
+    assert type(raised.value) is RuntimeError
+    assert str(raised.value) == "Failed to upload the Stagehand extension to Browserbase"
     assert raised.value.__cause__ is fake_api.upload_error
     assert len(fake_api.upload_calls) == 1
-    assert len(fake_api.create_calls) == 1
+    assert len(fake_api.create_calls) == creates
     assert fake_api.delete_calls == []
     assert fake_api.release_calls == []
-    assert len([record for record in caplog.records if record.levelname == "WARNING"]) == 1
+    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == warnings
 
 
 @pytest.mark.parametrize(

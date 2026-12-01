@@ -562,35 +562,49 @@ describe("Browserbase session creation", () => {
     }
   });
 
-  it("surfaces a failed fallback upload without a second create", async () => {
+  it.each([
+    { name: "the fallback", params: { stagehand: true }, creates: 1, warnings: 1 },
+    { name: "an ordinary launch", params: {}, creates: 0, warnings: 0 },
+  ])("surfaces a failed upload the same way on $name", async ({ params, creates, warnings }) => {
     const emitWarning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
     const uploadError = new Error("upload failed");
     const createSession = vi
       .fn<BrowserbaseApiClient["createSession"]>()
       .mockRejectedValueOnce(unavailableError());
-    const releaseSession = vi.fn(async () => {});
-    const deleteExtension = vi.fn(async () => {});
-    const provisionExtension = vi.fn(async () => {
+    const uploadExtension = vi.fn(async () => {
       throw uploadError;
     });
+    const releaseSession = vi.fn(async () => {});
+    const deleteExtension = vi.fn(async () => {});
     const client = createBrowserbaseSessionClient(
       "bb_key",
       "https://api.browserbase.com",
       {},
       {
-        browserbase: fakeBrowserbaseApiClient({ createSession, releaseSession, deleteExtension }),
-        provisionExtension,
+        browserbase: fakeBrowserbaseApiClient({
+          createSession,
+          uploadExtension,
+          releaseSession,
+          deleteExtension,
+        }),
         readExtensionFingerprint: async () => FINGERPRINT,
       },
     );
 
     try {
-      await expect(client.createSession({ stagehand: true })).rejects.toBe(uploadError);
-      expect(provisionExtension).toHaveBeenCalledOnce();
-      expect(createSession).toHaveBeenCalledOnce();
+      const error = await client.createSession(params).catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(BrowserbaseSessionError);
+      expect((error as Error).message).toBe(
+        "Failed to upload the Stagehand extension to Browserbase after 1 attempt(s).",
+      );
+      expect((error as Error).cause).toBe(uploadError);
+      expect(uploadExtension).toHaveBeenCalledOnce();
+      expect(createSession).toHaveBeenCalledTimes(creates);
       expect(releaseSession).not.toHaveBeenCalled();
       expect(deleteExtension).not.toHaveBeenCalled();
-      expect(emitWarning).toHaveBeenCalledOnce();
+      expect(emitWarning).toHaveBeenCalledTimes(warnings);
     } finally {
       emitWarning.mockRestore();
     }
