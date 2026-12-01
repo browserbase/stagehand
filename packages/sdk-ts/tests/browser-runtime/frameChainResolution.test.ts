@@ -461,7 +461,6 @@ describe("iframe chain resolution in Chrome", () => {
       params?: Record<string, unknown>;
       result?: unknown;
     }[] = [];
-    // Observe the connection so sessions attached after recording starts are included.
     const send = page.conn._sendViaSession.bind(page.conn);
     const spy = vi
       .spyOn(page.conn, "_sendViaSession")
@@ -631,7 +630,6 @@ describe("iframe chain resolution in Chrome", () => {
     const traffic = recordTraffic();
     let matches: ElementChainTarget[];
     try {
-      // Start recording before the child session exists to cover late iframe attachment.
       await mixedScopes();
       matches = await targets(steps);
     } finally {
