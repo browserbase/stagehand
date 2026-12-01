@@ -231,7 +231,11 @@ const cardSpecArb: fc.Arbitrary<CardSpec> = fc.record({
   ),
 });
 
-function buildDom(specs: readonly CardSpec[]): { doc: FakeDocument; cards: FakeElement[] } {
+function buildDom(specs: readonly CardSpec[]): {
+  doc: FakeDocument;
+  cards: FakeElement[];
+  headTitle: FakeElement;
+} {
   const doc = new FakeDocument();
   const head = new FakeElement(doc, "head");
   const title = new FakeElement(doc, "title");
@@ -276,7 +280,7 @@ function buildDom(specs: readonly CardSpec[]): { doc: FakeDocument; cards: FakeE
     doc.body.appendChild(el);
     cards.push(el);
   }
-  return { doc, cards };
+  return { doc, cards, headTitle: title };
 }
 
 describe("locator.filter textQuery & resolver properties", () => {
@@ -340,15 +344,21 @@ describe("locator.filter textQuery & resolver properties", () => {
         textWithNoiseArb,
         textWithNoiseArb,
         (specs, hasText, hasNotText) => {
-          const { doc, cards } = buildDom(specs);
+          const { doc, cards, headTitle } = buildDom(specs);
           installFakeDom(doc);
-          const asElements = cards as unknown as Element[];
+          const asElements = [headTitle, ...cards] as unknown as Element[];
           const snapshot = [...asElements];
 
           // Empty filter is identity copy without mutating input
           const empty = filterTextMatches(asElements, {});
           expect(empty).toStrictEqual(snapshot);
           expect(empty).not.toBe(asElements);
+
+          // Head-descendant text is excluded from matching even when included in candidates
+          expect(filterTextMatches(asElements, { hasText: "HeadOnlyToken" })).toStrictEqual([]);
+          expect(
+            filterTextMatches([headTitle as unknown as Element], { hasText: "Billing" }),
+          ).toStrictEqual([]);
 
           // Conjunction & commutativity
           const combined = filterTextMatches(asElements, { hasText, hasNotText });
@@ -397,6 +407,13 @@ describe("locator.filter textQuery & resolver properties", () => {
           const doc = new FakeDocument();
           installFakeDom(doc);
 
+          const head = new FakeElement(doc, "head");
+          const headTitle = new FakeElement(doc, "title");
+          headTitle.appendChild(new FakeText(`${secret} VisibleLabel`, doc));
+          head.appendChild(headTitle);
+          doc.head = head;
+          doc.appendChild(head);
+
           const card = new FakeElement(doc, "div", { classes: ["card"] });
           card.appendChild(new FakeText("VisibleLabel", doc));
           const hidden = new FakeElement(doc, excludedTag);
@@ -409,13 +426,29 @@ describe("locator.filter textQuery & resolver properties", () => {
           shadow.appendChild(new FakeText("ShadowToken", doc));
           shadowHost.shadowRoot = shadow;
 
-          const els = [card, input, shadowHost] as unknown as Element[];
+          doc.body.appendChild(card);
+          doc.body.appendChild(input);
+          doc.body.appendChild(shadowHost);
 
-          // Excluded tag text never triggers hasText or blocks hasNotText
-          expect(filterTextMatches([card as unknown as Element], { hasText: secret })).toEqual([]);
-          expect(filterTextMatches([card as unknown as Element], { hasNotText: secret })).toEqual([
-            card,
-          ]);
+          const els = [headTitle, card, input, shadowHost] as unknown as Element[];
+
+          // Excluded tag and head-descendant text never trigger hasText or block hasNotText
+          expect(
+            filterTextMatches(
+              [
+                head as unknown as Element,
+                headTitle as unknown as Element,
+                card as unknown as Element,
+              ],
+              { hasText: secret },
+            ),
+          ).toEqual([]);
+          expect(
+            filterTextMatches([headTitle as unknown as Element, card as unknown as Element], {
+              hasNotText: secret,
+            }),
+          ).toEqual([headTitle, card]);
+          expect(filterTextMatches(els, { hasText: "VisibleLabel" })).toEqual([card]);
 
           // Input button/submit/reset uses .value; input type=text ignores .value
           const matchedInputs = filterTextMatches([input as unknown as Element], {
@@ -458,13 +491,17 @@ describe("locator.filter textQuery & resolver properties", () => {
     fc.assert(
       fc.property(
         fc.array(cardSpecArb, { minLength: 0, maxLength: 8 }),
+        fc.constantFrom(".card", "*", "title"),
         fc.array(followUpStepArb, { minLength: 1, maxLength: 5 }),
-        (specs, tailSteps) => {
+        (specs, rootSelector, tailSteps) => {
           const { doc } = buildDom(specs);
           installFakeDom(doc);
 
           const chain: LocatorChain = {
-            steps: [{ type: "query", selector: { kind: "css", value: ".card" } }, ...tailSteps],
+            steps: [
+              { type: "query", selector: { kind: "css", value: rootSelector } },
+              ...tailSteps,
+            ],
           };
 
           const viaElementChain = resolveElementChain(chain, [doc as unknown as Document]);
