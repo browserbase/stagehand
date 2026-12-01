@@ -13,7 +13,6 @@ import {
   positiveInteger,
   safeJson,
   sanitizeErrorMessage,
-  toFiniteNumber,
 } from "@browserbasehq/stagehand-integrations/harness";
 
 export { toFiniteNumber } from "@browserbasehq/stagehand-integrations/harness";
@@ -140,8 +139,18 @@ export async function loadMastraSdk(): Promise<MastraSdk> {
 }
 
 export function normalizeMastraModel(model: string): string {
-  if (model === "mastra/default") return "openai/gpt-5.4-mini";
-  return model.includes("/") ? model : `openai/${model}`;
+  const trimmed = model.trim();
+  if (!trimmed) return "";
+  if (trimmed === "mastra/default") return "openai/gpt-5.4-mini";
+  return trimmed.includes("/") ? trimmed : `openai/${trimmed}`;
+}
+
+function firstNonEmptyEnv(env: NodeJS.ProcessEnv, ...keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = env[key]?.trim();
+    if (value) return value;
+  }
+  return undefined;
 }
 
 /**
@@ -168,20 +177,26 @@ export function resolveMastraModel(
   if (/^(?:vercel|gateway)\//.test(normalized)) return normalized;
   const bare = normalized;
   const slash = bare.indexOf("/");
-  if (slash < 0) return normalized;
+  if (slash <= 0) return normalized;
   const provider = bare.slice(0, slash);
-  const id = bare.slice(slash + 1);
+  const id = bare.slice(slash + 1).trim();
+  if (!id) return normalized;
   switch (provider) {
     case "openai": {
-      const apiKey = env.OPENAI_API_KEY;
+      const apiKey = firstNonEmptyEnv(env, "OPENAI_API_KEY");
       return apiKey ? createOpenAI({ apiKey })(id) : normalized;
     }
     case "google": {
-      const apiKey = env.GOOGLE_GENERATIVE_AI_API_KEY ?? env.GEMINI_API_KEY ?? env.GOOGLE_API_KEY;
+      const apiKey = firstNonEmptyEnv(
+        env,
+        "GOOGLE_GENERATIVE_AI_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+      );
       return apiKey ? createGoogleGenerativeAI({ apiKey })(id) : normalized;
     }
     case "anthropic": {
-      const apiKey = env.ANTHROPIC_API_KEY;
+      const apiKey = firstNonEmptyEnv(env, "ANTHROPIC_API_KEY");
       return apiKey ? createAnthropic({ apiKey })(id) : normalized;
     }
     case "xai": {
@@ -189,7 +204,7 @@ export function resolveMastraModel(
       // request tripped a 422. Use the openai-compatible provider, which emits a
       // minimal request (no OpenAI-only params xAI rejects). It shares
       // @ai-sdk/openai's @ai-sdk/provider version, so it drops in the same way.
-      const apiKey = env.XAI_API_KEY;
+      const apiKey = firstNonEmptyEnv(env, "XAI_API_KEY");
       return apiKey
         ? createOpenAICompatible({ name: "xai", baseURL: "https://api.x.ai/v1", apiKey })(id)
         : normalized;
@@ -282,11 +297,12 @@ export async function runMastraSession(input: {
         ...(input.session.modelSettings && { modelSettings: input.session.modelSettings }),
         ...(input.session.providerOptions && { providerOptions: input.session.providerOptions }),
       });
+      void stream.text?.catch((): undefined => undefined);
 
       for await (const event of stream.fullStream) {
         events.push(compactMastraEvent(event));
         logMastraEvent(input.logger, event);
-        const payload = isRecord(event.payload) ? event.payload : {};
+        const payload = isPlainObject(event.payload) ? event.payload : {};
         if (event.type === "tool-call") {
           textBuffer = "";
         } else if (event.type === "text-delta" && typeof payload.text === "string") {
@@ -297,15 +313,15 @@ export async function runMastraSession(input: {
           }
         } else if (event.type === "step-finish") {
           stepCount += 1;
-          const output = isRecord(payload.output) ? payload.output : undefined;
-          if (isRecord(output?.usage)) {
+          const output = isPlainObject(payload.output) ? payload.output : undefined;
+          if (isPlainObject(output?.usage)) {
             summedStepUsage = addTokenUsage(summedStepUsage, extractMastraTokenUsage(output.usage));
           }
         } else if (event.type === "finish") {
-          const stepResult = isRecord(payload.stepResult) ? payload.stepResult : undefined;
+          const stepResult = isPlainObject(payload.stepResult) ? payload.stepResult : undefined;
           finishReason = typeof stepResult?.reason === "string" ? stepResult.reason : finishReason;
-          const output = isRecord(payload.output) ? payload.output : undefined;
-          if (isRecord(output?.usage)) tokenUsage = extractMastraTokenUsage(output.usage);
+          const output = isPlainObject(payload.output) ? payload.output : undefined;
+          if (isPlainObject(output?.usage)) tokenUsage = extractMastraTokenUsage(output.usage);
         } else if (event.type === "error") {
           stopReason = sanitizeErrorMessage(stringifyError(payload.error) || "error");
         } else if (event.type === "abort") {
@@ -320,11 +336,12 @@ export async function runMastraSession(input: {
       finalText = textBuffer;
       if (!finalText && stream.text) {
         try {
-          finalText = await stream.text;
+          const resolved = await stream.text;
+          if (typeof resolved === "string") finalText = resolved;
         } catch {}
       }
       if (stream.error && !stopReason) {
-        stopReason = sanitizeErrorMessage(stringifyError(stream.error));
+        stopReason = sanitizeErrorMessage(stringifyError(stream.error) || "stream error");
       }
     }
   } catch (error) {
@@ -386,7 +403,9 @@ export function resolveMastraStatus(args: {
   stepCount: number;
   maxSteps: number;
 }): "completed" | "max_turns" | "sdk_error" {
-  if (args.iterationError || args.stopReason) return "sdk_error";
+  if ((args.iterationError !== undefined && args.iterationError !== null) || args.stopReason) {
+    return "sdk_error";
+  }
   if (
     args.finishReason === "tool-calls" ||
     (args.stepCount >= args.maxSteps && args.finishReason !== "stop")
@@ -399,15 +418,16 @@ export function resolveMastraStatus(args: {
 export function extractMastraTokenUsage(
   usage: Record<string, unknown> | undefined,
 ): MastraTokenUsage {
-  const inputTokens = toFiniteNumber(usage?.inputTokens);
-  const outputTokens = toFiniteNumber(usage?.outputTokens);
+  const record = isPlainObject(usage) ? usage : undefined;
+  const inputTokens = toTokenCount(record?.inputTokens);
+  const outputTokens = toTokenCount(record?.outputTokens);
   return {
-    reported: [usage?.inputTokens, usage?.outputTokens].some(isTokenCount),
+    reported: [record?.inputTokens, record?.outputTokens].some(isTokenCount),
     inputTokens,
     outputTokens,
-    reasoningTokens: toFiniteNumber(usage?.reasoningTokens),
-    cachedInputTokens: toFiniteNumber(usage?.cachedInputTokens),
-    totalTokens: toFiniteNumber(usage?.totalTokens) || inputTokens + outputTokens,
+    reasoningTokens: toTokenCount(record?.reasoningTokens),
+    cachedInputTokens: toTokenCount(record?.cachedInputTokens),
+    totalTokens: toTokenCount(record?.totalTokens) || inputTokens + outputTokens,
   };
 }
 
@@ -415,7 +435,7 @@ export function buildMastraTranscript(events: MastraEvent[]): string {
   return events
     .filter((event) =>
       ["tool-call", "tool-result", "tool-error", "text-delta", "error"].includes(
-        String(event.type ?? ""),
+        safeString(event.type, ""),
       ),
     )
     .map((event) => summarizeMastraEvent(event).detail)
@@ -424,7 +444,7 @@ export function buildMastraTranscript(events: MastraEvent[]): string {
 }
 
 export function logMastraEvent(logger: HarnessLogger, event: MastraEvent): void {
-  const type = String(event.type ?? "unknown");
+  const type = safeString(event.type, "unknown");
   const level = harnessEventLogLevel(type, {
     isError: type === "error" || type === "tool-error",
     hasContent: type === "tool-call" || type === "tool-result",
@@ -447,36 +467,44 @@ export function summarizeMastraEvent(event: MastraEvent): {
   message: string;
   detail?: string;
 } {
-  const type = String(event.type ?? "unknown");
-  const payload = isRecord(event.payload) ? event.payload : {};
+  const type = safeString(event.type, "unknown");
+  const payload = isPlainObject(event.payload) ? event.payload : {};
   const toolName = typeof payload.toolName === "string" ? payload.toolName : "tool";
   if (type === "tool-call") {
-    const args = safeJson(payload.args) ?? "{}";
-    return sanitizeMastraSummary(`tool: ${toolName} ${clip(args, 500)}`, args);
+    const args = sanitizeErrorMessage(safeJson(payload.args) ?? "{}");
+    return { message: sanitizeErrorMessage(`tool: ${toolName} ${clip(args, 500)}`), detail: args };
   }
   if (type === "tool-result") {
-    const text = flattenMcpResult(payload.result);
-    return sanitizeMastraSummary(`tool result: ${toolName} ${clip(text, 500)}`, text);
+    const text = sanitizeErrorMessage(flattenMcpResult(payload.result));
+    return {
+      message: sanitizeErrorMessage(`tool result: ${toolName} ${clip(text, 500)}`),
+      detail: text,
+    };
   }
   if (type === "tool-error") {
-    const message = stringifyError(payload.error) || "tool error";
-    return sanitizeMastraSummary(`tool error: ${toolName} ${clip(message, 500)}`, message);
+    const message = sanitizeErrorMessage(stringifyError(payload.error) || "tool error");
+    return {
+      message: sanitizeErrorMessage(`tool error: ${toolName} ${clip(message, 500)}`),
+      detail: message,
+    };
   }
   if (type === "text-delta" && typeof payload.text === "string") {
-    return sanitizeMastraSummary(`assistant: ${clip(payload.text, 500)}`, payload.text);
+    const text = sanitizeErrorMessage(payload.text);
+    return { message: `assistant: ${clip(text, 500)}`, detail: text };
   }
   if (type === "reasoning-delta" && typeof payload.text === "string") {
-    return sanitizeMastraSummary(`reasoning: ${clip(payload.text, 500)}`, payload.text);
+    const text = sanitizeErrorMessage(payload.text);
+    return { message: `reasoning: ${clip(text, 500)}`, detail: text };
   }
   if (type === "finish" || type === "step-finish") {
-    const stepResult = isRecord(payload.stepResult) ? payload.stepResult : undefined;
-    const reason = String(stepResult?.reason ?? "unknown");
-    const output = isRecord(payload.output) ? payload.output : undefined;
+    const stepResult = isPlainObject(payload.stepResult) ? payload.stepResult : undefined;
+    const reason = safeString(stepResult?.reason, "unknown");
+    const output = isPlainObject(payload.output) ? payload.output : undefined;
     return sanitizeMastraSummary(`${type}: ${reason}`, safeJson(output?.usage));
   }
   if (type === "error") {
-    const message = stringifyError(payload.error) || "error";
-    return sanitizeMastraSummary(`error: ${clip(message, 500)}`, message);
+    const message = sanitizeErrorMessage(stringifyError(payload.error) || "error");
+    return { message: `error: ${clip(message, 500)}`, detail: message };
   }
   const detail = safeJson(compactMastraEvent(event));
   return sanitizeMastraSummary(`${type} event`, detail);
@@ -501,10 +529,10 @@ const RETAINED_MASTRA_EVENT_TYPES = new Set([
  * stringifying them per step grows quadratically with the conversation.
  */
 export function compactMastraEvent(event: MastraEvent): MastraEvent {
-  const type = String(event.type ?? "");
+  const type = safeString(event.type, "");
   if (RETAINED_MASTRA_EVENT_TYPES.has(type)) return event;
-  const payload = isRecord(event.payload) ? event.payload : undefined;
-  const output = isRecord(payload?.output) ? payload.output : undefined;
+  const payload = isPlainObject(event.payload) ? event.payload : undefined;
+  const output = isPlainObject(payload?.output) ? payload.output : undefined;
   const compactPayload: Record<string, unknown> = {
     ...(payload?.stepResult !== undefined && { stepResult: payload.stepResult }),
     ...(payload?.reason !== undefined && { reason: payload.reason }),
@@ -524,8 +552,25 @@ export function stringifyError(value: unknown): string {
   if (!value) return "";
   if (value instanceof Error) return value.message;
   if (typeof value === "string") return value;
-  if (isRecord(value) && typeof value.message === "string") return value.message;
-  return safeJson(value) ?? String(value);
+  if (isPlainObject(value) && typeof value.message === "string") return value.message;
+  return safeJson(value) ?? Object.prototype.toString.call(value);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && !Array.isArray(value);
+}
+
+function toTokenCount(value: unknown): number {
+  return isTokenCount(value) ? Number(value) || 0 : 0;
+}
+
+function safeString(value: unknown, fallback: string): string {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
+    return String(value);
+  }
+  return safeJson(value) ?? Object.prototype.toString.call(value);
 }
 
 function positiveIntegerOrUndefined(value: unknown): number | undefined {
@@ -584,10 +629,10 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string)
 
 function flattenMcpResult(value: unknown): string {
   if (typeof value === "string") return value;
-  if (isRecord(value) && Array.isArray(value.content)) {
+  if (isPlainObject(value) && Array.isArray(value.content)) {
     return value.content
       .map((block) => {
-        if (!isRecord(block)) return "";
+        if (!isPlainObject(block)) return "";
         if (block.type === "text" && typeof block.text === "string") return block.text;
         if (block.type === "image") return "[image]";
         return typeof block.text === "string" ? block.text : "";
@@ -595,7 +640,7 @@ function flattenMcpResult(value: unknown): string {
       .filter(Boolean)
       .join("\n");
   }
-  return safeJson(value) ?? String(value ?? "");
+  return safeString(value, "");
 }
 
 function addTokenUsage(left: MastraTokenUsage, right: MastraTokenUsage): MastraTokenUsage {

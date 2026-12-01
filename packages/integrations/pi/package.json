@@ -19,6 +19,7 @@
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "catalog:",
     "@types/node": "catalog:",
+    "fast-check": "catalog:",
     "typebox": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"

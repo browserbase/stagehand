@@ -65,44 +65,67 @@ export default function stagehandExtension(pi: ExtensionAPI) {
   // browser launches lazily on first tool call and closes on shutdown.
   let resources: FacadeResources | undefined;
   let resourcesPromise: Promise<FacadeResources> | undefined;
+  let closeGeneration = 0;
+
+  async function closePair(pair: FacadeResources): Promise<void> {
+    await pair.stagehand.close().catch(() => undefined);
+    await pair.browser.close().catch(() => undefined);
+  }
 
   async function facadeTools(): Promise<StagehandFacadeTools> {
     if (resources?.browser.connected) return resources.tools;
     // A lost connection still needs close(): it releases a Browserbase session.
     if (resources) await closeResources();
-    resourcesPromise ??= (async () => {
-      const config = stagehandFacadeConfigFromEnv();
-      const browser =
-        config.browser.type === "browserbase"
-          ? await browserbase.launch(config.browser.launchOptions)
-          : await localBrowser.launch(config.browser.launchOptions);
-      try {
-        const stagehand = await Stagehand.create({ browser, ...config.stagehand });
+    if (!resourcesPromise) {
+      const generation = closeGeneration;
+      const pending = (async () => {
+        const config = stagehandFacadeConfigFromEnv();
+        const browser =
+          config.browser.type === "browserbase"
+            ? await browserbase.launch(config.browser.launchOptions)
+            : await localBrowser.launch(config.browser.launchOptions);
+        let stagehand: Stagehand;
+        try {
+          stagehand = await Stagehand.create({ browser, ...config.stagehand });
+        } catch (error) {
+          await browser.close().catch(() => undefined);
+          throw error;
+        }
         const tools = new StagehandFacadeTools(stagehand, {
           ...(config.artifactRoot !== undefined && { artifactRoot: config.artifactRoot }),
         });
-        return { browser, stagehand, tools };
-      } catch (error) {
-        await browser.close().catch(() => undefined);
-        throw error;
-      }
-    })();
-    try {
-      resources = await resourcesPromise;
-      return resources.tools;
-    } finally {
-      resourcesPromise = undefined;
+        const created: FacadeResources = { browser, stagehand, tools };
+        if (closeGeneration !== generation) {
+          await closePair(created);
+          throw new Error("Stagehand session closed during initialization.");
+        }
+        resources = created;
+        return created;
+      })();
+      resourcesPromise = pending;
+      const clearPending = () => {
+        if (resourcesPromise === pending) resourcesPromise = undefined;
+      };
+      pending.then(clearPending, clearPending);
     }
+    return (await resourcesPromise).tools;
   }
 
   async function closeResources(): Promise<void> {
+    closeGeneration += 1;
     const pending = resourcesPromise;
-    if (pending) await pending.catch(() => undefined);
     const current = resources;
     resources = undefined;
-    if (!current) return;
-    await current.stagehand.close().catch(() => undefined);
-    await current.browser.close().catch(() => undefined);
+    if (pending) {
+      const resolved = await pending.catch(() => undefined);
+      if (resolved && resolved !== current) {
+        if (resources === resolved) resources = undefined;
+        await closePair(resolved);
+      }
+    }
+    if (current) {
+      await closePair(current);
+    }
   }
 
   pi.on("session_shutdown", closeResources);

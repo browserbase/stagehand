@@ -32,8 +32,10 @@ async function main() {
   }
 }
 
-main().catch((error: unknown) => {
-  // oxlint-disable-next-line no-console -- CLI example reports failures to stderr.
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-});
+if (import.meta.main) {
+  main().catch((error: unknown) => {
+    // oxlint-disable-next-line no-console -- CLI example reports failures to stderr.
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });
+}
