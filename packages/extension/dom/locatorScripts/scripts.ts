@@ -86,7 +86,7 @@ export function dispatchDomClick(this: Element, options?: ClickEventOptions): vo
   }
 }
 
-export function scrollElementToPercent(this: Element, percent: number | string): boolean {
+export function scrollElementToPercent(this: Element, percent: number | string): Promise<boolean> {
   const normalize = (value: unknown): number => {
     if (typeof value === "number" && Number.isFinite(value)) return value;
     const str = String(value ?? "").trim();
@@ -96,10 +96,47 @@ export function scrollElementToPercent(this: Element, percent: number | string):
     return numeric;
   };
 
+  // A smooth scroll is still animating when scrollTo() returns. Resolve once the position
+  // reaches the target or stops moving, capped so a page that never paints cannot hang.
+  const waitForScrollToSettle = (readTop: () => number, targetTop: number): Promise<boolean> =>
+    new Promise((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        resolve(true);
+      };
+      const reached = () => Math.abs(readTop() - targetTop) <= 1;
+      if (reached()) {
+        finish();
+        return;
+      }
+      let last = readTop();
+      let stillFrames = 0;
+      const check = () => {
+        if (settled) return;
+        const current = readTop();
+        if (current === last) {
+          if (reached()) return finish();
+          stillFrames += 1;
+          if (stillFrames >= 5) return finish();
+        } else {
+          stillFrames = 0;
+        }
+        last = current;
+        requestAnimationFrame(check);
+      };
+      requestAnimationFrame(check);
+      setTimeout(finish, 3000);
+    });
+
   try {
     const pct = Math.max(0, Math.min(normalize(percent), 100));
     const element = this as HTMLElement;
     const tag = element.tagName?.toLowerCase() ?? "";
+    // Smooth scrolling only animates in a visible tab, so a background tab scrolls instantly.
+    const behavior: ScrollBehavior =
+      (element.ownerDocument ?? document).visibilityState === "hidden" ? "instant" : "smooth";
 
     const scrollWindow = tag === "html" || tag === "body";
     if (scrollWindow) {
@@ -114,12 +151,13 @@ export function scrollElementToPercent(this: Element, percent: number | string):
       const viewportHeight = element.ownerDocument?.defaultView?.innerHeight ?? window.innerHeight;
       const maxTop = Math.max(0, scrollHeight - viewportHeight);
       const top = maxTop * (pct / 100);
-      element.ownerDocument?.defaultView?.scrollTo({
+      const view = element.ownerDocument?.defaultView ?? window;
+      view.scrollTo({
         top,
-        left: element.ownerDocument?.defaultView?.scrollX ?? window.scrollX ?? 0,
-        behavior: "smooth",
+        left: view.scrollX ?? 0,
+        behavior,
       });
-      return true;
+      return waitForScrollToSettle(() => view.scrollY, top);
     }
 
     const scrollHeight = element.scrollHeight ?? 0;
@@ -129,11 +167,11 @@ export function scrollElementToPercent(this: Element, percent: number | string):
     element.scrollTo({
       top,
       left: element.scrollLeft ?? 0,
-      behavior: "smooth",
+      behavior,
     });
-    return true;
+    return waitForScrollToSettle(() => element.scrollTop, top);
   } catch {
-    return false;
+    return Promise.resolve(false);
   }
 }
 

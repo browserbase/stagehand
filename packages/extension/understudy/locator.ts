@@ -454,6 +454,7 @@ export class Locator {
           objectId,
           functionDeclaration: scrollElementToPercent.toString(),
           arguments: [{ value: percent as unknown as number }],
+          awaitPromise: true,
           returnByValue: true,
         }),
       );
