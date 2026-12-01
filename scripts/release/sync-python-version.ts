@@ -1,12 +1,32 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { parse } from "smol-toml";
 import { readPythonProjectVersion, updatePythonProjectVersion } from "./python-version.ts";
 
 export type SyncPythonVersionOptions = {
   checkOnly?: boolean;
   repositoryRoot?: string;
 };
+
+type UvLockPackage = {
+  name?: unknown;
+  version?: unknown;
+  source?: {
+    editable?: unknown;
+  };
+};
+
+export function readUvLockEditableStagehandVersion(uvLock: string): string | undefined {
+  const parsed = parse(uvLock, { integersAsBigInt: false }) as { package?: unknown };
+  if (!Array.isArray(parsed.package)) {
+    return undefined;
+  }
+  const match = (parsed.package as UvLockPackage[]).find(
+    (pkg) => pkg.name === "stagehand" && pkg.source?.editable === "packages/sdk-python",
+  );
+  return typeof match?.version === "string" ? match.version : undefined;
+}
 
 export async function syncPythonVersion({
   checkOnly = false,
@@ -20,7 +40,7 @@ export async function syncPythonVersion({
   const proxyManifest = JSON.parse(await readFile(proxyManifestPath, "utf8")) as {
     version?: unknown;
   };
-  if (typeof proxyManifest.version !== "string") {
+  if (typeof proxyManifest.version !== "string" || proxyManifest.version.trim() === "") {
     throw new TypeError("Python version proxy does not define a string version");
   }
   const expectedVersion = proxyManifest.version;
@@ -34,9 +54,7 @@ export async function syncPythonVersion({
 
   if (checkOnly) {
     const uvLock = await readFile(uvLockPath, "utf8");
-    const uvVersionPattern =
-      /\[\[package\]\]\nname = "stagehand"\nversion = "(?<version>[^"]+)"\nsource = \{ editable = "packages\/sdk-python" \}/;
-    const uvVersion = uvLock.match(uvVersionPattern)?.groups?.version;
+    const uvVersion = readUvLockEditableStagehandVersion(uvLock);
 
     const mismatches = [
       pyprojectVersion === expectedVersion
