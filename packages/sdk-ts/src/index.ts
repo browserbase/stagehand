@@ -13,6 +13,10 @@ export {
 export {
   Locator,
   type LocatorOptions,
+  type LocatorFilterOptions,
+  type GetByTextOptions,
+  type GetByRoleOptions,
+  type AriaRole,
   type LocatorClickOptions,
   type LocatorClickPosition,
   type LocatorHighlightOptions,
@@ -25,6 +29,7 @@ export {
   Page,
   type PageClickOptions,
   type PageDragAndDropOptions,
+  type ConsoleListener,
   type PageEventListener,
   type ResponseListener,
   type ToolsAddedListener,

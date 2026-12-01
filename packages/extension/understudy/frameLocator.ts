@@ -1,3 +1,4 @@
+import type { LocatorClickOptions } from "@browserbasehq/stagehand-browser-api/locator";
 import type { Protocol } from "devtools-protocol";
 import { isCdpClosedError } from "./cdp.js";
 import { Locator } from "./locator.js";
@@ -6,18 +7,9 @@ import type { Page } from "./page.js";
 import { Frame } from "./frame.js";
 import { executionContexts } from "./executionContextRegistry.js";
 
-/** Best-effort readiness budget for frame transitions, not an overall operation timeout. */
 const FRAME_LOCATOR_READY_TIMEOUT_MS = 1_200;
-/**
- * Best-effort timeout for each locator-world attempt. Fallback eligibility can
- * extend an attempt while it waits for the main world.
- */
 const LOCATOR_WORLD_ATTEMPT_TIMEOUT_MS = 200;
 
-/**
- * FrameLocator: resolves iframe elements to their child Frames and allows
- * creating locators scoped to that frame. Supports chaining.
- */
 export class FrameLocator {
   readonly parent?: FrameLocator;
   readonly selector: string;
@@ -31,19 +23,16 @@ export class FrameLocator {
     this.root = root;
   }
 
-  /** Create a nested FrameLocator under this one. */
   frameLocator(selector: string): FrameLocator {
     return new FrameLocator(this.page, selector, this);
   }
 
-  /** Resolve to the concrete Frame for this FrameLocator chain. */
   async resolveFrame(progress?: Progress): Promise<Frame> {
     progress?.throwIfStopped();
     const parentFrame: Frame = this.parent
       ? await this.parent.resolveFrame(progress)
       : (this.root ?? this.page.mainFrame());
 
-    // Resolve the iframe element inside the parent frame
     const tmp = parentFrame.locator(this.selector);
     const parentSession = parentFrame.session;
     const { objectId } = await tmp.resolveNode(progress);
@@ -59,39 +48,16 @@ export class FrameLocator {
       );
       const iframeBackendNodeId = desc.node.backendNodeId;
 
-      // Find direct child frames under the parent by consulting the Page's registry
-      const childIds = await listDirectChildFrameIdsFromRegistry(
+      const childId = await findContentFrameId(
         this.page,
-        parentFrame.frameId,
-        1000,
+        parentFrame,
+        iframeBackendNodeId,
         progress,
       );
-
-      for (const fid of childIds) {
-        let owner: {
-          backendNodeId: Protocol.DOM.BackendNodeId;
-          nodeId?: Protocol.DOM.NodeId;
-        };
-        try {
-          owner = await runLocatorStep(progress, "finding frame owner", () =>
-            parentSession.send<{
-              backendNodeId: Protocol.DOM.BackendNodeId;
-              nodeId?: Protocol.DOM.NodeId;
-            }>("DOM.getFrameOwner", { frameId: fid as Protocol.Page.FrameId }),
-          );
-        } catch (error) {
-          progress?.throwIfStopped();
-          if (progress && isCdpClosedError(error)) throw error;
-          // ignore and try next
-          continue;
-        }
-        if (owner.backendNodeId === iframeBackendNodeId) {
-          // Readiness failures must propagate after the matching child is identified.
-          await ensureChildFrameReady(this.page, fid, FRAME_LOCATOR_READY_TIMEOUT_MS, progress);
-          return this.page.frameForId(fid);
-        }
-      }
-      throw new Error(`Unable to obtain a content frame for selector: ${this.selector}`);
+      if (!childId)
+        throw new Error(`Unable to obtain a content frame for selector: ${this.selector}`);
+      await ensureChildFrameReady(this.page, childId, FRAME_LOCATOR_READY_TIMEOUT_MS, progress);
+      return this.page.frameForId(childId);
     } finally {
       const release = () =>
         parentSession.send("Runtime.releaseObject", { objectId }).catch(() => {});
@@ -101,13 +67,11 @@ export class FrameLocator {
     }
   }
 
-  /** Return a Locator scoped to this frame. Methods delegate to the frame lazily. */
   locator(selector: string): LocatorDelegate {
     return new LocatorDelegate(this, selector);
   }
 }
 
-/** A small delegating wrapper that resolves the frame lazily per call. */
 class LocatorDelegate {
   constructor(
     readonly fl: FrameLocator,
@@ -122,15 +86,7 @@ class LocatorDelegate {
     return locator.nth(this.nthIndex);
   }
 
-  // Locator API delegates
-  async click(
-    options?: {
-      button?: "left" | "right" | "middle";
-      clickCount?: number;
-      position?: { x: number; y: number };
-    },
-    progress?: Progress,
-  ) {
+  async click(options?: LocatorClickOptions, progress?: Progress) {
     return (await this.real(progress)).click(options, progress);
   }
   async hover(progress?: Progress) {
@@ -185,9 +141,38 @@ class LocatorDelegate {
   }
 }
 
-/** Factory to start a FrameLocator chain from an arbitrary root Frame. */
 export function frameLocatorFromFrame(page: Page, root: Frame, selector: string): FrameLocator {
   return new FrameLocator(page, selector, undefined, root);
+}
+
+export async function findContentFrameId(
+  page: Page,
+  parentFrame: Pick<Frame, "session" | "frameId">,
+  backendNodeId: Protocol.DOM.BackendNodeId,
+  progress?: Progress,
+  discoveryTimeout = progress ? Infinity : 1000,
+): Promise<string | undefined> {
+  const parentSession = parentFrame.session;
+  const childIds = await listDirectChildFrameIdsFromRegistry(
+    page,
+    parentFrame.frameId,
+    discoveryTimeout,
+    progress,
+  );
+  for (const frameId of childIds) {
+    let owner: Protocol.DOM.GetFrameOwnerResponse;
+    try {
+      owner = await runLocatorStep(progress, "finding frame owner", () =>
+        parentSession.send<Protocol.DOM.GetFrameOwnerResponse>("DOM.getFrameOwner", { frameId }),
+      );
+    } catch (error) {
+      progress?.throwIfStopped();
+      if (progress && isCdpClosedError(error)) throw error;
+      continue;
+    }
+    if (owner.backendNodeId === backendNodeId) return frameId;
+  }
+  return undefined;
 }
 
 async function listDirectChildFrameIdsFromRegistry(
@@ -197,7 +182,7 @@ async function listDirectChildFrameIdsFromRegistry(
   progress?: Progress,
 ): Promise<string[]> {
   progress?.throwIfStopped();
-  const deadline = progress ? Infinity : Date.now() + timeout;
+  const deadline = Date.now() + timeout;
   while (true) {
     progress?.throwIfStopped();
     try {
@@ -208,7 +193,6 @@ async function listDirectChildFrameIdsFromRegistry(
     } catch (error) {
       progress?.throwIfStopped();
       if (progress && isCdpClosedError(error)) throw error;
-      // ignore
     }
     if (progress) await progress.delay(50);
     else await new Promise((r) => setTimeout(r, 50));
@@ -227,11 +211,6 @@ function findFrameNode(
   return undefined;
 }
 
-/**
- * Block until the Stagehand locator/extension world is usable in the child frame.
- * Re-resolves CDP session ownership on each attempt so OOPIF adoption cannot pin
- * the wait to a stale session for the full budget.
- */
 async function ensureChildFrameReady(
   page: Page,
   childFrameId: string,
@@ -253,7 +232,7 @@ async function ensureChildFrameReady(
         childFrameId,
         Math.min(remaining, LOCATOR_WORLD_ATTEMPT_TIMEOUT_MS),
         progress,
-        { readinessRetries: "none" }, // Recheck session ownership between attempts.
+        { readinessRetries: "none" },
       );
       progress?.throwIfStopped();
       if (page.getSessionForFrame(childFrameId) === session) return;

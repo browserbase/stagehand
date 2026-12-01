@@ -2,9 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Stagehand } from "../../src/index.js";
 import { closeStagehand, createStagehand, firstPage } from "./_support.js";
 
-// Keep double-click verification event-based and deterministic.
-// Time-delta counters (Date.now() between mousedowns) are flaky at ms boundaries
-// and can miss valid double-clicks when synthetic input lands in the same millisecond.
 const doubleClickFixtureUrl = `data:text/html,${encodeURIComponent(`<!DOCTYPE html>
 <html>
   <body>
@@ -52,19 +49,15 @@ describe("Locator and Page click methods", () => {
     const page = await firstPage(stagehand);
     await page.goto(doubleClickFixtureUrl);
 
-    // Wait for page to be fully loaded
     await page.waitForLoadState("domcontentloaded");
 
-    // Get initial count
     const countDisplay = page.locator("#clickCount");
     const initialCount = await countDisplay.inputValue();
     expect(initialCount).toBe("0");
 
-    // Perform a single click on the target div.
     const clickArea = page.locator("#target");
     await clickArea.click();
 
-    // Verify count incremented by 1
     const newCount = await countDisplay.inputValue();
     expect(newCount).toBe("1");
   });
@@ -92,8 +85,6 @@ describe("Locator and Page click methods", () => {
 
     const newDcCount = await dcCountDisplay.inputValue();
     expect(newDcCount).toBe("1");
-    // `dblclick` is the browser-level contract for double-click behavior.
-    // Verifying `detail=2` ensures the click sequence is recognized as a true multi-click.
     expect(await clickDetailDisplay.inputValue()).toBe("2");
     expect(await dblClickDetailDisplay.inputValue()).toBe("2");
   });
@@ -102,18 +93,15 @@ describe("Locator and Page click methods", () => {
     const page = await firstPage(stagehand);
     await page.goto(doubleClickFixtureUrl);
 
-    // Wait for page to be fully loaded
     await page.waitForLoadState("domcontentloaded");
 
     const countDisplay = page.locator("#clickCount");
     const initialCount = await countDisplay.inputValue();
     expect(initialCount).toBe("0");
 
-    // Perform triple-click on the textarea
     const clickArea = page.locator("#target");
     await clickArea.click({ clickCount: 3 });
 
-    // Verify count incremented by 3
     const newCount = await countDisplay.inputValue();
     expect(newCount).toBe("3");
   });
@@ -122,22 +110,17 @@ describe("Locator and Page click methods", () => {
     const page = await firstPage(stagehand);
     await page.goto(doubleClickFixtureUrl);
 
-    // Wait for page to be fully loaded
     await page.waitForLoadState("domcontentloaded");
 
-    // Get initial count
     const countDisplay = page.locator("#clickCount");
     const initialCount = await countDisplay.inputValue();
     expect(initialCount).toBe("0");
 
-    // Get the centroid of the textarea to click
     const clickArea = page.locator("#target");
     const { x, y } = await clickArea.centroid();
 
-    // Perform single click using page.click() with coordinates
     await page.click(x, y);
 
-    // Verify count incremented by 1
     const newCount = await countDisplay.inputValue();
     expect(newCount).toBe("1");
   });
@@ -167,8 +150,6 @@ describe("Locator and Page click methods", () => {
 
     const newDcCount = await dcCountDisplay.inputValue();
     expect(newDcCount).toBe("1");
-    // `dblclick` is the browser-level contract for double-click behavior.
-    // Verifying `detail=2` ensures the click sequence is recognized as a true multi-click.
     expect(await clickDetailDisplay.inputValue()).toBe("2");
     expect(await dblClickDetailDisplay.inputValue()).toBe("2");
   });
@@ -177,21 +158,17 @@ describe("Locator and Page click methods", () => {
     const page = await firstPage(stagehand);
     await page.goto(doubleClickFixtureUrl);
 
-    // Wait for page to be fully loaded
     await page.waitForLoadState("domcontentloaded");
 
     const countDisplay = page.locator("#clickCount");
     const initialCount = await countDisplay.inputValue();
     expect(initialCount).toBe("0");
 
-    // Get the centroid of the textarea to click
     const clickArea = page.locator("#target");
     const { x, y } = await clickArea.centroid();
 
-    // Perform triple-click using page.click() with coordinates
     await page.click(x, y, { clickCount: 3 });
 
-    // Verify count incremented by 3
     const newCount = await countDisplay.inputValue();
     expect(newCount).toBe("3");
   });
@@ -202,7 +179,7 @@ describe("Locator and Page click methods", () => {
       `data:text/html,${encodeURIComponent(`<style>body{margin:0}</style>
         <div style="height:900px"></div>
         <div id="pad" style="width:200px;height:100px;padding:10px;border:5px solid;margin-left:30px"></div>
-        <div id="scaled" style="width:100px;height:40px;margin:80px;transform:scale(2,1.5)"></div>
+        <main><button id="scaled" style="width:100px;height:40px;margin:80px;transform:scale(2,1.5)">Scale</button></main>
         <div id="rot" style="width:100px;height:40px;margin:80px;transform:rotate(90deg)"></div>
         <script>window.hits=[];for (const id of ['pad','rot','scaled']) document.getElementById(id).addEventListener('click', e => hits.push([e.target.id, e.offsetX, e.offsetY]));</script>`)}`,
     );
@@ -210,7 +187,10 @@ describe("Locator and Page click methods", () => {
     await page.locator("#pad").click({ position: { x: 0, y: 0 } });
     await page.locator("#pad").click({ position: { x: 37, y: 19 } });
     await page.locator("#rot").click({ position: { x: 10, y: 5 } });
-    await page.locator("#scaled").click({ position: { x: 20, y: 10 } });
+    await page
+      .locator("main")
+      .getByRole("button", { name: "Scale" })
+      .click({ position: { x: 20, y: 10 } });
 
     await expect(
       page.evaluate(() => (window as unknown as { hits: unknown }).hits),

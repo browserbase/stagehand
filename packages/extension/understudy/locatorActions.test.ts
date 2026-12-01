@@ -46,8 +46,7 @@ function createLocator(selector = "button") {
         model: { content: [0, 0, 10, 0, 10, 10, 0, 10], padding: [-4, -2, 14, -2, 14, 12, -4, 12] },
       };
     if (method === "DOM.describeNode") return { node: { backendNodeId: 1 } };
-    if (method === "Runtime.evaluate")
-      return { result: { value: selector.startsWith("text=") ? { count: 2 } : 2 } };
+    if (method === "Runtime.evaluate") return { result: { value: 2 } };
     if (method === "Runtime.callFunctionOn") {
       const functionDeclaration = (params as { functionDeclaration?: string } | undefined)
         ?.functionDeclaration;
