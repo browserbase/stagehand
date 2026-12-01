@@ -5,4 +5,4 @@
 "@browserbasehq/stagehand": minor
 ---
 
-Add `getByText()` and `get_by_text()` for text-based element queries.
+Add `Locator.filter()` to match locators by included or excluded text.
