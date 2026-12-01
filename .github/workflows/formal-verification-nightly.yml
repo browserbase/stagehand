@@ -35,7 +35,7 @@ jobs:
     timeout-minutes: 45
     env:
       FC_NUM_RUNS: ${{ inputs.fc_num_runs || '1000' }}
-      FC_UNSEEDED: ${{ inputs.fc_unseeded == false && '0' || '1' }}
+      FC_UNSEEDED: ${{ github.event_name == 'workflow_dispatch' && inputs.fc_unseeded == false && '0' || '1' }}
       VITEST_PROP_RUNS: ${{ inputs.fc_num_runs || '1000' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -146,7 +146,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
-          python-version-file: packages/sdk-python/.python-version
+          python-version-file: .python-version
 
       - name: Install uv
         uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
@@ -252,7 +252,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
-          python-version-file: packages/sdk-python/.python-version
+          python-version-file: .python-version
 
       - name: Install uv
         uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
@@ -305,11 +305,12 @@ jobs:
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
       - name: Verify Lean proofs
+        if: steps.lean-check.outputs.present == 'true'
         shell: bash
         run: |
           set -euo pipefail
-          if [ ! -f scripts/verify-lean-proofs.sh ]; then
-            echo "scripts/verify-lean-proofs.sh not present; skipping."
+          if [ ! -f scripts/verify-lean-proofs.sh ] || [ ! -f proofs/lean-toolchain ]; then
+            echo "Lean proof suite not present; skipping."
             exit 0
           fi
           bash scripts/verify-lean-proofs.sh
