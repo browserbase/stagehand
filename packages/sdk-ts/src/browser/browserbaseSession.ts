@@ -1,4 +1,3 @@
-import { debuglog } from "node:util";
 import Browserbase from "@browserbasehq/sdk";
 import { STAGEHAND_PROTOCOL_VERSION } from "@browserbasehq/stagehand-protocol/schemas";
 import {
@@ -85,8 +84,6 @@ const BUILT_IN_EXTENSION_HINT =
   "Browserbase's built-in Stagehand extension is not available for this project or region yet, " +
   "and Stagehand did not upload its bundled one because an `extensionId` was passed. " +
   "Remove `stagehand: true` or the `extensionId`.";
-
-const debug = debuglog("stagehand");
 
 export class BrowserbaseSessionError extends Error {
   constructor(message: string) {
@@ -257,10 +254,7 @@ export function createBrowserbaseApiClient(
 async function builtInExtensionParams(
   readExtensionFingerprint: () => Promise<string>,
 ): Promise<BuiltInExtensionParams> {
-  const extensionFingerprint = await readExtensionFingerprint().catch((error: unknown) => {
-    debug("sending the built-in extension request without a fingerprint: %O", error);
-    return undefined;
-  });
+  const extensionFingerprint = await readExtensionFingerprint().catch(() => undefined);
   return {
     protocolVersion: STAGEHAND_PROTOCOL_VERSION,
     clientInfo: { ...STAGEHAND_SDK_CLIENT_INFO },
