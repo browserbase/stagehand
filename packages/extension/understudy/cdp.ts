@@ -346,11 +346,13 @@ export class CdpConnection implements CDPSessionLike {
 
         if (isExpectedReleaseObjectCleanupError(rec.method, msg.error)) {
           rec.logger.debug("CDP releaseObject cleanup raced with context destruction", data);
+        } else if (rec.method === "Page.getAnnotatedPageContent" && msg.error.code === -32601) {
+          rec.logger.debug("CDP annotated page content capture is unavailable", data);
         } else {
           rec.logger.error("CDP response failed", data);
         }
 
-        rec.reject(new Error(`${msg.error.code} ${msg.error.message}`));
+        rec.reject(new Error(`${msg.error.code} ${msg.error.message}`, { cause: msg.error }));
       } else {
         rec.logger.debug("CDP response", {
           requestId: msg.id,

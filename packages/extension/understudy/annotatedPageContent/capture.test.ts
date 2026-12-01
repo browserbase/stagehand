@@ -66,7 +66,9 @@ describe("internal annotated page content capture", () => {
   });
 
   it("reports an unavailable method with the original error as its cause", async () => {
-    const cause = new Error("-32601 'Page.getAnnotatedPageContent' wasn't found");
+    const cause = new Error("Method unavailable", {
+      cause: { code: -32601, message: "'Page.getAnnotatedPageContent' wasn't found" },
+    });
     send.mockRejectedValue(cause);
     const result = captureAnnotatedPageContent(session, progress);
     await expect(result).rejects.toBeInstanceOf(AnnotatedPageContentUnavailableError);
@@ -85,6 +87,7 @@ describe("internal annotated page content capture", () => {
     "-32000 Failed to get annotated page content: extraction failed",
     "-32602 Invalid parameters",
     "CDP connection closed: socket-close",
+    "-32601 without a structured protocol error",
   ])("preserves other capture failures: %s", async (message) => {
     const failure = new Error(message);
     send.mockRejectedValue(failure);
@@ -138,7 +141,7 @@ describe("internal annotated page content capture", () => {
       await stopped;
       await expect(result).rejects.toBe(progress.signal.reason);
       if (outcome === "resolves") resolve({ content });
-      else reject(new Error("-32601 'Page.getAnnotatedPageContent' wasn't found"));
+      else reject(new Error("Method unavailable", { cause: { code: -32601 } }));
       await vi.advanceTimersByTimeAsync(0);
       expect(decode).not.toHaveBeenCalled();
       expect(send).toHaveBeenCalledOnce();

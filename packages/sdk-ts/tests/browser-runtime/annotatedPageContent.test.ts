@@ -1,7 +1,7 @@
 import { trace } from "@opentelemetry/api";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { StagehandLogger } from "../../../extension/logger.js";
-import type { ContentNodeJson } from "../../../extension/understudy/annotatedPageContent/common_quality_data_pb.js";
+import type { AnnotatedPageContent } from "../../../extension/understudy/annotatedPageContent/index.js";
 import { browserWebSocketFactory } from "../../../extension/understudy/browserWebSocketTransport.js";
 import type { CDPSessionLike } from "../../../extension/understudy/cdp.js";
 import { BrowserContext } from "../../../extension/understudy/context.js";
@@ -10,11 +10,13 @@ import { runWithProgress } from "../../../extension/understudy/progress.js";
 import { launchLocalBrowser } from "../../src/browser/localBrowser.js";
 import { startFixtureServer, type FixtureServer } from "../integration/_support.js";
 
-function nodes(root: ContentNodeJson | undefined): ContentNodeJson[] {
+type ContentNode = NonNullable<AnnotatedPageContent["rootNode"]>;
+
+function nodes(root: ContentNode | undefined): ContentNode[] {
   return root ? [root, ...(root.childrenNodes ?? []).flatMap(nodes)] : [];
 }
 
-function field(root: ContentNodeJson | undefined, name: string) {
+function field(root: ContentNode | undefined, name: string) {
   const attributes = nodes(root).find(
     (node) => node.contentAttributes?.formControlData?.fieldName === name,
   )?.contentAttributes;

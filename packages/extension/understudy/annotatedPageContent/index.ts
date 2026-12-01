@@ -28,8 +28,13 @@ export async function captureAnnotatedPageContent(
     );
   } catch (error) {
     progress.throwIfStopped();
-    // CdpConnection includes the protocol error code in the message.
-    if (error instanceof Error && error.message.startsWith("-32601 ")) {
+    if (
+      error instanceof Error &&
+      typeof error.cause === "object" &&
+      error.cause !== null &&
+      "code" in error.cause &&
+      error.cause.code === -32601
+    ) {
       throw new AnnotatedPageContentUnavailableError(error);
     }
     throw error;

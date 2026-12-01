@@ -2109,6 +2109,11 @@ export class Page {
     }
   }
 
+  /**
+   * Captures the page including child frames. Returned DOM node IDs belong to their
+   * source document; resolve OOPIF nodes through that frame's session, not mainSession.
+   * The result preserves document identity but does not map documents to CDP frame IDs.
+   */
   captureAnnotatedPageContent(progress: Progress): Promise<AnnotatedPageContent> {
     return captureAnnotatedPageContent(this.mainSession, progress);
   }
