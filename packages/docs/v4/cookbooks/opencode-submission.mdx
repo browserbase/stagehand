@@ -31,7 +31,7 @@ Preserve stable input identities, the local World, browser binding, serialized a
 
 Use Node.js 24.18+, pnpm and [just](https://just.systems/). Add `BROWSERBASE_API_KEY` and `AI_GATEWAY_API_KEY` to `.env`. AI Gateway powers OpenCode. Deterministic Stagehand browser operations need no separate OpenAI key or browser model.
 
-The root catalog pins `durable-harness@0.0.1` and OpenCode packages at `2.0.22`, the version supported by its [OpenCode adapter](https://vercel.com/docs/agent-harnesses/opencode). OpenCode supplies its required Effect version transitively. Keep these pins when adapting the recipe. durable-harness remains experimental.
+The root catalog pins `durable-harness@0.0.2` and OpenCode packages at `2.0.22`, the version supported by its [OpenCode adapter](https://vercel.com/docs/agent-harnesses/opencode). OpenCode supplies its required Effect version transitively. Keep these pins when adapting the recipe. durable-harness remains experimental.
 
 ## Check out and run
 
@@ -85,7 +85,7 @@ await store.update((draft) => {
   draft.attempted = true;
 });
 const page = await browser.page();
-await page.locator("button").click();
+await page.getByRole("button", { name: "Submit order", exact: true }).click();
 ```
 
 `authorizeSubmit` requires approved, unchanged values and refuses a second attempt. `store.update` writes through `agent.sessions.updateDoc`, independently of whether the tool later returns. Marking the tool `replay: "never"` alone would not prevent the model from requesting a new equivalent submission.

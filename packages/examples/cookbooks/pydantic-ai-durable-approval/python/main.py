@@ -241,7 +241,7 @@ async def submit(run_id: str, expected: dict[str, str]) -> str:
             return UNKNOWN
         keep = True
         try:
-            await page.locator("button").click()
+            await page.get_by_role("button", name="Submit order", exact=True).click()
         except Exception:
             logging.exception(
                 "Could not confirm the click in session %s", browser.session_id

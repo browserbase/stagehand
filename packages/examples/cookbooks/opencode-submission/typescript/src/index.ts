@@ -94,7 +94,7 @@ async function main() {
                 draft.attempted = true;
               });
               const page = await browser.page();
-              await page.locator("button").click();
+              await page.getByRole("button", { name: "Submit order", exact: true }).click();
               await page.waitForSelector("pre", { timeout: 15_000 });
               if (process.env.CRASH_AFTER_SUBMIT === "1") process.kill(process.pid, "SIGKILL");
               return "Submission attempted. Use verify_request to establish the outcome.";

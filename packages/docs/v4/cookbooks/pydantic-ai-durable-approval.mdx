@@ -82,7 +82,7 @@ stagehand = await Stagehand.create(browser=browser)
 page = await browser.context.active_page()
 await prepare_form(page, expected)
 claim_marker(OUT / f"{run_id}.submission", browser.session_id)
-await page.locator("button").click()
+await page.get_by_role("button", name="Submit order", exact=True).click()
 ```
 
 `prepare_form` fills the known inputs and compares `page.evaluate` with the approved payload. A replay that finds the marker reads the receipt and does not click again.

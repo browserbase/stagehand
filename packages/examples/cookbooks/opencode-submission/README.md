@@ -44,7 +44,7 @@ The prepared request includes a reference in its comments. The approval is tied 
 
 Keep OpenCode's packages pinned to `2.0.22`, the version durable-harness supports. OpenCode brings the required Effect version transitively; do not add or upgrade Effect separately. See the [OpenCode adapter docs](https://vercel.com/docs/agent-harnesses/opencode).
 
-This cookbook uses the explicitly pinned experimental `durable-harness@0.0.1`. APIs may change between releases.
+This cookbook uses the explicitly pinned experimental `durable-harness@0.0.2`. APIs may change between releases.
 
 ## Browser operations
 

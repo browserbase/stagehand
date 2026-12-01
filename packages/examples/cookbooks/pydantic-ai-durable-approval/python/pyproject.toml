@@ -7,7 +7,7 @@ dependencies = [
     "pydantic>=2.12,<3",
     "pydantic-ai-slim[dbos,openai]>=2,<3",
     "python-dotenv>=1.0.0",
-    "stagehand>=4.3.0,<5",
+    "stagehand>=4.5.0,<5",
 ]
 
 [tool.uv]

@@ -158,6 +158,7 @@ async function main() {
               if (event.type === "text_delta") process.stdout.write(event.delta);
             const result = await turn.result;
             console.log(`\nTurn: ${result.stopReason}`);
+            if (result.error) console.error(result.error.message);
             state = await store.read();
             await saveJson(join(directory, "receipts.json"), {
               complete: sources.every((url) => state.receipts.some((entry) => entry.url === url)),

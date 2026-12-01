@@ -11,6 +11,8 @@ linkWorkspacePackages: false
 catalogMode: prefer
 
 catalog:
+  "@bufbuild/protobuf": 2.15.0
+  "@bufbuild/protoc-gen-es": 2.15.0
   "@google/genai": 1.52.0
   "@manypkg/get-packages": 1.1.3
   "@changesets/apply-release-plan": 7.1.1
@@ -40,7 +42,7 @@ catalog:
   vite: 8.1.7
   vitest: 4.1.12
   zod: 4.6.6
-  devtools-protocol: ^0.0.1657692
+  devtools-protocol: ^0.0.1740066
   ai: ^7.0.155
   "@openai/codex-sdk": 0.153.4
   "@anthropic-ai/claude-agent-sdk": 0.3.224
@@ -71,17 +73,17 @@ catalog:
   smol-toml: 1.9.0
   "@playwright/mcp": ^0.0.82
   ffmpeg-static: ^5.3.0
-  "@earendil-works/chord": 1.5.0
-  "@earendil-works/pi-ai": 1.5.0
-  "@earendil-works/pi-durable": 1.5.0
+  "@earendil-works/chord": 1.7.0
+  "@earendil-works/pi-ai": 1.7.0
+  "@earendil-works/pi-durable": 1.7.0
   "@opencode/client": 2.0.22
   "@opencode/core": 2.0.22
   "@opencode/schema": 2.0.22
   "@opencode/server": 2.0.22
   "@types/proper-lockfile": 4.1.4
-  "@workflow/world-local": 5.2.0
-  "durable-harness": 0.0.1
-  "libfx": 0.0.16
+  "@workflow/world-local": 5.6.1
+  "durable-harness": 0.0.2
+  "libfx": 0.0.18
   "proper-lockfile": 4.1.2
   "@browserbasehq/sdk-functions": 1.0.2
   cross-spawn: ^7.0.6
@@ -135,15 +137,6 @@ minimumReleaseAgeExclude:
   - "@cursor/sdk-win32-x64@1.0.36"
   - "@cursor/sdk@1.0.36"
   - eve@1.0.0
-  - '@earendil-works/chord@1.5.0'
-  - '@earendil-works/pi-ai@1.5.0'
-  - '@earendil-works/pi-codemode@1.5.0'
-  - '@earendil-works/pi-durable@1.5.0'
-  - '@earendil-works/pi-schema@1.5.0'
-  - '@earendil-works/pi-telemetry@1.5.0'
-  - '@workflow/errors@5.1.0'
-  - '@workflow/world-local@5.2.0'
-  - '@workflow/world@5.1.0'
   - "@oxfmt/binding-android-arm-eabi@0.76.0"
   - "@oxfmt/binding-android-arm64@0.76.0"
   - "@oxfmt/binding-darwin-arm64@0.76.0"
@@ -164,3 +157,7 @@ minimumReleaseAgeExclude:
   - "@oxfmt/binding-win32-ia32-msvc@0.76.0"
   - "@oxfmt/binding-win32-x64-msvc@0.76.0"
   - oxfmt@0.76.0
+  - "@browserbasehq/stagehand@4.5.0"
+  - '@workflow/errors@5.2.1'
+  - '@workflow/world-local@5.6.1'
+  - '@workflow/world@5.4.1'
