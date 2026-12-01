@@ -328,7 +328,7 @@ defer func() { err = errors.Join(err, client.Close(ctx)) }()
 </Tabs>
 
 <Note>
-Model names for the providers below carry a `provider/` prefix, and the provider must be one of the five. Stagehand ships a list of known model IDs per provider and validates the full name when you call `Stagehand.create()` or pass a per-call override, so a name it does not recognize fails before any request reaches the provider. Upgrade the SDK to pick up newly released models. The prefix is never optional: to reach an Azure OpenAI deployment, a self-hosted model, or anything else outside those five providers, use the [bring-your-own-LLM callback](#custom-models).
+Use `openai/`, `anthropic/`, or `google/` followed by a model ID. Stagehand checks the prefix and passes the ID through, so you can use a newly released model as soon as your provider makes it available. To keep using Groq or Cerebras, pass a [bring-your-own-LLM callback](#custom-models).
 </Note>
 
 
@@ -1440,7 +1440,7 @@ defer func() { err = errors.Join(err, client.Close(ctx)) }()
 </Tabs>
 
 <Note>
-There is no base URL option. A model configuration always names one of the five supported providers, so Azure OpenAI deployments, self-hosted models, and any other custom endpoint go through the [bring-your-own-LLM callback](#custom-models) instead, where you own the client, the transport, and the credentials.
+For Azure OpenAI deployments, self-hosted models, or other custom endpoints, set the base URL and credentials in your [bring-your-own-LLM callback](#custom-models).
 </Note>
 
 ---
@@ -1625,8 +1625,7 @@ You pinned a `model` but gave it no `apiKey`, and the browser is not a Browserba
 
 - Use the `provider/model` format: `openai/gpt-5.6-sol`. The prefix is required; bare model names are rejected
 - Use one of the three supported providers: `openai`, `anthropic`, `google`
-- Check the model ID against the lists on this page. Stagehand validates the whole name, so a typo fails at `Stagehand.create()` rather than on the first inference
-- Upgrade the SDK if the model shipped after your installed version
+- Check that the model ID after the prefix is nonempty and contains no whitespace
 - For a provider outside that list, use the [bring-your-own-LLM callback](#custom-models)
 
 A model that passes validation can still fail at request time if your model API key cannot reach it. That surfaces as the provider's own error, usually a `400`.

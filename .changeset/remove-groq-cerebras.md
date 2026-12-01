@@ -5,4 +5,4 @@
 "@browserbasehq/stagehand": major
 ---
 
-Remove native Groq and Cerebras provider support and their exported model types. Replace `groq/` and `cerebras/` model configurations with a supported provider or a bring-your-own-LLM callback.
+Remove native `groq/` and `cerebras/` model configurations and their exported types.

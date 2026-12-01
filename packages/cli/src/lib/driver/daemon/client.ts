@@ -30,8 +30,6 @@ interface OpenViaDaemonOptions {
 
 const DEFAULT_DAEMON_REQUEST_TIMEOUT_MS = 35_000;
 const DEFAULT_NAVIGATION_TIMEOUT_MS = 30_000;
-// Stagehand gives browser/extension initialization 60 seconds. The daemon
-// transport must cover that work before the page navigation timeout begins.
 const OPEN_INITIALIZATION_ALLOWANCE_MS = 65_000;
 const MAX_NODE_TIMER_DELAY_MS = 2_147_483_647;
 
@@ -120,6 +118,7 @@ export async function stopDriverDaemon(
       type: "stop",
     });
   } catch (error) {
+    if (isRuntimeDirFailure(error)) throw error;
     if (
       !force &&
       error instanceof CommandFailure &&
@@ -134,7 +133,7 @@ export async function stopDriverDaemon(
   }
 }
 
-function assertCompatibleTarget(
+export function assertCompatibleTarget(
   session: string,
   status: DriverStatus,
   target: ConnectionTarget,
@@ -142,6 +141,8 @@ function assertCompatibleTarget(
   if (targetsCompatible(status.target, target)) return;
   fail(
     `Session "${session}" is already running in ${status.mode} mode. Run browse stop --session ${session} before changing modes.`,
+    1,
+    { resultCode: "session_mode_conflict" },
   );
 }
 
@@ -156,16 +157,29 @@ async function tryDriverStatus(session: string): Promise<DriverStatus | null> {
       id: requestId(),
       type: "status",
     });
-  } catch {
+  } catch (error) {
+    if (isRuntimeDirFailure(error)) throw error;
     await cleanupStaleDaemonFiles(session);
     return null;
   }
 }
 
+function isRuntimeDirFailure(error: unknown): boolean {
+  return (
+    error instanceof CommandFailure &&
+    (error.telemetry.resultCode === "daemon_dir_not_owned" ||
+      error.telemetry.resultCode === "daemon_dir_invalid" ||
+      error.telemetry.resultCode === "daemon_dir_unsafe_parent")
+  );
+}
+
 async function sendDriverRequest<T>(session: string, request: DriverRequest): Promise<T> {
+  await ensureRuntimeDir();
   const socketPath = getSocketPath(session);
   return new Promise<T>((resolve, reject) => {
     const socket = net.createConnection(socketPath);
+    // Decode across chunk boundaries so split multi-byte characters survive.
+    socket.setEncoding("utf8");
     let buffer = "";
     let settled = false;
 
@@ -202,7 +216,7 @@ async function sendDriverRequest<T>(session: string, request: DriverRequest): Pr
       socket.write(`${JSON.stringify(request)}\n`);
     });
     socket.on("data", (chunk) => {
-      buffer += chunk.toString();
+      buffer += chunk;
       const newline = buffer.indexOf("\n");
       if (newline === -1) return;
       try {
@@ -258,6 +272,7 @@ function spawnDaemon(session: string, target: ConnectionTarget): void {
     [entrypoint, "daemon", "--session", session, "--target", JSON.stringify(target)],
     {
       detached: true,
+      windowsHide: true,
       env: process.env,
       stdio: "ignore",
     },
@@ -274,7 +289,8 @@ async function waitForSocketReady(socketPath: string, timeoutMs: number): Promis
   throw new Error(`Driver daemon socket was not ready after ${timeoutMs}ms.`);
 }
 
-function isSocketConnectable(socketPath: string, timeoutMs: number): Promise<boolean> {
+async function isSocketConnectable(socketPath: string, timeoutMs: number): Promise<boolean> {
+  await ensureRuntimeDir();
   return new Promise((resolve) => {
     const socket = net.createConnection(socketPath);
     const timer = setTimeout(() => {
@@ -314,6 +330,7 @@ async function acquireLock(session: string, timeoutMs = 10_000): Promise<boolean
   const lockPath = getLockPath(session);
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
+    await ensureRuntimeDir();
     try {
       const handle = await fs.open(lockPath, "wx", PRIVATE_FILE_MODE);
       try {
@@ -332,10 +349,12 @@ async function acquireLock(session: string, timeoutMs = 10_000): Promise<boolean
 }
 
 async function releaseLock(session: string): Promise<void> {
+  await ensureRuntimeDir();
   await fs.unlink(getLockPath(session)).catch(() => undefined);
 }
 
 async function isDaemonPidAlive(session: string): Promise<boolean> {
+  await ensureRuntimeDir();
   try {
     const contents = await fs.readFile(getPidPath(session), "utf8");
     const pid = Number(contents.trim());
@@ -347,6 +366,7 @@ async function isDaemonPidAlive(session: string): Promise<boolean> {
 }
 
 async function removeStaleLock(lockPath: string): Promise<boolean> {
+  await ensureRuntimeDir();
   let ownerPid: number | null;
   try {
     const contents = await fs.readFile(lockPath, "utf8");
@@ -358,6 +378,7 @@ async function removeStaleLock(lockPath: string): Promise<boolean> {
   }
 
   if (ownerPid && isProcessAlive(ownerPid)) return false;
+  await ensureRuntimeDir();
   await fs.unlink(lockPath).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
   });
