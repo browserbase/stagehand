@@ -62,6 +62,8 @@ describe("browser API dependency boundaries", () => {
     [extension, 'import sdk = require("@browserbasehq/stagehand");'],
     [extension, 'import "./tests/helpers/browserbaseBridge.js";'],
     [extension, 'import "./vite.config.js";'],
+    [extension, 'import "./scripts/generate-apc.mjs";'],
+    [extension, 'import { trimApcSchema } from "./scripts/trim-apc-schema.mjs";'],
     [extension, 'import { readFile } from "node:fs/promises";'],
     [shared, 'import type { RPCClient } from "../../../sdk-ts/src/rpcClient.js";'],
     [shared, 'import "@browserbasehq/stagehand-extension";'],
@@ -93,6 +95,10 @@ describe("browser API dependency boundaries", () => {
     [shared, "const bytes = new Uint8Array(new ArrayBuffer(4));"],
     [shared, `// import "node:fs";\nconst text = 'process.emitWarning("example")';`],
     ["packages/extension/vite.config.ts", 'import { readFile } from "node:fs/promises";'],
+    [
+      "packages/extension/scripts/generate-apc.mjs",
+      'import { execFileSync } from "node:child_process";',
+    ],
     [
       "packages/extension/tests/example.test.ts",
       'import "../../sdk-ts/tests/helpers/httpServer.js";',
