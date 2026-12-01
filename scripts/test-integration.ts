@@ -54,6 +54,7 @@ export const integrationTestGroups = {
     "fileUpload",
     "locatorFill",
     "locatorInputMethods",
+    "locatorScrollTo",
     "locatorSelectOption",
   ],
   "local/page-navigation": [
