@@ -164,6 +164,26 @@ describe("APC candidate preparation", () => {
     expect(result.nodes.find((node) => node.source === scroll)!.description).toBe("unknown");
   });
 
+  it.each([
+    ["AX_ROLE_BUTTON", "button"],
+    [undefined, "anchor"],
+  ] as const)("falls back from an unspecified control type with role %s", (ariaRole, expected) => {
+    const result = prepareAnnotatedPageContent(
+      {
+        rootNode: {
+          contentAttributes: {
+            formControlData: { formControlType: "FORM_CONTROL_TYPE_UNSPECIFIED" },
+            ariaRole,
+            attributeType: "CONTENT_ATTRIBUTE_ANCHOR",
+            label: "Save",
+          },
+        },
+      },
+      progress,
+    );
+    expect(result.nodes[0]!.description).toBe(`${expected}: "Save"`);
+  });
+
   it("describes select metadata without inventing omitted values or states", () => {
     const result = prepareAnnotatedPageContent(
       {
@@ -177,6 +197,7 @@ describe("APC candidate preparation", () => {
               selectOptions: [
                 { text: "Choose" },
                 { text: "Free", value: "", isSelected: false },
+                { text: "Trial", value: "trial", isSelected: false, isDisabled: false },
                 { text: "Paid", value: "paid", isSelected: true, isDisabled: true },
               ],
             },
@@ -186,7 +207,7 @@ describe("APC candidate preparation", () => {
       progress,
     );
     expect(result.nodes[0]!.description).toBe(
-      'select_one: "Plan" [required]\n  option: "Choose"\n  option: "Free" [value=""; unselected]\n  option: "Paid" [value="paid"; selected; disabled]',
+      'select_one: "Plan" [required]\n  option: "Choose"\n  option: "Free" [value=""; unselected]\n  option: "Trial" [value="trial"; unselected; enabled]\n  option: "Paid" [value="paid"; selected; disabled]',
     );
   });
 

@@ -24,6 +24,7 @@ export async function readFrameScopeMembership(
   assertFramesUnchanged();
   const objectGroup = `stagehand-apc-${crypto.randomUUID()}`;
   let cleanupStarted = false;
+  let completed = false;
   let contextDestroyed = false;
   const onContextDestroyed = ({ executionContextId }: { executionContextId: number }) => {
     if (executionContextId === contextId) contextDestroyed = true;
@@ -110,12 +111,17 @@ export async function readFrameScopeMembership(
       throw new Error(
         response.exceptionDetails.exception?.description ?? response.exceptionDetails.text,
       );
-    return decodeScopeMembership(response.result.deepSerializedValue, rootNodeIds.length);
+    const membership = decodeScopeMembership(
+      response.result.deepSerializedValue,
+      rootNodeIds.length,
+    );
+    completed = true;
+    return membership;
   } finally {
     cleanupStarted = true;
     try {
       await releaseObjectGroup();
-      assertWorldUsable();
+      if (completed) assertWorldUsable();
     } finally {
       session.off("Runtime.executionContextDestroyed", onContextDestroyed);
       session.off("Runtime.executionContextsCleared", onContextsCleared);

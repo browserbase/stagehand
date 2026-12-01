@@ -8,7 +8,11 @@ export function describeApcNode(
   progress: Progress,
 ): string {
   const control = attributes.formControlData;
-  const type = control?.formControlType ?? attributes.ariaRole ?? attributes.attributeType;
+  const controlType =
+    control?.formControlType === "FORM_CONTROL_TYPE_UNSPECIFIED"
+      ? undefined
+      : control?.formControlType;
+  const type = controlType ?? attributes.ariaRole ?? attributes.attributeType;
   const name = String(type ?? "unknown")
     .replace(/^(FORM_CONTROL_TYPE_|AX_ROLE_|CONTENT_ATTRIBUTE_)/u, "")
     .toLowerCase();

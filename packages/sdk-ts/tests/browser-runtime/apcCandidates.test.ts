@@ -250,11 +250,12 @@ describe("scoped APC candidates in Chrome", () => {
 
     const selects = await query([controls], "selectOption");
     expect(await ids(selects)).toEqual(["single", "multiple"]);
-    expect(selects.candidates[0]!.description).toContain(
-      'option: "Pro" [value="pro"; unselected; enabled]',
+    // Some Chrome versions omit option disabled state from APC.
+    expect(selects.candidates[0]!.description).toMatch(
+      /^  option: "Pro" \[value="pro"; unselected(?:; enabled)?\]$/m,
     );
-    expect(selects.candidates[0]!.description).toContain(
-      'option: "Closed" [value="closed"; unselected; disabled]',
+    expect(selects.candidates[0]!.description).toMatch(
+      /^  option: "Closed" \[value="closed"; unselected(?:; disabled)?\]$/m,
     );
     expect(
       await callTarget(

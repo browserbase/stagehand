@@ -69,6 +69,14 @@ describe("APC action facts", () => {
     ).toEqual(["click", "hover", "scroll"]);
   });
 
+  it("does not infer clicking from the legacy signal that also covers mouseover & mouseenter", () => {
+    expect(
+      classifyActions({
+        interactionInfo: { clickabilityReasons: ["CLICKABILITY_REASON_MOUSE_EVENTS"] },
+      }),
+    ).toEqual([]);
+  });
+
   it("fails closed on redaction metadata, including unknown future decisions", () => {
     for (const redactionDecision of [
       "REDACTION_DECISION_REDACTED_HAS_BEEN_PASSWORD",

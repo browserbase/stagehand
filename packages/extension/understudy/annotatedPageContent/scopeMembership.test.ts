@@ -137,6 +137,28 @@ describe("APC scope identity export", () => {
     expect(send.mock.calls.at(-1)![0]).toBe("Runtime.releaseObjectGroup");
   });
 
+  it.each(["CDP", "decode"])(
+    "preserves a %s failure when cleanup destroys the context",
+    async (failureKind) => {
+      const failure = new Error("CDP failed");
+      const original = send.getMockImplementation()!;
+      send.mockImplementation(async (method, params) => {
+        if (method === "Runtime.callFunctionOn") {
+          if (failureKind === "CDP") throw failure;
+          return { result: {} };
+        }
+        if (method === "Runtime.releaseObjectGroup")
+          emit("Runtime.executionContextDestroyed", { executionContextId: 7 });
+        return original(method, params);
+      });
+      const result = read();
+      if (failureKind === "CDP") await expect(result).rejects.toBe(failure);
+      else await expect(result).rejects.toThrow("Invalid APC scope identities");
+      expect(send.mock.calls.at(-1)![0]).toBe("Runtime.releaseObjectGroup");
+      expect([...listeners.values()].every((set) => set.size === 0)).toBe(true);
+    },
+  );
+
   it("rejects context destruction during cleanup", async () => {
     const original = send.getMockImplementation()!;
     send.mockImplementation(async (method, params) => {
