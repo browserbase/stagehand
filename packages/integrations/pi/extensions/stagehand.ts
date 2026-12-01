@@ -65,6 +65,7 @@ export default function stagehandExtension(pi: ExtensionAPI) {
   // browser launches lazily on first tool call and closes on shutdown.
   let resources: FacadeResources | undefined;
   let resourcesPromise: Promise<FacadeResources> | undefined;
+  let activeClose: Promise<void> | undefined;
   let closeGeneration = 0;
 
   async function closePair(pair: FacadeResources): Promise<void> {
@@ -72,12 +73,33 @@ export default function stagehandExtension(pi: ExtensionAPI) {
     await pair.browser.close().catch(() => undefined);
   }
 
+  function enqueueClose(task: () => Promise<void>): Promise<void> {
+    const prev = activeClose;
+    const next = (async () => {
+      if (prev) await prev;
+      await task();
+    })();
+    activeClose = next;
+    void next.finally(() => {
+      if (activeClose === next) activeClose = undefined;
+    });
+    return next;
+  }
+
   async function facadeTools(): Promise<StagehandFacadeTools> {
     if (resources?.browser.connected) return resources.tools;
+    const generation = closeGeneration;
     // A lost connection still needs close(): it releases a Browserbase session.
-    if (resources) await closeResources();
+    if (resources) {
+      const stale = resources;
+      resources = undefined;
+      await enqueueClose(() => closePair(stale));
+      if (closeGeneration !== generation) {
+        throw new Error("Stagehand session closed during reconnect.");
+      }
+      if (resources?.browser.connected) return resources.tools;
+    }
     if (!resourcesPromise) {
-      const generation = closeGeneration;
       const pending = (async () => {
         const config = stagehandFacadeConfigFromEnv();
         const browser =
@@ -116,16 +138,18 @@ export default function stagehandExtension(pi: ExtensionAPI) {
     const pending = resourcesPromise;
     const current = resources;
     resources = undefined;
-    if (pending) {
-      const resolved = await pending.catch(() => undefined);
-      if (resolved && resolved !== current) {
-        if (resources === resolved) resources = undefined;
-        await closePair(resolved);
+    await enqueueClose(async () => {
+      if (pending) {
+        const resolved = await pending.catch(() => undefined);
+        if (resolved && resolved !== current) {
+          if (resources === resolved) resources = undefined;
+          await closePair(resolved);
+        }
       }
-    }
-    if (current) {
-      await closePair(current);
-    }
+      if (current) {
+        await closePair(current);
+      }
+    });
   }
 
   pi.on("session_shutdown", closeResources);

@@ -29,8 +29,10 @@ const mockState = vi.hoisted(() => ({
   launchDelayMs: 0,
   launchShouldFail: false,
   createShouldFail: false,
-  onLaunchStart: undefined as (() => void) | undefined,
+  onLaunchStart: undefined as (() => Promise<void> | void) | undefined,
   onCreateStart: undefined as (() => void) | undefined,
+  onBrowserClose: undefined as ((browser: MockBrowser) => Promise<void> | void) | undefined,
+  onSnapshot: undefined as ((input: unknown) => Promise<void> | void) | undefined,
   runCalls: [] as Array<{ kind: "code"; code: string } | { kind: "actions"; actions: unknown[] }>,
   snapshotCalls: [] as unknown[],
   screenshotCalls: [] as unknown[],
@@ -42,7 +44,7 @@ vi.mock("@browserbasehq/stagehand", async (importOriginal) => {
     ...actual,
     localBrowser: {
       launch: vi.fn(async () => {
-        mockState.onLaunchStart?.();
+        await mockState.onLaunchStart?.();
         if (mockState.launchDelayMs > 0) {
           await new Promise((r) => setTimeout(r, mockState.launchDelayMs));
         }
@@ -57,6 +59,7 @@ vi.mock("@browserbasehq/stagehand", async (importOriginal) => {
           closeCalls: 0,
           async close() {
             browser.closeCalls += 1;
+            await mockState.onBrowserClose?.(browser);
             browser.connected = false;
             browser.closed = true;
           },
@@ -105,6 +108,7 @@ vi.mock("@browserbasehq/stagehand-integrations/facade", async (importOriginal) =
     }
     async snapshot(input?: unknown) {
       mockState.snapshotCalls.push(input);
+      await mockState.onSnapshot?.(input);
       return "[1-1] RootWebArea";
     }
     async screenshot(input?: unknown) {
@@ -175,6 +179,8 @@ function resetMocks() {
   mockState.createShouldFail = false;
   mockState.onLaunchStart = undefined;
   mockState.onCreateStart = undefined;
+  mockState.onBrowserClose = undefined;
+  mockState.onSnapshot = undefined;
   mockState.runCalls.length = 0;
   mockState.snapshotCalls.length = 0;
   mockState.screenshotCalls.length = 0;
@@ -290,13 +296,43 @@ describe("pi stagehand extension formal properties", () => {
               .map((params) => ({ tool: "screenshot" as const, params })),
           ),
           async ({ tool, params }) => {
+            mockState.runCalls.length = 0;
+            mockState.snapshotCalls.length = 0;
+            mockState.screenshotCalls.length = 0;
+
             const res = await tools.get(tool)!.execute("c1", params);
             expect(Array.isArray(res.content)).toBe(true);
             expect(res.content.length).toBeGreaterThan(0);
-            if (tool === "screenshot") {
-              expect((res.content[0] as { type: string }).type).toBe("image");
-            } else {
-              expect((res.content[0] as { type: string }).type).toBe("text");
+
+            switch (tool) {
+              case "run":
+                expect((res.content[0] as { type: string }).type).toBe("text");
+                expect(mockState.snapshotCalls).toHaveLength(0);
+                expect(mockState.screenshotCalls).toHaveLength(0);
+                if ("code" in params) {
+                  expect(mockState.runCalls).toEqual([{ kind: "code", code: params.code }]);
+                } else {
+                  expect(mockState.runCalls).toEqual([
+                    { kind: "actions", actions: params.actions },
+                  ]);
+                }
+                break;
+              case "snapshot":
+                expect((res.content[0] as { type: string }).type).toBe("text");
+                expect(mockState.runCalls).toHaveLength(0);
+                expect(mockState.screenshotCalls).toHaveLength(0);
+                expect(mockState.snapshotCalls).toEqual([params]);
+                break;
+              case "screenshot":
+                expect((res.content[0] as { type: string }).type).toBe("image");
+                expect(mockState.runCalls).toHaveLength(0);
+                expect(mockState.snapshotCalls).toHaveLength(0);
+                expect(mockState.screenshotCalls).toEqual([params]);
+                break;
+              default: {
+                const _exhaustive: never = tool;
+                return _exhaustive;
+              }
             }
           },
         ),
@@ -319,7 +355,8 @@ describe("pi stagehand extension formal properties", () => {
       | "create_fail"
       | "shutdown"
       | "double_shutdown"
-      | "shutdown_during_launch";
+      | "shutdown_during_launch"
+      | "shutdown_during_reconnect";
 
     const opArb = fc.constantFrom<Op>(
       "call_snapshot",
@@ -330,6 +367,7 @@ describe("pi stagehand extension formal properties", () => {
       "shutdown",
       "double_shutdown",
       "shutdown_during_launch",
+      "shutdown_during_reconnect",
     );
 
     await fc.assert(
@@ -343,6 +381,7 @@ describe("pi stagehand extension formal properties", () => {
           mockState.launchShouldFail = false;
           mockState.createShouldFail = false;
           mockState.onLaunchStart = undefined;
+          mockState.onBrowserClose = undefined;
 
           switch (op) {
             case "call_snapshot": {
@@ -394,6 +433,33 @@ describe("pi stagehand extension formal properties", () => {
               expect(unclosed).toHaveLength(0);
               break;
             }
+            case "shutdown_during_reconnect": {
+              await snap.execute("c-init", {});
+              const live = mockState.browsers.find((b) => !b.closed);
+              if (live) live.connected = false;
+              let releaseClose!: () => void;
+              const closeBlocked = new Promise<void>((resolve) => {
+                releaseClose = resolve;
+              });
+              let closeEntered!: () => void;
+              const closeStarted = new Promise<void>((resolve) => {
+                closeEntered = resolve;
+              });
+              mockState.onBrowserClose = async (b) => {
+                if (b === live) {
+                  closeEntered();
+                  await closeBlocked;
+                }
+              };
+              const reconnectCall = snap.execute("c-reconnect", {}).catch(() => undefined);
+              await closeStarted;
+              const shutdownPromise = shutdown();
+              releaseClose();
+              await Promise.all([reconnectCall, shutdownPromise]);
+              const unclosed = mockState.browsers.filter((b) => !b.closed);
+              expect(unclosed).toHaveLength(0);
+              break;
+            }
             default: {
               const _exhaustive: never = op;
               return _exhaustive;
@@ -418,7 +484,7 @@ describe("pi stagehand extension formal properties", () => {
     );
   });
 
-  it("does not leak a browser or execute tool calls after shutdown_during_launch or concurrent reconnect race", async () => {
+  it("does not leak a browser or execute tool calls after shutdown_during_launch, concurrent reconnect race, or shutdown during reconnect close", async () => {
     // Race 1: shutdown during launch must not allow the in-flight tool call to execute on a shutting-down browser
     resetMocks();
     const { tools, shutdown } = setupExtension();
@@ -435,27 +501,97 @@ describe("pi stagehand extension formal properties", () => {
     const ext2 = setupExtension();
     const snap2 = ext2.tools.get("snapshot")!;
     let launchCount = 0;
-    mockState.onLaunchStart = () => {
+    let releaseP1b!: () => void;
+    const p1bGate = new Promise<void>((resolve) => {
+      releaseP1b = resolve;
+    });
+    let markP2LaunchStarted!: () => void;
+    const p2LaunchStarted = new Promise<void>((resolve) => {
+      markP2LaunchStarted = resolve;
+    });
+    let releaseP2Launch!: () => void;
+    const p2LaunchGate = new Promise<void>((resolve) => {
+      releaseP2Launch = resolve;
+    });
+
+    mockState.onLaunchStart = async () => {
       launchCount += 1;
+      if (launchCount === 2) {
+        markP2LaunchStarted();
+        await p2LaunchGate;
+      }
+    };
+    mockState.onSnapshot = async (input) => {
+      if ((input as { includeIframes?: boolean } | undefined)?.includeIframes === true) {
+        await p1bGate;
+      }
     };
 
-    // Launch P1 with 2 concurrent waiters
+    // Launch P1 with 2 concurrent waiters; p1b stays blocked in snapshot until P2 is in flight
     mockState.launchDelayMs = 5;
-    const p1a = snap2.execute("a", {});
-    const p1b = snap2.execute("b", {});
+    const p1a = snap2.execute("a", { includeIframes: false });
+    let p1bSettled = false;
+    const p1b = snap2.execute("b", { includeIframes: true }).finally(() => {
+      p1bSettled = true;
+    });
     await p1a;
-    // Immediately mark browser1 disconnected and trigger call3 BEFORE p1b finishes its microtask
-    // (or synchronously inside a microtask queued right after p1a)
+    expect(p1bSettled).toBe(false);
+
+    // Disconnect browser 1 and start P2 while p1b is still pending
     if (mockState.browsers[0]) mockState.browsers[0].connected = false;
-    mockState.launchDelayMs = 15;
-    const p2a = snap2.execute("c", {});
+    mockState.launchDelayMs = 0;
+    const p2a = snap2.execute("c", { includeIframes: false });
+    await p2LaunchStarted;
+    expect(p1bSettled).toBe(false);
+
+    // Release p1b only after P2 has started launching
+    releaseP1b();
     await p1b;
-    // Now if p1b's finally wiped resourcesPromise, p2b will launch a DUPLICATE browser!
-    const p2b = snap2.execute("d", {});
+    expect(p1bSettled).toBe(true);
+
+    // Now if p1b's cleanup wiped resourcesPromise, p2b will launch a DUPLICATE browser
+    const p2b = snap2.execute("d", { includeIframes: false });
+    releaseP2Launch();
     await Promise.all([p2a, p2b]);
     // Exactly 2 launches total (1 for P1, 1 for P2), NEVER 3!
     expect(launchCount).toBe(2);
     await ext2.shutdown();
     expect(mockState.browsers.filter((b) => !b.closed)).toHaveLength(0);
+
+    // Race 3: session_shutdown while reconnect awaits closing the disconnected browser must reject without launching
+    resetMocks();
+    const ext3 = setupExtension();
+    const snap3 = ext3.tools.get("snapshot")!;
+    await snap3.execute("init", {});
+    expect(mockState.browsers).toHaveLength(1);
+    const oldBrowser = mockState.browsers[0]!;
+    oldBrowser.connected = false;
+
+    let markOldCloseStarted!: () => void;
+    const oldCloseStarted = new Promise<void>((resolve) => {
+      markOldCloseStarted = resolve;
+    });
+    let releaseOldClose!: () => void;
+    const oldCloseGate = new Promise<void>((resolve) => {
+      releaseOldClose = resolve;
+    });
+    mockState.onBrowserClose = async (browser) => {
+      if (browser === oldBrowser) {
+        markOldCloseStarted();
+        await oldCloseGate;
+      }
+    };
+
+    const reconnectPromise = snap3.execute("reconnect", {});
+    await oldCloseStarted;
+    const shutdownDuringReconnect = ext3.shutdown();
+    releaseOldClose();
+
+    await expect(reconnectPromise).rejects.toThrow("Stagehand session closed during reconnect.");
+    await shutdownDuringReconnect;
+    expect(mockState.browsers).toHaveLength(1);
+    expect(mockState.snapshotCalls).toHaveLength(1);
+    expect(mockState.browsers.filter((b) => !b.closed)).toHaveLength(0);
+    expect(mockState.stagehands.filter((s) => !s.closed)).toHaveLength(0);
   });
 });

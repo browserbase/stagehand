@@ -1,8 +1,22 @@
+import { realpathSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { openai } from "@ai-sdk/openai";
 import { FACADE_AGENT_INSTRUCTIONS } from "@browserbasehq/stagehand-integrations/facade";
 import { generateText, stepCountIs, type ToolSet } from "ai";
 
 import { createFacadeMCPClient } from "./client.ts";
+
+function isDirectEntry(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  if (pathToFileURL(path.resolve(entry)).href === import.meta.url) return true;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
 
 async function main() {
   const args = process.argv.slice(2);
@@ -32,7 +46,7 @@ async function main() {
   }
 }
 
-if (import.meta.main) {
+if (isDirectEntry()) {
   main().catch((error: unknown) => {
     // oxlint-disable-next-line no-console -- CLI example reports failures to stderr.
     console.error(error instanceof Error ? error.message : error);

@@ -240,6 +240,7 @@ export async function runMastraSession(input: {
   let stopReason: string | undefined;
   let finishReason: string | undefined;
   let iterationError: unknown;
+  let hasIterationError = false;
   let stepCount = 0;
   let tokenUsage = extractMastraTokenUsage(undefined);
   let summedStepUsage = extractMastraTokenUsage(undefined);
@@ -346,6 +347,8 @@ export async function runMastraSession(input: {
     }
   } catch (error) {
     iterationError = error;
+    hasIterationError = true;
+    stopReason ??= sanitizeErrorMessage(stringifyError(error)) || "Mastra session failed";
     input.logger.warn({
       category: "mastra",
       message: `Mastra stopped before a normal result: ${sanitizeErrorMessage(stringifyError(error))}`,
@@ -378,6 +381,7 @@ export async function runMastraSession(input: {
 
   const status = resolveMastraStatus({
     iterationError,
+    hasIterationError,
     stopReason,
     finishReason,
     stepCount,
@@ -398,12 +402,17 @@ export async function runMastraSession(input: {
 
 export function resolveMastraStatus(args: {
   iterationError: unknown;
+  hasIterationError?: boolean;
   stopReason?: string;
   finishReason?: string;
   stepCount: number;
   maxSteps: number;
 }): "completed" | "max_turns" | "sdk_error" {
-  if ((args.iterationError !== undefined && args.iterationError !== null) || args.stopReason) {
+  if (
+    args.hasIterationError ||
+    (args.iterationError !== undefined && args.iterationError !== null) ||
+    args.stopReason
+  ) {
     return "sdk_error";
   }
   if (

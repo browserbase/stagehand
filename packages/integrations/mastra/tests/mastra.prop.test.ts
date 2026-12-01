@@ -418,12 +418,13 @@ describe("mastra formal properties", () => {
 
   it("facadeMcpServer only forwards allowlisted STAGEHAND_/BROWSERBASE_ env vars", () => {
     const saved = { ...process.env };
+    const envSafeValArb = fc.stringMatching(/^[ -~]{1,16}$/);
     try {
       fc.assert(
         fc.property(
           fc.stringMatching(/^[A-Z]{3,8}$/),
-          fc.string({ minLength: 1, maxLength: 16 }),
-          fc.string({ minLength: 1, maxLength: 16 }),
+          envSafeValArb,
+          envSafeValArb,
           (suffix, allowedVal, secretVal) => {
             const allowedKey = `STAGEHAND_PROP_${suffix}`;
             const secretKey = `SECRET_PROP_${suffix}`;
@@ -602,5 +603,43 @@ describe("mastra formal properties", () => {
       ),
       fcParams(60),
     );
+  });
+
+  it("runMastraSession classifies thrown null, undefined, and other falsy values as sdk_error", async () => {
+    for (const thrown of [null, undefined, "", 0, false] as unknown[]) {
+      for (const phase of ["stream", "iterate"] as const) {
+        const sdk: MastraSdk = {
+          createAgent: () => ({
+            stream: async () => {
+              if (phase === "stream") {
+                throw thrown;
+              }
+              return {
+                fullStream: (async function* () {
+                  yield { type: "text-delta", payload: { text: "partial" } };
+                  throw thrown;
+                })(),
+              };
+            },
+          }),
+          createMcpClient: () => ({
+            listToolsWithErrors: async () => ({ tools: {}, errors: {} }),
+            disconnect: async () => {},
+          }),
+          createTool: (o) => o,
+        };
+
+        const result = await runMastraSession({
+          prompt: "go",
+          model: "openai/gpt-5.4-mini",
+          logger: silentLogger,
+          sdk,
+          session: {},
+        });
+        expect(result.status).toBe("sdk_error");
+        expect(result.stopReason).toBeTruthy();
+        expect(() => reportMastraResult(result)).toThrow("Agent did not finish (sdk_error):");
+      }
+    }
   });
 });

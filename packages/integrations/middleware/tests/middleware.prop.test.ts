@@ -177,18 +177,32 @@ describe("stagehand-middleware formal properties", () => {
           expect(middleware.ScreenshotInputSchema.safeParse(input).success).toBe(
             validType && validQuality,
           );
+          expect(middleware.ScreenshotInputSchema.safeParse({ ...input, extra: 1 }).success).toBe(
+            false,
+          );
         },
       ),
       fcParams(200),
     );
+    expect(middleware.ScreenshotInputSchema.safeParse({ extra: 1 }).success).toBe(false);
 
     fc.assert(
       fc.property(fc.anything(), (val) => {
         const res = middleware.SnapshotInputSchema.safeParse({ includeIframes: val });
         expect(res.success).toBe(val === undefined || typeof val === "boolean");
+        expect(
+          middleware.SnapshotInputSchema.safeParse({ includeIframes: val, extra: 1 }).success,
+        ).toBe(false);
       }),
       fcParams(100),
     );
+    expect(middleware.SnapshotInputSchema.safeParse({ extra: 1 }).success).toBe(false);
+    expect(
+      middleware.SnapshotInputSchema.safeParse({ includeIframes: true, extra: 1 }).success,
+    ).toBe(false);
+    expect(
+      middleware.SnapshotInputSchema.safeParse({ includeIframes: false, extra: 1 }).success,
+    ).toBe(false);
   });
 
   it("surface/env/error helper invariants hold across arbitrary inputs", () => {

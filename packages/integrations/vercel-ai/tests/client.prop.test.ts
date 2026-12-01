@@ -50,14 +50,20 @@ describe("vercel-ai facade MCP client formal properties", () => {
           { maxKeys: 8 },
         ),
         (hostEnv, overrideEnv) => {
-          // Also test JSON-parsed __proto__ key explicitly
+          const jsonProto = JSON.parse('{"__proto__":{"polluted":true}}') as Record<
+            string,
+            unknown
+          >;
           const withProto = Object.assign(
             Object.create(null) as Record<string, string>,
             overrideEnv,
+            jsonProto,
           );
           const merged = buildFacadeClientEnv({ env: withProto }, hostEnv);
 
           expect(Object.getPrototypeOf(merged)).toBe(Object.prototype);
+          expect(Object.hasOwn(merged, "__proto__")).toBe(false);
+          expect((merged as Record<string, unknown>).polluted).toBeUndefined();
           expect(({} as Record<string, unknown>).polluted).toBeUndefined();
 
           for (const [key, value] of Object.entries(hostEnv)) {
@@ -89,6 +95,20 @@ describe("vercel-ai facade MCP client formal properties", () => {
       ),
       fcParams(200),
     );
+
+    const parsedProtoPayload = JSON.parse(
+      '{"__proto__":{"polluted":true},"STAGEHAND_OVERRIDE":"ok"}',
+    ) as Record<string, string>;
+    const mergedProto = buildFacadeClientEnv(
+      { env: parsedProtoPayload },
+      { STAGEHAND_BASE: "base" },
+    );
+    expect(Object.getPrototypeOf(mergedProto)).toBe(Object.prototype);
+    expect(Object.hasOwn(mergedProto, "__proto__")).toBe(false);
+    expect((mergedProto as Record<string, unknown>).polluted).toBeUndefined();
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(mergedProto.STAGEHAND_OVERRIDE).toBe("ok");
+    expect(mergedProto.STAGEHAND_BASE).toBe("base");
   });
 
   it("exposes exact FACADE_TOOLS surface, rejects invalid tool args cleanly, and supports idempotent double-close", async () => {

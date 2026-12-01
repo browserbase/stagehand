@@ -434,7 +434,8 @@ describe("fx session formal properties", () => {
       "..",
       ".",
       "../secret.txt",
-      "../../outside.txt",
+      "../../../../outside.txt",
+      path.join(home, "outside.txt"),
       "..\\secret.txt",
       "/etc/passwd",
       "sub/file.txt",
@@ -442,51 +443,48 @@ describe("fx session formal properties", () => {
       "",
     ];
 
-    await fc.assert(
-      fc.asyncProperty(fc.constantFrom(...traversalRefs), async (badRef) => {
-        const recovery = {
-          checkpoint: {
-            execution: {
-              tool_steps: [
-                {
-                  assistant: "",
-                  tool_calls: [{ id: "c1", name: "mcp_stagehand_run", arguments_json: "{}" }],
-                  tool_results: [
-                    {
-                      tool_call_id: "c1",
-                      tool_name: "mcp_stagehand_run",
-                      status: "success",
-                      output: "",
-                      output_handle: badRef,
-                    },
-                  ],
-                },
-              ],
-            },
+    for (const badRef of traversalRefs) {
+      const recovery = {
+        checkpoint: {
+          execution: {
+            tool_steps: [
+              {
+                assistant: "",
+                tool_calls: [{ id: "c1", name: "mcp_stagehand_run", arguments_json: "{}" }],
+                tool_results: [
+                  {
+                    tool_call_id: "c1",
+                    tool_name: "mcp_stagehand_run",
+                    status: "success",
+                    output: "",
+                    output_handle: badRef,
+                  },
+                ],
+              },
+            ],
           },
-        };
-        await fsp.writeFile(path.join(sessionDir, "recovery.json"), JSON.stringify(recovery));
-        const result = await runFxSession({
-          prompt: "test",
-          cwd: home,
-          home,
-          env: {},
-          logger: silentLogger,
-          runProcess: async () => ({
-            stdout: JSON.stringify({ output: "ok", exit_code: 0 }),
-            stderr: "",
-            exitCode: 0,
-          }),
-        });
-        const step = result.events.find(
-          (e): e is Extract<FxEvent, { type: "tool_step" }> => e.type === "tool_step",
-        );
-        expect(step?.tool_results[0]?.output).toBe("");
-        expect(step?.tool_results[0]?.output).not.toContain("TOP_SECRET_VALUE");
-        expect(step?.tool_results[0]?.output).not.toContain("OUTSIDE_SECRET");
-      }),
-      fcParams(traversalRefs.length),
-    );
+        },
+      };
+      await fsp.writeFile(path.join(sessionDir, "recovery.json"), JSON.stringify(recovery));
+      const result = await runFxSession({
+        prompt: "test",
+        cwd: home,
+        home,
+        env: {},
+        logger: silentLogger,
+        runProcess: async () => ({
+          stdout: JSON.stringify({ output: "ok", exit_code: 0 }),
+          stderr: "",
+          exitCode: 0,
+        }),
+      });
+      const step = result.events.find(
+        (e): e is Extract<FxEvent, { type: "tool_step" }> => e.type === "tool_step",
+      );
+      expect(step?.tool_results[0]?.output).toBe("");
+      expect(step?.tool_results[0]?.output).not.toContain("TOP_SECRET_VALUE");
+      expect(step?.tool_results[0]?.output).not.toContain("OUTSIDE_SECRET");
+    }
   });
 
   it("resolveFxStatus always yields a non-empty stopReason for non-completed statuses and obeys precedence", () => {

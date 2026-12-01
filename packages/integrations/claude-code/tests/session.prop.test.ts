@@ -7,7 +7,6 @@ import {
   buildClaudeCodeTranscript,
   extractClaudeCodeTokenUsage,
   extractText,
-  isClaudeCodeMaxTurnsError,
   logClaudeCodeMessage,
   normalizeClaudeModel,
   resolveClaudeCodeStatus,
@@ -182,7 +181,7 @@ describe("claude-code formal properties", () => {
           const status = resolveClaudeCodeStatus(resultMessage, iterationError);
           const stopReason = buildClaudeCodeStopReason(resultMessage, iterationError);
 
-          if (subtype === "error_max_turns" || isClaudeCodeMaxTurnsError(iterationError)) {
+          if (subtype === "error_max_turns" || errMode === "max_turns_err") {
             expect(status).toBe("max_turns");
           } else if (
             (iterationError !== undefined && iterationError !== null) ||
@@ -297,6 +296,31 @@ describe("claude-code formal properties", () => {
 
           const controller = new AbortController();
           if (preAborted) controller.abort("stop-now");
+          const attachedAbortListeners = new Set<EventListenerOrEventListenerObject>();
+          let addedAbortListeners = 0;
+          const origAdd = controller.signal.addEventListener.bind(controller.signal);
+          const origRemove = controller.signal.removeEventListener.bind(controller.signal);
+          controller.signal.addEventListener = ((
+            type: string,
+            listener: EventListenerOrEventListenerObject | null,
+            options?: boolean | AddEventListenerOptions,
+          ) => {
+            if (type === "abort" && listener) {
+              addedAbortListeners += 1;
+              attachedAbortListeners.add(listener);
+            }
+            return origAdd(type, listener, options);
+          }) as typeof controller.signal.addEventListener;
+          controller.signal.removeEventListener = ((
+            type: string,
+            listener: EventListenerOrEventListenerObject | null,
+            options?: boolean | EventListenerOptions,
+          ) => {
+            if (type === "abort" && listener) {
+              attachedAbortListeners.delete(listener);
+            }
+            return origRemove(type, listener, options);
+          }) as typeof controller.signal.removeEventListener;
 
           const sdk: ClaudeAgentSdk = {
             query: async function* (input) {
@@ -361,9 +385,20 @@ describe("claude-code formal properties", () => {
           }
 
           if (preAborted) {
+            expect(addedAbortListeners).toBe(0);
+            expect(attachedAbortListeners.size).toBe(0);
             expect(result.status).toBe("sdk_error");
             expect(result.stopReason).toContain("stop-now");
           } else {
+            // Abort forwarder was registered and detached after completion
+            expect(addedAbortListeners).toBe(1);
+            expect(attachedAbortListeners.size).toBe(0);
+            const sdkAbortController = capturedOptions?.abortController as
+              | AbortController
+              | undefined;
+            controller.abort("post-completion");
+            expect(sdkAbortController?.signal.aborted).toBe(false);
+
             // Exact non-empty id -> last name attribution
             const expectedMap = new Map<string, string>();
             for (const tu of toolUses) {
