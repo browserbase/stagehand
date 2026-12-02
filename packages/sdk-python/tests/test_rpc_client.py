@@ -1018,9 +1018,9 @@ async def test_locator_timeout_error_keeps_remote_message_and_details() -> None:
         await client.close()
 
 
-@pytest.mark.parametrize("selected_id", ["Billing_Save-1", "injected"])
+@pytest.mark.parametrize("answered_id", ["Billing_Save-1", "None_Match-3", "injected"])
 async def test_decision_registration_validates_original_choices_and_unregisters(
-    selected_id: str,
+    answered_id: str,
 ) -> None:
     fixture = json.loads(
         (Path(__file__).parents[2] / "protocol/tests/fixtures/decision-wire.json").read_text()
@@ -1041,8 +1041,8 @@ async def test_decision_registration_validates_original_choices_and_unregisters(
         assert params.model_dump(mode="json", exclude_unset=True) == fixture["params"]
         params.choices[0].id = "injected"
         return models.DecisionChooseResult.model_validate({
-            "status": "selected",
-            "id": selected_id,
+            "status": "answered",
+            "id": answered_id,
             "diagnostics": {"providerRequestID": "preserved"},
         })
 
@@ -1056,15 +1056,15 @@ async def test_decision_registration_validates_original_choices_and_unregisters(
             "params": fixture["params"],
         })
         response = await asyncio.wait_for(transport.outgoing.get(), 1)
-        if selected_id == "injected":
+        if answered_id == "injected":
             assert "error" in response
         else:
             assert response == {
                 "jsonrpc": "2.0",
                 "id": 42,
                 "result": {
-                    "status": "selected",
-                    "id": selected_id,
+                    "status": "answered",
+                    "id": answered_id,
                     "diagnostics": {"providerRequestID": "preserved"},
                 },
             }

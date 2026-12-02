@@ -479,25 +479,17 @@ const DecisionResultMetadataSchema = z.strictObject({
   diagnostics: z.record(z.string(), z.json()).optional(),
 });
 
-export const DecisionSelectedResultSchema = DecisionResultMetadataSchema.extend({
-  status: z.literal("selected"),
+export const DecisionAnsweredResultSchema = DecisionResultMetadataSchema.extend({
+  status: z.literal("answered"),
   id: z.string().min(1),
-}).meta({ id: "DecisionSelectedResult" });
-
-export const DecisionNoMatchResultSchema = DecisionResultMetadataSchema.extend({
-  status: z.literal("no_match"),
-}).meta({ id: "DecisionNoMatchResult" });
+}).meta({ id: "DecisionAnsweredResult" });
 
 export const DecisionRefusedResultSchema = DecisionResultMetadataSchema.extend({
   status: z.literal("refused"),
 }).meta({ id: "DecisionRefusedResult" });
 
 export const DecisionChooseResultSchema = z
-  .discriminatedUnion("status", [
-    DecisionSelectedResultSchema,
-    DecisionNoMatchResultSchema,
-    DecisionRefusedResultSchema,
-  ])
+  .discriminatedUnion("status", [DecisionAnsweredResultSchema, DecisionRefusedResultSchema])
   .meta({ id: "DecisionChooseResult" });
 
 export function createDecisionChooseResultSchema(
@@ -505,11 +497,11 @@ export function createDecisionChooseResultSchema(
 ) {
   const ids = new Set(params.choices.map((choice) => choice.id));
   return DecisionChooseResultSchema.superRefine((result, context) => {
-    if (result.status === "selected" && !ids.has(result.id)) {
+    if (result.status === "answered" && !ids.has(result.id)) {
       context.addIssue({
         code: "custom",
         path: ["id"],
-        message: "Selected ID must belong to the supplied choices",
+        message: "Answered ID must belong to the supplied choices",
       });
     }
   });

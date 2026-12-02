@@ -79,7 +79,7 @@ class ManualCDPTransport implements CDPTransport {
 }
 
 describe("decision RPC registration", () => {
-  it.each(["Billing_Save-1", "injected"])(
+  it.each(["Billing_Save-1", "None_Match-3", "injected"])(
     "validates choice %s against the original request",
     async (id) => {
       const transport = new ManualCDPTransport();
@@ -92,7 +92,7 @@ describe("decision RPC registration", () => {
         expect(params.instructions).toBe(decisionFixture.params.instructions);
         expect(params.choices).toEqual(decisionFixture.params.choices);
         params.choices[0]!.id = "injected";
-        return { status: "selected", id, diagnostics: { providerRequestID: "preserved" } };
+        return { status: "answered", id, diagnostics: { providerRequestID: "preserved" } };
       });
       try {
         await transport.receive({
@@ -106,7 +106,7 @@ describe("decision RPC registration", () => {
           expect(transport.sent[0]).toEqual({
             jsonrpc: "2.0",
             id: 42,
-            result: { status: "selected", id, diagnostics: { providerRequestID: "preserved" } },
+            result: { status: "answered", id, diagnostics: { providerRequestID: "preserved" } },
           });
         await transport.receive({
           jsonrpc: "2.0",

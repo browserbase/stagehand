@@ -344,10 +344,11 @@ FieldSchema8: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema8"],
 FieldSchema9: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema9"], dict[str, "FieldSchema9"]]]
 
 
-class DecisionNoMatchResult(TypedDict):
+class DecisionAnsweredResult(TypedDict):
     usage: NotRequired[DecisionUsage]
     diagnostics: NotRequired[dict[str, FieldSchema9]]
-    status: Literal["no_match"]
+    status: Literal["answered"]
+    id: str
 
 
 class DecisionRefusedResult(TypedDict):
@@ -356,14 +357,7 @@ class DecisionRefusedResult(TypedDict):
     status: Literal["refused"]
 
 
-class DecisionSelectedResult(TypedDict):
-    usage: NotRequired[DecisionUsage]
-    diagnostics: NotRequired[dict[str, FieldSchema9]]
-    status: Literal["selected"]
-    id: str
-
-
-DecisionChooseResult: TypeAlias = DecisionSelectedResult | DecisionNoMatchResult | DecisionRefusedResult
+DecisionChooseResult: TypeAlias = DecisionAnsweredResult | DecisionRefusedResult
 
 
 GoogleModelName: TypeAlias = str

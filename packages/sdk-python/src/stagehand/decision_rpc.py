@@ -4,10 +4,10 @@ import inspect
 from collections.abc import Awaitable, Callable
 
 from ._generated.models import (
+    DecisionAnsweredResult,
     DecisionCancelParams,
     DecisionChooseParams,
     DecisionChooseResult,
-    DecisionSelectedResult,
 )
 from .rpc_client import RPCClient, RPCRequestContext
 
@@ -29,8 +29,8 @@ def register_decision_handler(
         result = DecisionChooseResult.model_validate(
             result.model_dump(mode="json", exclude_unset=True)
         )
-        if isinstance(result.root, DecisionSelectedResult) and result.root.id not in ids:
-            raise ValueError("Selected ID must belong to the supplied choices")
+        if isinstance(result.root, DecisionAnsweredResult) and result.root.id not in ids:
+            raise ValueError("Answered ID must belong to the supplied choices")
         return result
 
     return client.on_request_with_context(

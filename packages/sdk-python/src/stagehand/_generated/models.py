@@ -694,6 +694,17 @@ class CookieFilter(RootModel[Union[StrictStr, CookieRegex]]):
     root: Union[StrictStr, CookieRegex]
 
 
+class DecisionAnsweredResult(DecisionOptionsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    usage: Optional[DecisionUsage] = None
+    diagnostics: Optional[dict[StrictStr, Optional[FieldSchema9]]] = None
+    status: Literal["answered"]
+    id: Annotated[StrictStr, Field(min_length=1)]
+
+
 class DecisionCancelParams(WireModel):
     """Cancel decision.choose on the same connection; ignore completed or unknown IDs"""
 
@@ -727,16 +738,6 @@ class DecisionChooseParams(DecisionChooseParamsValidation):
     """Remaining operation budget in milliseconds; omitted when unlimited"""
 
 
-class DecisionNoMatchResult(DecisionOptionsValidation):
-    model_config = ConfigDict(
-        extra="forbid",
-        validate_by_name=True,
-    )
-    usage: Optional[DecisionUsage] = None
-    diagnostics: Optional[dict[StrictStr, Optional[FieldSchema9]]] = None
-    status: Literal["no_match"]
-
-
 class DecisionRefusedResult(DecisionOptionsValidation):
     model_config = ConfigDict(
         extra="forbid",
@@ -747,21 +748,10 @@ class DecisionRefusedResult(DecisionOptionsValidation):
     status: Literal["refused"]
 
 
-class DecisionSelectedResult(DecisionOptionsValidation):
-    model_config = ConfigDict(
-        extra="forbid",
-        validate_by_name=True,
-    )
-    usage: Optional[DecisionUsage] = None
-    diagnostics: Optional[dict[StrictStr, Optional[FieldSchema9]]] = None
-    status: Literal["selected"]
-    id: Annotated[StrictStr, Field(min_length=1)]
-
-
 class DecisionChooseResult(
-    RootModel[Union[DecisionSelectedResult, DecisionNoMatchResult, DecisionRefusedResult]]
+    RootModel[Union[DecisionAnsweredResult, DecisionRefusedResult]]
 ):
-    root: Union[DecisionSelectedResult, DecisionNoMatchResult, DecisionRefusedResult]
+    root: Union[DecisionAnsweredResult, DecisionRefusedResult]
 
 
 class DecisionUsage(DecisionOptionsValidation):

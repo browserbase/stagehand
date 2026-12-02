@@ -72,10 +72,13 @@ def test_request_has_no_provider_choice_cap_or_required_timeout() -> None:
 @pytest.mark.parametrize(
     "result",
     [
-        {"status": "selected"},
-        {"status": "selected", "id": ""},
-        {"status": "selected", "id": ["Billing_Save-1"]},
+        {"status": "answered"},
+        {"status": "answered", "id": ""},
+        {"status": "answered", "id": ["Billing_Save-1"]},
+        {"status": "selected", "id": "Billing_Save-1"},
+        {"status": "no_match"},
         {"status": "no_match", "id": "Billing_Save-1"},
+        {"status": "refused", "id": "Billing_Save-1"},
         {"status": "refused", "usage": {"input_tokens": -1}},
         {"status": "refused", "usage": {"output_tokens": 1.5}},
         {"status": "refused", "usage": {"input_tokens": None}},

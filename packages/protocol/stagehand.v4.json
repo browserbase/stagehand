@@ -3527,17 +3527,14 @@
     "DecisionChooseResult": {
       "oneOf": [
         {
-          "$ref": "#/$defs/DecisionSelectedResult"
-        },
-        {
-          "$ref": "#/$defs/DecisionNoMatchResult"
+          "$ref": "#/$defs/DecisionAnsweredResult"
         },
         {
           "$ref": "#/$defs/DecisionRefusedResult"
         }
       ]
     },
-    "DecisionSelectedResult": {
+    "DecisionAnsweredResult": {
       "type": "object",
       "properties": {
         "usage": {
@@ -3554,7 +3551,7 @@
         },
         "status": {
           "type": "string",
-          "const": "selected"
+          "const": "answered"
         },
         "id": {
           "type": "string",
@@ -3625,29 +3622,6 @@
           }
         }
       ]
-    },
-    "DecisionNoMatchResult": {
-      "type": "object",
-      "properties": {
-        "usage": {
-          "$ref": "#/$defs/DecisionUsage"
-        },
-        "diagnostics": {
-          "type": "object",
-          "propertyNames": {
-            "type": "string"
-          },
-          "additionalProperties": {
-            "$ref": "#/$defs/__schema9"
-          }
-        },
-        "status": {
-          "type": "string",
-          "const": "no_match"
-        }
-      },
-      "required": ["status"],
-      "additionalProperties": false
     },
     "DecisionRefusedResult": {
       "type": "object",

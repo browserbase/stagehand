@@ -33,7 +33,7 @@ describe("client decision protocol", () => {
     const method = StagehandMethods.decisionChoose;
     const result = wireSchema(method.result, method.resultWire).parse(wireResult);
     expect(encodeWireValue(result, method.resultWire)).toEqual(wireResult);
-    if (result.status === "selected") expect(result.usage).toEqual({ inputTokens: 12 });
+    expect(result.usage).toEqual("usage" in wireResult ? { inputTokens: 12 } : undefined);
   });
 
   it("does not impose provider choice limits", () => {
@@ -74,20 +74,24 @@ describe("client decision protocol", () => {
     const params = parseRequest();
     const validate = createDecisionChooseResultSchema(params);
     params.choices[0]!.id = "injected";
-    expect(validate.parse(fixture.results[1])).toEqual({ status: "no_match" });
+    expect(validate.parse(fixture.results[1])).toEqual({ status: "answered", id: "None_Match-3" });
     expect(validate.parse({ status: "refused" })).toEqual({ status: "refused" });
-    expect(validate.parse({ status: "selected", id: "Billing_Save-1" })).toEqual({
-      status: "selected",
+    expect(validate.parse({ status: "answered", id: "Billing_Save-1" })).toEqual({
+      status: "answered",
       id: "Billing_Save-1",
     });
-    expect(validate.safeParse({ status: "selected", id: "injected" }).success).toBe(false);
+    expect(validate.safeParse({ status: "answered", id: "injected" }).success).toBe(false);
+    expect(validate.safeParse({ status: "answered", id: "none" }).success).toBe(false);
   });
 
   it.each([
-    { status: "selected" },
-    { status: "selected", id: "" },
-    { status: "selected", id: ["Billing_Save-1"] },
+    { status: "answered" },
+    { status: "answered", id: "" },
+    { status: "answered", id: ["Billing_Save-1"] },
+    { status: "selected", id: "Billing_Save-1" },
+    { status: "no_match" },
     { status: "no_match", id: "Billing_Save-1" },
+    { status: "refused", id: "Billing_Save-1" },
     { status: "refused", usage: { inputTokens: -1 } },
     { status: "refused", usage: { outputTokens: 1.5 } },
     { status: "refused", usage: { inputTokens: null } },
