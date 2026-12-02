@@ -25,10 +25,13 @@ Use `click`, `hover`, `fill`, `type`, `scrollTo` / `scroll_to`,
 filters, or indices before calling `getByPrompt()` / `get_by_prompt()`.
 
 The default 20-second timeout covers scope resolution, capture, the callback, & the action.
-There is no automatic inference retry or action replay. A detached selected element fails
-rather than targeting a replacement. Each action makes a fresh selection; reusing a prompt
-locator does not cache a chosen element. File reading in the SDK happens before this budget
-starts, and uploaded file contents are not included in the model's candidate descriptions.
+There is no automatic inference retry or action replay. Stagehand retains the selected
+element's identity and does not automatically select a replacement. If validation detects
+detachment or frame navigation, the action fails.
+
+Each action makes a fresh selection; reusing a prompt locator does not cache a chosen
+element. File reading in the SDK happens before this budget starts, and uploaded file
+contents are not included in the model's candidate descriptions.
 
 | Situation | Result |
 | --- | --- |
@@ -37,7 +40,7 @@ starts, and uploaded file contents are not included in the model's candidate des
 | No decision callback is configured | An action that needs a decision fails with a configuration error. |
 | The callback throws, returns an invalid result, or selects an unknown ID | The action fails; Stagehand does not turn the failure into “no match.” |
 | The operation times out during selection | No action is dispatched; a late model answer is ignored. |
-| The chosen element detaches, or its frame navigates before execution | The action fails without selecting a replacement. |
+| Validation detects that the chosen element detached or its frame changed | The action fails without selecting a replacement. |
 
 The callback's [request, result, and cancellation contract](/v4/configuration/models#decision-model-callbacks)
 also explains how to handle provider choice limits.
