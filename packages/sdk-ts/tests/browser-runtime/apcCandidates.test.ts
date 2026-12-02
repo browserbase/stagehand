@@ -127,14 +127,16 @@ describe("scoped APC candidates in Chrome", () => {
     );
 
   async function target(
-    selector: string,
+    selector: string | LocatorChain,
     frameId = page.mainFrameId(),
   ): Promise<ElementChainTarget> {
     const result = await runWithProgress(
       { name: "resolve test scope", timeout: 10_000 },
       (progress) =>
         new FrameChainResolver(page, page.frameForId(frameId)).resolve(
-          { steps: [{ type: "query", selector: { kind: "css", value: selector } }] },
+          typeof selector === "string"
+            ? { steps: [{ type: "query", selector: { kind: "css", value: selector } }] }
+            : selector,
           { mode: "all" },
           progress,
         ),
@@ -437,16 +439,43 @@ describe("scoped APC candidates in Chrome", () => {
     it("acts within explicitly scoped same-origin & out-of-process frames", async () => {
       await page.goto(new URL("/frames", fixture.url).href, { waitUntil: "load" });
       const { sdkPage, choose } = publicPage();
+      const childTargets: Array<{
+        selectors: string[];
+        clicked: boolean;
+        target: ElementChainTarget;
+      }> = [];
+      for (const scope of [
+        { selectors: ["#same-a"], clicked: true },
+        { selectors: ["#same-b"], clicked: false },
+        { selectors: ["#cross"], clicked: true },
+        { selectors: ["#cross", "#inner-frame"], clicked: false },
+      ]) {
+        const child = await target({
+          steps: [
+            { type: "query", selector: { kind: "css", value: scope.selectors[0]! } },
+            ...[...scope.selectors.slice(1), "#child-button"].map((value) => ({
+              type: "query" as const,
+              selector: { kind: "css" as const, value },
+            })),
+          ],
+        });
+        expect(child.session === page.mainSession).toBe(scope.selectors[0] !== "#cross");
+        childTargets.push({ ...scope, target: child });
+      }
       for (const selector of ["#same-a", "#cross"]) {
         await sdkPage.locator(selector).getByPrompt("child action").click({ timeout: 10_000 });
         expect(choose.mock.calls.at(-1)![0].choices).toHaveLength(2);
       }
-      const clicked = await Promise.all(
-        page
-          .frames()
-          .map(async (frame) => frame.evaluate(() => document.body.dataset.clicked === "yes")),
-      );
-      expect(clicked.filter(Boolean)).toHaveLength(2);
+      for (const { selectors, target: child, clicked } of childTargets) {
+        expect(
+          await callTarget(
+            child,
+            "function() { return this.ownerDocument.body.dataset.clicked === 'yes'; }",
+          ),
+          selectors.join(" -> "),
+        ).toBe(clicked);
+      }
+      expect(await page.evaluate(() => document.body.dataset.clicked)).toBeUndefined();
       expect(choose).toHaveBeenCalledTimes(2);
     });
 
