@@ -1,7 +1,8 @@
-import { Args, Flags } from "@oclif/core";
+import { Args } from "@oclif/core";
 
 import { BrowseCommand } from "../../base.js";
-import { recoverFunction } from "../../lib/functions/recover.js";
+import { apiCommonFlags, toApiOptions } from "../../lib/cloud/flags.js";
+import { mutateFunction } from "../../lib/functions/lifecycle.js";
 
 export default class FunctionsRecover extends BrowseCommand {
   static override description = "Recover a soft-deleted Browserbase Function within seven days.";
@@ -18,24 +19,13 @@ export default class FunctionsRecover extends BrowseCommand {
     }),
   };
 
-  static override flags = {
-    "api-key": Flags.string({
-      description: "Override the Browserbase API key.",
-      helpValue: "<apiKey>",
-    }),
-    "base-url": Flags.string({
-      aliases: ["api-url"],
-      char: "u",
-      description: "Override the Browserbase API base URL.",
-      helpValue: "<baseUrl>",
-    }),
-  };
+  static override flags = { ...apiCommonFlags };
 
   async run(): Promise<void> {
     const { args, flags } = await this.parse(FunctionsRecover);
-    await recoverFunction({
-      apiKey: flags["api-key"],
-      baseUrl: flags["base-url"],
+    await mutateFunction({
+      ...toApiOptions(flags),
+      action: "recover",
       functionId: args.functionId,
     });
   }

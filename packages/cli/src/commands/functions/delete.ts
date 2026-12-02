@@ -1,7 +1,8 @@
-import { Args, Flags } from "@oclif/core";
+import { Args } from "@oclif/core";
 
 import { BrowseCommand } from "../../base.js";
-import { deleteFunction } from "../../lib/functions/delete.js";
+import { apiCommonFlags, toApiOptions } from "../../lib/cloud/flags.js";
+import { mutateFunction } from "../../lib/functions/lifecycle.js";
 
 export default class FunctionsDelete extends BrowseCommand {
   static override description = "Soft-delete a deployed Browserbase Function.";
@@ -18,24 +19,13 @@ export default class FunctionsDelete extends BrowseCommand {
     }),
   };
 
-  static override flags = {
-    "api-key": Flags.string({
-      description: "Override the Browserbase API key.",
-      helpValue: "<apiKey>",
-    }),
-    "base-url": Flags.string({
-      aliases: ["api-url"],
-      char: "u",
-      description: "Override the Browserbase API base URL.",
-      helpValue: "<baseUrl>",
-    }),
-  };
+  static override flags = { ...apiCommonFlags };
 
   async run(): Promise<void> {
     const { args, flags } = await this.parse(FunctionsDelete);
-    await deleteFunction({
-      apiKey: flags["api-key"],
-      baseUrl: flags["base-url"],
+    await mutateFunction({
+      ...toApiOptions(flags),
+      action: "delete",
       functionId: args.functionId,
     });
   }

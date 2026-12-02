@@ -307,8 +307,10 @@ browse functions delete <function-id>
 browse functions recover <function-id>
 ```
 
-Deleting a Function immediately retires its deployments. Recover it within
-seven days, before it is permanently deleted.
+Deleting a Function immediately retires its deployments. You can recover it for
+up to seven days; after that, recovery is unavailable. Delete and recover exit
+nonzero when the Function is missing, inaccessible, or not in the required
+state. Recovery also exits nonzero when an active Function already uses its name.
 
 Functions commands use `BROWSERBASE_API_KEY`. Generated projects import `defineFn` from `@browserbasehq/sdk-functions`.
 

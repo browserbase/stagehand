@@ -44,60 +44,114 @@ afterEach(async () => {
 });
 
 describe("functions API contracts", () => {
-  it.each([true, false])("deletes a Function and prints deleted: %s", async (deleted) => {
+  const functionId = "7b6e1c42-8d93-4a15-b2f0-9c6d3e8a5041";
+
+  it("deletes a Function and prints an acknowledgement", async () => {
     await withServer(
       (_request, response) => {
-        jsonResponse(response, 200, { deleted });
+        response.writeHead(204);
+        response.end();
       },
       async ({ baseUrl, requests }) => {
         const result = await runCli([
           "functions",
           "delete",
-          "fn/with?reserved#characters",
+          functionId,
           "--api-key",
           "override-key",
-          "--api-url",
+          "--base-url",
           baseUrl,
         ]);
 
         expect(result.exitCode, result.stderr).toBe(0);
-        expect(JSON.parse(result.stdout)).toEqual({ deleted });
-        expectRequest(
-          requests[0],
-          "DELETE",
-          "/v1/functions/fn%2Fwith%3Freserved%23characters",
-          "override-key",
-        );
+        expect(JSON.parse(result.stdout)).toEqual({ deleted: true });
+        expectRequest(requests[0], "DELETE", `/v1/functions/${functionId}`, "override-key");
       },
     );
   });
-  it.each([true, false])("recovers a Function and prints recovered: %s", async (recovered) => {
+
+  it("recovers a Function and prints the restored resource", async () => {
+    const recovered = {
+      id: functionId,
+      projectId: "73a9f6a6-c42d-4ba7-a4e4-35c7b9e8ef15",
+      name: "recovered-function",
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-02T00:00:00.000Z",
+    };
     await withServer(
       (_request, response) => {
-        jsonResponse(response, 200, { recovered });
+        jsonResponse(response, 200, recovered);
       },
       async ({ baseUrl, requests }) => {
         const result = await runCli([
           "functions",
           "recover",
-          "fn/with?reserved#characters",
+          functionId,
           "--api-key",
           "override-key",
-          "--api-url",
+          "--base-url",
           baseUrl,
         ]);
 
         expect(result.exitCode, result.stderr).toBe(0);
-        expect(JSON.parse(result.stdout)).toEqual({ recovered });
-        expectRequest(
-          requests[0],
-          "POST",
-          "/v1/functions/fn%2Fwith%3Freserved%23characters/recover",
-          "override-key",
-        );
+        expect(JSON.parse(result.stdout)).toEqual(recovered);
+        expectRequest(requests[0], "POST", `/v1/functions/${functionId}/recover`, "override-key");
       },
     );
   });
+
+  it.each([
+    ["delete", 404, "Function not found"],
+    ["recover", 404, "Function not found"],
+    ["recover", 409, "An active Function with this name already exists"],
+  ])("exits nonzero when functions %s returns %i", async (action, status, message) => {
+    await withServer(
+      (_request, response) => {
+        jsonResponse(response, status, { message });
+      },
+      async ({ baseUrl, requests }) => {
+        const result = await runCli([
+          "functions",
+          action,
+          functionId,
+          "--api-key",
+          "override-key",
+          "--base-url",
+          baseUrl,
+        ]);
+
+        expect(result.exitCode).toBe(1);
+        expect(result.stderr).toContain(message);
+        expect(requests).toHaveLength(1);
+      },
+    );
+  });
+
+  it.each([".", "..", "not-a-uuid"])(
+    "rejects invalid Function ID %s before making a request",
+    async (invalidId) => {
+      await withServer(
+        (_request, response) => {
+          jsonResponse(response, 500, { message: "request should not be sent" });
+        },
+        async ({ baseUrl, requests }) => {
+          const result = await runCli([
+            "functions",
+            "delete",
+            invalidId,
+            "--api-key",
+            "override-key",
+            "--base-url",
+            baseUrl,
+          ]);
+
+          expect(result.exitCode).toBe(1);
+          expect(result.stderr).toContain("Function ID must be a UUID");
+          expect(requests).toHaveLength(0);
+        },
+      );
+    },
+  );
 
   it("publishes a Functions archive and polls build status", async () => {
     const cwd = await createFunctionFixture("functions-publish-");
