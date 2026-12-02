@@ -102,7 +102,7 @@ function getDomainPatterns(
 ): string[] {
   if (policy === null) return [];
 
-  if (policy === undefined) {
+  if (typeof policy !== "object" || Array.isArray(policy)) {
     throw new TypeError("Domain policy must be an object or null");
   }
 
@@ -167,7 +167,7 @@ export function getDomainPolicyDecision(
   if (!policy) return { action: "continue" };
 
   const hostname = hostnameFromHttpUrl(url);
-  if (!hostname) return { action: "continue" };
+  if (hostname === null) return { action: "continue" };
 
   if (matchesDomainRules(hostname, policy.blockedDomainRules)) {
     return { action: "block", reason: "blockedDomains" };
