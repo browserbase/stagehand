@@ -1098,6 +1098,183 @@ async def test_decision_registration_validates_original_choices_and_unregisters(
         await client.close()
 
 
+@pytest.mark.parametrize("stop", ["cancelled", "timeout", "deadline", "remove", "disconnect"])
+@pytest.mark.parametrize("late_failure", [False, True])
+async def test_decision_stops_without_waiting_for_uncooperative_provider(
+    stop: str,
+    late_failure: bool,
+) -> None:
+    transport = QueueTransport()
+    client = RPCClient(transport)
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+    finish = asyncio.Event()
+    tasks: list[asyncio.Task[object]] = []
+
+    async def choose(_: DecisionChooseInput, context: DecisionContext) -> DecisionChooseOutput:
+        task = asyncio.current_task()
+        assert task is not None
+        tasks.append(task)
+        assert context.request_id == 0
+        started.set()
+        try:
+            await finish.wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            await finish.wait()
+        if late_failure:
+            raise RuntimeError("late provider failure")
+        return models.DecisionAnsweredResult(status="answered", id="none")
+
+    remove = register_decision_handler(client, choose)
+    params: JSON = {
+        "input": "Save",
+        "instructions": "Choose one",
+        "choices": [{"id": "none", "description": "None of these"}],
+    }
+    if stop == "deadline":
+        params["timeout_ms"] = 20
+    await transport.incoming.put({
+        "jsonrpc": "2.0",
+        "id": 0,
+        "method": "decision.choose",
+        "params": params,
+    })
+    try:
+        await asyncio.wait_for(started.wait(), 1)
+        if stop in {"cancelled", "timeout"}:
+            await transport.incoming.put({
+                "jsonrpc": "2.0",
+                "method": "decision.cancel",
+                "params": {"request_id": 0, "reason": stop},
+            })
+        elif stop == "remove":
+            remove()
+        elif stop == "disconnect":
+            await asyncio.wait_for(client.close(), 1)
+        await asyncio.wait_for(cancelled.wait(), 1)
+        if stop == "disconnect":
+            assert transport.outgoing.empty()
+        else:
+            response = await asyncio.wait_for(transport.outgoing.get(), 1)
+            assert response["id"] == 0
+            error = cast(JSON, response["error"])
+            assert error["data"] == {
+                "name": "TimeoutError" if stop in {"timeout", "deadline"} else "RuntimeError"
+            }
+        finish.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        assert transport.outgoing.empty()
+    finally:
+        finish.set()
+        remove()
+        await client.close()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    assert client._request_handlers == {}
+    assert client._notification_listeners == {}
+    assert client._close_listeners == {}
+
+
+async def test_decision_cancellation_is_isolated_and_completed_ids_are_ignored() -> None:
+    transport = QueueTransport()
+    client = RPCClient(transport)
+    started = [asyncio.Event(), asyncio.Event()]
+    cancelled = [asyncio.Event(), asyncio.Event()]
+    finish = [asyncio.Event(), asyncio.Event()]
+
+    async def choose(_: DecisionChooseInput, context: DecisionContext) -> DecisionChooseOutput:
+        index = context.request_id
+        assert context.remaining_ms() == float("inf")
+        started[index].set()
+        try:
+            await finish[index].wait()
+            return models.DecisionRefusedResult(status="refused")
+        except asyncio.CancelledError:
+            cancelled[index].set()
+            raise
+
+    remove = register_decision_handler(client, choose)
+    for request_id in range(2):
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "decision.choose",
+            "params": {
+                "input": "Save",
+                "instructions": "Choose one",
+                "choices": [{"id": "save", "description": "Save"}],
+            },
+        })
+    try:
+        await asyncio.wait_for(asyncio.gather(*(event.wait() for event in started)), 1)
+        for request_id in [999, 0]:
+            await transport.incoming.put({
+                "jsonrpc": "2.0",
+                "method": "decision.cancel",
+                "params": {"request_id": request_id, "reason": "cancelled"},
+            })
+        response = await asyncio.wait_for(transport.outgoing.get(), 1)
+        assert response["id"] == 0 and "error" in response
+        assert not cancelled[1].is_set()
+        finish[1].set()
+        assert await asyncio.wait_for(transport.outgoing.get(), 1) == {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {"status": "refused"},
+        }
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "method": "decision.cancel",
+            "params": {"request_id": 1, "reason": "timeout"},
+        })
+        # A following request confirms the cancellation notification has been processed.
+        await transport.incoming.put({"jsonrpc": "2.0", "id": 9, "method": "unknown", "params": {}})
+        response = await asyncio.wait_for(transport.outgoing.get(), 1)
+        assert response["id"] == 9
+        assert not cancelled[1].is_set()
+        assert transport.outgoing.empty()
+    finally:
+        remove()
+        await client.close()
+
+
+@pytest.mark.parametrize("timeout", [0, None])
+async def test_decision_expiry_and_provider_self_cancellation_return_errors(
+    timeout: int | None,
+) -> None:
+    transport = QueueTransport()
+    client = RPCClient(transport)
+    called = False
+
+    async def choose(_: DecisionChooseInput, __: DecisionContext) -> DecisionChooseOutput:
+        nonlocal called
+        called = True
+        raise asyncio.CancelledError()
+
+    remove = register_decision_handler(client, choose)
+    params: JSON = {
+        "input": "Save",
+        "instructions": "Choose one",
+        "choices": [{"id": "save", "description": "Save"}],
+    }
+    if timeout is not None:
+        params["timeout_ms"] = timeout
+    try:
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "id": 0,
+            "method": "decision.choose",
+            "params": params,
+        })
+        response = await asyncio.wait_for(transport.outgoing.get(), 1)
+        error = cast(JSON, response["error"])
+        assert error["data"] == {"name": "TimeoutError" if timeout == 0 else "RuntimeError"}
+        assert called is (timeout is None)
+    finally:
+        remove()
+        await client.close()
+
+
 async def test_request_context_exposes_incoming_id() -> None:
     transport = QueueTransport()
     client = RPCClient(transport)

@@ -1,4 +1,10 @@
 import {
+  StagehandMethods,
+  StagehandNotifications,
+} from "@browserbasehq/stagehand-protocol/schema-registry";
+import type { RPCClient } from "./rpcClient.js";
+import type { Progress } from "../understudy/progress.js";
+import {
   createDecisionChooseResultSchema,
   DecisionChooseParamsSchema,
 } from "@browserbasehq/stagehand-protocol/schemas";
@@ -7,7 +13,25 @@ import type {
   DecisionChooseResult,
 } from "@browserbasehq/stagehand-protocol/types";
 
-export type ClientDecisionRequest = (params: DecisionChooseParams) => Promise<DecisionChooseResult>;
+export type ClientDecisionRequest = (
+  params: DecisionChooseParams,
+  signal: AbortSignal,
+) => Promise<DecisionChooseResult>;
+
+export function requestDecision(
+  client: RPCClient,
+  params: DecisionChooseParams,
+  signal: AbortSignal,
+): Promise<DecisionChooseResult> {
+  return client.send(StagehandMethods.decisionChoose, params, {
+    signal,
+    onAbort: (requestId, reason) =>
+      client.notify(StagehandNotifications.decisionCancel, {
+        requestId,
+        reason: reason instanceof Error && reason.name === "TimeoutError" ? "timeout" : "cancelled",
+      }),
+  });
+}
 
 export class DecisionModelNotConfiguredError extends Error {
   constructor() {
@@ -18,9 +42,41 @@ export class DecisionModelNotConfiguredError extends Error {
 
 export async function chooseWithClientDecision(
   request: ClientDecisionRequest,
-  input: DecisionChooseParams,
+  input: Omit<DecisionChooseParams, "timeoutMs">,
+  progress: Progress,
+  signal?: AbortSignal,
 ): Promise<DecisionChooseResult> {
-  const params = DecisionChooseParamsSchema.parse(input);
-  const resultSchema = createDecisionChooseResultSchema(params);
-  return resultSchema.parse(await request(params));
+  const combined = signal ? AbortSignal.any([progress.signal, signal]) : progress.signal;
+  return progress.run("waiting for decision", async () => {
+    combined.throwIfAborted();
+    const params = DecisionChooseParamsSchema.parse(input);
+    const resultSchema = createDecisionChooseResultSchema(params);
+    let onAbort: (() => void) | undefined;
+    try {
+      const stopped = new Promise<never>((_, reject) => {
+        onAbort = () => reject(combined.reason);
+        combined.addEventListener("abort", onAbort, { once: true });
+      });
+      const work = Promise.resolve().then(() => {
+        progress.throwIfStopped();
+        combined.throwIfAborted();
+        const remaining = progress.remainingMs();
+        const { timeoutMs: _, ...task } = params;
+        return request(
+          { ...task, ...(remaining === Infinity ? {} : { timeoutMs: remaining }) },
+          combined,
+        );
+      });
+      const result = await Promise.race([work, stopped]);
+      progress.throwIfStopped();
+      combined.throwIfAborted();
+      return resultSchema.parse(result);
+    } catch (error) {
+      progress.throwIfStopped();
+      combined.throwIfAborted();
+      throw error;
+    } finally {
+      if (onAbort) combined.removeEventListener("abort", onAbort);
+    }
+  });
 }

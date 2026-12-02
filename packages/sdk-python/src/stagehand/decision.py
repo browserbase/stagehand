@@ -16,6 +16,8 @@ class DecisionChooseInput:
 
 @dataclass(frozen=True)
 class DecisionContext:
+    """Callback budget; cancellation is delivered as asyncio.CancelledError."""
+
     request_id: int
     _deadline: float
 

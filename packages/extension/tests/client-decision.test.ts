@@ -1,26 +1,33 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JSONRPCMessage } from "@browserbasehq/stagehand-protocol/json-rpc/types";
 import { StagehandMethods } from "@browserbasehq/stagehand-protocol/schema-registry";
 import { DecisionChooseParamsSchema } from "@browserbasehq/stagehand-protocol/schemas";
 import type { DecisionChooseResult } from "@browserbasehq/stagehand-protocol/types";
 import { wireSchema } from "@browserbasehq/stagehand-protocol/json-rpc/wire-casing";
 import fixture from "../../protocol/tests/fixtures/decision-wire.json" with { type: "json" };
-import { Stagehand, type ClientDecisionModel } from "../../sdk-ts/src/index.js";
+import {
+  Stagehand,
+  type ClientDecisionModel,
+  type DecisionContext,
+} from "../../sdk-ts/src/index.js";
 import { createBrowserFactoriesForTest } from "../../sdk-ts/src/browser/factories.js";
 import type { CDPClient } from "../../sdk-ts/src/cdpClient.js";
 import { ChromeRuntimeClient } from "../clients/chromeRuntimeClient.js";
 import { RPCClient } from "../clients/rpcClient.js";
 import {
   chooseWithClientDecision,
+  requestDecision,
   DecisionModelNotConfiguredError,
 } from "../clients/decisionClient.js";
 import { createStagehandRuntime } from "../runtime.js";
+import { Progress, runWithProgress } from "../understudy/progress.js";
 import { RPCRouter } from "../rpcRouter.js";
 
 const input = () => wireSchema(DecisionChooseParamsSchema).parse(fixture.params);
 
 async function connect(decisionModel?: ClientDecisionModel) {
   const messages: JSONRPCMessage[] = [];
+  const workerMessages: JSONRPCMessage[] = [];
   const clientTransport = {
     webSocketDebuggerUrl: "ws://browser.example",
     onmessage: undefined as ((message: unknown) => void | Promise<void>) | undefined,
@@ -36,13 +43,14 @@ async function connect(decisionModel?: ClientDecisionModel) {
   const workerTransport = new ChromeRuntimeClient(
     {
       send(payload: string) {
+        workerMessages.push(JSON.parse(payload));
         void clientTransport.onmessage?.(JSON.parse(payload));
       },
     },
     "send",
   );
   const runtime = createStagehandRuntime({
-    clientDecisionChoose: (params) => rpc.send(StagehandMethods.decisionChoose, params),
+    clientDecisionChoose: (params, signal) => requestDecision(rpc, params, signal),
     browserSessionFactory: async () => ({
       connected: true,
       pages: () => [],
@@ -81,6 +89,13 @@ async function connect(decisionModel?: ClientDecisionModel) {
   return {
     runtime,
     messages,
+    workerMessages,
+    rpc,
+    choose(progress?: Progress, signal?: AbortSignal) {
+      return runWithProgress(progress ?? { name: "choose", timeout: 1500 }, (context) =>
+        runtime.chooseDecision(input(), context, signal),
+      );
+    },
     async close() {
       await stagehand.close();
       await browser.close();
@@ -90,6 +105,7 @@ async function connect(decisionModel?: ClientDecisionModel) {
 }
 
 describe("client decision requests", () => {
+  afterEach(() => vi.useRealTimers());
   it.each(fixture.results)(
     "round-trips $status through runtime & public SDK configuration",
     async (wireResult) => {
@@ -117,7 +133,7 @@ describe("client decision requests", () => {
           params: { decision_model: { source: "client" } },
         });
         expect(JSON.stringify(bridge.messages[0])).not.toContain("choose");
-        await expect(bridge.runtime.chooseDecision(input())).resolves.toEqual(result);
+        await expect(bridge.choose()).resolves.toEqual(result);
         expect(choose).toHaveBeenCalledOnce();
       } finally {
         await bridge.close();
@@ -129,15 +145,15 @@ describe("client decision requests", () => {
     const bridge = await connect();
     try {
       expect(bridge.messages[0]).not.toHaveProperty("params.decision_model");
-      await expect(bridge.runtime.chooseDecision(input())).rejects.toBeInstanceOf(
-        DecisionModelNotConfiguredError,
-      );
+      await expect(bridge.choose()).rejects.toBeInstanceOf(DecisionModelNotConfiguredError);
     } finally {
       await bridge.close();
     }
-    await expect(createStagehandRuntime().chooseDecision(input())).rejects.toBeInstanceOf(
-      DecisionModelNotConfiguredError,
-    );
+    await expect(
+      runWithProgress({ name: "choose", timeout: 0 }, (progress) =>
+        createStagehandRuntime().chooseDecision(input(), progress),
+      ),
+    ).rejects.toBeInstanceOf(DecisionModelNotConfiguredError);
   });
 
   it.each(["invalid answer", "provider failure"])(
@@ -150,7 +166,7 @@ describe("client decision requests", () => {
         },
       });
       try {
-        await expect(bridge.runtime.chooseDecision(input())).rejects.toThrow(
+        await expect(bridge.choose()).rejects.toThrow(
           failure === "provider failure" ? "provider unavailable" : "Answered ID must belong",
         );
       } finally {
@@ -164,8 +180,107 @@ describe("client decision requests", () => {
       params.choices[0].id = "injected";
       return { status: "answered", id: "injected" };
     });
-    await expect(chooseWithClientDecision(request, input())).rejects.toThrow(
-      "Answered ID must belong",
-    );
+    await expect(
+      runWithProgress({ name: "choose", timeout: 0 }, (progress) =>
+        chooseWithClientDecision(request, input(), progress),
+      ),
+    ).rejects.toThrow("Answered ID must belong");
+  });
+  it("shares the caller's remaining deadline & emits one cancellation", async () => {
+    vi.useFakeTimers();
+    const started = Promise.withResolvers<DecisionContext>();
+    const late = Promise.withResolvers<DecisionChooseResult>();
+    const bridge = await connect({
+      choose: (_, context) => {
+        started.resolve(context);
+        return late.promise;
+      },
+    });
+    const progress = new Progress("click", 100);
+    try {
+      await vi.advanceTimersByTimeAsync(40);
+      const result = bridge.choose(progress);
+      const rejected = expect(result).rejects.toMatchObject({ name: "TimeoutError" });
+      const context = await started.promise;
+      const request = bridge.workerMessages.find(
+        (message) => "method" in message && message.method === "decision.choose",
+      );
+      expect(request).toMatchObject({ params: { timeout_ms: 60 } });
+      await vi.advanceTimersByTimeAsync(60);
+      await rejected;
+      expect(context.signal.aborted).toBe(true);
+      expect(
+        bridge.workerMessages.filter(
+          (message) => "method" in message && message.method === "decision.cancel",
+        ),
+      ).toEqual([
+        expect.objectContaining({ params: { request_id: context.requestId, reason: "timeout" } }),
+      ]);
+      expect(bridge.rpc.pending.size).toBe(0);
+      late.resolve({ status: "answered", id: "Billing_Save-1" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(bridge.rpc.pending.size).toBe(0);
+    } finally {
+      progress.dispose();
+      await bridge.close();
+    }
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(["caller", "dispose", "disconnect", "close"])(
+    "stops pending inference on %s without waiting for the provider",
+    async (stop) => {
+      const started = Promise.withResolvers<DecisionContext>();
+      const late = Promise.withResolvers<DecisionChooseResult>();
+      const bridge = await connect({
+        choose: (_, context) => {
+          started.resolve(context);
+          return late.promise;
+        },
+      });
+      const progress = new Progress("click", 0);
+      const caller = new AbortController();
+      const release = bridge.runtime.acquireStagehandInstanceRequest();
+      const result = bridge.choose(progress, caller.signal).finally(release);
+      const rejected = expect(result).rejects.toThrow();
+      const context = await started.promise;
+      try {
+        if (stop === "caller") caller.abort(new Error("caller cancelled"));
+        else if (stop === "dispose") await bridge.runtime.disposeStagehandInstance();
+        else if (stop === "disconnect") await bridge.runtime.disconnectBrowser();
+        else await bridge.runtime.close();
+        await rejected;
+        expect(context.signal.aborted).toBe(true);
+        expect(bridge.rpc.pending.size).toBe(0);
+        late.reject(new Error("late provider error"));
+        await Promise.resolve();
+      } finally {
+        progress.dispose();
+        await bridge.close();
+      }
+    },
+  );
+
+  it("rejects an already cancelled call without dispatch & omits unlimited wire deadlines", async () => {
+    const choose = vi.fn<ClientDecisionModel["choose"]>(() => ({ status: "refused" }));
+    const bridge = await connect({ choose });
+    const progress = new Progress("choose", 0);
+    try {
+      await expect(bridge.choose(progress, AbortSignal.abort())).rejects.toThrow();
+      expect(choose).not.toHaveBeenCalled();
+      expect(
+        bridge.workerMessages.some(
+          (message) => "method" in message && message.method === "decision.choose",
+        ),
+      ).toBe(false);
+      await expect(bridge.choose(progress)).resolves.toEqual({ status: "refused" });
+      const request = bridge.workerMessages.find(
+        (message) => "method" in message && message.method === "decision.choose",
+      );
+      expect(request).not.toHaveProperty("params.timeout_ms");
+    } finally {
+      progress.dispose();
+      await bridge.close();
+    }
   });
 });
