@@ -8,18 +8,33 @@ import type {
   DecisionChooseParams,
   DecisionChooseResult,
 } from "@browserbasehq/stagehand-protocol/types";
-import type { RPCClient, RPCRequestContext } from "./rpcClient.js";
+import type { RPCClient } from "./rpcClient.js";
+
+export type DecisionChooseInput = Omit<DecisionChooseParams, "timeoutMs">;
+export type DecisionContext = {
+  readonly requestId: number;
+  readonly signal: AbortSignal;
+  remainingMs(): number;
+};
+export type DecisionChooseCallback = (
+  input: DecisionChooseInput,
+  context: DecisionContext,
+) => DecisionChooseResult | Promise<DecisionChooseResult>;
 
 export function registerDecisionHandler(
   client: RPCClient,
-  choose: (
-    params: DecisionChooseParams,
-    context: RPCRequestContext,
-  ) => DecisionChooseResult | Promise<DecisionChooseResult>,
+  choose: DecisionChooseCallback,
 ): () => void {
   return client.onRequest(StagehandMethods.decisionChoose, async (params, context) => {
     const resultSchema = createDecisionChooseResultSchema(params);
-    return resultSchema.parse(await choose(params, context));
+    const { timeoutMs, ...input } = params;
+    const deadline = timeoutMs === undefined ? Infinity : performance.now() + timeoutMs;
+    return resultSchema.parse(
+      await choose(input, {
+        ...context,
+        remainingMs: () => Math.max(0, deadline - performance.now()),
+      }),
+    );
   });
 }
 

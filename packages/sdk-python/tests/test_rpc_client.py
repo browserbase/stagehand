@@ -17,6 +17,7 @@ from typing_extensions import override
 
 from stagehand import rpc_client
 from stagehand._generated import models
+from stagehand.decision import DecisionChooseInput, DecisionChooseOutput, DecisionContext
 from stagehand.decision_rpc import register_decision_cancellation, register_decision_handler
 from stagehand.file_upload import FilePayload, normalize_file_input
 from stagehand.rpc_client import RPCClient, RPCError
@@ -1034,13 +1035,14 @@ async def test_decision_registration_validates_original_choices_and_unregisters(
         cancellations.append(params)
         cancelled.set()
 
-    async def choose(
-        params: models.DecisionChooseParams, context: rpc_client.RPCRequestContext
-    ) -> models.DecisionChooseResult:
+    async def choose(params: DecisionChooseInput, context: DecisionContext) -> DecisionChooseOutput:
         assert context.request_id == 42
-        assert params.model_dump(mode="json", exclude_unset=True) == fixture["params"]
+        assert params.input == fixture["params"]["input"]
+        assert params.instructions == fixture["params"]["instructions"]
+        assert [choice.model_dump() for choice in params.choices] == fixture["params"]["choices"]
+        assert 0 < context.remaining_ms() <= fixture["params"]["timeout_ms"]
         params.choices[0].id = "injected"
-        return models.DecisionChooseResult.model_validate({
+        return models.DecisionAnsweredResult.model_validate({
             "status": "answered",
             "id": answered_id,
             "diagnostics": {"providerRequestID": "preserved"},

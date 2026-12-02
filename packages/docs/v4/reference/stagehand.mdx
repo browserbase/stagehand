@@ -49,6 +49,12 @@ const stagehand = await Stagehand.create({ browser });
   Stagehand API origin override for managed services. Use the service origin without `/v1`.
 </ParamField>
 
+<ParamField path="decisionModel" type="ClientDecisionModel" optional>
+  A client-side `{ choose }` callback for answering supplied choice questions. The callback
+  receives `input`, `instructions`, & `choices`, & returns `{ status: "answered", id }`
+  or `{ status: "refused" }`. Provider clients & credentials stay in your process.
+</ParamField>
+
 <ParamField path="model" type="ModelConfig | ClientLLM" optional>
   Default model configuration or client-provided generation callback. Browserbase selects a model automatically for Gateway sessions when omitted.
 </ParamField>
@@ -896,6 +902,12 @@ stagehand = await Stagehand.create(browser=browser)
 
 <ParamField path="api_url" type="str" optional>
   Stagehand API origin override for managed services. Use the service origin without `/v1`.
+</ParamField>
+
+<ParamField path="decision_model" type="ClientDecisionModel" optional>
+  A client-side `{"choose": callback}` configuration for answering supplied choice questions.
+  The callback receives `DecisionChooseInput` & `DecisionContext`, & returns
+  `DecisionAnsweredResult` or `DecisionRefusedResult`. Provider clients & credentials stay in your process.
 </ParamField>
 
 <ParamField path="model" type="str | LLMGenerateCallback" optional>
