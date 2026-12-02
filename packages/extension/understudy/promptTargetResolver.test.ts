@@ -165,6 +165,32 @@ describe("prompt target resolution", () => {
     });
   });
 
+  it("ignores frame owners left in the registry after their documents detach", async () => {
+    resolve.mockResolvedValue({
+      mode: "all",
+      targets: [{ frameId: "main", session: main, backendNodeId: 10 }],
+    });
+    send.mockRejectedValue(new Error("-32000 Frame with the given id was not found."));
+    expect(await resolver.resolve({ ...request, prefix }, progress)).toMatchObject({
+      status: "selected",
+    });
+    expect(query.mock.calls[0]![1].scopes).toEqual([
+      { type: "element", target: { frameId: "main", session: main, backendNodeId: 10 } },
+    ]);
+  });
+
+  it("does not hide other frame-owner failures", async () => {
+    resolve.mockResolvedValue({
+      mode: "all",
+      targets: [{ frameId: "main", session: main, backendNodeId: 10 }],
+    });
+    const error = new Error("CDP connection closed");
+    send.mockRejectedValue(error);
+    await expect(resolver.resolve({ ...request, prefix }, progress)).rejects.toBe(error);
+    expect(query).not.toHaveBeenCalled();
+    expect(choose).not.toHaveBeenCalled();
+  });
+
   it.each([
     "click",
     "sendClickEvent",

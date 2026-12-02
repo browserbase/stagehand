@@ -126,13 +126,24 @@ export class PromptTargetResolver {
       const owners = ownersByParent.get(tree.frame.id);
       for (const child of tree.childFrames ?? []) {
         if (owners) {
-          const owner = await progress.run("finding prompt frame scopes", () =>
-            frames
-              .getSession(tree.frame.id)
-              .send<Protocol.DOM.GetFrameOwnerResponse>("DOM.getFrameOwner", {
-                frameId: child.frame.id,
-              }),
-          );
+          let owner: Protocol.DOM.GetFrameOwnerResponse;
+          try {
+            owner = await progress.run("finding prompt frame scopes", () =>
+              frames
+                .getSession(tree.frame.id)
+                .send<Protocol.DOM.GetFrameOwnerResponse>("DOM.getFrameOwner", {
+                  frameId: child.frame.id,
+                }),
+            );
+          } catch (error) {
+            progress.throwIfStopped();
+            if (
+              !(error instanceof Error) ||
+              !/Frame with the given id (?:was|is) not found/.test(error.message)
+            )
+              throw error;
+            continue;
+          }
           if (scopeIds.has(`${tree.frame.id}:${owner.backendNodeId}`))
             frames.getSession(child.frame.id);
           owners.add(owner.backendNodeId);
