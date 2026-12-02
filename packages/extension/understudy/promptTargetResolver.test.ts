@@ -1,0 +1,368 @@
+import type { LocatorChain } from "@browserbasehq/stagehand-protocol/types";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import {
+  chooseWithClientDecision,
+  DecisionModelNotConfiguredError,
+  type ClientDecisionRequest,
+} from "../clients/decisionClient.js";
+import * as apc from "./annotatedPageContent/query.js";
+import type { CDPSessionLike } from "./cdp.js";
+import type { ElementChainTarget } from "./elementChainResolver.js";
+import type { Frame } from "./frame.js";
+import { FrameChainResolver } from "./frameChainResolver.js";
+import type { Page } from "./page.js";
+import { Progress } from "./progress.js";
+import { PromptTargetResolver, type PromptDecision } from "./promptTargetResolver.js";
+
+const prefix: LocatorChain = {
+  steps: [{ type: "query", selector: { kind: "css", value: ".card" } }],
+};
+
+function session(id: string): CDPSessionLike {
+  return { id, send: vi.fn(), on: vi.fn(), off: vi.fn(), close: vi.fn() };
+}
+
+describe("prompt target resolution", () => {
+  let progress: Progress;
+  let page: Page;
+  let main: CDPSessionLike;
+  let send: MockInstance<CDPSessionLike["send"]>;
+  let child: CDPSessionLike;
+  let root: Frame;
+  let candidates: apc.ApcCandidateResult;
+  let choose: ReturnType<typeof vi.fn<PromptDecision>>;
+  let query: MockInstance<typeof apc.queryAnnotatedPageContentCandidates>;
+  let resolve: MockInstance<FrameChainResolver["resolve"]>;
+  let resolver: PromptTargetResolver;
+
+  beforeEach(() => {
+    progress = new Progress("prompt action", 0);
+    main = session("main");
+    child = session("child");
+    root = { frameId: "main", session: main } as Frame;
+    page = {
+      mainFrame: () => root,
+      mainFrameId: () => "main",
+      registry: {
+        frames: new Map([
+          ["main", { lastSeen: { loaderId: "main-loader" } }],
+          ["child", { lastSeen: { loaderId: "child-loader" } }],
+        ]),
+      },
+      getSessionForFrame: (id: string) => (id === "main" ? main : child),
+      getFullFrameTree: () => ({
+        frame: { id: "main" },
+        childFrames: [{ frame: { id: "child" } }],
+      }),
+    } as unknown as Page;
+    send = vi.spyOn(main, "send").mockResolvedValue({ backendNodeId: 50 });
+    candidates = {
+      candidates: [
+        { id: "first", description: 'button: "Save profile"' },
+        { id: "second", description: 'button: "Save billing"' },
+      ],
+      targetsById: new Map([
+        ["first", { frameId: "main", session: main, backendNodeId: 1 }],
+        ["second", { frameId: "main", session: main, backendNodeId: 2 }],
+      ]),
+      unresolvedCount: 0,
+    };
+    query = vi
+      .spyOn(apc, "queryAnnotatedPageContentCandidates")
+      .mockImplementation(async () => candidates);
+    resolve = vi.spyOn(FrameChainResolver.prototype, "resolve").mockResolvedValue({
+      mode: "all",
+      targets: [],
+    });
+    choose = vi.fn(async () => ({ status: "answered", id: "second" }));
+    resolver = new PromptTargetResolver(page, choose);
+  });
+
+  afterEach(() => {
+    progress.dispose();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  const request = { prompt: "save billing settings", operation: "click" as const };
+
+  it("uses the current document & returns the exact chosen target with decision metadata", async () => {
+    choose.mockResolvedValue({ status: "answered", id: "second", usage: { inputTokens: 4 } });
+    const result = await resolver.resolve(request, progress);
+    expect(result).toEqual({
+      status: "selected",
+      target: candidates.targetsById.get("second"),
+      decision: { status: "answered", id: "second", usage: { inputTokens: 4 } },
+    });
+    expect(resolve).not.toHaveBeenCalled();
+    expect(query).toHaveBeenCalledExactlyOnceWith(
+      page,
+      { operation: "click", scopes: [{ type: "document", frameId: "main" }] },
+      progress,
+    );
+    expect(choose).toHaveBeenCalledTimes(1);
+    const [input, context] = choose.mock.calls[0]!;
+    expect(context).toBe(progress);
+    expect(input.input).toBe(request.prompt);
+    expect(input.instructions).toContain("click action");
+    expect(input.choices.slice(0, 2)).toEqual(candidates.candidates);
+    expect(input.choices[2]).toEqual({
+      id: "none",
+      description: "None of these elements matches the request.",
+    });
+    expect(Object.keys(input)).toEqual(["input", "instructions", "choices"]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("can start in a child document without changing the default page scope", async () => {
+    resolver = new PromptTargetResolver(page, choose, {
+      frameId: "child",
+      session: child,
+    } as Frame);
+    await resolver.resolve(request, progress);
+    expect(query.mock.calls[0]![1].scopes).toEqual([{ type: "document", frameId: "child" }]);
+  });
+
+  it("keeps every prefix match in order & identifies iframe scopes once per child frame", async () => {
+    const targets: ElementChainTarget[] = [10, 50, 20].map((backendNodeId) => ({
+      frameId: "main",
+      session: main,
+      backendNodeId,
+    }));
+    resolve.mockResolvedValue({ mode: "all", targets });
+    const result = await resolver.resolve({ ...request, prefix }, progress);
+    expect(resolve).toHaveBeenCalledExactlyOnceWith(prefix, { mode: "all" }, progress);
+    expect(query.mock.calls[0]![1].scopes).toEqual(
+      targets.map((target) => ({
+        type: target.backendNodeId === 50 ? "frame" : "element",
+        target,
+      })),
+    );
+    expect(send).toHaveBeenCalledExactlyOnceWith("DOM.getFrameOwner", { frameId: "child" });
+    expect(result.status).toBe("selected");
+  });
+
+  it("does not capture or choose when the prefix has no matches", async () => {
+    expect(await resolver.resolve({ ...request, prefix }, progress)).toEqual({
+      status: "no_match",
+    });
+    expect(query).not.toHaveBeenCalled();
+    expect(choose).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("does not invalidate an element scope when an unrelated child frame navigates", async () => {
+    resolve.mockResolvedValue({
+      mode: "all",
+      targets: [{ frameId: "main", session: main, backendNodeId: 10 }],
+    });
+    choose.mockImplementation(async () => {
+      page.registry.frames.get("child")!.lastSeen!.loaderId = "new-loader";
+      return { status: "answered", id: "second" };
+    });
+    expect(await resolver.resolve({ ...request, prefix }, progress)).toMatchObject({
+      status: "selected",
+    });
+  });
+
+  it.each([
+    "click",
+    "sendClickEvent",
+    "fill",
+    "type",
+    "selectOption",
+    "setInputFiles",
+    "hover",
+    "scrollTo",
+  ] as const)(
+    "uses the requested %s operation for eligibility & instructions",
+    async (operation) => {
+      await resolver.resolve({ ...request, operation }, progress);
+      expect(query.mock.calls[0]![1].operation).toBe(operation);
+      expect(choose.mock.calls[0]![0].instructions).toContain(`${operation} action`);
+    },
+  );
+
+  it("rejects a missing candidate identity before invoking the callback", async () => {
+    candidates.targetsById = new Map();
+    await expect(resolver.resolve(request, progress)).rejects.toThrow("candidate target");
+    expect(choose).not.toHaveBeenCalled();
+  });
+
+  it("does not choose when there are no eligible candidates", async () => {
+    candidates.candidates = [];
+    expect(await resolver.resolve(request, progress)).toEqual({ status: "no_match" });
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(choose).not.toHaveBeenCalled();
+  });
+
+  it("still asks about one candidate & keeps none-of-these separate from refusal", async () => {
+    candidates.candidates = candidates.candidates.slice(0, 1);
+    choose.mockImplementation(async (input) => ({
+      status: "answered",
+      id: input.choices.at(-1)!.id,
+    }));
+    expect(await resolver.resolve(request, progress)).toMatchObject({
+      status: "no_match",
+      decision: { status: "answered" },
+    });
+    expect(choose.mock.calls[0]![0].choices).toHaveLength(2);
+    choose.mockResolvedValue({ status: "refused", diagnostics: { reason: "provider refusal" } });
+    expect(await resolver.resolve(request, progress)).toEqual({
+      status: "refused",
+      decision: { status: "refused", diagnostics: { reason: "provider refusal" } },
+    });
+  });
+
+  it("does not reserve a candidate ID for none-of-these", async () => {
+    const target = candidates.targetsById.get("first")!;
+    candidates.candidates = ["none", "none_"].map((id) => ({ id, description: "A button" }));
+    candidates.targetsById = new Map([
+      ["none", target],
+      ["none_", target],
+    ]);
+    choose.mockResolvedValue({ status: "answered", id: "none" });
+    expect(await resolver.resolve(request, progress)).toMatchObject({ status: "selected", target });
+    expect(choose.mock.calls[0]![0].choices.at(-1)!.id).toBe("none__");
+  });
+
+  it("snapshots candidate membership & target identity before the callback", async () => {
+    const original = { ...candidates.targetsById.get("second")! };
+    choose.mockImplementation(async (input) => {
+      input.choices[1]!.id = "injected";
+      candidates.targetsById.get("second")!.backendNodeId = 99;
+      candidates.targetsById = new Map();
+      return { status: "answered", id: "second" };
+    });
+    expect(await resolver.resolve(request, progress)).toMatchObject({
+      status: "selected",
+      target: original,
+    });
+  });
+
+  it("rejects an injected answer even if the callback changes its choices", async () => {
+    choose.mockImplementation(async (input) => {
+      input.choices = [...input.choices, { id: "injected", description: "A replacement" }];
+      return { status: "answered", id: "injected" };
+    });
+    await expect(resolver.resolve(request, progress)).rejects.toThrow();
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(choose).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([new DecisionModelNotConfiguredError(), new Error("provider failed")])(
+    "preserves %s without retrying or recapturing",
+    async (error) => {
+      choose.mockRejectedValue(error);
+      await expect(resolver.resolve(request, progress)).rejects.toBe(error);
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(choose).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["count", "textContent", "constructor", "toString"])(
+    "rejects unsupported operation %s before querying",
+    async (operation) => {
+      await expect(
+        resolver.resolve({ ...request, operation: operation as never, prefix }, progress),
+      ).rejects.toThrow("Unsupported prompt action");
+      expect(resolve).not.toHaveBeenCalled();
+      expect(query).not.toHaveBeenCalled();
+      expect(choose).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["", "  ", null])("rejects invalid prompt %s before querying", async (prompt) => {
+    await expect(
+      resolver.resolve({ ...request, prompt: prompt as string }, progress),
+    ).rejects.toThrow("nonempty string");
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it.each(["navigation", "session", "detach"])(
+    "rejects %s during selection without retargeting",
+    async (change) => {
+      choose.mockImplementation(async () => {
+        if (change === "navigation")
+          page.registry.frames.get("main")!.lastSeen!.loaderId = "new-loader";
+        if (change === "session") main = session("replacement");
+        if (change === "detach") page.registry.frames.delete("main");
+        return { status: "answered", id: "second" };
+      });
+      await expect(resolver.resolve(request, progress)).rejects.toThrow("APC frame changed");
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(choose).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("passes the same remaining budget through scopes, capture, & the decision client", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    progress.dispose();
+    progress = new Progress("prompt action", 100);
+    resolve.mockImplementation(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+      return { mode: "all", targets: [{ frameId: "main", session: main, backendNodeId: 10 }] };
+    });
+    query.mockImplementation(async () => {
+      await vi.advanceTimersByTimeAsync(30);
+      return candidates;
+    });
+    const send = vi.fn<ClientDecisionRequest>(async () => ({ status: "answered", id: "first" }));
+    choose.mockImplementation((input, context) => chooseWithClientDecision(send, input, context));
+    await resolver.resolve({ ...request, prefix }, progress);
+    expect(query.mock.calls[0]![2]).toBe(progress);
+    expect(choose.mock.calls[0]![1]).toBe(progress);
+    expect(send.mock.calls[0]![0].timeoutMs).toBe(50);
+    expect(progress.remainingMs()).toBe(50);
+  });
+
+  it.each([false, true])("stops waiting for a callback that later fails=%s", async (fail) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    progress.dispose();
+    progress = new Progress("prompt action", 100);
+    const work = Promise.withResolvers<Awaited<ReturnType<PromptDecision>>>();
+    choose.mockReturnValue(work.promise);
+    const pending = resolver.resolve(request, progress);
+    const stopped = expect(pending).rejects.toThrow("timed out");
+    await vi.advanceTimersByTimeAsync(100);
+    await stopped;
+    if (fail) work.reject(new Error("late provider error"));
+    else work.resolve({ status: "answered", id: "second" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(choose).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not capture or invoke a callback after the deadline", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    progress.dispose();
+    progress = new Progress("prompt action", 1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(resolver.resolve(request, progress)).rejects.toThrow("timed out");
+    expect(query).not.toHaveBeenCalled();
+    expect(choose).not.toHaveBeenCalled();
+  });
+
+  it("propagates decision cancellation without a retry or a late selection", async () => {
+    const controller = new AbortController();
+    const started = Promise.withResolvers<void>();
+    const work = Promise.withResolvers<Awaited<ReturnType<PromptDecision>>>();
+    const send = vi.fn<ClientDecisionRequest>(() => {
+      started.resolve();
+      return work.promise;
+    });
+    choose.mockImplementation((input, context) =>
+      chooseWithClientDecision(send, input, context, controller.signal),
+    );
+    const pending = resolver.resolve(request, progress);
+    const error = new Error("decision cancelled");
+    const stopped = expect(pending).rejects.toBe(error);
+    await started.promise;
+    controller.abort(error);
+    await stopped;
+    work.resolve({ status: "answered", id: "second" });
+    expect(send.mock.calls[0]![1].aborted).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+});
