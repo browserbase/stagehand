@@ -5,23 +5,71 @@ description: 'Select one described element for an action.'
 
 Create a prompt locator with `page.getByPrompt()` or `locator.getByPrompt()` in TypeScript,
 or `get_by_prompt()` in Python. Configure a [decision callback](/v4/configuration/models#decision-model-callbacks)
-on your Stagehand instance before using it.
+on your Stagehand instance before using it. The callback selects the element; your code
+chooses the action and supplies its arguments.
 
 Construction is lazy. Each action prepares eligible candidates in the scope & asks your
 callback to choose one. With no prefix, the scope is the current document. A deterministic
 prefix considers every matched container; a matched iframe scopes the prompt to its child
-document. Captured candidates can include open & closed shadow roots.
+document. Prompt locators do not search child iframe documents automatically; chain a
+locator for the iframe first. Captured candidates can include open & closed shadow roots.
+The callback is invoked even when only one eligible candidate exists, and its choices
+include a “none of these” option. With no eligible candidates, the action fails without
+calling the model.
 
 A prompt locator supports only the actions below. It has no reads, `count()`, `first()`,
 `nth()`, filters, further queries, or use as a screenshot mask or act/observe/extract scope.
-No match, model refusal, & provider failures are reported as separate errors.
+Use `click`, `hover`, `fill`, `type`, `scrollTo` / `scroll_to`,
+`sendClickEvent` / `send_click_event`, `selectOption` / `select_option`, or
+`setInputFiles` / `set_input_files`. Narrow the scope with ordinary locator queries,
+filters, or indices before calling `getByPrompt()` / `get_by_prompt()`.
 
 The default 20-second timeout covers scope resolution, capture, the callback, & the action.
 There is no automatic inference retry or action replay. A detached selected element fails
-rather than targeting a replacement. File reading in the SDK happens before this budget starts.
+rather than targeting a replacement. Each action makes a fresh selection; reusing a prompt
+locator does not cache a chosen element. File reading in the SDK happens before this budget
+starts, and uploaded file contents are not included in the model's candidate descriptions.
+
+| Situation | Result |
+| --- | --- |
+| No eligible candidates, or the model chooses “none of these” | The action fails with “No element matched the prompt” |
+| The model returns `refused` | The action fails because the model declined to select a target. |
+| No decision callback is configured | An action that needs a decision fails with a configuration error. |
+| The callback throws, returns an invalid result, or selects an unknown ID | The action fails; Stagehand does not turn the failure into “no match.” |
+| The operation times out during selection | No action is dispatched; a late model answer is ignored. |
+| The chosen element detaches, or its frame navigates before execution | The action fails without selecting a replacement. |
+
+The callback's [request, result, and cancellation contract](/v4/configuration/models#decision-model-callbacks)
+also explains how to handle provider choice limits.
 
 <Tabs>
 <Tab title="TypeScript">
+
+## Quick start
+
+These examples assume `page` belongs to a browser with a
+[configured decision callback](/v4/configuration/models#register-a-callback).
+
+```typescript
+const save = page.locator("#settings").getByPrompt("save billing settings");
+await save.click({ timeout: 30_000 });
+```
+
+Combine ordinary queries and text filters before describing the target:
+
+```typescript
+await page
+  .locator(".card")
+  .filter({ hasText: "Billing" })
+  .getByPrompt("email address")
+  .fill("billing@example.com");
+```
+
+To act inside an iframe, scope the prompt to that iframe:
+
+```typescript
+await page.locator("iframe#checkout").getByPrompt("confirm payment").click();
+```
 
 ## click()
 
@@ -250,6 +298,37 @@ await page.locator('input[type="file"]').setInputFiles("./resume.pdf");
 </Tab>
 
 <Tab title="Python">
+
+## Quick start
+
+These examples assume `page` belongs to a browser with a
+[configured decision callback](/v4/configuration/models#register-a-callback).
+
+```python
+save = page.locator("#settings").get_by_prompt("save billing settings")
+await save.click(timeout=30_000)
+```
+
+Combine ordinary queries and text filters before describing the target:
+
+```python
+await (
+    page.locator(".card")
+    .filter(has_text="Billing")
+    .get_by_prompt("email address")
+    .fill("billing@example.com")
+)
+```
+
+To act inside an iframe, scope the prompt to that iframe:
+
+```python
+await (
+    page.locator("iframe#checkout")
+    .get_by_prompt("confirm payment")
+    .click()
+)
+```
 
 ## click()
 
