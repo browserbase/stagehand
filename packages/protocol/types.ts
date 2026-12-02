@@ -103,6 +103,9 @@ import type {
   AriaRoleSchema,
   RoleSelectorQuerySchema,
   LocatorParamsSchema,
+  LocatorHoverParamsSchema,
+  PromptLocatorDescriptorSchema,
+  PromptLocatorQuerySchema,
   LocatorFillParamsSchema,
   LocatorFillResultSchema,
   LocatorHighlightParamsSchema,
@@ -470,6 +473,9 @@ export type PageWebMCPCancelInvocationParams = z.infer<
   typeof PageWebMCPCancelInvocationParamsSchema
 >;
 export type LocatorOptions = z.infer<typeof LocatorOptionsSchema>;
+export type LocatorHoverParams = z.infer<typeof LocatorHoverParamsSchema>;
+export type PromptLocatorDescriptor = z.infer<typeof PromptLocatorDescriptorSchema>;
+export type PromptLocatorQuery = z.infer<typeof PromptLocatorQuerySchema>;
 export type LocatorParams = z.infer<typeof LocatorParamsSchema>;
 export type LocatorClickParams = z.infer<typeof LocatorClickParamsSchema>;
 export type LocatorFillParams = z.infer<typeof LocatorFillParamsSchema>;

@@ -60,6 +60,7 @@ PYDANTIC_CONFIG = GenerateConfig(
         "DecisionRefusedResult": "stagehand._validation.DecisionOptionsValidation",
         "DecisionUsage": "stagehand._validation.DecisionOptionsValidation",
         "RoleSelectorQuery": "stagehand._validation.RoleSelectorQueryValidation",
+        "PromptLocatorQuery": "stagehand._validation.PromptLocatorQueryValidation",
         "LocatorChain": "stagehand._validation.LocatorChainValidation",
         "LocatorFilterStep": "stagehand._validation.LocatorFilterStepValidation",
         "StagehandInitParams": "stagehand._validation.StagehandInitParamsValidation",

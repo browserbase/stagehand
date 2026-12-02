@@ -19,6 +19,7 @@ from ._generated.models import (
     LocatorHighlightOptions,
     LocatorHighlightParams,
     LocatorHighlightResult,
+    LocatorHoverParams,
     LocatorHoverResult,
     LocatorInnerHtmlResult,
     LocatorInnerTextResult,
@@ -109,7 +110,7 @@ class Locator:
     async def hover(self, *, timeout: float | None = None) -> None:
         await self._rpc_client.send(
             "locator.hover",
-            LocatorParams.model_validate(self._params(timeout)),
+            LocatorHoverParams.model_validate(self._params(timeout)),
             LocatorHoverResult,
         )
 

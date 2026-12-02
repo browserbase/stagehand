@@ -1736,6 +1736,16 @@ export const LocatorDescriptorSchema = z
 const ChainLocatorDescriptorSchema = ChainLocatorSchema.extend({ pageId: z.string() }).meta({
   id: "ChainLocatorDescriptor",
 });
+export const PromptLocatorQuerySchema = z
+  .strictObject({
+    value: z.string().regex(/\S/, "Prompt must be a nonempty string"),
+    prefix: LocatorChainSchema.optional(),
+  })
+  .meta({ id: "PromptLocatorQuery" });
+export const PromptLocatorDescriptorSchema = z
+  .strictObject({ pageId: z.string(), prompt: PromptLocatorQuerySchema })
+  .meta({ id: "PromptLocatorDescriptor" });
+
 export const LocatorRequestDescriptorSchema = z
   .union([LocatorDescriptorSchema, ChainLocatorDescriptorSchema])
   .meta({ id: "LocatorRequestDescriptor" });
@@ -2257,9 +2267,17 @@ function locatorRequest<Shape extends z.ZodRawShape>(shape: Shape) {
   ]);
 }
 
-export const LocatorParamsSchema = locatorRequest({}).meta({ id: "LocatorParams" });
+function promptActionRequest<Shape extends z.ZodRawShape>(shape: Shape) {
+  return z.union([
+    ...locatorRequest(shape).options,
+    PromptLocatorDescriptorSchema.extend({ options: LocatorOptionsSchema.optional(), ...shape }),
+  ]);
+}
 
-export const LocatorClickParamsSchema = locatorRequest({
+export const LocatorParamsSchema = locatorRequest({}).meta({ id: "LocatorParams" });
+export const LocatorHoverParamsSchema = promptActionRequest({}).meta({ id: "LocatorHoverParams" });
+
+export const LocatorClickParamsSchema = promptActionRequest({
   options: LocatorOptionsSchema.extend({
     button: MouseButtonSchema.optional(),
     clickCount: z.number().int().positive().optional(),
@@ -2268,11 +2286,11 @@ export const LocatorClickParamsSchema = locatorRequest({
     .optional(),
 }).meta({ id: "LocatorClickParams" });
 
-export const LocatorFillParamsSchema = locatorRequest({
+export const LocatorFillParamsSchema = promptActionRequest({
   value: z.string(),
 }).meta({ id: "LocatorFillParams" });
 
-export const LocatorScrollToParamsSchema = locatorRequest({
+export const LocatorScrollToParamsSchema = promptActionRequest({
   percent: z.union([z.number(), z.string()]),
 }).meta({ id: "LocatorScrollToParams" });
 
@@ -2295,7 +2313,7 @@ export const LocatorHighlightParamsSchema = locatorRequest({
     .optional(),
 }).meta({ id: "LocatorHighlightParams" });
 
-export const LocatorSendClickEventParamsSchema = locatorRequest({
+export const LocatorSendClickEventParamsSchema = promptActionRequest({
   options: LocatorOptionsSchema.extend({
     bubbles: z.boolean().optional(),
     cancelable: z.boolean().optional(),
@@ -2306,7 +2324,7 @@ export const LocatorSendClickEventParamsSchema = locatorRequest({
     .optional(),
 }).meta({ id: "LocatorSendClickEventParams" });
 
-export const LocatorTypeParamsSchema = locatorRequest({
+export const LocatorTypeParamsSchema = promptActionRequest({
   text: z.string(),
   options: LocatorOptionsSchema.extend({
     delay: z.number().nonnegative().optional(),
@@ -2315,7 +2333,7 @@ export const LocatorTypeParamsSchema = locatorRequest({
     .optional(),
 }).meta({ id: "LocatorTypeParams" });
 
-export const LocatorSelectOptionParamsSchema = locatorRequest({
+export const LocatorSelectOptionParamsSchema = promptActionRequest({
   values: z.union([z.string(), z.array(z.string())]),
 }).meta({ id: "LocatorSelectOptionParams" });
 
@@ -2342,7 +2360,7 @@ export const InputFilePayloadSchema = z
   })
   .meta({ id: "InputFilePayload" });
 
-export const LocatorSetInputFilesParamsSchema = locatorRequest({
+export const LocatorSetInputFilesParamsSchema = promptActionRequest({
   files: z.array(InputFilePayloadSchema),
 }).meta({ id: "LocatorSetInputFilesParams" });
 

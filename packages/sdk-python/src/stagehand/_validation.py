@@ -101,6 +101,15 @@ class WireModel(BaseModel):
                 self.model_fields_set.add(name)
 
 
+class PromptLocatorQueryValidation(WireModel):
+    @field_validator("prefix", mode="before", check_fields=False)
+    @classmethod
+    def reject_null_prefix(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Prompt prefix must be omitted rather than null")
+        return value
+
+
 class DecisionOptionsValidation(WireModel):
     @field_validator(
         "timeout_ms",
