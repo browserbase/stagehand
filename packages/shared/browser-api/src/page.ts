@@ -1,3 +1,4 @@
+import { PromptLocator } from "./promptLocator.js";
 import { browserPlatform, type BrowserApiPlatform } from "./platform.js";
 import type {
   LoadState,
@@ -466,6 +467,10 @@ export class Page {
       pageId: this.pageId,
       selector,
     });
+  }
+
+  getByPrompt(prompt: string): PromptLocator {
+    return new PromptLocator(this.rpcClient, this.pageId, prompt);
   }
 
   getByText(text: string, options?: GetByTextOptions): Locator {
