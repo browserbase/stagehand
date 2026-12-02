@@ -3,7 +3,12 @@ import type {
   CallbackBatchOptions,
   StagehandRpcRequest,
 } from "@browserbasehq/stagehand-protocol/types";
-import { createCallbackBatchController, type CallbackBatchFunction } from "../callbackBatch.js";
+import {
+  createCallbackBatchController,
+  type CallbackBatchExecutor,
+  type CallbackBatchFunction,
+} from "../callbackBatch.js";
+import { inProcessCallbackExecutor } from "./helpers/inProcessCallbackExecutor.js";
 import type { HandlerContext, RPCRouter } from "../rpcRouter.js";
 
 const traceparent = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01";
@@ -24,7 +29,7 @@ async function runCallbackBatch(
   input: unknown,
   options: CallbackBatchOptions,
 ) {
-  return await createCallbackBatchController(router).run(
+  return await createCallbackBatchController(router, inProcessCallbackExecutor).run(
     {
       callbackSource: Function.prototype.toString.call(callback),
       input: input as never,
@@ -130,14 +135,72 @@ describe("callback batch runner", () => {
     });
   });
 
-  it("rejects a registered request without its runtime callback attachment", async () => {
+  it("rejects callback batches when no isolated run host is set up", async () => {
     const router = {} as RPCRouter;
     await expect(
       createCallbackBatchController(router).run(
-        {
-          callbackSource: "async () => undefined",
-          options: { timeout: 1_000 },
-        },
+        { callbackSource: "async () => undefined", options: { timeout: 1_000 } },
+        { runtimeAttachments: { callback: async () => undefined } } as HandlerContext,
+      ),
+    ).rejects.toThrow("no isolated run host");
+  });
+
+  it("hands the executor the callback source, input and options", async () => {
+    const router = {} as RPCRouter;
+    const executor = vi.fn<CallbackBatchExecutor>(async () => ({ value: "done" }));
+    await expect(
+      createCallbackBatchController(router, executor).run(
+        { callbackSource: "async () => 1", input: { a: 1 }, options: { timeout: 1_000 } },
+        {} as HandlerContext,
+      ),
+    ).resolves.toEqual({ value: "done" });
+    expect(executor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: "async () => 1",
+        input: { a: 1 },
+        options: { timeout: 1_000 },
+      }),
+    );
+  });
+
+  it.each(["stagehand.callback_batch", "stagehand.init", "stagehand.close"])(
+    "does not let a batch call %s through its bridge",
+    async (method) => {
+      const handle = vi.fn();
+      const router = { handle } as unknown as RPCRouter;
+      const executor: CallbackBatchExecutor = async ({ bridge }) => {
+        await bridge.request({ jsonrpc: "2.0", id: 1, method, params: {} });
+        return {};
+      };
+      await expect(
+        createCallbackBatchController(router, executor).run(
+          { callbackSource: "async () => 1", options: { timeout: 1_000 } },
+          {} as HandlerContext,
+        ),
+      ).rejects.toThrow("not available inside callback batches");
+      expect(handle).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects bridge calls once the batch has finished", async () => {
+    const handle = vi.fn(async () => ({ pageId: "page-1", url: "about:blank" }));
+    const router = { handle } as unknown as RPCRouter;
+    let bridge: Parameters<CallbackBatchExecutor>[0]["bridge"] | undefined;
+    await createCallbackBatchController(router, async (job) => {
+      bridge = job.bridge;
+      return {};
+    }).run({ callbackSource: "async () => 1", options: { timeout: 1_000 } }, {} as HandlerContext);
+    await expect(
+      bridge!.request({ jsonrpc: "2.0", id: 1, method: "context.active_page", params: {} }),
+    ).rejects.toThrow("has completed");
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it("requires the runtime callback attachment when running in-process", async () => {
+    const router = {} as RPCRouter;
+    await expect(
+      createCallbackBatchController(router, inProcessCallbackExecutor).run(
+        { callbackSource: "async () => undefined", options: { timeout: 1_000 } },
         {} as HandlerContext,
       ),
     ).rejects.toThrow("runtime callback attachment");
@@ -302,7 +365,7 @@ describe("callback batch runner", () => {
         throw new Error(`Unexpected method: ${request.method}`);
       }),
     } as unknown as RPCRouter;
-    const controller = createCallbackBatchController(router);
+    const controller = createCallbackBatchController(router, inProcessCallbackExecutor);
     let releaseFirst: (() => void) | undefined;
     const firstGate = new Promise<void>((resolve) => {
       releaseFirst = resolve;

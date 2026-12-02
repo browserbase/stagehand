@@ -60,8 +60,9 @@ describe("service worker heartbeat manager", () => {
     expect(createDocument).toHaveBeenCalledTimes(1);
     expect(createDocument).toHaveBeenCalledWith({
       url: "offscreen/service-worker-heartbeat.html",
-      reasons: ["BLOBS"],
-      justification: "Maintain service worker liveness for long-running sessions.",
+      reasons: ["BLOBS", "IFRAME_SCRIPTING"],
+      justification:
+        "Maintain service worker liveness for long-running sessions, and host the sandboxed pages that run callback batches.",
     });
 
     finishCreation?.();
