@@ -1,3 +1,4 @@
+import { LocatorRequestDescriptorSchema } from "@browserbasehq/stagehand-protocol/schemas";
 import { PromptLocator } from "./promptLocator.js";
 import { browserPlatform, type BrowserApiPlatform } from "./platform.js";
 import type {
@@ -410,7 +411,11 @@ export class Page {
       pageId: this.pageId,
       options: {
         ...screenshotOptions,
-        ...(mask ? { mask: mask.map((locator) => locator.descriptor) } : {}),
+        ...(mask
+          ? {
+              mask: mask.map((locator) => LocatorRequestDescriptorSchema.parse(locator.descriptor)),
+            }
+          : {}),
       },
     });
     return await decodeCaptureResult(result.data, "screenshot", path, this.rpcClient.platform);

@@ -48,11 +48,13 @@ export type {
 } from "./locatorActions.js";
 
 export class Locator {
-  readonly #actions = new LocatorActions(this.rpcClient, () => this.descriptor);
+  readonly #actions: LocatorActions;
   constructor(
     readonly rpcClient: StagehandCommandClient,
     readonly descriptor: LocatorRequestDescriptor,
-  ) {}
+  ) {
+    this.#actions = new LocatorActions(rpcClient, () => this.descriptor);
+  }
 
   async click(options?: LocatorClickOptions): Promise<void> {
     return await this.#actions.click(options);

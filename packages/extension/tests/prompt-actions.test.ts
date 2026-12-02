@@ -1,3 +1,5 @@
+import * as browserApi from "@browserbasehq/stagehand-browser-api/page";
+import type { StagehandCommandClient } from "@browserbasehq/stagehand-browser-api/commandClient";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StagehandRpcRequest } from "@browserbasehq/stagehand-protocol/types";
 import { encodeWireValue } from "@browserbasehq/stagehand-protocol/json-rpc/wire-casing";
@@ -58,7 +60,14 @@ function setup() {
       method,
       params: { page_id: "p", prompt: { value: "save settings" }, ...params },
     } as StagehandRpcRequest);
-  return { runtime, page, session, send, query, choose, dispatch };
+  const sdkPage = new browserApi.Page(
+    {
+      send: async (method, params) =>
+        dispatch(method.name, encodeWireValue(params) as Record<string, unknown>),
+    } as StagehandCommandClient,
+    { pageId: "p" },
+  );
+  return { runtime, page, session, send, query, choose, dispatch, sdkPage };
 }
 
 afterEach(() => {
@@ -259,10 +268,10 @@ describe("terminal prompt action dispatch", () => {
   });
 
   it("does not repeat selection or replay a failing action", async () => {
-    const { dispatch, choose, query } = setup();
+    const { sdkPage, choose, query } = setup();
     const error = new Error("action failed after dispatch");
     const action = vi.spyOn(Locator.prototype, "click").mockRejectedValue(error);
-    await expect(dispatch()).rejects.toBe(error);
+    await expect(sdkPage.getByPrompt("save settings").click()).rejects.toBe(error);
     expect(action).toHaveBeenCalledOnce();
     expect(choose).toHaveBeenCalledOnce();
     expect(query).toHaveBeenCalledOnce();
@@ -291,7 +300,7 @@ describe("prompt action budget", () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] }));
 
   it("spends the same deadline on capture, choice, & action", async () => {
-    const { dispatch, query, choose } = setup();
+    const { sdkPage, query, choose } = setup();
     query.mockImplementationOnce(async (...args) => {
       await vi.advanceTimersByTimeAsync(20);
       return query.getMockImplementation()!(...args);
@@ -305,16 +314,16 @@ describe("prompt action budget", () => {
       .mockImplementation(async (_options, progress) => {
         expect(progress!.remainingMs()).toBe(50);
       });
-    await dispatch("locator.click", { options: { timeout: 100 } });
+    await sdkPage.getByPrompt("save settings").click({ timeout: 100 });
     expect(action).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
 
   it("does not dispatch an action after the decision times out", async () => {
-    const { dispatch, choose, send } = setup();
+    const { sdkPage, choose, send } = setup();
     const work = Promise.withResolvers<Awaited<ReturnType<typeof choose>>>();
     choose.mockReturnValue(work.promise);
-    const pending = dispatch("locator.click", { options: { timeout: 100 } });
+    const pending = sdkPage.getByPrompt("save settings").click({ timeout: 100 });
     const stopped = expect(pending).rejects.toThrow("timed out");
     await vi.advanceTimersByTimeAsync(100);
     await stopped;
@@ -325,7 +334,7 @@ describe("prompt action budget", () => {
   });
 
   it("releases the selected handle when its attachment check times out", async () => {
-    const { dispatch, send } = setup();
+    const { sdkPage, send } = setup();
     const check = Promise.withResolvers<unknown>();
     send.mockImplementation(async (method) => {
       if (method === "DOM.resolveNode") return { object: { objectId: "selected-node" } };
@@ -333,7 +342,7 @@ describe("prompt action budget", () => {
       return {};
     });
     const stopped = expect(
-      dispatch("locator.send_click_event", { options: { timeout: 100 } }),
+      sdkPage.getByPrompt("save settings").sendClickEvent({ timeout: 100 }),
     ).rejects.toThrow("timed out");
     await vi.advanceTimersByTimeAsync(100);
     await stopped;
