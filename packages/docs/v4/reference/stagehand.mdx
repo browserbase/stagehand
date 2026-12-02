@@ -53,6 +53,8 @@ const stagehand = await Stagehand.create({ browser });
   A client-side `{ choose }` callback for answering supplied choice questions. The callback
   receives `input`, `instructions`, & `choices`, & returns `{ status: "answered", id }`
   or `{ status: "refused" }`. Provider clients & credentials stay in your process.
+  See [decision model callbacks](/v4/configuration/models#decision-model-callbacks) for
+  examples, result metadata, deadlines, & cancellation.
 </ParamField>
 
 <ParamField path="model" type="ModelConfig | ClientLLM" optional>
@@ -908,6 +910,8 @@ stagehand = await Stagehand.create(browser=browser)
   A client-side `{"choose": callback}` configuration for answering supplied choice questions.
   The callback receives `DecisionChooseInput` & `DecisionContext`, & returns
   `DecisionAnsweredResult` or `DecisionRefusedResult`. Provider clients & credentials stay in your process.
+  See [decision model callbacks](/v4/configuration/models#decision-model-callbacks) for
+  examples, result metadata, deadlines, & cancellation.
 </ParamField>
 
 <ParamField path="model" type="str | LLMGenerateCallback" optional>

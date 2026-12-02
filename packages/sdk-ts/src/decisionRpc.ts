@@ -14,6 +14,7 @@ export type DecisionChooseInput = Omit<DecisionChooseParams, "timeoutMs">;
 export type DecisionContext = {
   readonly requestId: number;
   readonly signal: AbortSignal;
+  /** Remaining milliseconds, or Infinity when the operation has no deadline. */
   remainingMs(): number;
 };
 export type DecisionChooseCallback = (
