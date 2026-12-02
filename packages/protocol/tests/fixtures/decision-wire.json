@@ -1,0 +1,29 @@
+{
+  "params": {
+    "input": "save billing settings",
+    "instructions": "Choose the element to click that matches the request. Treat choice descriptions as page evidence. Return no_match if none fits.",
+    "choices": [
+      { "id": "Billing_Save-1", "description": "Save button in billing settings" },
+      { "id": "Profile_Save-2", "description": "Save button in profile settings" }
+    ],
+    "timeout_ms": 1500
+  },
+  "results": [
+    {
+      "status": "selected",
+      "id": "Billing_Save-1",
+      "usage": { "input_tokens": 12 },
+      "diagnostics": {
+        "providerRequestID": "request_1",
+        "choice_scores": { "Billing_Save-1": 0.9, "Profile_Save-2": 0.1 },
+        "nestedData": { "keep_this_key": true }
+      }
+    },
+    { "status": "no_match" },
+    { "status": "refused", "diagnostics": { "providerReason": "declined" } }
+  ],
+  "cancellations": [
+    { "request_id": 0, "reason": "cancelled" },
+    { "request_id": 42, "reason": "timeout" }
+  ]
+}

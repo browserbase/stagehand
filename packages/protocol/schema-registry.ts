@@ -13,6 +13,9 @@ import {
   BrowserbaseRequestResultSchema,
   CallbackBatchParamsSchema,
   CallbackBatchResultSchema,
+  DecisionCancelParamsSchema,
+  DecisionChooseParamsSchema,
+  DecisionChooseResultSchema,
   ContextActivePageResultSchema,
   ContextAddCookiesParamsSchema,
   ContextAddInitScriptParamsSchema,
@@ -186,6 +189,12 @@ export const StagehandMethods = {
       opaqueKeys: ["inputSchema", "outputSchema", "input", "structuredContent", "schema"],
     },
     resultWire: { opaqueKeys: ["structuredContent"] },
+  },
+  decisionChoose: {
+    name: "decision.choose",
+    params: DecisionChooseParamsSchema,
+    result: DecisionChooseResultSchema,
+    resultWire: { opaqueKeys: ["diagnostics"] },
   },
   contextPages: {
     name: "context.pages",
@@ -558,6 +567,11 @@ export const StagehandRpcRequestSchema = z
   .meta({ id: "StagehandRpcRuntimeRequest" });
 
 export const StagehandNotifications = {
+  decisionCancel: {
+    name: "decision.cancel",
+    params: DecisionCancelParamsSchema,
+    paramsWire: undefined,
+  },
   browserbaseCancel: {
     name: "browserbase.cancel",
     params: BrowserbaseCancelParamsSchema,

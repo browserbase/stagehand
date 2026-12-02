@@ -17,6 +17,7 @@ from typing_extensions import override
 
 from stagehand import rpc_client
 from stagehand._generated import models
+from stagehand.decision_rpc import register_decision_cancellation, register_decision_handler
 from stagehand.file_upload import FilePayload, normalize_file_input
 from stagehand.rpc_client import RPCClient, RPCError
 
@@ -1013,6 +1014,84 @@ async def test_locator_timeout_error_keeps_remote_message_and_details() -> None:
         assert raised.value.data == {"name": "TimeoutError"}
         assert raised.value.code == -32603
         assert client._pending == {}
+    finally:
+        await client.close()
+
+
+@pytest.mark.parametrize("selected_id", ["Billing_Save-1", "injected"])
+async def test_decision_registration_validates_original_choices_and_unregisters(
+    selected_id: str,
+) -> None:
+    fixture = json.loads(
+        (Path(__file__).parents[2] / "protocol/tests/fixtures/decision-wire.json").read_text()
+    )
+    transport = QueueTransport()
+    client = RPCClient(transport)
+    cancellations: list[models.DecisionCancelParams] = []
+    cancelled = asyncio.Event()
+
+    def cancel(params: models.DecisionCancelParams) -> None:
+        cancellations.append(params)
+        cancelled.set()
+
+    async def choose(
+        params: models.DecisionChooseParams, context: rpc_client.RPCRequestContext
+    ) -> models.DecisionChooseResult:
+        assert context.request_id == 42
+        assert params.model_dump(mode="json", exclude_unset=True) == fixture["params"]
+        params.choices[0].id = "injected"
+        return models.DecisionChooseResult.model_validate({
+            "status": "selected",
+            "id": selected_id,
+            "diagnostics": {"providerRequestID": "preserved"},
+        })
+
+    remove_handler = register_decision_handler(client, choose)
+    remove_cancellation = register_decision_cancellation(client, cancel)
+    try:
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "id": 42,
+            "method": "decision.choose",
+            "params": fixture["params"],
+        })
+        response = await asyncio.wait_for(transport.outgoing.get(), 1)
+        if selected_id == "injected":
+            assert "error" in response
+        else:
+            assert response == {
+                "jsonrpc": "2.0",
+                "id": 42,
+                "result": {
+                    "status": "selected",
+                    "id": selected_id,
+                    "diagnostics": {"providerRequestID": "preserved"},
+                },
+            }
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "method": "decision.cancel",
+            "params": {"request_id": 42, "reason": "timeout"},
+        })
+        await asyncio.wait_for(cancelled.wait(), 1)
+        assert cancellations[0].model_dump(mode="json") == {"request_id": 42, "reason": "timeout"}
+        assert transport.outgoing.empty()
+        remove_handler()
+        remove_cancellation()
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "method": "decision.cancel",
+            "params": {"request_id": 42, "reason": "cancelled"},
+        })
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "id": 43,
+            "method": "decision.choose",
+            "params": fixture["params"],
+        })
+        response = await asyncio.wait_for(transport.outgoing.get(), 1)
+        assert cast(dict[str, object], response["error"])["code"] == -32601
+        assert len(cancellations) == 1
     finally:
         await client.close()
 

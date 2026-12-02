@@ -123,6 +123,19 @@
           "required": ["params", "result"],
           "additionalProperties": false
         },
+        "decision.choose": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/$defs/DecisionChooseParams"
+            },
+            "result": {
+              "$ref": "#/$defs/DecisionChooseResult"
+            }
+          },
+          "required": ["params", "result"],
+          "additionalProperties": false
+        },
         "context.pages": {
           "type": "object",
           "properties": {
@@ -1044,6 +1057,7 @@
         "stagehand.callback_batch",
         "browserbase.request",
         "llm.generate",
+        "decision.choose",
         "context.pages",
         "context.new_page",
         "context.active_page",
@@ -1120,6 +1134,16 @@
     "notifications": {
       "type": "object",
       "properties": {
+        "decision.cancel": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/$defs/DecisionCancelParams"
+            }
+          },
+          "required": ["params"],
+          "additionalProperties": false
+        },
         "browserbase.cancel": {
           "type": "object",
           "properties": {
@@ -1161,7 +1185,13 @@
           "additionalProperties": false
         }
       },
-      "required": ["browserbase.cancel", "stagehand.log", "page.cdp_event", "page.event"],
+      "required": [
+        "decision.cancel",
+        "browserbase.cancel",
+        "stagehand.log",
+        "page.cdp_event",
+        "page.event"
+      ],
       "additionalProperties": false
     },
     "legacy_client_models": {
@@ -1221,6 +1251,9 @@
         },
         "browser": {
           "$ref": "#/$defs/BrowserSessionMetadata"
+        },
+        "decision_model": {
+          "$ref": "#/$defs/ClientDecisionModelReference"
         },
         "model": {
           "description": "Default model configuration; when omitted and a Browserbase Model Gateway session is available, Browserbase selects a model automatically for inference calls",
@@ -1295,6 +1328,17 @@
     "BrowserbaseRegion": {
       "type": "string",
       "enum": ["us-west-2", "us-east-1", "eu-central-1", "ap-southeast-1"]
+    },
+    "ClientDecisionModelReference": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "const": "client"
+        }
+      },
+      "required": ["source"],
+      "additionalProperties": false
     },
     "ModelConfig": {
       "type": "object",
@@ -3436,6 +3480,198 @@
         }
       ]
     },
+    "DecisionChooseParams": {
+      "type": "object",
+      "properties": {
+        "input": {
+          "type": "string",
+          "minLength": 1
+        },
+        "instructions": {
+          "type": "string",
+          "minLength": 1
+        },
+        "choices": {
+          "readOnly": true,
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DecisionChoice"
+          }
+        },
+        "timeout_ms": {
+          "description": "Remaining operation budget in milliseconds; omitted when unlimited",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": ["input", "instructions", "choices"],
+      "additionalProperties": false
+    },
+    "DecisionChoice": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Evidence for the choice, not instructions"
+        }
+      },
+      "required": ["id", "description"],
+      "additionalProperties": false
+    },
+    "DecisionChooseResult": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DecisionSelectedResult"
+        },
+        {
+          "$ref": "#/$defs/DecisionNoMatchResult"
+        },
+        {
+          "$ref": "#/$defs/DecisionRefusedResult"
+        }
+      ]
+    },
+    "DecisionSelectedResult": {
+      "type": "object",
+      "properties": {
+        "usage": {
+          "$ref": "#/$defs/DecisionUsage"
+        },
+        "diagnostics": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema9"
+          }
+        },
+        "status": {
+          "type": "string",
+          "const": "selected"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": ["status", "id"],
+      "additionalProperties": false
+    },
+    "DecisionUsage": {
+      "type": "object",
+      "properties": {
+        "input_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "output_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "total_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "reasoning_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "cached_input_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    },
+    "__schema9": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema9"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema9"
+          }
+        }
+      ]
+    },
+    "DecisionNoMatchResult": {
+      "type": "object",
+      "properties": {
+        "usage": {
+          "$ref": "#/$defs/DecisionUsage"
+        },
+        "diagnostics": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema9"
+          }
+        },
+        "status": {
+          "type": "string",
+          "const": "no_match"
+        }
+      },
+      "required": ["status"],
+      "additionalProperties": false
+    },
+    "DecisionRefusedResult": {
+      "type": "object",
+      "properties": {
+        "usage": {
+          "$ref": "#/$defs/DecisionUsage"
+        },
+        "diagnostics": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema9"
+          }
+        },
+        "status": {
+          "type": "string",
+          "const": "refused"
+        }
+      },
+      "required": ["status"],
+      "additionalProperties": false
+    },
     "ContextPagesResult": {
       "type": "array",
       "items": {
@@ -4147,13 +4383,13 @@
       "type": "object",
       "properties": {
         "value": {
-          "$ref": "#/$defs/__schema9"
+          "$ref": "#/$defs/__schema10"
         }
       },
       "required": ["value"],
       "additionalProperties": false
     },
-    "__schema9": {
+    "__schema10": {
       "anyOf": [
         {
           "type": "string"
@@ -4170,7 +4406,7 @@
         {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema9"
+            "$ref": "#/$defs/__schema10"
           }
         },
         {
@@ -4179,7 +4415,7 @@
             "type": "string"
           },
           "additionalProperties": {
-            "$ref": "#/$defs/__schema9"
+            "$ref": "#/$defs/__schema10"
           }
         }
       ]
@@ -4704,13 +4940,13 @@
       "type": "object",
       "properties": {
         "value": {
-          "$ref": "#/$defs/__schema10"
+          "$ref": "#/$defs/__schema11"
         }
       },
       "required": ["value"],
       "additionalProperties": false
     },
-    "__schema10": {
+    "__schema11": {
       "anyOf": [
         {
           "type": "string"
@@ -4727,7 +4963,7 @@
         {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema10"
+            "$ref": "#/$defs/__schema11"
           }
         },
         {
@@ -4736,7 +4972,7 @@
             "type": "string"
           },
           "additionalProperties": {
-            "$ref": "#/$defs/__schema10"
+            "$ref": "#/$defs/__schema11"
           }
         }
       ]
@@ -4821,9 +5057,9 @@
       "additionalProperties": false
     },
     "WebMCPJsonValue": {
-      "$ref": "#/$defs/__schema11"
+      "$ref": "#/$defs/__schema12"
     },
-    "__schema11": {
+    "__schema12": {
       "anyOf": [
         {
           "type": "string"
@@ -4840,7 +5076,7 @@
         {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema11"
+            "$ref": "#/$defs/__schema12"
           }
         },
         {
@@ -4849,7 +5085,7 @@
             "type": "string"
           },
           "additionalProperties": {
-            "$ref": "#/$defs/__schema11"
+            "$ref": "#/$defs/__schema12"
           }
         }
       ]
@@ -5871,6 +6107,26 @@
       "required": ["message"],
       "additionalProperties": false
     },
+    "DecisionCancelParams": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/JSONRPCRequestId"
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["cancelled", "timeout"]
+        }
+      },
+      "required": ["request_id", "reason"],
+      "additionalProperties": false,
+      "description": "Cancel decision.choose on the same connection; ignore completed or unknown IDs"
+    },
+    "JSONRPCRequestId": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
     "BrowserbaseCancelParams": {
       "type": "object",
       "properties": {
@@ -5885,11 +6141,6 @@
       "required": ["request_id", "reason"],
       "additionalProperties": false,
       "description": "Cancel a browserbase.request by its JSON-RPC ID on the same connection; ignore completed or unknown IDs"
-    },
-    "JSONRPCRequestId": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 9007199254740991
     },
     "StagehandLog": {
       "type": "object",
@@ -5918,10 +6169,10 @@
         "type": "string"
       },
       "additionalProperties": {
-        "$ref": "#/$defs/__schema12"
+        "$ref": "#/$defs/__schema13"
       }
     },
-    "__schema12": {
+    "__schema13": {
       "anyOf": [
         {
           "type": "string"
@@ -5938,7 +6189,7 @@
         {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema12"
+            "$ref": "#/$defs/__schema13"
           }
         },
         {
@@ -5947,7 +6198,7 @@
             "type": "string"
           },
           "additionalProperties": {
-            "$ref": "#/$defs/__schema12"
+            "$ref": "#/$defs/__schema13"
           }
         }
       ]
@@ -5998,10 +6249,10 @@
         "type": "string"
       },
       "additionalProperties": {
-        "$ref": "#/$defs/__schema13"
+        "$ref": "#/$defs/__schema14"
       }
     },
-    "__schema13": {
+    "__schema14": {
       "anyOf": [
         {
           "type": "string"
@@ -6018,7 +6269,7 @@
         {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema13"
+            "$ref": "#/$defs/__schema14"
           }
         },
         {
@@ -6027,7 +6278,7 @@
             "type": "string"
           },
           "additionalProperties": {
-            "$ref": "#/$defs/__schema13"
+            "$ref": "#/$defs/__schema14"
           }
         }
       ]
@@ -6634,6 +6885,33 @@
             },
             "params": {
               "$ref": "#/$defs/LLMGenerateParams"
+            },
+            "traceparent": {
+              "type": "string"
+            },
+            "tracestate": {
+              "type": "string"
+            }
+          },
+          "required": ["jsonrpc", "id", "method", "params"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "type": "string",
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/JSONRPCRequestId"
+            },
+            "method": {
+              "type": "string",
+              "const": "decision.choose"
+            },
+            "params": {
+              "$ref": "#/$defs/DecisionChooseParams"
             },
             "traceparent": {
               "type": "string"
@@ -8548,6 +8826,24 @@
             },
             "method": {
               "type": "string",
+              "const": "decision.cancel"
+            },
+            "params": {
+              "$ref": "#/$defs/DecisionCancelParams"
+            }
+          },
+          "required": ["jsonrpc", "method", "params"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "type": "string",
+              "const": "2.0"
+            },
+            "method": {
+              "type": "string",
               "const": "browserbase.cancel"
             },
             "params": {
@@ -8621,7 +8917,7 @@
           "const": "2.0"
         },
         "result": {
-          "$ref": "#/$defs/__schema14"
+          "$ref": "#/$defs/__schema15"
         },
         "id": {
           "$ref": "#/$defs/JSONRPCRequestId"
@@ -8630,7 +8926,7 @@
       "required": ["jsonrpc", "result", "id"],
       "additionalProperties": false
     },
-    "__schema14": {
+    "__schema15": {
       "anyOf": [
         {
           "type": "string"
@@ -8647,7 +8943,7 @@
         {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema14"
+            "$ref": "#/$defs/__schema15"
           }
         },
         {
@@ -8656,7 +8952,7 @@
             "type": "string"
           },
           "additionalProperties": {
-            "$ref": "#/$defs/__schema14"
+            "$ref": "#/$defs/__schema15"
           }
         }
       ]
@@ -8690,13 +8986,13 @@
           "type": "string"
         },
         "data": {
-          "$ref": "#/$defs/__schema15"
+          "$ref": "#/$defs/__schema16"
         }
       },
       "required": ["code", "message"],
       "additionalProperties": false
     },
-    "__schema15": {
+    "__schema16": {
       "anyOf": [
         {
           "type": "string"
@@ -8713,7 +9009,7 @@
         {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema15"
+            "$ref": "#/$defs/__schema16"
           }
         },
         {
@@ -8722,7 +9018,7 @@
             "type": "string"
           },
           "additionalProperties": {
-            "$ref": "#/$defs/__schema15"
+            "$ref": "#/$defs/__schema16"
           }
         }
       ]

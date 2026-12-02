@@ -101,6 +101,36 @@ class WireModel(BaseModel):
                 self.model_fields_set.add(name)
 
 
+class DecisionOptionsValidation(WireModel):
+    @field_validator(
+        "timeout_ms",
+        "usage",
+        "diagnostics",
+        "input_tokens",
+        "output_tokens",
+        "total_tokens",
+        "reasoning_tokens",
+        "cached_input_tokens",
+        mode="before",
+        check_fields=False,
+    )
+    @classmethod
+    def reject_null_options(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Decision options must be omitted rather than null")
+        return value
+
+
+class DecisionChooseParamsValidation(DecisionOptionsValidation):
+    @field_validator("choices", check_fields=False)
+    @classmethod
+    def require_unique_choices(cls, choices: list[BaseModel]) -> list[BaseModel]:
+        ids = [choice.model_dump()["id"] for choice in choices]
+        if len(set(ids)) != len(ids):
+            raise ValueError("Decision choice IDs must be unique")
+        return choices
+
+
 class RoleSelectorQueryValidation(WireModel):
     @field_validator(
         "name",
