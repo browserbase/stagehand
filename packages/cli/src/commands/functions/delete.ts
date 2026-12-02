@@ -4,7 +4,7 @@ import { BrowseCommand } from "../../base.js";
 import { deleteFunction } from "../../lib/functions/delete.js";
 
 export default class FunctionsDelete extends BrowseCommand {
-  static override description = "Delete a deployed Browserbase Function.";
+  static override description = "Soft-delete a deployed Browserbase Function.";
 
   static override examples = [
     "browse functions delete <function-id>",

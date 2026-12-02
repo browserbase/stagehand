@@ -71,6 +71,33 @@ describe("functions API contracts", () => {
       },
     );
   });
+  it.each([true, false])("recovers a Function and prints recovered: %s", async (recovered) => {
+    await withServer(
+      (_request, response) => {
+        jsonResponse(response, 200, { recovered });
+      },
+      async ({ baseUrl, requests }) => {
+        const result = await runCli([
+          "functions",
+          "recover",
+          "fn/with?reserved#characters",
+          "--api-key",
+          "override-key",
+          "--api-url",
+          baseUrl,
+        ]);
+
+        expect(result.exitCode, result.stderr).toBe(0);
+        expect(JSON.parse(result.stdout)).toEqual({ recovered });
+        expectRequest(
+          requests[0],
+          "POST",
+          "/v1/functions/fn%2Fwith%3Freserved%23characters/recover",
+          "override-key",
+        );
+      },
+    );
+  });
 
   it("publishes a Functions archive and polls build status", async () => {
     const cwd = await createFunctionFixture("functions-publish-");

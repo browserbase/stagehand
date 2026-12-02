@@ -2,4 +2,4 @@
 "browse": patch
 ---
 
-Add `browse functions delete` with an idempotent deleted/not-deleted response.
+Add Function deletion and seven-day recovery commands to browse.

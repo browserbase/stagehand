@@ -130,7 +130,7 @@
         "description": "Upload files to Browserbase sessions."
       },
       "functions": {
-        "description": "Develop, publish, invoke, and delete Browserbase Functions."
+        "description": "Develop, publish, invoke, delete, and recover Browserbase Functions."
       },
       "functions:secrets": {
         "description": "List, attach, and detach project secrets for functions."

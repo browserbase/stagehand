@@ -269,7 +269,11 @@ browse functions publish index.ts          # package and upload (--dry-run to pr
 browse functions invoke <function-id> --params '{"url":"https://example.com"}'
 browse functions invoke --check-status <invocation-id>
 browse functions delete <function-id>
+browse functions recover <function-id>
 ```
+
+Deleting a Function immediately retires its deployments. Recover it within
+seven days, before it is permanently deleted.
 
 ## Templates
 

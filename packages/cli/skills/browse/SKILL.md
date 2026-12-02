@@ -294,7 +294,7 @@ The response includes `provider` and `mode` fields showing which provider/mode s
 
 ## Browserbase Functions
 
-Use `browse functions` to create, develop, publish, invoke, and delete Browserbase Functions:
+Use `browse functions` to create, develop, publish, invoke, delete, and recover Browserbase Functions:
 
 ```bash
 browse functions init my-function
@@ -304,7 +304,11 @@ browse functions publish index.ts --dry-run
 browse functions invoke <function-id> --params '{"url":"https://example.com"}'
 browse functions invoke --check-status <invocation-id>
 browse functions delete <function-id>
+browse functions recover <function-id>
 ```
+
+Deleting a Function immediately retires its deployments. Recover it within
+seven days, before it is permanently deleted.
 
 Functions commands use `BROWSERBASE_API_KEY`. Generated projects import `defineFn` from `@browserbasehq/sdk-functions`.
 
