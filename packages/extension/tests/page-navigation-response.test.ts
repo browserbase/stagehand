@@ -11,7 +11,10 @@ type NavigationOptions = {
   emitResponse?: boolean;
   finalUrl?: string;
   finishAfterLifecycle?: boolean;
+  followupUrl?: string;
+  historyRewriteBeforeCommit?: boolean;
   omitLoaderId?: boolean;
+  replacementUrl?: string;
   sameDocument?: boolean;
   status?: number;
   synchronousResponse?: boolean;
@@ -24,6 +27,7 @@ class NavigationCDPSession implements CDPSessionLike {
 
   currentUrl = "https://example.test/current";
   readyState = "complete";
+  readonly committedUrls: string[] = [];
   navigationOptions: NavigationOptions = {};
   historyEntries: Protocol.Page.NavigationEntry[] = [];
   historyIndex = -1;
@@ -103,6 +107,8 @@ class NavigationCDPSession implements CDPSessionLike {
     const requestId = `request-${sequence}`;
     const loaderId = `loader-${sequence}`;
     const finalUrl = options.finalUrl ?? url;
+    const replacementLoaderId = `${loaderId}-replacement`;
+    const followupLoaderId = `${loaderId}-followup`;
 
     const emitResponse = () => {
       if (options.emitResponse === false) return;
@@ -117,6 +123,68 @@ class NavigationCDPSession implements CDPSessionLike {
       });
     };
 
+    const emitFrameRequested = (requestedUrl: string) => {
+      this.emit<Protocol.Page.FrameRequestedNavigationEvent>("Page.frameRequestedNavigation", {
+        frameId: MAIN_FRAME_ID,
+        reason: "scriptInitiated",
+        url: requestedUrl,
+        disposition: "currentTab",
+      });
+    };
+
+    const emitFrameStarted = (
+      startedUrl: string,
+      startedLoaderId: string,
+      navigationType: Protocol.Page.FrameStartedNavigatingEvent["navigationType"],
+    ) => {
+      this.emit<Protocol.Page.FrameStartedNavigatingEvent>("Page.frameStartedNavigating", {
+        frameId: MAIN_FRAME_ID,
+        url: startedUrl,
+        loaderId: startedLoaderId,
+        navigationType,
+      });
+    };
+
+    const emitFrameNavigated = (committedUrl: string, committedLoaderId: string) => {
+      this.committedUrls.push(committedUrl);
+      this.emit<Protocol.Page.FrameNavigatedEvent>("Page.frameNavigated", {
+        frame: {
+          id: MAIN_FRAME_ID,
+          loaderId: committedLoaderId,
+          url: committedUrl,
+          domainAndRegistry: "example.test",
+          securityOrigin: new URL(committedUrl).origin,
+          mimeType: "text/html",
+          secureContextType: "Secure",
+          crossOriginIsolatedContextType: "NotIsolated",
+          gatedAPIFeatures: [],
+        },
+        type: "Navigation",
+      });
+    };
+
+    emitFrameStarted(
+      finalUrl,
+      loaderId,
+      options.sameDocument ? "sameDocument" : "differentDocument",
+    );
+
+    if (options.historyRewriteBeforeCommit) {
+      const rewrittenUrl = "https://example.test/outgoing#state";
+      emitFrameRequested(rewrittenUrl);
+      emitFrameStarted(rewrittenUrl, "outgoing-loader", "sameDocument");
+      this.emit<Protocol.Page.NavigatedWithinDocumentEvent>("Page.navigatedWithinDocument", {
+        frameId: MAIN_FRAME_ID,
+        url: rewrittenUrl,
+        navigationType: "historyApi",
+      });
+    }
+
+    if (options.replacementUrl) {
+      emitFrameRequested(options.replacementUrl);
+      emitFrameStarted(options.replacementUrl, replacementLoaderId, "differentDocument");
+    }
+
     if (options.synchronousResponse) emitResponse();
 
     setTimeout(() => {
@@ -129,21 +197,24 @@ class NavigationCDPSession implements CDPSessionLike {
         return;
       }
 
-      this.emit<Protocol.Page.FrameNavigatedEvent>("Page.frameNavigated", {
-        frame: {
-          id: MAIN_FRAME_ID,
-          loaderId,
-          url: finalUrl,
-          domainAndRegistry: "example.test",
-          securityOrigin: new URL(finalUrl).origin,
-          mimeType: "text/html",
-          secureContextType: "Secure",
-          crossOriginIsolatedContextType: "NotIsolated",
-          gatedAPIFeatures: [],
-        },
-        type: "Navigation",
-      });
+      emitFrameNavigated(finalUrl, loaderId);
       if (!options.synchronousResponse) emitResponse();
+
+      let lifecycleUrl = finalUrl;
+      let lifecycleLoaderId = loaderId;
+      if (options.followupUrl) {
+        emitFrameRequested(options.followupUrl);
+        emitFrameStarted(options.followupUrl, followupLoaderId, "differentDocument");
+        emitFrameNavigated(options.followupUrl, followupLoaderId);
+        lifecycleUrl = options.followupUrl;
+        lifecycleLoaderId = followupLoaderId;
+      } else if (options.replacementUrl) {
+        emitFrameNavigated(options.replacementUrl, replacementLoaderId);
+        lifecycleUrl = options.replacementUrl;
+        lifecycleLoaderId = replacementLoaderId;
+      }
+
+      this.currentUrl = lifecycleUrl;
       const emitFinished = () => {
         if (options.emitResponse === false) return;
         this.emit<Protocol.Network.LoadingFinishedEvent>("Network.loadingFinished", {
@@ -155,7 +226,7 @@ class NavigationCDPSession implements CDPSessionLike {
       if (!options.finishAfterLifecycle) emitFinished();
       this.emit<Protocol.Page.LifecycleEventEvent>("Page.lifecycleEvent", {
         frameId: MAIN_FRAME_ID,
-        loaderId,
+        loaderId: lifecycleLoaderId,
         name: "DOMContentLoaded",
         timestamp: sequence,
       });
@@ -194,6 +265,32 @@ function historyEntry(id: number, url: string): Protocol.Page.NavigationEntry {
     title: url,
     transitionType: "typed",
   };
+}
+
+const navigationMethods = ["goto", "reload", "goBack", "goForward"] as const;
+type NavigationMethod = (typeof navigationMethods)[number];
+
+function runNavigation(
+  page: Page,
+  session: NavigationCDPSession,
+  method: NavigationMethod,
+): Promise<unknown> {
+  if (method === "goto") return page.goto("https://example.test/destination");
+  if (method === "reload") return page.reload();
+
+  session.historyEntries = [
+    historyEntry(1, "https://example.test/first"),
+    historyEntry(2, "https://example.test/second"),
+  ];
+  if (method === "goBack") {
+    session.historyIndex = 1;
+    session.currentUrl = session.historyEntries[1]!.url;
+    return page.goBack();
+  }
+
+  session.historyIndex = 0;
+  session.currentUrl = session.historyEntries[0]!.url;
+  return page.goForward();
 }
 
 describe("Page navigation responses", () => {
@@ -306,4 +403,47 @@ describe("Page navigation responses", () => {
 
     await expect(page.goto("https://example.test/current#details")).resolves.toBeNull();
   });
+
+  it("follows a navigation requested by the commanded document after it commits", async () => {
+    const session = new NavigationCDPSession();
+    session.navigationOptions = {
+      followupUrl: "https://example.test/followup",
+    };
+    const page = createPage(session);
+
+    const response = await page.goto("https://example.test/destination");
+
+    expect(response?.url()).toBe("https://example.test/destination");
+    expect(session.committedUrls).toStrictEqual([
+      "https://example.test/destination",
+      "https://example.test/followup",
+    ]);
+  });
+
+  it.each(navigationMethods)(
+    "rejects when %s is replaced before its commanded document commits",
+    async (method) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = {
+        replacementUrl: "https://example.test/replacement",
+      };
+      const page = createPage(session);
+
+      await expect(runNavigation(page, session, method)).rejects.toThrow(
+        "Navigation was interrupted by another navigation",
+      );
+    },
+  );
+
+  it.each(navigationMethods)(
+    "does not take outgoing-document history updates for %s",
+    async (method) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = { historyRewriteBeforeCommit: true };
+      const page = createPage(session);
+
+      await expect(runNavigation(page, session, method)).resolves.not.toBeUndefined();
+      expect(session.committedUrls).toHaveLength(1);
+    },
+  );
 });

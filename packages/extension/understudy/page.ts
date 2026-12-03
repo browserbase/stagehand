@@ -1269,6 +1269,7 @@ export class Page {
       timeout,
       navigationCommandId,
     });
+    watcher.expectNavigationWithoutKnownLoader();
 
     try {
       await this.mainSession.send("Page.reload", {
@@ -1310,6 +1311,7 @@ export class Page {
       timeout,
       navigationCommandId,
     });
+    watcher.expectNavigationWithoutKnownLoader();
 
     try {
       await this.mainSession.send("Page.navigateToHistoryEntry", {
@@ -1352,6 +1354,7 @@ export class Page {
       timeout,
       navigationCommandId,
     });
+    watcher.expectNavigationWithoutKnownLoader();
 
     try {
       await this.mainSession.send("Page.navigateToHistoryEntry", {
