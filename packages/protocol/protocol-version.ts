@@ -49,7 +49,9 @@ export function checkProtocolCompatibility(
   }
 
   if (client.prerelease !== undefined || server.prerelease !== undefined) {
-    return clientVersion === serverVersion
+    // Build metadata (the "+" suffix) MUST NOT affect version precedence
+    // (SemVer 2.0.0 section 10), so compare with any build metadata removed.
+    return withoutBuildMetadata(clientVersion) === withoutBuildMetadata(serverVersion)
       ? { compatible: true }
       : { compatible: false, reason: "protocol-prerelease-mismatch" };
   }
@@ -60,6 +62,11 @@ export function checkProtocolCompatibility(
     return { compatible: false, reason: "protocol-server-too-old" };
   }
   return { compatible: true };
+}
+
+function withoutBuildMetadata(version: string): string {
+  const plusIndex = version.indexOf("+");
+  return plusIndex === -1 ? version : version.slice(0, plusIndex);
 }
 
 function parseProtocolVersion(version: string): ParsedProtocolVersion | undefined {
