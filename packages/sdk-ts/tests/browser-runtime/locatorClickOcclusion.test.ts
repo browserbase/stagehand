@@ -1,17 +1,23 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { localBrowser, type Page, type StagehandBrowser } from "../../src/index.js";
+import { localBrowser, Stagehand, type Page, type StagehandBrowser } from "../../src/index.js";
 
 describe("native locator click hit testing", () => {
   let browser: StagehandBrowser;
+  let stagehand: Stagehand;
   let page: Page;
 
   beforeAll(async () => {
     browser = await localBrowser.launch({ headless: true, viewport: { width: 1280, height: 720 } });
+    stagehand = await Stagehand.create({ browser, logging: { level: "off" } });
     page = (await browser.context.pages())[0] ?? (await browser.context.newPage());
   }, 45_000);
 
   afterAll(async () => {
-    await browser?.close();
+    try {
+      await stagehand?.close();
+    } finally {
+      await browser?.close();
+    }
   });
 
   async function loadPage(mode: "clear" | "fixed" | "blocked") {
