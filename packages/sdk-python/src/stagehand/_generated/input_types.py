@@ -535,12 +535,6 @@ class LocatorFillResult(TypedDict):
     filled: Literal[True]
 
 
-class LocatorFilterStep(TypedDict):
-    type: Literal["filter"]
-    has_text: NotRequired[str]
-    has_not_text: NotRequired[str]
-
-
 class LocatorHighlightResult(TypedDict):
     highlighted: Literal[True]
 
@@ -1139,7 +1133,7 @@ class LocatorQueryStep(TypedDict):
     selector: LocatorQuerySelector
 
 
-LocatorStep: TypeAlias = LocatorQueryStep | LocatorFrameStep | LocatorNthStep | LocatorFilterStep
+LocatorStep: TypeAlias = LocatorQueryStep | LocatorFrameStep | LocatorNthStep
 
 
 class LocatorChain(TypedDict):
