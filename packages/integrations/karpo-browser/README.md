@@ -26,7 +26,7 @@ In the same shell, install the published agent and export the absolute path to i
 
 ```bash
 karpo_dir="$(mktemp -d)"
-(cd "$karpo_dir" && npm install @machinepulse_ai/karpo-browser@0.1.0)
+(cd "$karpo_dir" && npm install karpo-browser@0.1.1)
 export EVAL_KARPO_BROWSER_PATH="$karpo_dir/node_modules/.bin/karpo-browser-stagehand"
 ```
 
