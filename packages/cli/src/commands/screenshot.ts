@@ -70,7 +70,8 @@ export default class Screenshot extends BrowseCommand {
           caret: flags.caret,
           clip: parseClip(flags.clip),
           fullPage: flags["full-page"],
-          path: flags.path ?? defaultPath,
+          // The daemon may run in another directory, so send an absolute path.
+          path: flags.path ? resolve(flags.path) : defaultPath,
           quality: flags.quality,
           type: flags.type,
         },
