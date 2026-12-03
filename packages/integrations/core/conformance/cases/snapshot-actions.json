@@ -350,10 +350,7 @@
           "expect": {
             "error": {
               "kind": "input",
-              "contractError": "STALE_SNAPSHOT_ID_ERROR",
-              "params": {
-                "id": "$'$`$&$$"
-              }
+              "message": "Snapshot ID \"$'$`$&$$\" is stale or not actionable; call snapshot again."
             }
           }
         }
