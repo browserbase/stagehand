@@ -329,6 +329,33 @@
               }
             }
           }
+        },
+        {
+          "call": {
+            "tool": "run",
+            "actions": [
+              {
+                "op": "click",
+                "id": "$'$`$&$$"
+              }
+            ]
+          },
+          "batch": [
+            {
+              "return": {
+                "staleId": "$'$`$&$$"
+              }
+            }
+          ],
+          "expect": {
+            "error": {
+              "kind": "input",
+              "contractError": "STALE_SNAPSHOT_ID_ERROR",
+              "params": {
+                "id": "$'$`$&$$"
+              }
+            }
+          }
         }
       ]
     },
