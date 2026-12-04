@@ -17,7 +17,7 @@ from typing_extensions import override
 
 from stagehand import rpc_client
 from stagehand._generated import models
-from stagehand.decision import DecisionChooseInput, DecisionChooseOutput, DecisionContext
+from stagehand.decision import DecisionContext, DecisionRequest, DecisionResult
 from stagehand.decision_rpc import register_decision_cancellation, register_decision_handler
 from stagehand.file_upload import FilePayload, normalize_file_input
 from stagehand.rpc_client import RPCClient, RPCError
@@ -1032,6 +1032,19 @@ async def test_decision_registration_validates_original_choices_and_unregisters(
         fixture["params"]["choices"] = next(
             case["choices"] for case in fixture["choiceSets"] if case["name"] == choice_style
         )
+    params = fixture["params"]
+    fixture["params"] = {
+        "state": [{"type": "text", "text": params["input"]}],
+        "questions": [
+            {
+                "id": "target",
+                "type": "choice",
+                "instructions": params["instructions"],
+                "criteria": params["choices"],
+            }
+        ],
+        "timeout_ms": params["timeout_ms"],
+    }
     transport = QueueTransport()
     client = RPCClient(transport)
     cancellations: list[models.DecisionCancelParams] = []
@@ -1041,28 +1054,29 @@ async def test_decision_registration_validates_original_choices_and_unregisters(
         cancellations.append(params)
         cancelled.set()
 
-    async def choose(params: DecisionChooseInput, context: DecisionContext) -> DecisionChooseOutput:
+    async def decide(params: DecisionRequest, context: DecisionContext) -> DecisionResult:
         assert context.request_id == 42
-        assert params.input == fixture["params"]["input"]
-        assert params.instructions == fixture["params"]["instructions"]
+        assert params.state[0].root.text == fixture["params"]["state"][0]["text"]
+        question = params.questions[0].root
+        assert isinstance(question, models.DecisionChoiceQuestion)
+        assert question.instructions == fixture["params"]["questions"][0]["instructions"]
         assert [
-            choice.model_dump(mode="json", exclude_unset=True) for choice in params.choices
-        ] == fixture["params"]["choices"]
+            choice.model_dump(mode="json", exclude_unset=True) for choice in question.criteria
+        ] == fixture["params"]["questions"][0]["criteria"]
         assert 0 < context.remaining_ms() <= fixture["params"]["timeout_ms"]
-        params.choices[0].id = "injected"
-        return models.DecisionAnsweredResult.model_validate({
-            "status": "answered",
-            "id": answered_id,
+        question.criteria[0].id = "injected"
+        return DecisionResult.model_validate({
+            "answers": [{"question_id": "target", "type": "choice", "choice": answered_id}],
             "diagnostics": {"providerRequestID": "preserved"},
         })
 
-    remove_handler = register_decision_handler(client, choose)
+    remove_handler = register_decision_handler(client, decide)
     remove_cancellation = register_decision_cancellation(client, cancel)
     try:
         await transport.incoming.put({
             "jsonrpc": "2.0",
             "id": 42,
-            "method": "decision.choose",
+            "method": "decision.request",
             "params": fixture["params"],
         })
         response = await asyncio.wait_for(transport.outgoing.get(), 1)
@@ -1073,8 +1087,7 @@ async def test_decision_registration_validates_original_choices_and_unregisters(
                 "jsonrpc": "2.0",
                 "id": 42,
                 "result": {
-                    "status": "answered",
-                    "id": answered_id,
+                    "answers": [{"question_id": "target", "type": "choice", "choice": answered_id}],
                     "diagnostics": {"providerRequestID": "preserved"},
                 },
             }
@@ -1096,7 +1109,7 @@ async def test_decision_registration_validates_original_choices_and_unregisters(
         await transport.incoming.put({
             "jsonrpc": "2.0",
             "id": 43,
-            "method": "decision.choose",
+            "method": "decision.request",
             "params": fixture["params"],
         })
         response = await asyncio.wait_for(transport.outgoing.get(), 1)
@@ -1119,7 +1132,7 @@ async def test_decision_stops_without_waiting_for_uncooperative_provider(
     finish = asyncio.Event()
     tasks: list[asyncio.Task[object]] = []
 
-    async def choose(_: DecisionChooseInput, context: DecisionContext) -> DecisionChooseOutput:
+    async def decide(_: DecisionRequest, context: DecisionContext) -> DecisionResult:
         task = asyncio.current_task()
         assert task is not None
         tasks.append(task)
@@ -1132,20 +1145,28 @@ async def test_decision_stops_without_waiting_for_uncooperative_provider(
             await finish.wait()
         if late_failure:
             raise RuntimeError("late provider failure")
-        return models.DecisionAnsweredResult(status="answered", id="none")
+        return DecisionResult.model_validate({
+            "answers": [{"question_id": "target", "type": "choice", "choice": "none"}]
+        })
 
-    remove = register_decision_handler(client, choose)
+    remove = register_decision_handler(client, decide)
     params: JSON = {
-        "input": "Save",
-        "instructions": "Choose one",
-        "choices": [{"id": "none", "description": "None of these"}],
+        "state": [{"type": "text", "text": "Save"}],
+        "questions": [
+            {
+                "id": "target",
+                "type": "choice",
+                "instructions": "Choose one",
+                "criteria": [{"id": "none", "description": "None of these"}],
+            }
+        ],
     }
     if stop == "deadline":
         params["timeout_ms"] = 20
     await transport.incoming.put({
         "jsonrpc": "2.0",
         "id": 0,
-        "method": "decision.choose",
+        "method": "decision.request",
         "params": params,
     })
     try:
@@ -1190,27 +1211,35 @@ async def test_decision_cancellation_is_isolated_and_completed_ids_are_ignored()
     cancelled = [asyncio.Event(), asyncio.Event()]
     finish = [asyncio.Event(), asyncio.Event()]
 
-    async def choose(_: DecisionChooseInput, context: DecisionContext) -> DecisionChooseOutput:
+    async def decide(_: DecisionRequest, context: DecisionContext) -> DecisionResult:
         index = context.request_id
         assert context.remaining_ms() == float("inf")
         started[index].set()
         try:
             await finish[index].wait()
-            return models.DecisionRefusedResult(status="refused")
+            return DecisionResult.model_validate({
+                "answers": [{"question_id": "target", "type": "refusal"}]
+            })
         except asyncio.CancelledError:
             cancelled[index].set()
             raise
 
-    remove = register_decision_handler(client, choose)
+    remove = register_decision_handler(client, decide)
     for request_id in range(2):
         await transport.incoming.put({
             "jsonrpc": "2.0",
             "id": request_id,
-            "method": "decision.choose",
+            "method": "decision.request",
             "params": {
-                "input": "Save",
-                "instructions": "Choose one",
-                "choices": [{"id": "save", "description": "Save"}],
+                "state": [{"type": "text", "text": "Save"}],
+                "questions": [
+                    {
+                        "id": "target",
+                        "type": "choice",
+                        "instructions": "Choose one",
+                        "criteria": [{"id": "save", "description": "Save"}],
+                    }
+                ],
             },
         })
     try:
@@ -1228,7 +1257,7 @@ async def test_decision_cancellation_is_isolated_and_completed_ids_are_ignored()
         assert await asyncio.wait_for(transport.outgoing.get(), 1) == {
             "jsonrpc": "2.0",
             "id": 1,
-            "result": {"status": "refused"},
+            "result": {"answers": [{"question_id": "target", "type": "refusal"}]},
         }
         await transport.incoming.put({
             "jsonrpc": "2.0",
@@ -1254,16 +1283,22 @@ async def test_decision_expiry_and_provider_self_cancellation_return_errors(
     client = RPCClient(transport)
     called = False
 
-    async def choose(_: DecisionChooseInput, __: DecisionContext) -> DecisionChooseOutput:
+    async def decide(_: DecisionRequest, __: DecisionContext) -> DecisionResult:
         nonlocal called
         called = True
         raise asyncio.CancelledError()
 
-    remove = register_decision_handler(client, choose)
+    remove = register_decision_handler(client, decide)
     params: JSON = {
-        "input": "Save",
-        "instructions": "Choose one",
-        "choices": [{"id": "save", "description": "Save"}],
+        "state": [{"type": "text", "text": "Save"}],
+        "questions": [
+            {
+                "id": "target",
+                "type": "choice",
+                "instructions": "Choose one",
+                "criteria": [{"id": "save", "description": "Save"}],
+            }
+        ],
     }
     if timeout is not None:
         params["timeout_ms"] = timeout
@@ -1271,7 +1306,7 @@ async def test_decision_expiry_and_provider_self_cancellation_return_errors(
         await transport.incoming.put({
             "jsonrpc": "2.0",
             "id": 0,
-            "method": "decision.choose",
+            "method": "decision.request",
             "params": params,
         })
         response = await asyncio.wait_for(transport.outgoing.get(), 1)
@@ -1334,3 +1369,271 @@ async def test_close_suppresses_late_handler_result_or_error(fail: bool) -> None
     finally:
         await client.close()
     assert not transport.sent
+
+
+GENERIC_DECISION_FIXTURE = json.loads(
+    (Path(__file__).parents[2] / "protocol/tests/fixtures/decision-wire.json").read_text()
+)["request"]
+
+
+@pytest.mark.parametrize("wire_result", GENERIC_DECISION_FIXTURE["results"])
+@pytest.mark.parametrize("asynchronous", [False, True])
+async def test_generic_decision_round_trips_mixed_questions_and_answers(
+    wire_result: JSON, asynchronous: bool
+) -> None:
+    transport = QueueTransport()
+    client = RPCClient(transport)
+
+    def decide(request: DecisionRequest, context: DecisionContext) -> DecisionResult:
+        assert context.request_id == 42
+        assert not hasattr(request, "timeout_ms")
+        assert [part.model_dump(mode="json") for part in request.state] == GENERIC_DECISION_FIXTURE[
+            "params"
+        ]["state"]
+        assert [
+            question.model_dump(mode="json", exclude_unset=True) for question in request.questions
+        ] == GENERIC_DECISION_FIXTURE["params"]["questions"]
+        assert request.metadata is not None
+        assert request.metadata.model_dump(mode="json") == {
+            "source": "getByPrompt",
+            "operation": "click",
+        }
+        # Answers are matched by ID, regardless of their order.
+        return DecisionResult.model_validate({
+            **wire_result,
+            "answers": list(reversed(cast(list[JSON], wire_result["answers"]))),
+        })
+
+    async def async_decide(request: DecisionRequest, context: DecisionContext) -> DecisionResult:
+        await asyncio.sleep(0)
+        return decide(request, context)
+
+    remove = register_decision_handler(client, async_decide if asynchronous else decide)
+    try:
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "id": 42,
+            "method": "decision.request",
+            "params": GENERIC_DECISION_FIXTURE["params"],
+        })
+        response = await asyncio.wait_for(transport.outgoing.get(), 1)
+        assert response == {
+            "jsonrpc": "2.0",
+            "id": 42,
+            "result": {
+                **wire_result,
+                "answers": list(reversed(cast(list[JSON], wire_result["answers"]))),
+            },
+        }
+        assert "decision.choose" not in client._request_handlers
+    finally:
+        remove()
+        await client.close()
+
+
+@pytest.mark.parametrize(
+    "answers, message",
+    [
+        ([{"question_id": "Target_ID-1", "type": "refusal"}], "exactly one answer"),
+        ([{"question_id": "Target_ID-1", "type": "refusal"}] * 2, "exactly one answer"),
+        (
+            [
+                {"question_id": "Target_ID-1", "type": "refusal"},
+                {"question_id": "unknown", "type": "refusal"},
+            ],
+            "supplied questions",
+        ),
+        (
+            [
+                {"question_id": "Target_ID-1", "type": "boolean", "probability": 0.5},
+                {"question_id": "Match_Exists-2", "type": "refusal"},
+            ],
+            "Answer type",
+        ),
+        (
+            [
+                {"question_id": "Target_ID-1", "type": "refusal"},
+                {"question_id": "Match_Exists-2", "type": "choice", "choice": "Billing_Save-1"},
+            ],
+            "Answer type",
+        ),
+        (
+            [
+                {"question_id": "Target_ID-1", "type": "choice", "choice": "unknown"},
+                {"question_id": "Match_Exists-2", "type": "refusal"},
+            ],
+            "Answered choice",
+        ),
+        (
+            [
+                {
+                    "question_id": "Target_ID-1",
+                    "type": "choice",
+                    "choice": "Billing_Save-1",
+                    "probabilities": [{"id": "unknown", "probability": 0.5}],
+                },
+                {"question_id": "Match_Exists-2", "type": "refusal"},
+            ],
+            "Probability ID",
+        ),
+        (
+            [
+                {"question_id": "Target_ID-1", "type": "refusal"},
+                {"question_id": "Match_Exists-2", "type": "refusal"},
+                {"question_id": "extra", "type": "refusal"},
+            ],
+            "supplied questions",
+        ),
+        (
+            [
+                {"question_id": "Target_ID-1", "type": "refusal"},
+                {"question_id": "Match_Exists-2", "type": "refusal"},
+                {"question_id": "Target_ID-1", "type": "refusal"},
+            ],
+            "exactly one answer",
+        ),
+    ],
+)
+async def test_generic_decision_validates_answers_against_each_original_question(
+    answers: list[JSON], message: str
+) -> None:
+    transport = QueueTransport()
+    client = RPCClient(transport)
+    remove = register_decision_handler(
+        client, lambda *_: DecisionResult.model_validate({"answers": answers})
+    )
+    try:
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "decision.request",
+            "params": GENERIC_DECISION_FIXTURE["params"],
+        })
+        response = await asyncio.wait_for(transport.outgoing.get(), 1)
+        assert message in cast(str, cast(JSON, response["error"])["message"])
+    finally:
+        remove()
+        await client.close()
+
+
+@pytest.mark.parametrize(
+    "choice, score_id, error",
+    [
+        ("first-only", "shared", None),
+        ("shared", "first-only", None),
+        ("second-only", "shared", "Answered choice"),
+        ("shared", "second-only", "Probability ID"),
+    ],
+)
+async def test_generic_decision_scopes_criteria_to_the_answered_question(
+    choice: str, score_id: str, error: str | None
+) -> None:
+    transport = QueueTransport()
+    client = RPCClient(transport)
+    result = {
+        "answers": [
+            {
+                "question_id": "first",
+                "type": "choice",
+                "choice": choice,
+                "probabilities": [{"id": score_id, "probability": 0.5}],
+            },
+            {"question_id": "second", "type": "choice", "choice": "shared"},
+        ]
+    }
+    remove = register_decision_handler(client, lambda *_: DecisionResult.model_validate(result))
+    try:
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "decision.request",
+            "params": {
+                "state": [{"type": "text", "text": "Page"}],
+                "questions": [
+                    {
+                        "id": question_id,
+                        "type": "choice",
+                        "instructions": "Pick",
+                        "criteria": [{"id": f"{question_id}-only"}, {"id": "shared"}],
+                    }
+                    for question_id in ("first", "second")
+                ],
+            },
+        })
+        response = await asyncio.wait_for(transport.outgoing.get(), 1)
+        if error is not None:
+            assert error in cast(str, cast(JSON, response["error"])["message"])
+        else:
+            assert response["result"] == result
+    finally:
+        remove()
+        await client.close()
+
+
+@pytest.mark.parametrize("injected", [False, True])
+async def test_generic_decision_snapshots_question_ids_types_and_criteria(injected: bool) -> None:
+    transport = QueueTransport()
+    client = RPCClient(transport)
+
+    def decide(request: DecisionRequest, _: DecisionContext) -> DecisionResult:
+        question = request.questions[0].root
+        assert isinstance(question, models.DecisionChoiceQuestion)
+        question.id = "injected"
+        question.criteria[0].id = "injected-choice"
+        request.questions[1].root = models.DecisionChoiceQuestion.model_validate({
+            "id": "Match_Exists-2",
+            "type": "choice",
+            "instructions": "Pick",
+            "criteria": [{"id": "injected-choice"}],
+        })
+        result = DecisionResult.model_validate(GENERIC_DECISION_FIXTURE["results"][0])
+        if injected:
+            result.answers[0].root.question_id = "injected"
+        return result
+
+    remove = register_decision_handler(client, decide)
+    try:
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "decision.request",
+            "params": GENERIC_DECISION_FIXTURE["params"],
+        })
+        response = await asyncio.wait_for(transport.outgoing.get(), 1)
+        if injected:
+            assert "supplied questions" in cast(str, cast(JSON, response["error"])["message"])
+        else:
+            assert response["result"] == GENERIC_DECISION_FIXTURE["results"][0]
+    finally:
+        remove()
+        await client.close()
+
+
+async def test_generic_decision_revalidates_mutated_result_probabilities() -> None:
+    transport = QueueTransport()
+    client = RPCClient(transport)
+
+    def decide(_: DecisionRequest, __: DecisionContext) -> DecisionResult:
+        result = DecisionResult.model_validate(GENERIC_DECISION_FIXTURE["results"][0])
+        answer = result.answers[0].root
+        assert isinstance(answer, models.DecisionChoiceAnswer)
+        assert answer.probabilities is not None
+        answer.probabilities.append(
+            models.DecisionChoiceProbability.model_construct(id="Billing_Save-1", probability=1.1)
+        )
+        return result
+
+    remove = register_decision_handler(client, decide)
+    try:
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "decision.request",
+            "params": GENERIC_DECISION_FIXTURE["params"],
+        })
+        response = await asyncio.wait_for(transport.outgoing.get(), 1)
+        assert "error" in response
+        assert cast(JSON, response["error"])["data"] == {"name": "ValidationError"}
+    finally:
+        remove()
+        await client.close()

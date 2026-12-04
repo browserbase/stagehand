@@ -25,13 +25,9 @@ const extensionRouterUrl = new URL("../../packages/extension/rpcRouter.ts", impo
 const protocolUrl = new URL("../../packages/protocol/stagehand.v4.json", import.meta.url);
 const registryUrl = new URL("../../packages/protocol/schema-registry.ts", import.meta.url);
 
-// Plan 11c switches TypeScript in commit 2 and Python in commit 3.
-// Remove the Python exception when its handler migrates; remove the old method in commit 6.
-// Filter expected coverage only, so these exceptions fail if runtime usage changes.
-const pendingDecisionOperations = {
-  typescript: new Set(["decision.choose"]),
-  python: new Set(["decision.request"]),
-};
+// The old decision.choose protocol method remains registered until plan 11c commit 6.
+// Filter expected coverage only, so runtime use of the retired method still fails parity.
+const retiredOperations = new Set(["decision.choose"]);
 
 const pythonWireResultModels: Readonly<Record<string, string>> = {
   "page.webmcp_invocation_result": "WireWebMCPToolResponse",
@@ -136,13 +132,10 @@ describe("TypeScript and Python SDK operations remain in sync", () => {
 
   it("references every active protocol operation in each client", async () => {
     const registry = await stagehandMethodNames();
-    for (const operation of new Set(
-      Object.values(pendingDecisionOperations).flatMap((methods) => [...methods]),
-    )) {
-      expect(
-        [...registry.values()],
-        "Pending decision operations must still be registered",
-      ).toContain(operation);
+    for (const operation of retiredOperations) {
+      expect([...registry.values()], "Retired operations must still be registered").toContain(
+        operation,
+      );
     }
     await assertOperationCoverage(registry, { typescript: typescriptSource, python: pythonSource });
   });
@@ -154,7 +147,7 @@ describe("TypeScript and Python SDK operations remain in sync", () => {
       protocolOperations("typescript", typescriptSource, registry, "inbound"),
     ]);
     const registeredOperations = [...registry.values()]
-      .filter((method) => !pendingDecisionOperations.typescript.has(method))
+      .filter((method) => !retiredOperations.has(method))
       .sort();
     const handledByBothEndpoints = extensionInbound.filter((method) =>
       typescriptInbound.includes(method),
@@ -181,13 +174,7 @@ describe("TypeScript and Python SDK operations remain in sync", () => {
       expect(
         await protocolOperations(language, source, registry, "inbound"),
         `${language} inbound request handlers must match TypeScript inbound request handlers`,
-      ).toStrictEqual(
-        language === "python"
-          ? typescriptInbound
-              .map((method) => (method === "decision.request" ? "decision.choose" : method))
-              .sort()
-          : typescriptInbound,
-      );
+      ).toStrictEqual(typescriptInbound);
     }
   }, 15_000);
 
@@ -494,7 +481,7 @@ async function assertOperationCoverage(
 ): Promise<void> {
   for (const language of ["typescript", "python"] as const) {
     const registeredOperations = [...registry.values()]
-      .filter((method) => !pendingDecisionOperations[language].has(method))
+      .filter((method) => !retiredOperations.has(method))
       .sort();
     expect(
       await protocolOperations(language, sources[language], registry),

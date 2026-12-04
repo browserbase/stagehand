@@ -26,6 +26,11 @@ const intentionallyUndocumentedBrowserFields = new Set([
 
 const concepts: readonly Concept[] = [
   {
+    name: "ClientDecisionModel",
+    typescript: ClientSchemas.ClientDecisionModelSchema,
+    python: () => pythonClassFields("client_types.py", "ClientDecisionModel"),
+  },
+  {
     name: "LocalBrowserLaunchOptions",
     typescript: ClientSchemas.LocalBrowserLaunchOptionsSchema,
     python: () => pythonClassFields("client_types.py", "LocalBrowserLaunchOptions"),
@@ -84,15 +89,6 @@ const concepts: readonly Concept[] = [
 ] as const;
 
 describe("SDK-owned schemas remain one TypeScript/Python contract", () => {
-  // Plan 11c commit 3 migrates Python; restore ClientDecisionModel to concepts then.
-  it("tracks the staged decision callback configuration migration", async () => {
-    expect(Object.keys(ClientSchemas.ClientDecisionModelSchema.shape).sort()).toEqual([
-      "decide",
-      "limits",
-      "supports",
-    ]);
-    expect(await pythonClassFields("client_types.py", "ClientDecisionModel")).toEqual(["choose"]);
-  });
   it("keeps every comparable SDK-only field in TypeScript and Python", async () => {
     const differences = await clientSchemaDifferences(concepts);
 
@@ -158,7 +154,6 @@ describe("SDK-owned schemas remain one TypeScript/Python contract", () => {
       "StagehandCreateOptionsSchema",
     ]);
     const intentionallySpecialized = new Set([
-      "ClientDecisionModelSchema", // Staged migration asserted above; restore to concepts in commit 3.
       "BrowserbaseLaunchOptionsSchema",
       "BrowserbaseSessionConnectionSchema",
       "BrowserbaseSessionCreateResultSchema",

@@ -12,11 +12,11 @@ from pydantic import BaseModel, RootModel, StrictInt, ValidationError
 from typing_extensions import override
 
 from stagehand import (
-    DecisionAnsweredResult,
-    DecisionChooseInput,
-    DecisionChooseOutput,
+    DecisionChoiceAnswer,
+    DecisionChoiceQuestion,
     DecisionContext,
-    DecisionRefusedResult,
+    DecisionRequest,
+    DecisionResult,
     DefaultExtract,
     ExtractResult,
     LLMGenerateInput,
@@ -38,8 +38,8 @@ from stagehand._generated.models import (
     CacheStatus,
     CallbackBatchParams,
     ClientModelReference,
-    DecisionChooseParams,
-    DecisionChooseResult,
+    DecisionRequestParams,
+    DecisionRequestResult,
     LLMGenerateParams,
     LLMGenerateResult,
     LLMRole,
@@ -349,7 +349,11 @@ async def test_create_builds_client_browserbase_wire_params(
         api_key="caller-key",
         api_url="https://api.stagehand.dev.browserbase.com",
         model=generate,
-        decision_model={"choose": lambda *_: DecisionRefusedResult(status="refused")},
+        decision_model={
+            "decide": lambda *_: DecisionResult.model_validate({
+                "answers": [{"question_id": "target", "type": "refusal"}]
+            })
+        },
         logging={"level": "debug"},
     )
 
@@ -365,7 +369,7 @@ async def test_create_builds_client_browserbase_wire_params(
     assert "api_key" not in params.model_fields_set
     assert "api_url" not in params.model_fields_set
     assert params.browser == metadata
-    assert "decision.choose" in recording.requests
+    assert "decision.request" in recording.requests
     assert params.model_dump(mode="json", exclude_unset=True)["decision_model"] == {
         "source": "client",
         "supports": ["choice", "boolean"],
@@ -920,24 +924,33 @@ async def test_client_decision_configuration_and_answers(
     _install_rpc_client(monkeypatch, recording)
     browser, _ = _browser_handle()
 
-    def choose(request: DecisionChooseInput, context: DecisionContext) -> DecisionChooseOutput:
-        assert request.input == "save billing settings"
-        assert request.instructions == "Choose the matching option"
-        assert request.choices[0].id == "none"
+    def decide(request: DecisionRequest, context: DecisionContext) -> DecisionResult:
+        assert request.state[0].root.text == "save billing settings"
+        question = request.questions[0].root
+        assert isinstance(question, DecisionChoiceQuestion)
+        assert question.instructions == "Choose the matching option"
+        assert question.criteria[0].id == "none"
         assert not hasattr(request, "timeout_ms")
         assert context.request_id == 42
         assert 0 < context.remaining_ms() <= 1500
         if outcome == "error":
             raise RuntimeError("provider unavailable")
         if outcome == "refused":
-            return DecisionRefusedResult(status="refused")
-        return DecisionAnsweredResult(
-            status="answered",
-            id="unknown" if outcome == "unknown" else "none",
-            diagnostics={"providerRequestID": "preserved"},
-        )
+            return DecisionResult.model_validate({
+                "answers": [{"question_id": "target", "type": "refusal"}]
+            })
+        return DecisionResult.model_validate({
+            "answers": [
+                {
+                    "question_id": "target",
+                    "type": "choice",
+                    "choice": "unknown" if outcome == "unknown" else "none",
+                }
+            ],
+            "diagnostics": {"providerRequestID": "preserved"},
+        })
 
-    stagehand = await Stagehand.create(browser=browser, decision_model={"choose": choose})
+    stagehand = await Stagehand.create(browser=browser, decision_model={"decide": decide})
     params = cast(StagehandInitParams, recording.calls[0][1])
     assert params.model_dump(mode="json", exclude_unset=True)["decision_model"] == {
         "source": "client",
@@ -945,32 +958,70 @@ async def test_client_decision_configuration_and_answers(
     }
     assert "model" not in params.model_fields_set
     handler = cast(
-        Callable[[DecisionChooseParams, RPCRequestContext], Awaitable[DecisionChooseResult]],
-        recording.requests["decision.choose"][2],
+        Callable[[DecisionRequestParams, RPCRequestContext], Awaitable[DecisionRequestResult]],
+        recording.requests["decision.request"][2],
     )
-    request = DecisionChooseParams.model_validate({
-        "input": "save billing settings",
-        "instructions": "Choose the matching option",
-        "choices": [{"id": "none", "description": "None of these"}],
+    request = DecisionRequestParams.model_validate({
+        "state": [{"type": "text", "text": "save billing settings"}],
+        "questions": [
+            {
+                "id": "target",
+                "type": "choice",
+                "instructions": "Choose the matching option",
+                "criteria": [{"id": "none", "description": "None of these"}],
+            }
+        ],
         "timeout_ms": 1500,
     })
     try:
         if outcome in {"error", "unknown"}:
             with pytest.raises(
-                (RuntimeError, ValueError), match="provider unavailable|Answered ID must belong"
+                (RuntimeError, ValueError), match="provider unavailable|Answered choice must belong"
             ):
                 await handler(request, RPCRequestContext(request_id=42))
         else:
             result = await handler(request, RPCRequestContext(request_id=42))
-            assert result.root.status == outcome
-            if isinstance(result.root, DecisionAnsweredResult):
-                assert result.root.id == "none"
-                assert result.root.model_dump(mode="json")["diagnostics"] == {
+            answer = result.answers[0].root
+            assert answer.type == ("choice" if outcome == "answered" else "refusal")
+            if isinstance(answer, DecisionChoiceAnswer):
+                assert answer.choice == "none"
+                assert result.model_dump(mode="json")["diagnostics"] == {
                     "providerRequestID": "preserved"
                 }
     finally:
         await stagehand.close()
     assert recording.requests == {}
+
+
+async def test_decision_capabilities_and_limits_reach_initialization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recording = _recording()
+    _install_rpc_client(monkeypatch, recording)
+    browser, _ = _browser_handle()
+
+    def decide(_: DecisionRequest, __: DecisionContext) -> DecisionResult:
+        raise AssertionError("Initialization should only register the callback")
+
+    stagehand = await Stagehand.create(
+        browser=browser,
+        decision_model={
+            "decide": decide,
+            "supports": ["boolean", "choice"],
+            "limits": {"max_choices": 255, "max_questions": 400},
+        },
+    )
+    try:
+        params = cast(StagehandInitParams, recording.calls[0][1])
+        assert params.model_dump(mode="json", exclude_unset=True)["decision_model"] == {
+            "source": "client",
+            "supports": ["boolean", "choice"],
+            "limits": {"max_choices": 255, "max_questions": 400},
+        }
+        assert "decision.request" in recording.requests
+        assert "decision.choose" not in recording.requests
+    finally:
+        await stagehand.close()
 
 
 async def test_failed_initialization_removes_decision_handler(
@@ -982,11 +1033,13 @@ async def test_failed_initialization_removes_decision_handler(
     _install_rpc_client(monkeypatch, recording)
     browser, _ = _browser_handle()
 
-    async def choose(_: DecisionChooseInput, __: DecisionContext) -> DecisionChooseOutput:
-        return DecisionRefusedResult(status="refused")
+    async def decide(_: DecisionRequest, __: DecisionContext) -> DecisionResult:
+        return DecisionResult.model_validate({
+            "answers": [{"question_id": "target", "type": "refusal"}]
+        })
 
     with pytest.raises(RPCError, match="init failed"):
-        await Stagehand.create(browser=browser, decision_model={"choose": choose})
+        await Stagehand.create(browser=browser, decision_model={"decide": decide})
     assert recording.requests == {}
 
 

@@ -6,18 +6,20 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from ._generated.models import (
-    DecisionAnsweredResult,
     DecisionCancelParams,
-    DecisionChooseParams,
-    DecisionChooseResult,
+    DecisionChoiceAnswer,
+    DecisionChoiceQuestion,
+    DecisionRefusalAnswer,
+    DecisionRequestParams,
+    DecisionRequestResult,
 )
-from .decision import DecisionChooseCallback, DecisionChooseInput, DecisionContext
+from .decision import DecisionCallback, DecisionContext, DecisionRequest
 from .rpc_client import RPCClient, RPCRequestContext
 
 
 @dataclass
 class _PendingDecision:
-    task: asyncio.Task[DecisionChooseResult]
+    task: asyncio.Task[DecisionRequestResult]
     stopped: asyncio.Future[None]
     error: Exception | None = None
 
@@ -29,7 +31,7 @@ class _PendingDecision:
             self.task.cancel()
 
 
-def _observe_result(task: asyncio.Task[DecisionChooseResult]) -> None:
+def _observe_result(task: asyncio.Task[DecisionRequestResult]) -> None:
     # Providers may suppress cancellation & finish after the request has been abandoned.
     if not task.cancelled():
         task.exception()
@@ -37,19 +39,28 @@ def _observe_result(task: asyncio.Task[DecisionChooseResult]) -> None:
 
 def register_decision_handler(
     client: RPCClient,
-    choose: DecisionChooseCallback,
+    decide: DecisionCallback,
 ) -> Callable[[], None]:
     pending: dict[int, _PendingDecision] = {}
     disposed = False
 
     async def handle(
-        params: DecisionChooseParams, context: RPCRequestContext
-    ) -> DecisionChooseResult:
+        params: DecisionRequestParams, context: RPCRequestContext
+    ) -> DecisionRequestResult:
         if disposed:
             raise RuntimeError("Decision handler removed")
         if context.request_id in pending:
             raise RuntimeError("Decision request ID is already in use")
-        ids = {choice.id for choice in params.choices}
+        # Snapshot membership before application code can mutate the request models.
+        questions = {
+            question.root.id: (
+                question.root.type,
+                frozenset(criterion.id for criterion in question.root.criteria)
+                if isinstance(question.root, DecisionChoiceQuestion)
+                else frozenset(),
+            )
+            for question in params.questions
+        }
         loop = asyncio.get_running_loop()
         deadline = (
             float("inf") if params.timeout_ms is None else loop.time() + params.timeout_ms / 1000
@@ -58,16 +69,16 @@ def register_decision_handler(
         if callback_context.remaining_ms() == 0:
             raise TimeoutError("Decision timed out")
 
-        async def invoke() -> DecisionChooseResult:
+        async def invoke() -> DecisionRequestResult:
             if callback_context.remaining_ms() == 0:
                 raise TimeoutError("Decision timed out")
-            result = choose(
-                DecisionChooseInput(params.input, params.instructions, tuple(params.choices)),
+            result = decide(
+                DecisionRequest(tuple(params.state), tuple(params.questions), params.metadata),
                 callback_context,
             )
             if inspect.isawaitable(result):
                 result = await result
-            return DecisionChooseResult.model_validate(
+            return DecisionRequestResult.model_validate(
                 result.model_dump(mode="json", exclude_unset=True)
             )
 
@@ -88,8 +99,31 @@ def register_decision_handler(
             if request.task.cancelled():
                 raise RuntimeError("Decision callback was cancelled")
             validated = request.task.result()
-            if isinstance(validated.root, DecisionAnsweredResult) and validated.root.id not in ids:
-                raise ValueError("Answered ID must belong to the supplied choices")
+            answered: set[str] = set()
+            for wrapped_answer in validated.answers:
+                answer = wrapped_answer.root
+                question = questions.get(answer.question_id)
+                if question is None:
+                    raise ValueError("Answer question_id must belong to the supplied questions")
+                if answer.question_id in answered:
+                    raise ValueError("Each decision question must have exactly one answer")
+                answered.add(answer.question_id)
+                if isinstance(answer, DecisionRefusalAnswer):
+                    continue
+                question_type, criteria = question
+                if answer.type != question_type:
+                    raise ValueError("Answer type must match the question type or be refusal")
+                if isinstance(answer, DecisionChoiceAnswer):
+                    if answer.choice not in criteria:
+                        raise ValueError(
+                            "Answered choice must belong to the question's supplied criteria"
+                        )
+                    if any(score.id not in criteria for score in answer.probabilities or []):
+                        raise ValueError(
+                            "Probability ID must belong to the question's supplied criteria"
+                        )
+            if answered != questions.keys():
+                raise ValueError("Each decision question must have exactly one answer")
             return validated
         finally:
             if timer is not None:
@@ -110,7 +144,7 @@ def register_decision_handler(
             )
 
     remove_request = client.on_request_with_context(
-        "decision.choose", DecisionChooseParams, DecisionChooseResult, handle
+        "decision.request", DecisionRequestParams, DecisionRequestResult, handle
     )
     try:
         remove_cancellation = register_decision_cancellation(client, cancel)

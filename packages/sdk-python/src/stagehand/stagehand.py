@@ -296,7 +296,7 @@ class Stagehand:
 
         if self._create_config.decision_model is not None:
             self._remove_client_decision_handler = register_decision_handler(
-                rpc_client, self._create_config.decision_model.choose
+                rpc_client, self._create_config.decision_model.decide
             )
 
         init_params = self._worker_init_params(
@@ -536,7 +536,9 @@ class Stagehand:
         if self._create_config.decision_model is not None:
             values["decision_model"] = ClientDecisionModelReference.model_validate({
                 "source": "client",
-                "supports": ["choice", "boolean"],
+                **self._create_config.decision_model.model_dump(
+                    exclude={"decide"}, exclude_unset=True
+                ),
             })
         values["protocol_version"] = STAGEHAND_PROTOCOL_VERSION
         values["client_info"] = STAGEHAND_SDK_CLIENT_INFO
