@@ -118,10 +118,14 @@ def test_assignment_cannot_introduce_null_options() -> None:
 
 
 def test_capability_reference_cannot_include_provider_secrets() -> None:
-    assert models.ClientDecisionModelReference(source="client").model_dump() == {"source": "client"}
+    assert models.ClientDecisionModelReference.model_validate({
+        "source": "client",
+        "supports": ["choice", "boolean"],
+    }).model_dump(exclude_unset=True) == {"source": "client", "supports": ["choice", "boolean"]}
     with pytest.raises(ValidationError):
         models.ClientDecisionModelReference.model_validate({
             "source": "client",
+            "supports": ["choice", "boolean"],
             "api_key": "secret",
         })
 
@@ -236,3 +240,31 @@ def test_generic_optional_answer_fields_can_be_omitted_but_not_null() -> None:
     for field in ["probabilities", "confidence"]:
         with pytest.raises(ValidationError):
             models.DecisionChoiceAnswer.model_validate({**answer, field: None})
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},
+        {"supports": []},
+        {"supports": ["score"]},
+        {"supports": ["choice"], "limits": None},
+        {"supports": ["choice"], "limits": {"max_choices": None}},
+        {"supports": ["choice"], "limits": {"max_questions": None}},
+        {"supports": ["choice"], "limits": {"max_choices": 0}},
+        {"supports": ["choice"], "limits": {"max_questions": 1.5}},
+    ],
+)
+def test_invalid_decision_capability_references_are_rejected(fields: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        models.ClientDecisionModelReference.model_validate({"source": "client", **fields})
+
+
+def test_decision_capability_reference_round_trips_limits() -> None:
+    wire = {
+        "source": "client",
+        "supports": ["boolean", "choice"],
+        "limits": {"max_choices": 255, "max_questions": 400},
+    }
+    parsed = models.ClientDecisionModelReference.model_validate(wire)
+    assert parsed.model_dump(mode="json", exclude_unset=True) == wire

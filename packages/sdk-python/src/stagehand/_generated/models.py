@@ -531,12 +531,14 @@ class ClearCookieOptions(WireModel):
     path: Optional[CookieFilter] = None
 
 
-class ClientDecisionModelReference(WireModel):
+class ClientDecisionModelReference(DecisionOptionsValidation):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
     )
     source: Literal["client"]
+    supports: Annotated[list[DecisionQuestionType], Field(frozen=True, min_length=1)]
+    limits: Optional[DecisionModelLimits] = None
 
 
 class ClientModelReference(WireModel):
@@ -795,10 +797,26 @@ class DecisionChooseParams(DecisionChooseParamsValidation):
     """Remaining operation budget in milliseconds; omitted when unlimited"""
 
 
+class DecisionModelLimits(DecisionOptionsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    max_choices: Annotated[Optional[StrictInt], Field(gt=0, le=9007199254740991)] = None
+    max_questions: Annotated[Optional[StrictInt], Field(gt=0, le=9007199254740991)] = (
+        None
+    )
+
+
 class DecisionQuestion(
     RootModel[Union[DecisionChoiceQuestion, DecisionBooleanQuestion]]
 ):
     root: Union[DecisionChoiceQuestion, DecisionBooleanQuestion]
+
+
+class DecisionQuestionType(StrEnum):
+    choice = "choice"
+    boolean = "boolean"
 
 
 class DecisionRefusalAnswer(WireModel):

@@ -11,6 +11,7 @@ import {
   createDecisionChooseResultSchema,
   createDecisionRequestResultSchema,
   DecisionRequestParamsSchema,
+  ClientDecisionModelReferenceSchema,
   DecisionRequestResultSchema,
   DecisionChooseParamsSchema,
   DecisionChooseResultSchema,
@@ -137,9 +138,11 @@ describe("client decision protocol", () => {
     expect(StagehandInitParamsSchema.parse(base).decisionModel).toBeUndefined();
     const params = StagehandInitParamsSchema.parse({
       ...base,
-      decisionModel: { source: "client" },
+      decisionModel: { source: "client", supports: ["choice", "boolean"] },
     });
-    expect(encodeWireValue(params)).toMatchObject({ decision_model: { source: "client" } });
+    expect(encodeWireValue(params)).toMatchObject({
+      decision_model: { source: "client", supports: ["choice", "boolean"] },
+    });
     expect(params.model).toBeUndefined();
     expect(
       StagehandInitParamsSchema.parse({ ...params, model: { source: "client" } }).model,
@@ -147,7 +150,7 @@ describe("client decision protocol", () => {
     expect(
       StagehandInitParamsSchema.safeParse({
         ...base,
-        decisionModel: { source: "client", apiKey: "secret" },
+        decisionModel: { source: "client", supports: ["choice", "boolean"], apiKey: "secret" },
       }).success,
     ).toBe(false);
   });
@@ -441,5 +444,29 @@ describe("generic client decision protocol", () => {
     expect(
       DecisionRequestResultSchema.safeParse({ ...parseGenericResult(), ...fields }).success,
     ).toBe(false);
+  });
+});
+
+describe("decision model capability reference", () => {
+  it("round-trips declared capabilities and camelCase limits", () => {
+    const wire = {
+      source: "client",
+      supports: ["choice", "boolean"],
+      limits: { max_choices: 255, max_questions: 400 },
+    };
+    const parsed = wireSchema(ClientDecisionModelReferenceSchema).parse(wire);
+    expect(parsed.limits).toEqual({ maxChoices: 255, maxQuestions: 400 });
+    expect(encodeWireValue(parsed)).toEqual(wire);
+  });
+
+  it.each([
+    { source: "client" },
+    { source: "client", supports: [] },
+    { source: "client", supports: ["score"] },
+    { source: "client", supports: ["choice"], limits: { maxChoices: 0 } },
+    { source: "client", supports: ["boolean"], limits: { maxQuestions: 0.5 } },
+    { source: "client", supports: ["choice"], limits: null },
+  ])("rejects invalid capability references: %j", (reference) => {
+    expect(ClientDecisionModelReferenceSchema.safeParse(reference).success).toBe(false);
   });
 });

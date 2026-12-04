@@ -159,14 +159,18 @@ export {
 export { getExtensionArchive } from "./extensionAssets.js";
 
 export type {
-  DecisionChooseInput,
-  DecisionChooseCallback,
+  DecisionRequest,
+  DecisionResult,
+  DecisionCallback,
   DecisionContext,
 } from "./decisionRpc.js";
 export type {
   DecisionChoice,
-  DecisionChooseResult,
-  DecisionAnsweredResult,
-  DecisionRefusedResult,
+  DecisionQuestion,
+  DecisionAnswer,
+  DecisionStatePart,
+  DecisionRequestMetadata,
+  DecisionQuestionType,
+  DecisionModelLimits,
   DecisionUsage,
 } from "@browserbasehq/stagehand-protocol/types";

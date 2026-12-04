@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JSONRPCMessage } from "@browserbasehq/stagehand-protocol/json-rpc/types";
 import { StagehandMethods } from "@browserbasehq/stagehand-protocol/schema-registry";
-import { DecisionChooseParamsSchema } from "@browserbasehq/stagehand-protocol/schemas";
-import type { DecisionChooseResult } from "@browserbasehq/stagehand-protocol/types";
+import { DecisionRequestParamsSchema } from "@browserbasehq/stagehand-protocol/schemas";
+import type { DecisionRequestResult } from "@browserbasehq/stagehand-protocol/types";
 import { wireSchema } from "@browserbasehq/stagehand-protocol/json-rpc/wire-casing";
-import fixture from "../../protocol/tests/fixtures/decision-wire.json" with { type: "json" };
+import wireFixture from "../../protocol/tests/fixtures/decision-wire.json" with { type: "json" };
 import {
   Stagehand,
   type ClientDecisionModel,
@@ -15,7 +15,7 @@ import type { CDPClient } from "../../sdk-ts/src/cdpClient.js";
 import { ChromeRuntimeClient } from "../clients/chromeRuntimeClient.js";
 import { RPCClient } from "../clients/rpcClient.js";
 import {
-  chooseWithClientDecision,
+  decideWithClientDecision,
   requestDecision,
   DecisionModelNotConfiguredError,
 } from "../clients/decisionClient.js";
@@ -29,7 +29,31 @@ import { Frame } from "../understudy/frame.js";
 import { Locator } from "../understudy/locator.js";
 import type { Page } from "../understudy/page.js";
 
-const input = () => wireSchema(DecisionChooseParamsSchema).parse(fixture.params);
+const fixture = {
+  params: {
+    state: [{ type: "text", text: wireFixture.params.input }],
+    questions: [
+      {
+        id: "target",
+        type: "choice",
+        instructions: wireFixture.params.instructions,
+        criteria: wireFixture.params.choices,
+      },
+    ],
+    timeout_ms: wireFixture.params.timeout_ms,
+  },
+  results: wireFixture.results.map(({ status, ...result }) => ({
+    answers: [
+      status === "answered" && "id" in result
+        ? { question_id: "target", type: "choice", choice: result.id }
+        : { question_id: "target", type: "refusal" },
+    ],
+    ...("usage" in result ? { usage: result.usage } : {}),
+    ...("diagnostics" in result ? { diagnostics: result.diagnostics } : {}),
+  })),
+};
+
+const input = () => wireSchema(DecisionRequestParamsSchema).parse(fixture.params);
 
 async function connect(decisionModel?: ClientDecisionModel) {
   const messages: JSONRPCMessage[] = [];
@@ -56,7 +80,7 @@ async function connect(decisionModel?: ClientDecisionModel) {
     "send",
   );
   const runtime = createStagehandRuntime({
-    clientDecisionChoose: (params, signal) => requestDecision(rpc, params, signal),
+    clientDecisionRequest: (params, signal) => requestDecision(rpc, params, signal),
     browserSessionFactory: async () => ({
       connected: true,
       pages: () => [],
@@ -100,9 +124,9 @@ async function connect(decisionModel?: ClientDecisionModel) {
     messages,
     workerMessages,
     rpc,
-    choose(progress?: Progress, signal?: AbortSignal) {
-      return runWithProgress(progress ?? { name: "choose", timeout: 1500 }, (context) =>
-        runtime.chooseDecision(input(), context, signal),
+    decide(progress?: Progress, signal?: AbortSignal, params = input()) {
+      return runWithProgress(progress ?? { name: "decide", timeout: 1500 }, (context) =>
+        runtime.decide(params, context, signal),
       );
     },
     async close() {
@@ -116,17 +140,16 @@ async function connect(decisionModel?: ClientDecisionModel) {
 describe("client decision requests", () => {
   afterEach(() => vi.useRealTimers());
   it.each(fixture.results)(
-    "round-trips $status through runtime & public SDK configuration",
+    "round-trips %j through runtime & public SDK configuration",
     async (wireResult) => {
       const result = wireSchema(
-        StagehandMethods.decisionChoose.result,
-        StagehandMethods.decisionChoose.resultWire,
+        StagehandMethods.decisionRequest.result,
+        StagehandMethods.decisionRequest.resultWire,
       ).parse(wireResult);
-      const choose = vi.fn<ClientDecisionModel["choose"]>((request, context) => {
+      const decide = vi.fn<ClientDecisionModel["decide"]>((request, context) => {
         expect(request).toEqual({
-          input: input().input,
-          instructions: input().instructions,
-          choices: input().choices,
+          state: input().state,
+          questions: input().questions,
         });
         expect(request).not.toHaveProperty("timeoutMs");
         expect(context.requestId).toEqual(expect.any(Number));
@@ -135,29 +158,76 @@ describe("client decision requests", () => {
         expect(context.remainingMs()).toBeLessThanOrEqual(1500);
         return result;
       });
-      const bridge = await connect({ choose });
+      const bridge = await connect({ decide });
       try {
         expect(bridge.messages[0]).toMatchObject({
           method: "stagehand.init",
-          params: { decision_model: { source: "client" } },
+          params: { decision_model: { source: "client", supports: ["choice", "boolean"] } },
         });
-        expect(JSON.stringify(bridge.messages[0])).not.toContain("choose");
-        await expect(bridge.choose()).resolves.toEqual(result);
-        expect(choose).toHaveBeenCalledOnce();
+        expect(JSON.stringify(bridge.messages[0])).not.toContain("decide");
+        await expect(bridge.decide()).resolves.toEqual(result);
+        expect(decide).toHaveBeenCalledOnce();
       } finally {
         await bridge.close();
       }
     },
   );
 
+  it("passes mixed questions, reordered answers, capabilities, and limits across the connection", async () => {
+    const params = wireSchema(DecisionRequestParamsSchema).parse(wireFixture.request.params);
+    const method = StagehandMethods.decisionRequest;
+    const result = wireSchema(method.result, method.resultWire).parse(
+      wireFixture.request.results[0],
+    );
+    result.answers = [...result.answers].reverse();
+    const decide = vi.fn<ClientDecisionModel["decide"]>(() => result);
+    const bridge = await connect({
+      decide,
+      supports: ["boolean", "choice"],
+      limits: { maxChoices: 255, maxQuestions: 400 },
+    });
+    try {
+      expect(bridge.messages[0]).toMatchObject({
+        params: {
+          decision_model: {
+            source: "client",
+            supports: ["boolean", "choice"],
+            limits: { max_choices: 255, max_questions: 400 },
+          },
+        },
+      });
+      await expect(bridge.decide(undefined, undefined, params)).resolves.toEqual(result);
+      const { timeoutMs: _, ...expected } = params;
+      expect(decide.mock.calls[0]![0]).toEqual(expected);
+      expect(
+        bridge.workerMessages.find(
+          (message) => "method" in message && message.method === "decision.request",
+        ),
+      ).toMatchObject({
+        params: {
+          state: wireFixture.request.params.state,
+          questions: wireFixture.request.params.questions,
+          metadata: wireFixture.request.params.metadata,
+        },
+      });
+    } finally {
+      await bridge.close();
+    }
+  });
+
   it.each(["SDK", "callback batch"] as const)(
     "uses the registered decision callback for a prompt action through %s",
     async (entry) => {
-      const choose = vi.fn<ClientDecisionModel["choose"]>(({ choices }) => ({
-        status: "answered",
-        id: choices[0]!.id,
+      const decide = vi.fn<ClientDecisionModel["decide"]>(({ questions }) => ({
+        answers: [
+          {
+            questionId: "target",
+            type: "choice",
+            choice: questions[0]!.type === "choice" ? questions[0]!.criteria[0]!.id : "invalid",
+          },
+        ],
       }));
-      const bridge = await connect({ choose });
+      const bridge = await connect({ decide });
       try {
         const session = { id: "main-session" } as CDPSessionLike;
         const page = {
@@ -196,17 +266,26 @@ describe("client decision requests", () => {
         }
         expect(capture).toHaveBeenCalledOnce();
         expect(action).toHaveBeenCalledOnce();
-        expect(choose).toHaveBeenCalledOnce();
-        expect(choose.mock.calls[0]![0]).toEqual({
-          input: 'region: "Settings"\n  [7] button: "Save"',
-          instructions: expect.stringContaining('They described the element as "save settings".'),
-          choices: [{ id: "7" }, { id: "0" }],
+        expect(decide).toHaveBeenCalledOnce();
+        expect(decide.mock.calls[0]![0]).toEqual({
+          state: [{ type: "text", text: 'region: "Settings"\n  [7] button: "Save"' }],
+          questions: [
+            {
+              id: "target",
+              type: "choice",
+              instructions: expect.stringContaining(
+                'They described the element as "save settings".',
+              ),
+              criteria: [{ id: "7" }, { id: "0" }],
+            },
+          ],
+          metadata: { source: "getByPrompt", operation: "click" },
         });
-        expect(choose.mock.calls[0]![0].instructions).toContain("click action");
-        expect(choose.mock.calls[0]![0].instructions).toContain('ID "0"');
+        expect(decide.mock.calls[0]![0].questions[0]!.instructions).toContain("click action");
+        expect(decide.mock.calls[0]![0].questions[0]!.instructions).toContain('ID "0"');
         expect(
           bridge.workerMessages.filter(
-            (message) => "method" in message && message.method === "decision.choose",
+            (message) => "method" in message && message.method === "decision.request",
           ),
         ).toHaveLength(1);
       } finally {
@@ -220,13 +299,13 @@ describe("client decision requests", () => {
     const bridge = await connect();
     try {
       expect(bridge.messages[0]).not.toHaveProperty("params.decision_model");
-      await expect(bridge.choose()).rejects.toBeInstanceOf(DecisionModelNotConfiguredError);
+      await expect(bridge.decide()).rejects.toBeInstanceOf(DecisionModelNotConfiguredError);
     } finally {
       await bridge.close();
     }
     await expect(
-      runWithProgress({ name: "choose", timeout: 0 }, (progress) =>
-        createStagehandRuntime().chooseDecision(input(), progress),
+      runWithProgress({ name: "decide", timeout: 0 }, (progress) =>
+        createStagehandRuntime().decide(input(), progress),
       ),
     ).rejects.toBeInstanceOf(DecisionModelNotConfiguredError);
   });
@@ -235,14 +314,14 @@ describe("client decision requests", () => {
     "preserves %s as an error across the connection",
     async (failure) => {
       const bridge = await connect({
-        choose() {
+        decide() {
           if (failure === "provider failure") throw new Error("provider unavailable");
-          return { status: "answered", id: "unknown" };
+          return { answers: [{ questionId: "target", type: "choice", choice: "unknown" }] };
         },
       });
       try {
-        await expect(bridge.choose()).rejects.toThrow(
-          failure === "provider failure" ? "provider unavailable" : "Answered ID must belong",
+        await expect(bridge.decide()).rejects.toThrow(
+          failure === "provider failure" ? "provider unavailable" : "Answered choice must belong",
         );
       } finally {
         await bridge.close();
@@ -251,22 +330,22 @@ describe("client decision requests", () => {
   );
 
   it("validates answers in the runtime against the original request", async () => {
-    const request = vi.fn(async (params): Promise<DecisionChooseResult> => {
-      params.choices[0].id = "injected";
-      return { status: "answered", id: "injected" };
+    const request = vi.fn(async (params): Promise<DecisionRequestResult> => {
+      params.questions[0].criteria[0].id = "injected";
+      return { answers: [{ questionId: "target", type: "choice", choice: "injected" }] };
     });
     await expect(
-      runWithProgress({ name: "choose", timeout: 0 }, (progress) =>
-        chooseWithClientDecision(request, input(), progress),
+      runWithProgress({ name: "decide", timeout: 0 }, (progress) =>
+        decideWithClientDecision(request, input(), progress),
       ),
-    ).rejects.toThrow("Answered ID must belong");
+    ).rejects.toThrow("Answered choice must belong");
   });
   it("shares the caller's remaining deadline & emits one cancellation", async () => {
     vi.useFakeTimers();
     const started = Promise.withResolvers<DecisionContext>();
-    const late = Promise.withResolvers<DecisionChooseResult>();
+    const late = Promise.withResolvers<DecisionRequestResult>();
     const bridge = await connect({
-      choose: (_, context) => {
+      decide: (_, context) => {
         started.resolve(context);
         return late.promise;
       },
@@ -274,11 +353,11 @@ describe("client decision requests", () => {
     const progress = new Progress("click", 100);
     try {
       await vi.advanceTimersByTimeAsync(40);
-      const result = bridge.choose(progress);
+      const result = bridge.decide(progress);
       const rejected = expect(result).rejects.toMatchObject({ name: "TimeoutError" });
       const context = await started.promise;
       const request = bridge.workerMessages.find(
-        (message) => "method" in message && message.method === "decision.choose",
+        (message) => "method" in message && message.method === "decision.request",
       );
       expect(request).toMatchObject({ params: { timeout_ms: 60 } });
       await vi.advanceTimersByTimeAsync(60);
@@ -292,7 +371,9 @@ describe("client decision requests", () => {
         expect.objectContaining({ params: { request_id: context.requestId, reason: "timeout" } }),
       ]);
       expect(bridge.rpc.pending.size).toBe(0);
-      late.resolve({ status: "answered", id: "Billing_Save-1" });
+      late.resolve({
+        answers: [{ questionId: "target", type: "choice", choice: "Billing_Save-1" }],
+      });
       await vi.advanceTimersByTimeAsync(0);
       expect(bridge.rpc.pending.size).toBe(0);
     } finally {
@@ -306,9 +387,9 @@ describe("client decision requests", () => {
     "stops pending inference on %s without waiting for the provider",
     async (stop) => {
       const started = Promise.withResolvers<DecisionContext>();
-      const late = Promise.withResolvers<DecisionChooseResult>();
+      const late = Promise.withResolvers<DecisionRequestResult>();
       const bridge = await connect({
-        choose: (_, context) => {
+        decide: (_, context) => {
           started.resolve(context);
           return late.promise;
         },
@@ -316,7 +397,7 @@ describe("client decision requests", () => {
       const progress = new Progress("click", 0);
       const caller = new AbortController();
       const release = bridge.runtime.acquireStagehandInstanceRequest();
-      const result = bridge.choose(progress, caller.signal).finally(release);
+      const result = bridge.decide(progress, caller.signal).finally(release);
       const rejected = expect(result).rejects.toThrow();
       const context = await started.promise;
       try {
@@ -337,20 +418,24 @@ describe("client decision requests", () => {
   );
 
   it("rejects an already cancelled call without dispatch & omits unlimited wire deadlines", async () => {
-    const choose = vi.fn<ClientDecisionModel["choose"]>(() => ({ status: "refused" }));
-    const bridge = await connect({ choose });
-    const progress = new Progress("choose", 0);
+    const decide = vi.fn<ClientDecisionModel["decide"]>(() => ({
+      answers: [{ questionId: "target", type: "refusal" }],
+    }));
+    const bridge = await connect({ decide });
+    const progress = new Progress("decide", 0);
     try {
-      await expect(bridge.choose(progress, AbortSignal.abort())).rejects.toThrow();
-      expect(choose).not.toHaveBeenCalled();
+      await expect(bridge.decide(progress, AbortSignal.abort())).rejects.toThrow();
+      expect(decide).not.toHaveBeenCalled();
       expect(
         bridge.workerMessages.some(
-          (message) => "method" in message && message.method === "decision.choose",
+          (message) => "method" in message && message.method === "decision.request",
         ),
       ).toBe(false);
-      await expect(bridge.choose(progress)).resolves.toEqual({ status: "refused" });
+      await expect(bridge.decide(progress)).resolves.toEqual({
+        answers: [{ questionId: "target", type: "refusal" }],
+      });
       const request = bridge.workerMessages.find(
-        (message) => "method" in message && message.method === "decision.choose",
+        (message) => "method" in message && message.method === "decision.request",
       );
       expect(request).not.toHaveProperty("params.timeout_ms");
     } finally {

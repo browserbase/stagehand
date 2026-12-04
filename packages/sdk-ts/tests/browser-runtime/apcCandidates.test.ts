@@ -1,3 +1,7 @@
+import type {
+  DecisionChoiceQuestion,
+  DecisionRequestParams,
+} from "@browserbasehq/stagehand-protocol/types";
 import type { z } from "zod/v4";
 import type { RPCMethod } from "@browserbasehq/stagehand-protocol/json-rpc/schemas";
 import { trace } from "@opentelemetry/api";
@@ -13,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { StagehandLogger } from "../../../extension/logger.js";
 import {
-  chooseWithClientDecision,
+  decideWithClientDecision,
   type ClientDecisionRequest,
 } from "../../../extension/clients/decisionClient.js";
 import {
@@ -187,13 +191,21 @@ describe("scoped APC candidates in Chrome", () => {
     }
   }
 
+  function choiceQuestion(
+    request: Omit<DecisionRequestParams, "timeoutMs">,
+  ): DecisionChoiceQuestion {
+    const question = request.questions[0]!;
+    if (question.type !== "choice") throw new Error("Expected choice question");
+    return question;
+  }
+
   function choiceFromTree(request: Parameters<PromptDecision>[0], text: string): string {
-    const matches = request.input
-      .split("\n")
-      .filter((line) => line.includes(text) && /^\s*\[\d+\]/.test(line));
+    const matches = request.state[0]!.text.split("\n").filter(
+      (line) => line.includes(text) && /^\s*\[\d+\]/.test(line),
+    );
     expect(matches).toHaveLength(1);
     const id = matches[0]!.match(/^\s*\[(\d+)\]/)![1]!;
-    expect(request.choices).toContainEqual({ id });
+    expect(choiceQuestion(request).criteria).toContainEqual({ id });
     return id;
   }
 
@@ -381,12 +393,11 @@ describe("scoped APC candidates in Chrome", () => {
     function publicPage() {
       const runtime = createStagehandRuntime();
       vi.spyOn(runtime, "resolveUnderstudyPage").mockReturnValue(page);
-      const choose = vi
-        .spyOn(runtime, "chooseDecision")
-        .mockImplementation(async ({ choices }) => ({
-          status: "answered",
-          id: choices[0]!.id,
-        }));
+      const choose = vi.spyOn(runtime, "decide").mockImplementation(async (input) => ({
+        answers: [
+          { questionId: "target", type: "choice", choice: choiceQuestion(input).criteria[0]!.id },
+        ],
+      }));
       const router = new RPCRouter(runtime);
       let id = 0;
       const client: StagehandCommandClient = {
@@ -419,14 +430,27 @@ describe("scoped APC candidates in Chrome", () => {
       const capture = vi.spyOn(page, "captureAnnotatedPageContent");
       const { sdkPage, choose } = publicPage();
       choose.mockImplementation(async (request) => {
-        expect(request.input).toContain("Profile settings");
-        expect(request.input).toContain("Billing settings");
-        expect(request.input).not.toContain("Outside");
-        expect(request.instructions).toContain(
+        expect(request.state[0]!.text).toContain("Profile settings");
+        expect(request.state[0]!.text).toContain("Billing settings");
+        expect(request.state[0]!.text).not.toContain("Outside");
+        expect(choiceQuestion(request).instructions).toContain(
           'They described the element as "save billing settings".',
         );
-        const billing = request.input.slice(request.input.indexOf("Billing settings"));
-        return { status: "answered", id: choiceFromTree({ ...request, input: billing }, "Save") };
+        const billing = request.state[0]!.text.slice(
+          request.state[0]!.text.indexOf("Billing settings"),
+        );
+        return {
+          answers: [
+            {
+              questionId: "target",
+              type: "choice",
+              choice: choiceFromTree(
+                { ...request, state: [{ type: "text", text: billing }] },
+                "Save",
+              ),
+            },
+          ],
+        };
       });
       await sdkPage
         .locator("section")
@@ -445,13 +469,17 @@ describe("scoped APC candidates in Chrome", () => {
         .filter({ hasText: "Save" })
         .first()
         .getByPrompt("save the first section");
-      choose.mockImplementation(async ({ choices }) => {
+      choose.mockImplementation(async (input) => {
         await page.evaluate(() => {
           const element = document.getElementById("first")!;
           element.id = "renamed";
           document.body.append(element);
         });
-        return { status: "answered", id: choices[0]!.id };
+        return {
+          answers: [
+            { questionId: "target", type: "choice", choice: choiceQuestion(input).criteria[0]!.id },
+          ],
+        };
       });
       await action.click({ timeout: 10_000 });
       expect(await page.evaluate(() => document.body.dataset.clicked)).toBe("renamed");
@@ -462,13 +490,17 @@ describe("scoped APC candidates in Chrome", () => {
     it("fails on a detached selection without clicking its identical replacement", async () => {
       const { sdkPage, choose } = publicPage();
       const capture = vi.spyOn(page, "captureAnnotatedPageContent");
-      choose.mockImplementation(async ({ choices }) => {
+      choose.mockImplementation(async (input) => {
         await page.evaluate(() => {
           const original = document.getElementById("first")!;
           Reflect.set(window, "detachedPromptTarget", original);
           original.replaceWith(original.cloneNode(true));
         });
-        return { status: "answered", id: choices[0]!.id };
+        return {
+          answers: [
+            { questionId: "target", type: "choice", choice: choiceQuestion(input).criteria[0]!.id },
+          ],
+        };
       });
       await expect(
         sdkPage.locator("#a").getByPrompt("save").click({ timeout: 10_000 }),
@@ -489,8 +521,13 @@ describe("scoped APC candidates in Chrome", () => {
         );
         const { sdkPage, choose } = publicPage();
         choose.mockImplementation(async (request) => ({
-          status: "answered",
-          id: choiceFromTree(request, "Nested action"),
+          answers: [
+            {
+              questionId: "target",
+              type: "choice",
+              choice: choiceFromTree(request, "Nested action"),
+            },
+          ],
         }));
         await sdkPage.locator(`#${mode}`).getByPrompt("nested action").click({ timeout: 10_000 });
         expect(await callTarget(expected, "function() { return this.dataset.clicked; }")).toBe(
@@ -528,7 +565,7 @@ describe("scoped APC candidates in Chrome", () => {
       }
       for (const selector of ["#same-a", "#cross"]) {
         await sdkPage.locator(selector).getByPrompt("child action").click({ timeout: 10_000 });
-        expect(choose.mock.calls.at(-1)![0].choices).toHaveLength(2);
+        expect(choiceQuestion(choose.mock.calls.at(-1)![0]).criteria).toHaveLength(2);
       }
       for (const { selectors, target: child, clicked } of childTargets) {
         expect(
@@ -590,14 +627,19 @@ describe("scoped APC candidates in Chrome", () => {
       return result.target;
     };
     const chooseFirst = () =>
-      vi.fn<PromptDecision>(async ({ choices }) => ({ status: "answered", id: choices[0]!.id }));
+      vi.fn<PromptDecision>(async (input) => ({
+        answers: [
+          { questionId: "target", type: "choice", choice: choiceQuestion(input).criteria[0]!.id },
+        ],
+      }));
 
     it("offers all scoped matches & selects a live target under the later section", async () => {
       const expected = await target("#third");
       const capture = vi.spyOn(page, "captureAnnotatedPageContent");
-      const choose = vi.fn<PromptDecision>(async ({ choices }) => ({
-        status: "answered",
-        id: choices[2]!.id,
+      const choose = vi.fn<PromptDecision>(async (input) => ({
+        answers: [
+          { questionId: "target", type: "choice", choice: choiceQuestion(input).criteria[2]!.id },
+        ],
       }));
       const result = await resolvePrompt(choose, {
         prompt: "save in the last section",
@@ -610,16 +652,21 @@ describe("scoped APC candidates in Chrome", () => {
       expect(capture).toHaveBeenCalledOnce();
       expect(choose).toHaveBeenCalledOnce();
       const input = choose.mock.calls[0]![0];
-      expect(input.input).toContain("Profile settings");
-      expect(input.input).toContain("Billing settings");
-      expect(input.input).not.toContain("save in the last section");
-      expect(input.instructions).toContain(
+      expect(input.state[0]!.text).toContain("Profile settings");
+      expect(input.state[0]!.text).toContain("Billing settings");
+      expect(input.state[0]!.text).not.toContain("save in the last section");
+      expect(choiceQuestion(input).instructions).toContain(
         'They described the element as "save in the last section".',
       );
-      expect(input.choices).toHaveLength(4);
-      const elementIds = [...input.input.matchAll(/^\s*\[(\d+)\]/gm)].map((match) => match[1]!);
-      expect(input.choices).toEqual([...elementIds.map((id) => ({ id })), { id: "0" }]);
-      expect(input.input).not.toContain("Outside");
+      expect(choiceQuestion(input).criteria).toHaveLength(4);
+      const elementIds = [...input.state[0]!.text.matchAll(/^\s*\[(\d+)\]/gm)].map(
+        (match) => match[1]!,
+      );
+      expect(choiceQuestion(input).criteria).toEqual([
+        ...elementIds.map((id) => ({ id })),
+        { id: "0" },
+      ]);
+      expect(input.state[0]!.text).not.toContain("Outside");
     });
 
     it("applies deterministic filters & indices before selecting from one candidate", async () => {
@@ -635,7 +682,7 @@ describe("scoped APC candidates in Chrome", () => {
       });
       expect(selected(result)).toEqual(await target("#third"));
       expect(choose).toHaveBeenCalledOnce();
-      expect(choose.mock.calls[0]![0].choices).toHaveLength(2);
+      expect(choiceQuestion(choose.mock.calls[0]![0]).criteria).toHaveLength(2);
     });
 
     it("skips inference for empty prefixes & scopes without eligible descendants", async () => {
@@ -653,19 +700,24 @@ describe("scoped APC candidates in Chrome", () => {
     });
 
     it("keeps none-of-these & refusal distinct even with one eligible candidate", async () => {
-      const choose = vi.fn<PromptDecision>(async ({ choices }) => ({
-        status: "answered",
-        id: choices.at(-1)!.id,
+      const choose = vi.fn<PromptDecision>(async (input) => ({
+        answers: [
+          {
+            questionId: "target",
+            type: "choice",
+            choice: choiceQuestion(input).criteria.at(-1)!.id,
+          },
+        ],
       }));
       expect(await resolvePrompt(choose, { prefix: css("#b") })).toMatchObject({
         status: "no_match",
-        decision: { status: "answered" },
+        decision: { answers: [{ type: "choice" }] },
       });
-      expect(choose.mock.calls[0]![0].choices).toHaveLength(2);
-      choose.mockResolvedValue({ status: "refused" });
+      expect(choiceQuestion(choose.mock.calls[0]![0]).criteria).toHaveLength(2);
+      choose.mockResolvedValue({ answers: [{ questionId: "target", type: "refusal" }] });
       expect(await resolvePrompt(choose, { prefix: css("#b") })).toEqual({
         status: "refused",
-        decision: { status: "refused" },
+        decision: { answers: [{ questionId: "target", type: "refusal" }] },
       });
     });
 
@@ -674,8 +726,8 @@ describe("scoped APC candidates in Chrome", () => {
       const choose = chooseFirst();
       const result = await resolvePrompt(choose, { prefix: css("#controls"), operation: "fill" });
       expect(selected(result)).toEqual(await target("#email"));
-      expect(choose.mock.calls[0]![0].choices).toHaveLength(2);
-      expect(choose.mock.calls[0]![0].instructions).toContain("fill action");
+      expect(choiceQuestion(choose.mock.calls[0]![0]).criteria).toHaveLength(2);
+      expect(choose.mock.calls[0]![0].questions[0]!.instructions).toContain("fill action");
       expect(JSON.stringify(choose.mock.calls[0]![0])).not.toContain("secret-");
     });
 
@@ -684,17 +736,27 @@ describe("scoped APC candidates in Chrome", () => {
       async (mode) => {
         await page.goto(new URL("/shadows", fixture.url).href);
         const choose = vi.fn<PromptDecision>(async (request) => ({
-          status: "answered",
-          id: choiceFromTree(request, "Nested action"),
+          answers: [
+            {
+              questionId: "target",
+              type: "choice",
+              choice: choiceFromTree(request, "Nested action"),
+            },
+          ],
         }));
         const result = await resolvePrompt(choose, { prefix: css(`#${mode}`) });
-        expect(choose.mock.calls[0]![0].choices).toHaveLength(4);
+        expect(choiceQuestion(choose.mock.calls[0]![0]).criteria).toHaveLength(4);
         expect(
           await callTarget(selected(result), "function() { return [this.id, this.isConnected]; }"),
         ).toEqual([`${mode}-nested`, true]);
         choose.mockImplementation(async (request) => ({
-          status: "answered",
-          id: choiceFromTree(request, "Slotted action"),
+          answers: [
+            {
+              questionId: "target",
+              type: "choice",
+              choice: choiceFromTree(request, "Slotted action"),
+            },
+          ],
         }));
         const slotted = await resolvePrompt(choose, { prefix: css(`#${mode}`) });
         expect(
@@ -708,7 +770,7 @@ describe("scoped APC candidates in Chrome", () => {
       const choose = chooseFirst();
       const unscoped = await resolvePrompt(choose);
       expect(selected(unscoped)).toEqual(await target("#main-button"));
-      expect(choose.mock.calls[0]![0].choices).toHaveLength(2);
+      expect(choiceQuestion(choose.mock.calls[0]![0]).criteria).toHaveLength(2);
       const frameTargets: ElementChainTarget[] = [];
       for (const selector of ["#same-a", "#same-b", "#cross"]) {
         const result = await resolvePrompt(choose, { prefix: css(selector) });
@@ -716,7 +778,7 @@ describe("scoped APC candidates in Chrome", () => {
         expect(
           await callTarget(resolved, "function() { return [this.id, this.isConnected]; }"),
         ).toEqual(["child-button", true]);
-        expect(choose.mock.calls.at(-1)![0].choices).toHaveLength(2);
+        expect(choiceQuestion(choose.mock.calls.at(-1)![0]).criteria).toHaveLength(2);
         frameTargets.push(resolved);
       }
       const [a, b, cross] = frameTargets;
@@ -739,13 +801,17 @@ describe("scoped APC candidates in Chrome", () => {
     it("keeps the original target when its attributes & position change during the decision", async () => {
       const original = await target("#first");
       const capture = vi.spyOn(page, "captureAnnotatedPageContent");
-      const choose = vi.fn<PromptDecision>(async ({ choices }) => {
+      const choose = vi.fn<PromptDecision>(async (input) => {
         await page.evaluate(() => {
           const element = document.getElementById("first")!;
           element.id = "renamed";
           document.body.append(element);
         });
-        return { status: "answered", id: choices[0]!.id };
+        return {
+          answers: [
+            { questionId: "target", type: "choice", choice: choiceQuestion(input).criteria[0]!.id },
+          ],
+        };
       });
       const result = await resolvePrompt(choose, { prefix: css("#a") });
       expect(selected(result)).toEqual(original);
@@ -759,13 +825,17 @@ describe("scoped APC candidates in Chrome", () => {
     it("does not replace a detached target with an identical new element", async () => {
       const original = await target("#first");
       const capture = vi.spyOn(page, "captureAnnotatedPageContent");
-      const choose = vi.fn<PromptDecision>(async ({ choices }) => {
+      const choose = vi.fn<PromptDecision>(async (input) => {
         await page.evaluate(() => {
           const element = document.getElementById("first")!;
           Reflect.set(window, "detachedPromptTarget", element);
           element.replaceWith(element.cloneNode(true));
         });
-        return { status: "answered", id: choices[0]!.id };
+        return {
+          answers: [
+            { questionId: "target", type: "choice", choice: choiceQuestion(input).criteria[0]!.id },
+          ],
+        };
       });
       const result = await resolvePrompt(choose, { prefix: css("#a") });
       expect(selected(result)).toEqual(original);
@@ -781,9 +851,13 @@ describe("scoped APC candidates in Chrome", () => {
 
     it("rejects navigation during the decision without recapturing", async () => {
       const capture = vi.spyOn(page, "captureAnnotatedPageContent");
-      const choose = vi.fn<PromptDecision>(async ({ choices }) => {
+      const choose = vi.fn<PromptDecision>(async (input) => {
         await page.goto(new URL("/controls", fixture.url).href);
-        return { status: "answered", id: choices[0]!.id };
+        return {
+          answers: [
+            { questionId: "target", type: "choice", choice: choiceQuestion(input).criteria[0]!.id },
+          ],
+        };
       });
       await expect(resolvePrompt(choose)).rejects.toThrow("APC frame changed");
       expect(capture).toHaveBeenCalledOnce();
@@ -800,7 +874,7 @@ describe("scoped APC candidates in Chrome", () => {
         return answer.promise;
       });
       const choose = vi.fn<PromptDecision>((input, progress) =>
-        chooseWithClientDecision(provider, input, progress, controller.signal),
+        decideWithClientDecision(provider, input, progress, controller.signal),
       );
       const pending = resolvePrompt(choose);
       const error = new Error("cancelled prompt decision");
@@ -812,9 +886,15 @@ describe("scoped APC candidates in Chrome", () => {
         expect(provider.mock.calls[0]![1].aborted).toBe(true);
       } finally {
         controller.abort(error);
+        const request = choose.mock.calls[0]?.[0];
         answer.resolve({
-          status: "answered",
-          id: choose.mock.calls[0]?.[0].choices[0]?.id ?? "late",
+          answers: [
+            {
+              questionId: "target",
+              type: "choice",
+              choice: request ? choiceQuestion(request).criteria[0]!.id : "late",
+            },
+          ],
         });
         await stopped;
       }
@@ -831,9 +911,15 @@ describe("scoped APC candidates in Chrome", () => {
         expect(choose).toHaveBeenCalledOnce();
         expect(choose.mock.calls[0]![1].signal.aborted).toBe(true);
       } finally {
+        const request = choose.mock.calls[0]?.[0];
         answer.resolve({
-          status: "answered",
-          id: choose.mock.calls[0]?.[0].choices[0]?.id ?? "late",
+          answers: [
+            {
+              questionId: "target",
+              type: "choice",
+              choice: request ? choiceQuestion(request).criteria[0]!.id : "late",
+            },
+          ],
         });
       }
       expect(capture).toHaveBeenCalledOnce();

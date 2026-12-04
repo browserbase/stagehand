@@ -222,7 +222,7 @@ export class Stagehand {
       if (createConfig.decisionModel) {
         this.removeClientDecisionHandler = registerDecisionHandler(
           rpcClient,
-          createConfig.decisionModel.choose,
+          createConfig.decisionModel.decide,
         );
       }
 
@@ -406,7 +406,15 @@ function stagehandCreateParamsForWorker(
       : { browser: browser.workerInitMetadata.browser }),
     ...(hasBrowserbaseConnection ? { browserbase: "client" } : {}),
     ...(protocolModel === undefined ? {} : { model: protocolModel }),
-    ...(decisionModel === undefined ? {} : { decisionModel: { source: "client" } }),
+    ...(decisionModel === undefined
+      ? {}
+      : {
+          decisionModel: {
+            source: "client",
+            supports: decisionModel.supports,
+            ...(decisionModel.limits === undefined ? {} : { limits: decisionModel.limits }),
+          },
+        }),
   });
 }
 

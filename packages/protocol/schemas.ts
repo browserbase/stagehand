@@ -1210,9 +1210,24 @@ export const ClientModelReferenceSchema = z
   })
   .meta({ id: "ClientModelReference" });
 
-/** Only callback availability crosses the wire; provider configuration stays in the SDK. */
+export const DecisionQuestionTypeSchema = z
+  .enum(["choice", "boolean"])
+  .meta({ id: "DecisionQuestionType" });
+
+export const DecisionModelLimitsSchema = z
+  .strictObject({
+    maxChoices: z.number().int().positive().optional(),
+    maxQuestions: z.number().int().positive().optional(),
+  })
+  .meta({ id: "DecisionModelLimits" });
+
+/** Only capabilities cross the wire; provider configuration stays in the SDK. */
 export const ClientDecisionModelReferenceSchema = z
-  .strictObject({ source: z.literal("client") })
+  .strictObject({
+    source: z.literal("client"),
+    supports: z.array(DecisionQuestionTypeSchema).min(1).readonly(),
+    limits: DecisionModelLimitsSchema.optional(),
+  })
   .meta({ id: "ClientDecisionModelReference" });
 
 export const BrowserbaseViewportSchema = z

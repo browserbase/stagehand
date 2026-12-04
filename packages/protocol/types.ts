@@ -8,6 +8,8 @@ import type {
 import type {
   ActionSchema,
   ClientDecisionModelReferenceSchema,
+  DecisionQuestionTypeSchema,
+  DecisionModelLimitsSchema,
   DecisionTextStatePartSchema,
   DecisionStatePartSchema,
   DecisionChoiceQuestionSchema,
@@ -362,6 +364,8 @@ export type LLMUsage = z.infer<typeof LLMUsageSchema>;
 export type LLMGenerateParams = z.infer<typeof LLMGenerateParamsSchema>;
 export type LLMGenerateResult = z.infer<typeof LLMGenerateResultSchema>;
 export type ClientModelReference = z.infer<typeof ClientModelReferenceSchema>;
+export type DecisionQuestionType = z.infer<typeof DecisionQuestionTypeSchema>;
+export type DecisionModelLimits = z.infer<typeof DecisionModelLimitsSchema>;
 export type ClientDecisionModelReference = z.infer<typeof ClientDecisionModelReferenceSchema>;
 export type DecisionTextStatePart = z.infer<typeof DecisionTextStatePartSchema>;
 export type DecisionStatePart = z.infer<typeof DecisionStatePartSchema>;

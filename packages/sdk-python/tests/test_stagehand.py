@@ -366,7 +366,10 @@ async def test_create_builds_client_browserbase_wire_params(
     assert "api_url" not in params.model_fields_set
     assert params.browser == metadata
     assert "decision.choose" in recording.requests
-    assert params.model_dump(exclude_unset=True)["decision_model"] == {"source": "client"}
+    assert params.model_dump(mode="json", exclude_unset=True)["decision_model"] == {
+        "source": "client",
+        "supports": ["choice", "boolean"],
+    }
     assert "llm.generate" in recording.requests
     assert "browserbase.request" in recording.requests
     assert "browserbase.cancel" in recording.notifications
@@ -936,7 +939,10 @@ async def test_client_decision_configuration_and_answers(
 
     stagehand = await Stagehand.create(browser=browser, decision_model={"choose": choose})
     params = cast(StagehandInitParams, recording.calls[0][1])
-    assert params.model_dump(exclude_unset=True)["decision_model"] == {"source": "client"}
+    assert params.model_dump(mode="json", exclude_unset=True)["decision_model"] == {
+        "source": "client",
+        "supports": ["choice", "boolean"],
+    }
     assert "model" not in params.model_fields_set
     handler = cast(
         Callable[[DecisionChooseParams, RPCRequestContext], Awaitable[DecisionChooseResult]],

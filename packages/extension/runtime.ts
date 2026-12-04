@@ -1,5 +1,5 @@
 import {
-  chooseWithClientDecision,
+  decideWithClientDecision,
   DecisionModelNotConfiguredError,
   type ClientDecisionRequest,
 } from "./clients/decisionClient.js";
@@ -37,8 +37,8 @@ import type {
   CookieFilter,
   CookieParam,
   DomainPolicy,
-  DecisionChooseParams,
-  DecisionChooseResult,
+  DecisionRequestParams,
+  DecisionRequestResult,
   LLMGenerateParams,
   LLMGenerateResult,
   LoadState,
@@ -320,7 +320,7 @@ export type StagehandBrowserSessionFactory = (
 export type StagehandRuntimeAdapters = {
   browserSessionFactory?: StagehandBrowserSessionFactory;
   emitLog?: StagehandLogEmitter;
-  clientDecisionChoose?: ClientDecisionRequest;
+  clientDecisionRequest?: ClientDecisionRequest;
   clientLLMGenerate?: (params: LLMGenerateParams) => Promise<LLMGenerateResult>;
   clientBrowserbaseRequest?: ClientBrowserbaseRequest;
   emitPageCDPEvent?: (notification: PageCDPEventNotification) => void;
@@ -352,7 +352,7 @@ export function createStagehandRuntime(
     {
       browserSessionFactory: adapters.browserSessionFactory ?? defaultBrowserSessionFactory,
       emitLog: adapters.emitLog ?? discardLog,
-      clientDecisionChoose: adapters.clientDecisionChoose ?? unavailableClientDecision,
+      clientDecisionRequest: adapters.clientDecisionRequest ?? unavailableClientDecision,
       clientLLMGenerate: adapters.clientLLMGenerate ?? unavailableClientLLM,
       clientBrowserbaseRequest: adapters.clientBrowserbaseRequest ?? unavailableClientBrowserbase,
       emitPageCDPEvent: adapters.emitPageCDPEvent ?? discardPageCDPEvent,
@@ -544,17 +544,17 @@ export class StagehandRuntime {
     return await browserSession.runWithTelemetryContext(scope, logger, run);
   }
 
-  async chooseDecision(
-    input: Omit<DecisionChooseParams, "timeoutMs">,
+  async decide(
+    input: Omit<DecisionRequestParams, "timeoutMs">,
     progress: Progress,
     signal?: AbortSignal,
-  ): Promise<DecisionChooseResult> {
+  ): Promise<DecisionRequestResult> {
     const state = this.state.getState();
     if (state.status !== "initialized" || !state.initParams.decisionModel) {
       throw new DecisionModelNotConfiguredError();
     }
-    return chooseWithClientDecision(
-      this.adapters.clientDecisionChoose,
+    return decideWithClientDecision(
+      this.adapters.clientDecisionRequest,
       input,
       progress,
       signal
@@ -1143,7 +1143,7 @@ export class StagehandRuntime {
           this.resolveUnderstudyPage(params.pageId),
           params,
           operation,
-          (input, context) => this.chooseDecision(input, context),
+          (input, context) => this.decide(input, context),
           progress,
         );
         progress.throwIfStopped();

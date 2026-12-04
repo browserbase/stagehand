@@ -142,10 +142,6 @@ class CallbackBatchOptions(TypedDict):
 CerebrasModelName: TypeAlias = str
 
 
-class ClientDecisionModelReference(TypedDict):
-    source: Literal["client"]
-
-
 class ClientModelReference(TypedDict):
     source: Literal["client"]
 
@@ -283,7 +279,21 @@ class DecisionChooseParams(TypedDict):
     timeout_ms: NotRequired[float]
 
 
+class DecisionModelLimits(TypedDict):
+    max_choices: NotRequired[int]
+    max_questions: NotRequired[int]
+
+
 DecisionQuestion: TypeAlias = DecisionChoiceQuestion | DecisionBooleanQuestion
+
+
+DecisionQuestionType: TypeAlias = Literal["choice", "boolean"]
+
+
+class ClientDecisionModelReference(TypedDict):
+    source: Literal["client"]
+    supports: list[DecisionQuestionType]
+    limits: NotRequired[DecisionModelLimits]
 
 
 class DecisionRefusalAnswer(TypedDict):

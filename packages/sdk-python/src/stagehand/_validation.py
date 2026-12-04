@@ -124,6 +124,9 @@ class DecisionOptionsValidation(WireModel):
         "metadata",
         "probabilities",
         "confidence",
+        "limits",
+        "max_choices",
+        "max_questions",
         mode="before",
         check_fields=False,
     )

@@ -1349,9 +1349,40 @@
         "source": {
           "type": "string",
           "const": "client"
+        },
+        "supports": {
+          "readOnly": true,
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DecisionQuestionType"
+          }
+        },
+        "limits": {
+          "$ref": "#/$defs/DecisionModelLimits"
         }
       },
-      "required": ["source"],
+      "required": ["source", "supports"],
+      "additionalProperties": false
+    },
+    "DecisionQuestionType": {
+      "type": "string",
+      "enum": ["choice", "boolean"]
+    },
+    "DecisionModelLimits": {
+      "type": "object",
+      "properties": {
+        "max_choices": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "max_questions": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
       "additionalProperties": false
     },
     "ModelConfig": {

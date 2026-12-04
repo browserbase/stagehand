@@ -534,7 +534,10 @@ class Stagehand:
         elif self._create_config.model is not None:
             values["model"] = self._create_config.model
         if self._create_config.decision_model is not None:
-            values["decision_model"] = ClientDecisionModelReference(source="client")
+            values["decision_model"] = ClientDecisionModelReference.model_validate({
+                "source": "client",
+                "supports": ["choice", "boolean"],
+            })
         values["protocol_version"] = STAGEHAND_PROTOCOL_VERSION
         values["client_info"] = STAGEHAND_SDK_CLIENT_INFO
         values["browser_cdp_url"] = browser_cdp_url

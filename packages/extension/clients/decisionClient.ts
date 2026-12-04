@@ -5,25 +5,25 @@ import {
 import type { RPCClient } from "./rpcClient.js";
 import type { Progress } from "../understudy/progress.js";
 import {
-  createDecisionChooseResultSchema,
-  DecisionChooseParamsSchema,
+  createDecisionRequestResultSchema,
+  DecisionRequestParamsSchema,
 } from "@browserbasehq/stagehand-protocol/schemas";
 import type {
-  DecisionChooseParams,
-  DecisionChooseResult,
+  DecisionRequestParams,
+  DecisionRequestResult,
 } from "@browserbasehq/stagehand-protocol/types";
 
 export type ClientDecisionRequest = (
-  params: DecisionChooseParams,
+  params: DecisionRequestParams,
   signal: AbortSignal,
-) => Promise<DecisionChooseResult>;
+) => Promise<DecisionRequestResult>;
 
 export function requestDecision(
   client: RPCClient,
-  params: DecisionChooseParams,
+  params: DecisionRequestParams,
   signal: AbortSignal,
-): Promise<DecisionChooseResult> {
-  return client.send(StagehandMethods.decisionChoose, params, {
+): Promise<DecisionRequestResult> {
+  return client.send(StagehandMethods.decisionRequest, params, {
     signal,
     onAbort: (requestId, reason) =>
       client.notify(StagehandNotifications.decisionCancel, {
@@ -40,17 +40,17 @@ export class DecisionModelNotConfiguredError extends Error {
   }
 }
 
-export async function chooseWithClientDecision(
+export async function decideWithClientDecision(
   request: ClientDecisionRequest,
-  input: Omit<DecisionChooseParams, "timeoutMs">,
+  input: Omit<DecisionRequestParams, "timeoutMs">,
   progress: Progress,
   signal?: AbortSignal,
-): Promise<DecisionChooseResult> {
+): Promise<DecisionRequestResult> {
   const combined = signal ? AbortSignal.any([progress.signal, signal]) : progress.signal;
   return progress.run("waiting for decision", async () => {
     combined.throwIfAborted();
-    const params = DecisionChooseParamsSchema.parse(input);
-    const resultSchema = createDecisionChooseResultSchema(params);
+    const params = DecisionRequestParamsSchema.parse(input);
+    const resultSchema = createDecisionRequestResultSchema(params);
     let onAbort: (() => void) | undefined;
     try {
       const stopped = new Promise<never>((_, reject) => {
