@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JSONRPCMessage } from "@browserbasehq/stagehand-protocol/json-rpc/types";
 import { StagehandMethods } from "@browserbasehq/stagehand-protocol/schema-registry";
 import { DecisionRequestParamsSchema } from "@browserbasehq/stagehand-protocol/schemas";
-import type { DecisionRequestResult } from "@browserbasehq/stagehand-protocol/types";
+import type {
+  DecisionQuestion,
+  DecisionRequestResult,
+} from "@browserbasehq/stagehand-protocol/types";
 import { wireSchema } from "@browserbasehq/stagehand-protocol/json-rpc/wire-casing";
 import wireFixture from "../../protocol/tests/fixtures/decision-wire.json" with { type: "json" };
 import {
@@ -17,6 +20,7 @@ import { RPCClient } from "../clients/rpcClient.js";
 import {
   decideWithClientDecision,
   requestDecision,
+  DecisionModelConfigurationError,
   DecisionModelNotConfiguredError,
 } from "../clients/decisionClient.js";
 import { createStagehandRuntime } from "../runtime.js";
@@ -54,6 +58,18 @@ const fixture = {
 };
 
 const input = () => wireSchema(DecisionRequestParamsSchema).parse(fixture.params);
+
+const choiceQuestion = (id: string, count: number): DecisionQuestion => ({
+  id,
+  type: "choice",
+  instructions: "Pick a target",
+  criteria: Array.from({ length: count }, (_, index) => ({ id: String(index) })),
+});
+const booleanQuestion: DecisionQuestion = {
+  id: "match",
+  type: "boolean",
+  instructions: "Does a target match?",
+};
 
 async function connect(decisionModel?: ClientDecisionModel) {
   const messages: JSONRPCMessage[] = [];
@@ -210,6 +226,109 @@ describe("client decision requests", () => {
           metadata: wireFixture.request.params.metadata,
         },
       });
+    } finally {
+      await bridge.close();
+    }
+  });
+
+  it.each<{
+    name: string;
+    config: Omit<ClientDecisionModel, "decide">;
+    questions: DecisionQuestion[];
+  }>([
+    {
+      name: "default supports and omitted limits",
+      config: {},
+      questions: [choiceQuestion("target", 256), booleanQuestion],
+    },
+    {
+      name: "explicit choice-only support",
+      config: { supports: ["choice"] },
+      questions: [choiceQuestion("target", 2)],
+    },
+    {
+      name: "explicit boolean-only support",
+      config: { supports: ["boolean"], limits: { maxChoices: 1 } },
+      questions: [booleanQuestion],
+    },
+    {
+      name: "exact limits with maxChoices applied to each question separately",
+      config: { limits: { maxChoices: 2, maxQuestions: 3 } },
+      questions: [choiceQuestion("first", 2), choiceQuestion("second", 2), booleanQuestion],
+    },
+    {
+      name: "omitted maxChoices with maxQuestions set",
+      config: { limits: { maxQuestions: 1 } },
+      questions: [choiceQuestion("target", 256)],
+    },
+    {
+      name: "omitted maxQuestions with maxChoices set",
+      config: { limits: { maxChoices: 1 } },
+      questions: [choiceQuestion("first", 1), choiceQuestion("second", 1), booleanQuestion],
+    },
+  ])("dispatches requests within $name", async ({ config, questions }) => {
+    const result: DecisionRequestResult = {
+      answers: questions.map(({ id }) => ({ questionId: id, type: "refusal" })),
+    };
+    const decide = vi.fn<ClientDecisionModel["decide"]>(() => result);
+    const bridge = await connect({ ...config, decide });
+    try {
+      await expect(bridge.decide(undefined, undefined, { ...input(), questions })).resolves.toEqual(
+        result,
+      );
+      expect(decide).toHaveBeenCalledOnce();
+    } finally {
+      await bridge.close();
+    }
+  });
+
+  it.each<{
+    name: string;
+    config: Omit<ClientDecisionModel, "decide">;
+    questions: DecisionQuestion[];
+    message: string;
+  }>([
+    {
+      name: "an unsupported boolean question after a supported choice question",
+      config: { supports: ["choice"] },
+      questions: [choiceQuestion("target", 2), booleanQuestion],
+      message:
+        'Decision question "match" requires type "boolean", which is not in the configured decision model supports list: choice',
+    },
+    {
+      name: "an unsupported choice question",
+      config: { supports: ["boolean"] },
+      questions: [choiceQuestion("target", 2)],
+      message:
+        'Decision question "target" requires type "choice", which is not in the configured decision model supports list: boolean',
+    },
+    {
+      name: "too many questions including boolean questions",
+      config: { limits: { maxQuestions: 1 } },
+      questions: [choiceQuestion("target", 2), booleanQuestion],
+      message:
+        "Decision request has 2 questions, exceeding the configured decision model maxQuestions limit of 1",
+    },
+    {
+      name: "too many choices in a later question",
+      config: { limits: { maxChoices: 2 } },
+      questions: [choiceQuestion("first", 2), booleanQuestion, choiceQuestion("last", 3)],
+      message:
+        'Decision question "last" has 3 choices, exceeding the configured decision model maxChoices limit of 2',
+    },
+  ])("rejects $name before dispatch", async ({ config, questions, message }) => {
+    const decide = vi.fn<ClientDecisionModel["decide"]>(() => ({ answers: [] }));
+    const bridge = await connect({ ...config, decide });
+    try {
+      await expect(bridge.decide(undefined, undefined, { ...input(), questions })).rejects.toEqual(
+        new DecisionModelConfigurationError(message),
+      );
+      expect(decide).not.toHaveBeenCalled();
+      expect(
+        bridge.workerMessages.filter(
+          (message) => "method" in message && message.method === "decision.request",
+        ),
+      ).toHaveLength(0);
     } finally {
       await bridge.close();
     }

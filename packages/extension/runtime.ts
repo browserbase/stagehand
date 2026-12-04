@@ -1,5 +1,6 @@
 import {
   decideWithClientDecision,
+  DecisionModelConfigurationError,
   DecisionModelNotConfiguredError,
   type ClientDecisionRequest,
 } from "./clients/decisionClient.js";
@@ -552,6 +553,28 @@ export class StagehandRuntime {
     const state = this.state.getState();
     if (state.status !== "initialized" || !state.initParams.decisionModel) {
       throw new DecisionModelNotConfiguredError();
+    }
+    const { supports, limits } = state.initParams.decisionModel;
+    if (limits?.maxQuestions !== undefined && input.questions.length > limits.maxQuestions) {
+      throw new DecisionModelConfigurationError(
+        `Decision request has ${input.questions.length} questions, exceeding the configured decision model maxQuestions limit of ${limits.maxQuestions}`,
+      );
+    }
+    for (const question of input.questions) {
+      if (!supports.includes(question.type)) {
+        throw new DecisionModelConfigurationError(
+          `Decision question "${question.id}" requires type "${question.type}", which is not in the configured decision model supports list: ${supports.join(", ")}`,
+        );
+      }
+      if (
+        question.type === "choice" &&
+        limits?.maxChoices !== undefined &&
+        question.criteria.length > limits.maxChoices
+      ) {
+        throw new DecisionModelConfigurationError(
+          `Decision question "${question.id}" has ${question.criteria.length} choices, exceeding the configured decision model maxChoices limit of ${limits.maxChoices}`,
+        );
+      }
     }
     return decideWithClientDecision(
       this.adapters.clientDecisionRequest,

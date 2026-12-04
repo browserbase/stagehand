@@ -40,6 +40,13 @@ export class DecisionModelNotConfiguredError extends Error {
   }
 }
 
+export class DecisionModelConfigurationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DecisionModelConfigurationError";
+  }
+}
+
 export async function decideWithClientDecision(
   request: ClientDecisionRequest,
   input: Omit<DecisionRequestParams, "timeoutMs">,
