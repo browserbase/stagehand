@@ -1,0 +1,350 @@
+name: Formal Verification Nightly
+
+on:
+  schedule:
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+    inputs:
+      fc_num_runs:
+        description: Number of fast-check runs per property
+        required: false
+        default: "1000"
+        type: string
+      fc_unseeded:
+        description: Run fast-check without a fixed seed for fresh exploration
+        required: false
+        default: true
+        type: boolean
+      hypothesis_max_examples:
+        description: Default maximum Hypothesis examples per Python property (for tests without explicit @settings(max_examples=...))
+        required: false
+        default: "1000"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ts-property-fuzz:
+    name: TypeScript property fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      FC_NUM_RUNS: ${{ inputs.fc_num_runs || '1000' }}
+      FC_UNSEEDED: ${{ github.event_name == 'workflow_dispatch' && inputs.fc_unseeded == false && '0' || '1' }}
+      VITEST_PROP_RUNS: ${{ inputs.fc_num_runs || '1000' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - uses: ./.github/actions/setup-node-pnpm
+        with:
+          use-prebuilt-artifacts: "false"
+
+      - name: Build workspace packages
+        run: |
+          pnpm run build
+          if [ -f packages/integrations/eve/package.json ]; then
+            pnpm --filter @browserbasehq/eve run stage:facade
+          fi
+
+      - name: Discover and run all *.prop.test.ts suites
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          prop_files=()
+          while IFS= read -r raw_file; do
+            [ -n "$raw_file" ] && prop_files+=("${raw_file#./}")
+          done < <(
+            find . \
+              -path '*/node_modules' -prune -o \
+              -path '*/dist' -prune -o \
+              -path '*/.git' -prune -o \
+              -name '*.prop.test.ts' -type f -print | sort
+          )
+
+          if [ "${#prop_files[@]}" -eq 0 ]; then
+            echo "No *.prop.test.ts files discovered."
+            exit 0
+          fi
+
+          echo "Discovered ${#prop_files[@]} property test suite(s) (FC_NUM_RUNS=${FC_NUM_RUNS}, FC_UNSEEDED=${FC_UNSEEDED}):"
+          printf '  %s\n' "${prop_files[@]}"
+
+          root_files=()
+          evals_files=()
+          pkg_pairs=()
+
+          for file in "${prop_files[@]}"; do
+            if [[ "$file" == packages/evals/* ]]; then
+              evals_files+=("$file")
+              continue
+            fi
+
+            dir="$(dirname "$file")"
+            config_dir=""
+            while [ "$dir" != "." ] && [ "$dir" != "/" ]; do
+              if [ -f "$dir/vitest.config.ts" ] || [ -f "$dir/vitest.config.mts" ]; then
+                config_dir="$dir"
+                break
+              fi
+              dir="$(dirname "$dir")"
+            done
+
+            if [ -n "$config_dir" ]; then
+              pkg_pairs+=("${config_dir}|${file#"$config_dir"/}")
+            else
+              root_files+=("$file")
+            fi
+          done
+
+          if [ "${#root_files[@]}" -gt 0 ]; then
+            echo "::group::Root Vitest property suites (${#root_files[@]})"
+            pnpm exec vitest run --root . "${root_files[@]}"
+            echo "::endgroup::"
+          fi
+
+          if [ "${#evals_files[@]}" -gt 0 ]; then
+            echo "::group::packages/evals property suites (${#evals_files[@]})"
+            pnpm exec vitest run --config packages/evals/vitest.config.ts --root . "${evals_files[@]}"
+            echo "::endgroup::"
+          fi
+
+          if [ "${#pkg_pairs[@]}" -gt 0 ]; then
+            while IFS= read -r config_dir; do
+              [ -z "$config_dir" ] && continue
+              rel_files=()
+              for pair in "${pkg_pairs[@]}"; do
+                if [ "${pair%%|*}" = "$config_dir" ]; then
+                  rel_files+=("${pair#*|}")
+                fi
+              done
+              echo "::group::${config_dir} property suites (${#rel_files[@]})"
+              (cd "$config_dir" && pnpm exec vitest run "${rel_files[@]}")
+              echo "::endgroup::"
+            done < <(printf '%s\n' "${pkg_pairs[@]}" | cut -d'|' -f1 | sort -u)
+          fi
+
+  python-hypothesis-fuzz:
+    name: Python Hypothesis fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HYPOTHESIS_MAX_EXAMPLES: ${{ inputs.hypothesis_max_examples || '1000' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - uses: ./.github/actions/setup-node-pnpm
+        with:
+          use-prebuilt-artifacts: "false"
+          restore-turbo-cache: "false"
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version-file: .python-version
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.29"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Discover and run Python Hypothesis suites
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          hyp_files=()
+          while IFS= read -r hyp_file; do
+            [ -n "$hyp_file" ] && hyp_files+=("$hyp_file")
+          done < <(
+            find packages \
+              -path '*/.venv' -prune -o \
+              -path '*/node_modules' -prune -o \
+              -path '*/__pycache__' -prune -o \
+              -path '*/tests/*' \
+              \( -name '*prop*.py' -o -name '*hypothesis*.py' -o -name '*stateful*.py' -o -name '*fuzz*.py' -o -name '*parity*.py' \) \
+              ! -name '_*.py' \
+              -type f -print | sort
+          )
+
+          if [ "${#hyp_files[@]}" -eq 0 ]; then
+            echo "No Python Hypothesis property suites present yet; skipping."
+            exit 0
+          fi
+
+          echo "Discovered ${#hyp_files[@]} Python property suite(s) (HYPOTHESIS_MAX_EXAMPLES=${HYPOTHESIS_MAX_EXAMPLES}):"
+          printf '  %s\n' "${hyp_files[@]}"
+
+          pkg_pairs=()
+          for hyp_file in "${hyp_files[@]}"; do
+            dir="$(dirname "$hyp_file")"
+            pkg_dir=""
+            while [ "$dir" != "." ] && [ "$dir" != "/" ]; do
+              if [ -f "$dir/pyproject.toml" ]; then
+                pkg_dir="$dir"
+                break
+              fi
+              dir="$(dirname "$dir")"
+            done
+
+            if [ -n "$pkg_dir" ]; then
+              pkg_pairs+=("${pkg_dir}|${hyp_file#"$pkg_dir"/}")
+            else
+              pkg_pairs+=(".|${hyp_file}")
+            fi
+          done
+
+          uv sync --all-packages --locked
+
+          while IFS= read -r pkg_dir; do
+            [ -z "$pkg_dir" ] && continue
+            rel_files=()
+            for pair in "${pkg_pairs[@]}"; do
+              if [ "${pair%%|*}" = "$pkg_dir" ]; then
+                rel_files+=("${pair#*|}")
+              fi
+            done
+            echo "::group::${pkg_dir} Python Hypothesis suites (${#rel_files[@]})"
+            (
+              cd "$pkg_dir"
+              uv run --locked python -c '
+          import importlib.util
+          import os
+          import sys
+          import pytest
+
+          class _NightlyHypothesisPlugin:
+              def pytest_configure(self, config):
+                  if importlib.util.find_spec("hypothesis") is not None:
+                      from hypothesis import settings
+                      n = int(os.environ.get("HYPOTHESIS_MAX_EXAMPLES", "1000"))
+                      settings.register_profile("nightly", max_examples=n, deadline=None)
+                      settings.load_profile("nightly")
+
+          sys.exit(pytest.main(sys.argv[1:], plugins=[_NightlyHypothesisPlugin()]))
+          ' "${rel_files[@]}"
+            )
+            echo "::endgroup::"
+          done < <(printf '%s\n' "${pkg_pairs[@]}" | cut -d'|' -f1 | sort -u)
+
+  formal-proofs-and-models:
+    name: Formal proofs and model checking (Z3, Lean, Quint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      Z3_SOLVER_VERSION: "5.4.1.0"
+      QUINT_VERSION: "0.34.0"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.1"
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version-file: .python-version
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.29"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Verify Z3 domain policy proofs
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f scripts/verify-domain-policy-z3.py ]; then
+            echo "scripts/verify-domain-policy-z3.py not present; skipping."
+            exit 0
+          fi
+          uv run --no-project --with "z3-solver==${Z3_SOLVER_VERSION}" python scripts/verify-domain-policy-z3.py
+
+      - name: Check Lean proof suite presence
+        id: lean-check
+        shell: bash
+        run: |
+          if [ -f scripts/verify-lean-proofs.sh ] && [ -f proofs/lean-toolchain ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Restore Lean toolchain cache
+        id: elan-cache
+        if: steps.lean-check.outputs.present == 'true'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.elan
+            proofs/.lake
+          key: ${{ runner.os }}-lean-${{ hashFiles('proofs/lean-toolchain', 'proofs/lakefile.toml') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-lean-${{ hashFiles('proofs/lean-toolchain', 'proofs/lakefile.toml') }}-
+
+      - name: Install Lean 4 toolchain via elan
+        if: steps.lean-check.outputs.present == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v elan >/dev/null 2>&1 && [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+              | sh -s -- -y --default-toolchain "$(tr -d '[:space:]' < proofs/lean-toolchain)" --no-modify-path
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Verify Lean proofs
+        if: steps.lean-check.outputs.present == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f scripts/verify-lean-proofs.sh ] || [ ! -f proofs/lean-toolchain ]; then
+            echo "Lean proof suite not present; skipping."
+            exit 0
+          fi
+          bash scripts/verify-lean-proofs.sh
+
+      - name: Save Lean toolchain cache
+        if: steps.lean-check.outputs.present == 'true' && steps.elan-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.elan
+            proofs/.lake
+          key: ${{ steps.elan-cache.outputs.cache-primary-key }}
+
+      - name: Verify Quint specifications
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          qnt_files=(specs/*.qnt)
+          if [ "${#qnt_files[@]}" -eq 0 ]; then
+            echo "No specs/*.qnt files present; skipping."
+            exit 0
+          fi
+
+          for spec in "${qnt_files[@]}"; do
+            echo "::group::Quint check ${spec}"
+            npx --yes "@informalsystems/quint@${QUINT_VERSION}" typecheck "$spec"
+            if grep -qE '^[[:space:]]*run[[:space:]]+[A-Za-z0-9_]*Test' "$spec"; then
+              npx --yes "@informalsystems/quint@${QUINT_VERSION}" test "$spec"
+            fi
+            if grep -qE '^[[:space:]]*val[[:space:]]+allInvariants\b' "$spec"; then
+              npx --yes "@informalsystems/quint@${QUINT_VERSION}" run --max-samples=5000 --invariant=allInvariants "$spec"
+            else
+              npx --yes "@informalsystems/quint@${QUINT_VERSION}" run --max-samples=5000 "$spec"
+            fi
+            echo "::endgroup::"
+          done
