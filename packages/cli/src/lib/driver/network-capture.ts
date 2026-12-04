@@ -26,6 +26,13 @@ interface ResponseMetadata {
   statusText: string;
 }
 
+interface CdpResponse {
+  headers?: Record<string, string>;
+  mimeType?: string;
+  status?: number;
+  statusText?: string;
+}
+
 type StagehandV4Page = {
   pageId: string;
 };
@@ -186,6 +193,7 @@ export class NetworkCapture {
   private handleRequestWillBeSent(params: unknown): void {
     if (!this.enabled || !this.networkDir) return;
     const event = params as {
+      redirectResponse?: CdpResponse;
       request?: {
         headers?: Record<string, string>;
         method?: string;
@@ -196,6 +204,9 @@ export class NetworkCapture {
       type?: string;
     };
     if (!event.requestId || !event.request?.url) return;
+    if (event.redirectResponse) {
+      this.finishRedirectHop(event.requestId, event.redirectResponse);
+    }
 
     const request: PendingRequest = {
       body: event.request.postData ?? null,
@@ -213,23 +224,29 @@ export class NetworkCapture {
     this.requestDirs.set(event.requestId, requestDir);
   }
 
+  private finishRedirectHop(requestId: string, redirectResponse: CdpResponse): void {
+    const requestDir = this.requestDirs.get(requestId);
+    if (!requestDir) return;
+    const started = this.requestStartTimes.get(requestId) ?? Date.now();
+    const duration = Date.now() - started;
+    void requestDir.then((dir) => {
+      if (!dir) return;
+      return this.writeResponse(dir, {
+        body: null,
+        duration,
+        id: requestId,
+        ...toResponseMetadata(redirectResponse),
+      });
+    });
+  }
+
   private handleResponseReceived(params: unknown): void {
     const event = params as {
       requestId?: string;
-      response?: {
-        headers?: Record<string, string>;
-        mimeType?: string;
-        status?: number;
-        statusText?: string;
-      };
+      response?: CdpResponse;
     };
     if (!event.requestId || !event.response) return;
-    this.responseMetadata.set(event.requestId, {
-      headers: event.response.headers ?? {},
-      mimeType: event.response.mimeType ?? "",
-      status: event.response.status ?? 0,
-      statusText: event.response.statusText ?? "",
-    });
+    this.responseMetadata.set(event.requestId, toResponseMetadata(event.response));
   }
 
   private async handleLoadingFinished(params: unknown): Promise<void> {
@@ -330,6 +347,15 @@ export class NetworkCapture {
     this.requestStartTimes.delete(requestId);
     this.responseMetadata.delete(requestId);
   }
+}
+
+function toResponseMetadata(response: CdpResponse): ResponseMetadata {
+  return {
+    headers: response.headers ?? {},
+    mimeType: response.mimeType ?? "",
+    status: response.status ?? 0,
+    statusText: response.statusText ?? "",
+  };
 }
 
 function getRequestDirName(counter: number, method: string, url: string): string {
