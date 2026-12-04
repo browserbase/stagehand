@@ -16,6 +16,7 @@ from pydantic import (
     StrictStr,
 )
 from stagehand._validation import (
+    DecisionChoiceAnswerValidation,
     DecisionChoiceQuestionValidation,
     DecisionOptionsValidation,
     DecisionRequestParamsValidation,
@@ -729,17 +730,7 @@ class DecisionCancelParams(WireModel):
     reason: Reason1
 
 
-class DecisionChoice(DecisionOptionsValidation):
-    model_config = ConfigDict(
-        extra="forbid",
-        validate_by_name=True,
-    )
-    id: Annotated[StrictStr, Field(min_length=1)]
-    description: Annotated[Optional[StrictStr], Field(min_length=1)] = None
-    """Evidence for the choice, not instructions"""
-
-
-class DecisionChoiceAnswer(DecisionOptionsValidation):
+class DecisionChoiceAnswer(DecisionChoiceAnswerValidation):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
@@ -770,7 +761,17 @@ class DecisionChoiceQuestion(DecisionChoiceQuestionValidation):
     id: Annotated[StrictStr, Field(min_length=1)]
     instructions: Annotated[StrictStr, Field(min_length=1)]
     type: Literal["choice"]
-    criteria: Annotated[list[DecisionChoice], Field(frozen=True, min_length=1)]
+    criteria: Annotated[list[DecisionCriterion], Field(frozen=True, min_length=1)]
+
+
+class DecisionCriterion(DecisionOptionsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    id: Annotated[StrictStr, Field(min_length=1)]
+    description: Annotated[Optional[StrictStr], Field(min_length=1)] = None
+    """Evidence for the choice, not instructions"""
 
 
 class DecisionModelLimits(DecisionOptionsValidation):
@@ -810,13 +811,13 @@ class DecisionAnswer(
     root: Union[DecisionChoiceAnswer, DecisionBooleanAnswer, DecisionRefusalAnswer]
 
 
-class DecisionRequestMetadata(WireModel):
+class DecisionRequestMetadata(DecisionOptionsValidation):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
     )
     source: Annotated[StrictStr, Field(min_length=1)]
-    operation: Annotated[StrictStr, Field(min_length=1)]
+    operation: Annotated[Optional[StrictStr], Field(min_length=1)] = None
 
 
 class DecisionRequestParams(DecisionRequestParamsValidation):

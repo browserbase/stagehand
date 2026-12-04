@@ -3594,14 +3594,14 @@
           "minItems": 1,
           "type": "array",
           "items": {
-            "$ref": "#/$defs/DecisionChoice"
+            "$ref": "#/$defs/DecisionCriterion"
           }
         }
       },
       "required": ["id", "instructions", "type", "criteria"],
       "additionalProperties": false
     },
-    "DecisionChoice": {
+    "DecisionCriterion": {
       "type": "object",
       "properties": {
         "id": {
@@ -3648,7 +3648,7 @@
           "minLength": 1
         }
       },
-      "required": ["source", "operation"],
+      "required": ["source"],
       "additionalProperties": false
     },
     "DecisionRequestResult": {

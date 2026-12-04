@@ -925,8 +925,8 @@ async def test_client_decision_configuration_and_answers(
     browser, _ = _browser_handle()
 
     def decide(request: DecisionRequest, context: DecisionContext) -> DecisionResult:
-        assert request.state[0].root.text == "save billing settings"
-        question = request.questions[0].root
+        assert request.state[0].text == "save billing settings"
+        question = request.questions[0]
         assert isinstance(question, DecisionChoiceQuestion)
         assert question.instructions == "Choose the matching option"
         assert question.criteria[0].id == "none"

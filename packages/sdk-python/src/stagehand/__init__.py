@@ -36,14 +36,12 @@ from ._generated.models import (
     DecisionAnswer,
     DecisionBooleanAnswer,
     DecisionBooleanQuestion,
-    DecisionChoice,
     DecisionChoiceAnswer,
     DecisionChoiceProbability,
     DecisionChoiceQuestion,
-    DecisionQuestion,
+    DecisionCriterion,
     DecisionRefusalAnswer,
     DecisionRequestMetadata,
-    DecisionStatePart,
     DecisionTextStatePart,
     DecisionUsage,
     DomainPolicy,
@@ -93,8 +91,10 @@ from .client_types import (
 from .decision import (
     DecisionCallback,
     DecisionContext,
+    DecisionQuestion,
     DecisionRequest,
     DecisionResult,
+    DecisionStatePart,
 )
 from .extension_assets import get_extension_archive
 from .file_upload import FileInput, FilePayload
@@ -147,7 +147,7 @@ __all__ = [
     "DomainPolicyInput",
     "DefaultExtract",
     "ClientDecisionModel",
-    "DecisionChoice",
+    "DecisionCriterion",
     "DecisionAnswer",
     "DecisionBooleanAnswer",
     "DecisionBooleanQuestion",

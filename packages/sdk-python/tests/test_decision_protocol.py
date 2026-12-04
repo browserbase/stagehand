@@ -93,11 +93,11 @@ def test_capability_reference_cannot_include_provider_secrets() -> None:
 )
 def test_invalid_choice_fields_are_rejected(fields: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
-        models.DecisionChoice.model_validate({"id": "route", **fields})
+        models.DecisionCriterion.model_validate({"id": "route", **fields})
 
 
 def test_choice_constructor_omits_absent_description() -> None:
-    choice = models.DecisionChoice(id="route")
+    choice = models.DecisionCriterion(id="route")
     assert choice.model_dump(mode="json", exclude_unset=True) == {"id": "route"}
     choice.description = "Route to support"
     assert choice.model_dump(mode="json", exclude_unset=True) == {
@@ -141,7 +141,7 @@ def test_generic_duplicate_question_ids_are_rejected(parsed: bool) -> None:
 def test_generic_duplicate_criterion_ids_are_rejected(parsed: bool) -> None:
     criterion = {"id": "same"}
     if parsed:
-        criterion = models.DecisionChoice.model_validate(criterion)
+        criterion = models.DecisionCriterion.model_validate(criterion)
     with pytest.raises(ValidationError, match="criterion IDs must be unique"):
         models.DecisionChoiceQuestion.model_validate({
             **GENERIC_REQUEST["questions"][0],
@@ -234,3 +234,58 @@ def test_decision_capability_reference_round_trips_limits() -> None:
     }
     parsed = models.ClientDecisionModelReference.model_validate(wire)
     assert parsed.model_dump(mode="json", exclude_unset=True) == wire
+
+
+@pytest.mark.parametrize(
+    "metadata", [{"source": "waitForReady"}, {"source": "getByPrompt", "operation": "upload"}]
+)
+def test_metadata_operation_is_optional(metadata: dict[str, object]) -> None:
+    parsed = models.DecisionRequestMetadata.model_validate(metadata)
+    assert parsed.model_dump(exclude_unset=True) == metadata
+    request = models.DecisionRequestParams.model_validate({**GENERIC_REQUEST, "metadata": metadata})
+    assert request.metadata is not None
+    assert request.metadata.model_dump(exclude_unset=True) == metadata
+
+
+@pytest.mark.parametrize(
+    "metadata", [{}, {"source": "test", "operation": ""}, {"source": "test", "operation": None}]
+)
+def test_invalid_metadata_is_rejected(metadata: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        models.DecisionRequestMetadata.model_validate(metadata)
+
+
+def test_metadata_assignment_rejects_null_operation() -> None:
+    metadata = models.DecisionRequestMetadata(source="waitForReady")
+    with pytest.raises(ValidationError):
+        metadata.operation = None
+
+
+@pytest.mark.parametrize("probability", [0.2, 0.8])
+@pytest.mark.parametrize("parsed", [False, True])
+def test_probability_ids_must_be_unique_within_an_answer(probability: float, parsed: bool) -> None:
+    scores = [{"id": "7", "probability": 0.2}, {"id": "7", "probability": probability}]
+    if parsed:
+        scores = [models.DecisionChoiceProbability.model_validate(score) for score in scores]
+    with pytest.raises(ValidationError, match="probability IDs must be unique"):
+        models.DecisionChoiceAnswer.model_validate({
+            "question_id": "target",
+            "type": "choice",
+            "choice": "7",
+            "probabilities": scores,
+        })
+
+
+def test_partial_probabilities_do_not_need_to_sum_to_one() -> None:
+    answer = {
+        "question_id": "target",
+        "type": "choice",
+        "choice": "7",
+        "probabilities": [
+            {"id": "7", "probability": 0.2},
+            {"id": "12", "probability": 0.3},
+        ],
+    }
+    assert (
+        models.DecisionChoiceAnswer.model_validate(answer).model_dump(exclude_unset=True) == answer
+    )

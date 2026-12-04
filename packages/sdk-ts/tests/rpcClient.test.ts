@@ -1,5 +1,19 @@
 import { RPCResponseTimeoutError } from "../src/rpcErrors.js";
-import type { DecisionResult, DecisionContext } from "../src/index.js";
+import type {
+  DecisionResult,
+  DecisionContext,
+  DecisionCriterion,
+  DecisionQuestion,
+  DecisionChoiceQuestion,
+  DecisionBooleanQuestion,
+  DecisionAnswer,
+  DecisionChoiceAnswer,
+  DecisionBooleanAnswer,
+  DecisionRefusalAnswer,
+  DecisionChoiceProbability,
+  DecisionStatePart,
+  DecisionTextStatePart,
+} from "../src/index.js";
 import { registerDecisionCancellation, registerDecisionHandler } from "../src/decisionRpc.js";
 import wireFixture from "../../protocol/tests/fixtures/decision-wire.json" with { type: "json" };
 import { nodeBrowserApiPlatform } from "../src/nodeBrowserApiPlatform.js";
@@ -37,6 +51,20 @@ const decisionFixture = {
     timeout_ms: wireFixture.params.timeout_ms,
   },
 };
+
+it("exports the concrete decision types alongside their unions", () => {
+  expectTypeOf<DecisionQuestion>().toEqualTypeOf<
+    DecisionChoiceQuestion | DecisionBooleanQuestion
+  >();
+  expectTypeOf<DecisionAnswer>().toEqualTypeOf<
+    DecisionChoiceAnswer | DecisionBooleanAnswer | DecisionRefusalAnswer
+  >();
+  expectTypeOf<DecisionStatePart>().toEqualTypeOf<DecisionTextStatePart>();
+  expectTypeOf<DecisionChoiceQuestion["criteria"][number]>().toEqualTypeOf<DecisionCriterion>();
+  expectTypeOf<
+    NonNullable<DecisionChoiceAnswer["probabilities"]>[number]
+  >().toEqualTypeOf<DecisionChoiceProbability>();
+});
 
 const UppercaseMethod = {
   name: "test.uppercase",
@@ -174,6 +202,46 @@ describe.each(wireFixture.criteriaSets)(
 );
 
 describe("decision callback lifecycle", () => {
+  it("delivers source-only metadata and rejects duplicate scores returned by the callback", async () => {
+    const transport = new ManualCDPTransport();
+    const client = new RPCClient(transport);
+    const remove = registerDecisionHandler(client, (request) => {
+      expect(request.metadata).toEqual({ source: "waitForReady" });
+      return {
+        answers: [
+          {
+            questionId: "target",
+            type: "choice",
+            choice: "Billing_Save-1",
+            probabilities: [
+              { id: "Billing_Save-1", probability: 0.5 },
+              { id: "Billing_Save-1", probability: 0.5 },
+            ],
+          },
+        ],
+      };
+    });
+    try {
+      await transport.receive({
+        jsonrpc: "2.0",
+        id: 42,
+        method: "decision.request",
+        params: z
+          .record(z.string(), z.json())
+          .parse({ ...decisionFixture.params, metadata: { source: "waitForReady" } }),
+      });
+      expect(transport.sent[0]).toMatchObject({
+        id: 42,
+        error: {
+          message: expect.stringContaining("probability IDs must be unique"),
+        },
+      });
+    } finally {
+      remove();
+      client.close();
+    }
+  });
+
   afterEach(() => vi.useRealTimers());
 
   function setup(timeoutMs?: number) {

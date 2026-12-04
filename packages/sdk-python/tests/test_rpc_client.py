@@ -1055,8 +1055,8 @@ async def test_decision_registration_validates_original_choices_and_unregisters(
 
     async def decide(params: DecisionRequest, context: DecisionContext) -> DecisionResult:
         assert context.request_id == 42
-        assert params.state[0].root.text == fixture["params"]["state"][0]["text"]
-        question = params.questions[0].root
+        assert params.state[0].text == fixture["params"]["state"][0]["text"]
+        question = params.questions[0]
         assert isinstance(question, models.DecisionChoiceQuestion)
         assert question.instructions == fixture["params"]["questions"][0]["instructions"]
         assert [
@@ -1386,6 +1386,12 @@ async def test_generic_decision_round_trips_mixed_questions_and_answers(
     def decide(request: DecisionRequest, context: DecisionContext) -> DecisionResult:
         assert context.request_id == 42
         assert not hasattr(request, "timeout_ms")
+        assert isinstance(request.state[0], models.DecisionTextStatePart)
+        assert request.state[0].type == "text"
+        assert isinstance(request.questions[0], models.DecisionChoiceQuestion)
+        assert isinstance(request.questions[1], models.DecisionBooleanQuestion)
+        assert request.questions[0].criteria[0].id == "Billing_Save-1"
+        assert request.questions[1].type == "boolean"
         assert [part.model_dump(mode="json") for part in request.state] == GENERIC_DECISION_FIXTURE[
             "params"
         ]["state"]
@@ -1575,16 +1581,12 @@ async def test_generic_decision_snapshots_question_ids_types_and_criteria(inject
     client = RPCClient(transport)
 
     def decide(request: DecisionRequest, _: DecisionContext) -> DecisionResult:
-        question = request.questions[0].root
+        question = request.questions[0]
         assert isinstance(question, models.DecisionChoiceQuestion)
         question.id = "injected"
         question.criteria[0].id = "injected-choice"
-        request.questions[1].root = models.DecisionChoiceQuestion.model_validate({
-            "id": "Match_Exists-2",
-            "type": "choice",
-            "instructions": "Pick",
-            "criteria": [{"id": "injected-choice"}],
-        })
+        # Even bypassing assignment validation must not alter the original question type.
+        object.__setattr__(request.questions[1], "type", "choice")
         result = DecisionResult.model_validate(GENERIC_DECISION_FIXTURE["results"][0])
         if injected:
             result.answers[0].root.question_id = "injected"
@@ -1608,17 +1610,24 @@ async def test_generic_decision_snapshots_question_ids_types_and_criteria(inject
         await client.close()
 
 
-async def test_generic_decision_revalidates_mutated_result_probabilities() -> None:
+@pytest.mark.parametrize("probability", [1.1, 0.2])
+async def test_generic_decision_revalidates_mutated_result_probabilities(
+    probability: float,
+) -> None:
     transport = QueueTransport()
     client = RPCClient(transport)
 
-    def decide(_: DecisionRequest, __: DecisionContext) -> DecisionResult:
+    def decide(request: DecisionRequest, _: DecisionContext) -> DecisionResult:
+        assert request.metadata is not None
+        assert request.metadata.model_dump(exclude_unset=True) == {"source": "waitForReady"}
         result = DecisionResult.model_validate(GENERIC_DECISION_FIXTURE["results"][0])
         answer = result.answers[0].root
         assert isinstance(answer, models.DecisionChoiceAnswer)
         assert answer.probabilities is not None
         answer.probabilities.append(
-            models.DecisionChoiceProbability.model_construct(id="Billing_Save-1", probability=1.1)
+            models.DecisionChoiceProbability.model_construct(
+                id="Billing_Save-1", probability=probability
+            )
         )
         return result
 
@@ -1628,10 +1637,17 @@ async def test_generic_decision_revalidates_mutated_result_probabilities() -> No
             "jsonrpc": "2.0",
             "id": 1,
             "method": "decision.request",
-            "params": GENERIC_DECISION_FIXTURE["params"],
+            "params": {
+                **GENERIC_DECISION_FIXTURE["params"],
+                "metadata": {"source": "waitForReady"},
+            },
         })
         response = await asyncio.wait_for(transport.outgoing.get(), 1)
         assert "error" in response
+        if probability == 0.2:
+            assert "probability IDs must be unique" in cast(
+                str, cast(JSON, response["error"])["message"]
+            )
         assert cast(JSON, response["error"])["data"] == {"name": "ValidationError"}
     finally:
         remove()

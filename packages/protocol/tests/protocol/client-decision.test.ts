@@ -9,7 +9,9 @@ import {
 } from "../../schema-registry.js";
 import {
   createDecisionRequestResultSchema,
-  DecisionChoiceSchema,
+  DecisionCriterionSchema,
+  DecisionChoiceAnswerSchema,
+  DecisionRequestMetadataSchema,
   DecisionRequestParamsSchema,
   ClientDecisionModelReferenceSchema,
   DecisionRequestResultSchema,
@@ -18,10 +20,60 @@ import {
 } from "../../schemas.js";
 
 describe("client decision protocol", () => {
+  it("allows source-only metadata and preserves optional operation values", () => {
+    for (const metadata of [
+      { source: "waitForReady" },
+      { source: "getByPrompt", operation: "upload" },
+    ]) {
+      expect(DecisionRequestMetadataSchema.parse(metadata)).toEqual(metadata);
+      expect(
+        DecisionRequestParamsSchema.parse({ ...parseGenericRequest(), metadata }).metadata,
+      ).toEqual(metadata);
+    }
+  });
+
+  it.each([{ source: "test", operation: "" }, { source: "test", operation: null }, {}])(
+    "rejects invalid metadata: %j",
+    (metadata) => {
+      expect(DecisionRequestMetadataSchema.safeParse(metadata).success).toBe(false);
+    },
+  );
+
+  it.each([0.2, 0.8])(
+    "rejects repeated probability IDs even with probability %s",
+    (probability) => {
+      const answer = {
+        questionId: "target",
+        type: "choice",
+        choice: "7",
+        probabilities: [
+          { id: "7", probability: 0.2 },
+          { id: "7", probability },
+        ],
+      };
+      expect(() => DecisionChoiceAnswerSchema.parse(answer)).toThrow(
+        "probability IDs must be unique",
+      );
+    },
+  );
+
+  it("allows partial scores without requiring their sum to be one", () => {
+    const answer = {
+      questionId: "target",
+      type: "choice",
+      choice: "7",
+      probabilities: [
+        { id: "7", probability: 0.2 },
+        { id: "12", probability: 0.3 },
+      ],
+    };
+    expect(DecisionChoiceAnswerSchema.parse(answer)).toEqual(answer);
+  });
+
   it.each([{ id: "" }, { description: "" }, { description: null }, { description: 42 }])(
     "rejects malformed choice evidence: %j",
     (fields) => {
-      expect(DecisionChoiceSchema.safeParse({ id: "route", ...fields }).success).toBe(false);
+      expect(DecisionCriterionSchema.safeParse({ id: "route", ...fields }).success).toBe(false);
     },
   );
 

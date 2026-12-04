@@ -2,6 +2,7 @@ import type {
   DecisionChoiceQuestion,
   DecisionRequestParams,
 } from "@browserbasehq/stagehand-protocol/types";
+import { STAGEHAND_PROTOCOL_VERSION } from "@browserbasehq/stagehand-protocol/schemas";
 import type { z } from "zod/v4";
 import type { RPCMethod } from "@browserbasehq/stagehand-protocol/json-rpc/schemas";
 import { trace } from "@opentelemetry/api";
@@ -392,6 +393,15 @@ describe("scoped APC candidates in Chrome", () => {
   describe("public prompt actions", () => {
     function publicPage() {
       const runtime = createStagehandRuntime();
+      runtime.state.setState({
+        status: "initialized",
+        initParams: {
+          protocolVersion: STAGEHAND_PROTOCOL_VERSION,
+          clientInfo: { name: "test", version: "1" },
+          logLevel: "off",
+          decisionModel: { source: "client", supports: ["choice", "boolean"] },
+        },
+      });
       vi.spyOn(runtime, "resolveUnderstudyPage").mockReturnValue(page);
       const choose = vi.spyOn(runtime, "decide").mockImplementation(async (input) => ({
         answers: [

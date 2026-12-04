@@ -404,7 +404,7 @@ describe("client decision requests", () => {
       };
       if (error) {
         await expect(run()).rejects.toThrow(error);
-        expect(capture).toHaveBeenCalledOnce();
+        expect(capture).not.toHaveBeenCalled();
         expect(decide).not.toHaveBeenCalled();
         expect(action).not.toHaveBeenCalled();
         expect(
@@ -431,7 +431,7 @@ describe("client decision requests", () => {
             id: "match",
             type: "boolean",
             instructions: expect.stringContaining(
-              "Does any of the supplied candidate elements match",
+              "Does any element marked with an [ID] in the tree match",
             ),
           },
         ],

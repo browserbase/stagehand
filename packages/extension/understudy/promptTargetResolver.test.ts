@@ -143,7 +143,9 @@ describe("prompt target resolution", () => {
     expect(input.questions[1]).toEqual({
       id: "match",
       type: "boolean",
-      instructions: expect.stringContaining("Does any of the supplied candidate elements match"),
+      instructions: expect.stringContaining(
+        "Does any element marked with an [ID] in the tree match",
+      ),
     });
     for (const question of input.questions) {
       expect(question.instructions).toContain("click action");
@@ -248,22 +250,23 @@ describe("prompt target resolution", () => {
   });
 
   it.each([
-    "click",
-    "sendClickEvent",
-    "fill",
-    "type",
-    "selectOption",
-    "setInputFiles",
-    "hover",
-    "scrollTo",
-  ] as const)(
-    "uses the requested %s operation for eligibility & instructions",
-    async (operation) => {
-      await resolver.resolve({ ...request, operation }, progress);
-      expect(query.mock.calls[0]![1].operation).toBe(operation);
-      expect(choose.mock.calls[0]![0].questions[0]!.instructions).toContain(`${operation} action`);
-    },
-  );
+    ["click", "click"],
+    ["sendClickEvent", "click"],
+    ["fill", "fill"],
+    ["type", "type"],
+    ["selectOption", "select"],
+    ["setInputFiles", "upload"],
+    ["hover", "hover"],
+    ["scrollTo", "scroll"],
+  ] as const)("uses %s eligibility and the public %s action name", async (operation, action) => {
+    await resolver.resolve({ ...request, operation }, progress);
+    expect(query.mock.calls[0]![1].operation).toBe(operation);
+    const input = choose.mock.calls[0]![0];
+    expect(input.metadata).toEqual({ source: "getByPrompt", operation: action });
+    for (const question of input.questions) {
+      expect(question.instructions).toContain(`take the ${action} action`);
+    }
+  });
 
   it("rejects a missing candidate identity before invoking the callback", async () => {
     candidates.targetsById = new Map();

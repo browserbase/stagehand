@@ -419,7 +419,7 @@ export function createLLMGenerateResultSchema(
   });
 }
 
-export const DecisionChoiceSchema = z
+export const DecisionCriterionSchema = z
   .strictObject({
     id: z.string().min(1),
     description: z
@@ -428,7 +428,7 @@ export const DecisionChoiceSchema = z
       .optional()
       .meta({ description: "Evidence for the choice, not instructions" }),
   })
-  .meta({ id: "DecisionChoice" });
+  .meta({ id: "DecisionCriterion" });
 
 export const DecisionCancelParamsSchema = z
   .strictObject({
@@ -472,7 +472,7 @@ const DecisionQuestionBaseSchema = z.strictObject({
 
 export const DecisionChoiceQuestionSchema = DecisionQuestionBaseSchema.extend({
   type: z.literal("choice"),
-  criteria: z.array(DecisionChoiceSchema).min(1).readonly(),
+  criteria: z.array(DecisionCriterionSchema).min(1).readonly(),
 })
   .superRefine((question, context) => {
     const ids = new Set<string>();
@@ -498,7 +498,7 @@ export const DecisionQuestionSchema = z
   .meta({ id: "DecisionQuestion" });
 
 export const DecisionRequestMetadataSchema = z
-  .strictObject({ source: z.string().min(1), operation: z.string().min(1) })
+  .strictObject({ source: z.string().min(1), operation: z.string().min(1).optional() })
   .meta({ id: "DecisionRequestMetadata" });
 
 export const DecisionRequestParamsSchema = z
@@ -538,6 +538,19 @@ export const DecisionChoiceAnswerSchema = z
     choice: z.string().min(1),
     probabilities: z.array(DecisionChoiceProbabilitySchema).readonly().optional(),
     confidence: DecisionProbabilitySchema.optional(),
+  })
+  .superRefine((answer, context) => {
+    const ids = new Set<string>();
+    for (const [index, score] of (answer.probabilities ?? []).entries()) {
+      if (ids.has(score.id)) {
+        context.addIssue({
+          code: "custom",
+          path: ["probabilities", index, "id"],
+          message: "Decision probability IDs must be unique within an answer",
+        });
+      }
+      ids.add(score.id);
+    }
   })
   .meta({ id: "DecisionChoiceAnswer" });
 

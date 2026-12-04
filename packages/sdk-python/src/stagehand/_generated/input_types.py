@@ -247,11 +247,6 @@ class DecisionBooleanQuestion(TypedDict):
     type: Literal["boolean"]
 
 
-class DecisionChoice(TypedDict):
-    id: str
-    description: NotRequired[str]
-
-
 class DecisionChoiceProbability(TypedDict):
     id: str
     probability: float
@@ -265,11 +260,16 @@ class DecisionChoiceAnswer(TypedDict):
     confidence: NotRequired[float]
 
 
+class DecisionCriterion(TypedDict):
+    id: str
+    description: NotRequired[str]
+
+
 class DecisionChoiceQuestion(TypedDict):
     id: str
     instructions: str
     type: Literal["choice"]
-    criteria: list[DecisionChoice]
+    criteria: list[DecisionCriterion]
 
 
 class DecisionModelLimits(TypedDict):
@@ -299,7 +299,7 @@ DecisionAnswer: TypeAlias = DecisionChoiceAnswer | DecisionBooleanAnswer | Decis
 
 class DecisionRequestMetadata(TypedDict):
     source: str
-    operation: str
+    operation: NotRequired[str]
 
 
 class DecisionTextStatePart(TypedDict):

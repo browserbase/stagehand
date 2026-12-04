@@ -1701,8 +1701,8 @@ A `DecisionRequest` contains shared evidence and a list of questions:
 | Field | Meaning |
 | --- | --- |
 | `state` | Shared evidence as typed parts. Currently each part is `{ type: "text", text }`. Prompt locators supply a scoped page tree with selectable element IDs. |
-| `questions` | Questions with unique `id` values, a `type`, and `instructions`. A `choice` question also has `criteria`: entries with unique string IDs and optional descriptions, `{ id, description? }`. A `boolean` question asks for a probability. |
-| `metadata` | Optional object with `source` and `operation`. Prompt locators send `{ source: "getByPrompt", operation: "click" }` for a click. |
+| `questions` | Questions with unique `id` values, a `type`, and `instructions`. A `choice` question also has `criteria`: `DecisionCriterion` entries with unique string IDs and optional descriptions, `{ id, description? }`. A `boolean` question asks for a probability. |
+| `metadata` | Optional object with required `source` and optional `operation`. Prompt locators send `{ source: "getByPrompt", operation: "click" }` for a click. |
 
 For example, a prompt locator asks which candidate to select and whether any candidate matches:
 
@@ -1719,7 +1719,7 @@ For example, a prompt locator asks which candidate to select and whether any can
     {
       "id": "match",
       "type": "boolean",
-      "instructions": "Does any candidate match the request to save billing settings?"
+      "instructions": "Does any element marked with an [ID] in the tree match the request to save billing settings?"
     }
   ],
   "metadata": { "source": "getByPrompt", "operation": "click" }
@@ -1731,8 +1731,8 @@ Return a `DecisionResult` with exactly one answer per question. Answers are matc
 and criterion IDs unchanged; they belong to the request and must not be hard-coded.
 
 - A `choice` answer returns `choice`, one of that question's criterion IDs. It may also
-  include `probabilities`, a list of `{ id, probability }` entries for supplied criteria,
-  and `confidence`.
+  include `probabilities`, a list of `{ id, probability }` entries with unique IDs for
+  supplied criteria, and `confidence`.
 - A `boolean` answer returns `probability`, the probability that the answer is yes.
 - A refusal is `{ questionId, type: "refusal" }` for the question the model declined to answer.
   If your callback cannot answer the request at all, throw an error.
@@ -1776,9 +1776,24 @@ result = DecisionResult.model_validate({
 })
 ```
 
-Python's `request.state` and `request.questions` are tuples of generated models. Access
-a state part or question's fields through `.root`, for example `request.state[0].root.text`
-or `request.questions[0].root.type`. A choice question exposes `.root.criteria`.
+Python's `request.state` and `request.questions` contain concrete models: access
+`request.state[0].text`, `request.questions[0].type`, and a choice question's `.criteria`
+directly. Use `isinstance(question, DecisionChoiceQuestion)` to narrow a question's type.
+
+For `source: "getByPrompt"`, `metadata.operation` uses the same action names in both SDKs:
+
+| Action | `operation` |
+| --- | --- |
+| `click()`, `sendClickEvent()` / `send_click_event()` | `click` |
+| `fill()` | `fill` |
+| `type()` | `type` |
+| `selectOption()` / `select_option()` | `select` |
+| `setInputFiles()` / `set_input_files()` | `upload` |
+| `hover()` | `hover` |
+| `scrollTo()` / `scroll_to()` | `scroll` |
+
+These values describe action categories; `click` covers both physical clicks and click
+events. Other sources may omit `operation` when it does not apply.
 
 ### Register a callback
 
@@ -1870,8 +1885,10 @@ stagehand = await Stagehand.create(
 `maxQuestions` / `max_questions` limits the total questions in a request. Limits must
 be positive integers; an omitted limit imposes no cap. `supports` must be nonempty.
 
-Stagehand checks capabilities before invoking the callback. An unsupported question
-type or exceeded limit fails with a configuration error. Prompt locators require both
+Stagehand checks capabilities before invoking the callback. For prompt locators, it checks
+configuration, supported types, and the two-question requirement before scope resolution
+or capture; it checks the choice count after discovering eligible candidates. An unsupported
+question type or exceeded limit fails with a configuration error. Prompt locators require both
 `choice` and `boolean` and capacity for two questions, so `supports: ["choice"]` or a
 `maxQuestions` / `max_questions` limit of 1 cannot handle them.
 

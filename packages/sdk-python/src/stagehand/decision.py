@@ -3,13 +3,18 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import TypeAlias
 
 from ._generated.models import (
-    DecisionQuestion,
+    DecisionBooleanQuestion,
+    DecisionChoiceQuestion,
     DecisionRequestMetadata,
     DecisionRequestResult,
-    DecisionStatePart,
+    DecisionTextStatePart,
 )
+
+DecisionQuestion: TypeAlias = DecisionChoiceQuestion | DecisionBooleanQuestion
+DecisionStatePart: TypeAlias = DecisionTextStatePart
 
 
 @dataclass(frozen=True)

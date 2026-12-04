@@ -122,6 +122,7 @@ class DecisionOptionsValidation(WireModel):
         "reasoning_tokens",
         "cached_input_tokens",
         "metadata",
+        "operation",
         "probabilities",
         "confidence",
         "limits",
@@ -135,6 +136,16 @@ class DecisionOptionsValidation(WireModel):
         if value is None:
             raise ValueError("Decision options must be omitted rather than null")
         return value
+
+
+class DecisionChoiceAnswerValidation(DecisionOptionsValidation):
+    @field_validator("probabilities", check_fields=False)
+    @classmethod
+    def require_unique_probability_ids(cls, scores: list[BaseModel]) -> list[BaseModel]:
+        ids = [score.model_dump()["id"] for score in scores]
+        if len(set(ids)) != len(ids):
+            raise ValueError("Decision probability IDs must be unique within an answer")
+        return scores
 
 
 class DecisionChoiceQuestionValidation(DecisionOptionsValidation):

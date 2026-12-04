@@ -73,7 +73,11 @@ def register_decision_handler(
             if callback_context.remaining_ms() == 0:
                 raise TimeoutError("Decision timed out")
             result = decide(
-                DecisionRequest(tuple(params.state), tuple(params.questions), params.metadata),
+                DecisionRequest(
+                    tuple(part.root for part in params.state),
+                    tuple(question.root for question in params.questions),
+                    params.metadata,
+                ),
                 callback_context,
             )
             if inspect.isawaitable(result):

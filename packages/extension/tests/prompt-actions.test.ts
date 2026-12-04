@@ -2,23 +2,40 @@ import * as browserApi from "@browserbasehq/stagehand-browser-api/page";
 import type { StagehandCommandClient } from "@browserbasehq/stagehand-browser-api/commandClient";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  ClientDecisionModelReference,
   DecisionRequestResult,
   StagehandRpcRequest,
 } from "@browserbasehq/stagehand-protocol/types";
 import { encodeWireValue } from "@browserbasehq/stagehand-protocol/json-rpc/wire-casing";
+import { STAGEHAND_PROTOCOL_VERSION } from "@browserbasehq/stagehand-protocol/schemas";
 import { DecisionModelNotConfiguredError } from "../clients/decisionClient.js";
 import { createStagehandRuntime } from "../runtime.js";
 import { RPCRouter } from "../rpcRouter.js";
 import * as apc from "../understudy/annotatedPageContent/query.js";
 import type { CDPSessionLike } from "../understudy/cdp.js";
 import { Frame } from "../understudy/frame.js";
+import { FrameChainResolver } from "../understudy/frameChainResolver.js";
 import { Locator } from "../understudy/locator.js";
 import type { Page } from "../understudy/page.js";
 import { Progress } from "../understudy/progress.js";
 import { PromptTargetLocator } from "../understudy/promptLocator.js";
 
-function setup() {
+function setup(
+  decisionModel: ClientDecisionModelReference | null = {
+    source: "client",
+    supports: ["choice", "boolean"],
+  },
+) {
   const runtime = createStagehandRuntime();
+  runtime.state.setState({
+    status: "initialized",
+    initParams: {
+      protocolVersion: STAGEHAND_PROTOCOL_VERSION,
+      clientInfo: { name: "test", version: "1" },
+      logLevel: "off",
+      ...(decisionModel ? { decisionModel } : {}),
+    },
+  });
   const send = vi.fn(async (method: string, params?: Record<string, unknown>): Promise<unknown> => {
     if (method === "DOM.resolveNode") return { object: { objectId: "selected-node" } };
     if (method === "Runtime.callFunctionOn") {
@@ -85,14 +102,23 @@ afterEach(() => {
 const actions = [
   {
     operation: "click",
+    decisionOperation: "click",
     method: "locator.click",
     fields: { options: { button: "right", clickCount: 2 } },
     args: [{ button: "right", clickCount: 2 }],
     result: { clicked: true },
   },
-  { operation: "hover", method: "locator.hover", fields: {}, args: [], result: { hovered: true } },
+  {
+    operation: "hover",
+    decisionOperation: "hover",
+    method: "locator.hover",
+    fields: {},
+    args: [],
+    result: { hovered: true },
+  },
   {
     operation: "fill",
+    decisionOperation: "fill",
     method: "locator.fill",
     fields: { value: "hello" },
     args: ["hello"],
@@ -100,6 +126,7 @@ const actions = [
   },
   {
     operation: "type",
+    decisionOperation: "type",
     method: "locator.type",
     fields: { text: "hello", options: { delay: 10 } },
     args: ["hello", { delay: 10 }],
@@ -107,6 +134,7 @@ const actions = [
   },
   {
     operation: "scrollTo",
+    decisionOperation: "scroll",
     method: "locator.scroll_to",
     fields: { percent: "bottom" },
     args: ["bottom"],
@@ -114,6 +142,7 @@ const actions = [
   },
   {
     operation: "sendClickEvent",
+    decisionOperation: "click",
     method: "locator.send_click_event",
     fields: { options: { bubbles: false, cancelable: false, composed: false, detail: 2 } },
     args: [{ bubbles: false, cancelable: false, composed: false, detail: 2 }],
@@ -121,6 +150,7 @@ const actions = [
   },
   {
     operation: "selectOption",
+    decisionOperation: "select",
     method: "locator.select_option",
     fields: { values: ["pro"] },
     args: [["pro"]],
@@ -128,6 +158,7 @@ const actions = [
   },
   {
     operation: "setInputFiles",
+    decisionOperation: "upload",
     method: "locator.set_input_files",
     fields: {
       files: [{ name: "secret.txt", data: "c2VjcmV0", mimeType: "text/plain", lastModified: 123 }],
@@ -147,9 +178,63 @@ const actions = [
 ] as const;
 
 describe("terminal prompt action dispatch", () => {
+  it.each<{
+    name: string;
+    decisionModel: ClientDecisionModelReference | null;
+    error: string;
+  }>([
+    { name: "missing callback", decisionModel: null, error: "not configured" },
+    {
+      name: "choice-only callback",
+      decisionModel: { source: "client", supports: ["choice"] },
+      error: 'requires type "boolean"',
+    },
+    {
+      name: "boolean-only callback",
+      decisionModel: { source: "client", supports: ["boolean"] },
+      error: 'requires type "choice"',
+    },
+    {
+      name: "one-question limit",
+      decisionModel: {
+        source: "client",
+        supports: ["choice", "boolean"],
+        limits: { maxQuestions: 1 },
+      },
+      error: "maxQuestions limit of 1",
+    },
+  ])(
+    "rejects $name before resolving an empty scope or capturing an empty page",
+    async ({ decisionModel, error }) => {
+      const { dispatch, query, choose, send } = setup(decisionModel);
+      const scopes = vi
+        .spyOn(FrameChainResolver.prototype, "resolve")
+        .mockResolvedValue({ mode: "all", targets: [] });
+      query.mockResolvedValue({
+        tree: "",
+        candidates: [],
+        targetsById: new Map(),
+        unresolvedCount: 0,
+      });
+      for (const prompt of [
+        { value: "save" },
+        {
+          value: "save",
+          prefix: { steps: [{ type: "query", selector: { kind: "css", value: ".missing" } }] },
+        },
+      ]) {
+        await expect(dispatch("locator.click", { prompt })).rejects.toThrow(error);
+      }
+      expect(scopes).not.toHaveBeenCalled();
+      expect(query).not.toHaveBeenCalled();
+      expect(choose).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(actions)(
     "delegates $operation once with its original arguments & exact target",
-    async ({ operation, method, fields, args, result }) => {
+    async ({ operation, decisionOperation, method, fields, args, result }) => {
       const { dispatch, query, choose, send } = setup();
       let actionProgress: Progress | undefined;
       const action = vi.spyOn(Locator.prototype, operation).mockImplementation(async function (
@@ -177,16 +262,16 @@ describe("terminal prompt action dispatch", () => {
           {
             id: "target",
             type: "choice",
-            instructions: expect.stringContaining(`${operation} action`),
+            instructions: expect.stringContaining(`${decisionOperation} action`),
             criteria: [{ id: "save" }],
           },
           {
             id: "match",
             type: "boolean",
-            instructions: expect.stringContaining(`${operation} action`),
+            instructions: expect.stringContaining(`${decisionOperation} action`),
           },
         ],
-        metadata: { source: "getByPrompt", operation },
+        metadata: { source: "getByPrompt", operation: decisionOperation },
       });
       expect(JSON.stringify(choose.mock.calls[0]![0])).not.toContain("secret");
       expect(send).toHaveBeenCalledWith("DOM.resolveNode", { backendNodeId: 42 });
