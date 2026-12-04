@@ -248,7 +248,7 @@ const text = await locator.textContent();
 
 ## scrollTo()
 
-Scroll the matched element to a percentage of its range.
+Scroll the matched element to a percentage of its range. Resolves once the element has finished scrolling.
 
 ```typescript
 await locator.scrollTo(50);
@@ -860,7 +860,7 @@ text = await locator.text_content()
 
 ## scroll_to()
 
-Scroll the matched element to a percentage of its range.
+Scroll the matched element to a percentage of its range. Resolves once the element has finished scrolling.
 
 ```python
 await locator.scroll_to(50)
@@ -1528,7 +1528,7 @@ fmt.Println(text)
 
 ## ScrollTo()
 
-Scroll the matched element to a percentage of its range.
+Scroll the matched element to a percentage of its range. Resolves once the element has finished scrolling.
 
 ```go
 if err := locator.ScrollTo(ctx, stagehand.NumericScrollPercent(50)); err != nil {
