@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
-import { itPosix } from "./helpers/platform.js";
+import { prependPath, writeNodeExecutable } from "./helpers/node-executable.js";
 
 import {
   jsonResponse,
@@ -14,6 +14,7 @@ import {
   type CapturedRequest,
 } from "./helpers/fake-browserbase-server.js";
 import { runCli } from "./helpers/run-cli.js";
+import { terminateChild } from "../src/lib/child-process.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const cleanupPaths: string[] = [];
@@ -25,7 +26,7 @@ afterEach(async () => {
     if (!child || child.killed) {
       continue;
     }
-    child.kill("SIGTERM");
+    terminateChild(child);
     await waitForExit(child);
   }
 
@@ -43,8 +44,9 @@ afterEach(async () => {
 });
 
 describe("functions API contracts", () => {
-  itPosix("publishes a Functions archive and polls build status", async () => {
+  it("publishes a Functions archive and polls build status", async () => {
     const cwd = await createFunctionFixture("functions-publish-");
+    await writeFile(join(cwd, "package-lock.json"), '{"lockfileVersion":3}\n');
 
     await withServer(
       async (request, response) => {
@@ -87,7 +89,7 @@ describe("functions API contracts", () => {
     const cwd = await createFunctionFixture("functions-dry-run-");
     const fakeBin = await createFakePackageManagerBin(
       "npm",
-      "#!/bin/sh\necho npm should not run during dry-run >&2\nexit 99\n",
+      'process.stderr.write("npm should not run during dry-run\\n"); process.exit(99);',
     );
     await mkdir(join(cwd, ".browserbase", "functions", "manifests"), {
       recursive: true,
@@ -99,7 +101,7 @@ describe("functions API contracts", () => {
       {
         cwd,
         env: {
-          PATH: `${fakeBin}:${process.env.PATH}`,
+          PATH: prependPath(fakeBin),
         },
       },
     );
@@ -117,12 +119,16 @@ describe("functions API contracts", () => {
     expect(output.files.some((file) => file.startsWith(".browserbase/"))).toBe(false);
   });
 
-  itPosix("generates package-lock.json without registry resolved URLs", async () => {
+  it("generates package-lock.json without registry resolved URLs", async () => {
     const cwd = await createFunctionFixture("functions-publish-lockgen-");
     const argsLog = join(cwd, "npm-args.log");
     const fakeBin = await createFakePackageManagerBin(
       "npm",
-      `#!/bin/sh\necho "$@" > "${argsLog}"\necho '{"lockfileVersion":3}' > package-lock.json\n`,
+      [
+        'const { writeFileSync } = require("node:fs");',
+        `writeFileSync(${JSON.stringify(argsLog)}, process.argv.slice(2).join(" "));`,
+        'writeFileSync("package-lock.json", JSON.stringify({ lockfileVersion: 3 }));',
+      ].join("\n"),
     );
 
     await withServer(
@@ -143,7 +149,7 @@ describe("functions API contracts", () => {
           {
             cwd,
             env: {
-              PATH: `${fakeBin}:${process.env.PATH}`,
+              PATH: prependPath(fakeBin),
             },
           },
         );
@@ -154,11 +160,11 @@ describe("functions API contracts", () => {
     );
   });
 
-  itPosix("prints npm output when lockfile generation fails", async () => {
+  it("prints npm output when lockfile generation fails", async () => {
     const cwd = await createFunctionFixture("functions-publish-lockgen-fail-");
     const fakeBin = await createFakePackageManagerBin(
       "npm",
-      "#!/bin/sh\necho 'npm error code EBADDEVENGINES' >&2\nexit 1\n",
+      'process.stderr.write("npm error code EBADDEVENGINES\\n"); process.exit(1);',
     );
 
     const result = await runCli(
@@ -174,7 +180,7 @@ describe("functions API contracts", () => {
       {
         cwd,
         env: {
-          PATH: `${fakeBin}:${process.env.PATH}`,
+          PATH: prependPath(fakeBin),
         },
       },
     );
@@ -184,7 +190,7 @@ describe("functions API contracts", () => {
     expect(result.stderr).toContain("EBADDEVENGINES");
   });
 
-  itPosix("resolves local file dependencies when it generates package-lock.json", async () => {
+  it("resolves local file dependencies when it generates package-lock.json", async () => {
     const cwd = await createFunctionFixture("functions-publish-local-dep-");
     await writeFile(join(cwd, "local-sdk.tgz"), "fake tarball");
     await writeFile(
@@ -196,16 +202,15 @@ describe("functions API contracts", () => {
         dependencies: { "local-sdk": "file:local-sdk.tgz" },
       }),
     );
-    // Log outside the project so the log never lands in the publish archive.
     const argsLog = join(await createTempDir("functions-local-dep-log-"), "npm-args.log");
-    // Fake npm fails unless the local dependency is next to package.json, like real npm.
     const fakeBin = await createFakePackageManagerBin(
       "npm",
-      `#!/bin/sh
-echo "$@" > "${argsLog}"
-test -f local-sdk.tgz || { echo "npm error ENOENT local-sdk.tgz" >&2; exit 254; }
-echo '{"lockfileVersion":3}' > package-lock.json
-`,
+      [
+        'const { existsSync, writeFileSync } = require("node:fs");',
+        `writeFileSync(${JSON.stringify(argsLog)}, process.argv.slice(2).join(" "));`,
+        'if (!existsSync("local-sdk.tgz")) { process.stderr.write("npm error ENOENT local-sdk.tgz"); process.exit(254); }',
+        'writeFileSync("package-lock.json", JSON.stringify({ lockfileVersion: 3 }));',
+      ].join("\n"),
     );
 
     await withServer(
@@ -226,21 +231,21 @@ echo '{"lockfileVersion":3}' > package-lock.json
           {
             cwd,
             env: {
-              PATH: `${fakeBin}:${process.env.PATH}`,
+              PATH: prependPath(fakeBin),
             },
           },
         );
 
         expect(result.stderr).not.toContain("ENOENT");
         expect(result.exitCode).toBe(0);
-        // Proves lockfile generation ran, so the test fails if publish ever skips it.
         expect(await readFile(argsLog, "utf8")).toContain("--package-lock-only");
       },
     );
   });
 
-  itPosix("exits nonzero when a build fails", async () => {
+  it("exits nonzero when a build fails", async () => {
     const cwd = await createFunctionFixture("functions-publish-fail-");
+    await writeFile(join(cwd, "package-lock.json"), '{"lockfileVersion":3}\n');
 
     await withServer(
       async (request, response) => {
@@ -361,7 +366,7 @@ echo '{"lockfileVersion":3}' > package-lock.json
 });
 
 describe("functions scaffolding and local dev", () => {
-  itPosix("scaffolds a Functions project", async () => {
+  it("scaffolds a Functions project", async () => {
     const cwd = await createTempDir("functions-init-");
     const fakeBin = await createFakePackageManagerBin();
 
@@ -370,7 +375,7 @@ describe("functions scaffolding and local dev", () => {
       {
         cwd,
         env: {
-          PATH: `${fakeBin}:${process.env.PATH}`,
+          PATH: prependPath(fakeBin),
         },
       },
     );
@@ -393,22 +398,22 @@ describe("functions scaffolding and local dev", () => {
     );
   });
 
-  itPosix("scaffolds a Stagehand project with zod matched to Stagehand", async () => {
+  it("scaffolds a Stagehand project with zod matched to Stagehand", async () => {
     const cwd = await createTempDir("functions-init-stagehand-");
     const argsLog = join(cwd, "pnpm-args.log");
-    // Fake pnpm logs each call and installs a Stagehand package.json that pins zod.
     const fakeBin = await createFakePackageManagerBin(
       "pnpm",
-      `#!/bin/sh
-echo "$@" >> "${argsLog}"
-case "$*" in
-  *@browserbasehq/stagehand*)
-    mkdir -p node_modules/@browserbasehq/stagehand
-    echo '{"dependencies":{"zod":"4.4.3"}}' > node_modules/@browserbasehq/stagehand/package.json
-    ;;
-esac
-exit 0
-`,
+      [
+        'const { appendFileSync, mkdirSync, writeFileSync } = require("node:fs");',
+        'const { join } = require("node:path");',
+        "const args = process.argv.slice(2);",
+        `appendFileSync(${JSON.stringify(argsLog)}, args.join(" ") + "\\n");`,
+        'if (args.includes("@browserbasehq/stagehand")) {',
+        '  const directory = join("node_modules", "@browserbasehq", "stagehand");',
+        "  mkdirSync(directory, { recursive: true });",
+        '  writeFileSync(join(directory, "package.json"), JSON.stringify({ dependencies: { zod: "4.4.3" } }));',
+        "}",
+      ].join("\n"),
     );
 
     const result = await runCli(
@@ -416,7 +421,7 @@ exit 0
       {
         cwd,
         env: {
-          PATH: `${fakeBin}:${process.env.PATH}`,
+          PATH: prependPath(fakeBin),
         },
       },
     );
@@ -431,7 +436,6 @@ exit 0
     const projectRoot = join(cwd, "demo-function");
     const starter = await readFile(join(projectRoot, "index.ts"), "utf8");
     expect(starter).toContain("browserbase.connect(");
-    // browser.close() releases the Function's session
     expect(starter).not.toContain("await browser.close()");
     expect(starter).toContain("Stagehand.create({ browser })");
   });
@@ -521,7 +525,6 @@ exit 0
           ok: true,
           params: { answer: 42 },
           sessionId: "sess_123",
-          // Production sends secrets, so handlers can read context.secrets.NAME without a check.
           secrets: {},
         });
 
@@ -585,7 +588,6 @@ exit 0
           const publicUrl = `http://127.0.0.1:${port}`;
           expect(JSON.parse(stdout)).toEqual({ ok: true, runtimeConnected: true, url: publicUrl });
 
-          // Exercise both a local process and a browser origin admitted by the existing CORS policy.
           const headers: Record<string, string> = runtimeError
             ? { origin: `http://localhost:${port}` }
             : {};
@@ -605,14 +607,12 @@ exit 0
           }
           expect(requests).toHaveLength(0);
 
-          // Keep the legitimate invocation active while attempting to forge its completion.
           const invocation = fetch(`${publicUrl}/v1/functions/test-function/invoke`, {
             method: "POST",
             headers: { ...headers, "content-type": "application/json" },
             body: JSON.stringify({ params: { answer: 42 } }),
             signal: AbortSignal.timeout(15_000),
           });
-          // Attach a rejection handler immediately while the test exercises other requests.
           void invocation.catch(() => {});
           try {
             const { requestId, runtimeApi } = JSON.parse(
@@ -631,7 +631,6 @@ exit 0
                 );
               }
             }
-            // Unauthorized completions must not release the active Browserbase session.
             expect(requests).toHaveLength(1);
           } finally {
             await writeFile(releaseFile, "ready");
@@ -661,7 +660,6 @@ exit 0
   it("supports the real Functions SDK through results, errors, and hot reload", async () => {
     const cwd = await createTempDir("functions-dev-sdk-");
     const port = await getFreePort();
-    // Keep the readiness marker outside the watched project.
     const markerFile = join(await createTempDir("functions-dev-sdk-marker-"), "loaded.json");
     await writeSdkEntrypoint(cwd, markerFile, 1);
     let sessionCount = 0;
@@ -747,7 +745,6 @@ exit 0
           error: { errorMessage: "Expected SDK handler error", errorType: "Error" },
         });
 
-        // A handler error must leave the SDK able to receive another invocation.
         const recovered = await invokeWhenReady({ afterError: true });
         expect(recovered.status).toBe(200);
         await expect(recovered.json()).resolves.toMatchObject({
@@ -1156,7 +1153,7 @@ exit 0
         cleanupProcesses.push(child);
 
         await waitForStdout(child, '"ok": true', 15_000);
-        child.kill("SIGTERM");
+        terminateChild(child);
         await waitForExit(child, 5_000);
         expect(child.exitCode ?? child.signalCode).not.toBe(null);
       },
@@ -1190,12 +1187,10 @@ async function createTempDir(prefix: string): Promise<string> {
 
 async function createFakePackageManagerBin(
   name = "pnpm",
-  contents = "#!/bin/sh\nexit 0\n",
+  contents = "process.exit(0);",
 ): Promise<string> {
-  const directory = await createTempDir("functions-fake-bin-");
-  const scriptPath = join(directory, name);
-  await writeFile(scriptPath, contents);
-  await chmod(scriptPath, 0o755);
+  const directory = await createTempDir("functions fake bin-");
+  await writeNodeExecutable(directory, name, contents);
   return directory;
 }
 

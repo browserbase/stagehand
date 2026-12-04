@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  browserSessionLostError,
   CodeModeRunInputSchema,
   DEFAULT_ARTIFACT_DIRECTORY,
   FACADE_AGENT_INSTRUCTIONS,
@@ -15,6 +16,8 @@ import {
   STALE_SNAPSHOT_ID_ERROR,
   explicitSnapshotActionsEnabled,
   facadeAgentInstructions,
+  screenshotArtifactWriteError,
+  staleSnapshotIdError,
 } from "../src/facade/contract.js";
 import { StagehandFacadeConfigError, stagehandFacadeConfigFromEnv } from "../src/facade/config.js";
 
@@ -132,7 +135,6 @@ describe("Stagehand facade contract", () => {
     expect(tools[0].description).toContain('Prefer "actions" with snapshot IDs');
     expect(tools[1].description).toContain("before acting by ID");
     expect(tools[2].description).toContain("before reporting done");
-    // Same input schemas — prompt-only variant, not a new surface.
     expect(tools.map((t) => t.inputSchema)).toEqual(FACADE_TOOLS.map((t) => t.inputSchema));
     expect(facadeToolsFor("legacy", { EXPLICIT_SNAPSHOT_ACTIONS: "1" })).toBe(FACADE_LEGACY_TOOLS);
   });
@@ -214,6 +216,20 @@ describe("Stagehand facade contract", () => {
     );
     expect(STALE_SNAPSHOT_ID_ERROR).toBe(
       'Snapshot ID "${id}" is stale or not actionable; call snapshot again.',
+    );
+  });
+
+  it("inserts facade error values literally", () => {
+    const value = "$'$`$&$$";
+
+    expect(staleSnapshotIdError(value)).toBe(
+      `Snapshot ID "${value}" is stale or not actionable; call snapshot again.`,
+    );
+    expect(screenshotArtifactWriteError(value)).toBe(
+      `Screenshot artifact could not be written (${value}).`,
+    );
+    expect(browserSessionLostError(value)).toBe(
+      `Browser session lost (${value}). The task cannot continue; report your final result now.`,
     );
   });
 
