@@ -417,11 +417,14 @@ export class LifecycleWatcher {
     const commandedLoaderId = this.commandedLoaderId;
     if (!commandedLoaderId) return;
     const commandedStartSequence = this.crossDocumentStarts.get(commandedLoaderId);
+    // The command reply can precede its start event. Until that event arrives,
+    // recorded starts cannot be classified as earlier or later than the command.
+    if (commandedStartSequence === undefined) return;
 
     for (const [loaderId, startSequence] of this.crossDocumentStarts) {
       if (loaderId === commandedLoaderId) continue;
       // A command replaces earlier navigations; only a later start can interrupt it.
-      if (commandedStartSequence !== undefined && startSequence < commandedStartSequence) {
+      if (startSequence < commandedStartSequence) {
         continue;
       }
       if (commandedCommitSequence !== undefined && startSequence > commandedCommitSequence) {

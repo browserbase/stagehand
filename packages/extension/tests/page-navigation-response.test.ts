@@ -1,5 +1,6 @@
 import type { Protocol } from "devtools-protocol";
 import { describe, expect, it } from "vitest";
+import { TimeoutError } from "../errors.js";
 import type { StagehandLogger } from "../logger.js";
 import type { CDPSessionLike, CdpConnection } from "../understudy/cdp.js";
 import { executionContexts } from "../understudy/executionContextRegistry.js";
@@ -16,6 +17,7 @@ type NavigationOptions = {
   historyRewriteBeforeCommit?: boolean;
   navigationError?: string;
   navigationType?: Protocol.Page.FrameStartedNavigatingEvent["navigationType"];
+  omitCommandedStart?: boolean;
   omitLoaderId?: boolean;
   precedingUrl?: string;
   precedingCommit?: boolean;
@@ -24,6 +26,7 @@ type NavigationOptions = {
   skipCommandedCommit?: boolean;
   restoredLoaderId?: string;
   sameDocument?: boolean;
+  startTiming?: "commandAfterReply" | "allAfterReply";
   status?: number;
   synchronousResponse?: boolean;
   unrelatedRequestDisposition?: Protocol.Page.ClientNavigationDisposition;
@@ -37,6 +40,7 @@ class NavigationCDPSession implements CDPSessionLike {
   currentUrl = "https://example.test/current";
   readyState = "complete";
   readonly committedUrls: string[] = [];
+  readonly startedUrls: string[] = [];
   navigationOptions: NavigationOptions = {};
   historyEntries: Protocol.Page.NavigationEntry[] = [];
   historyIndex = -1;
@@ -162,6 +166,7 @@ class NavigationCDPSession implements CDPSessionLike {
       startedLoaderId: string,
       navigationType: Protocol.Page.FrameStartedNavigatingEvent["navigationType"],
     ) => {
+      this.startedUrls.push(startedUrl);
       this.emit<Protocol.Page.FrameStartedNavigatingEvent>("Page.frameStartedNavigating", {
         frameId: MAIN_FRAME_ID,
         url: startedUrl,
@@ -192,7 +197,8 @@ class NavigationCDPSession implements CDPSessionLike {
       });
     };
 
-    if (options.precedingUrl) {
+    const emitPrecedingNavigation = () => {
+      if (!options.precedingUrl) return;
       const precedingLoaderId = `${loaderId}-preceding`;
       if (!options.precedingStartUnobserved) {
         emitFrameRequested(options.precedingUrl);
@@ -201,29 +207,37 @@ class NavigationCDPSession implements CDPSessionLike {
       if (options.precedingCommit) {
         emitFrameNavigated(options.precedingUrl, precedingLoaderId);
       }
-    }
+    };
+    if (options.startTiming === "allAfterReply") setTimeout(emitPrecedingNavigation, 0);
+    else emitPrecedingNavigation();
 
-    emitFrameStarted(
-      finalUrl,
-      loaderId,
-      options.navigationType ?? (options.sameDocument ? "sameDocument" : "differentDocument"),
-    );
+    const emitNavigationStarts = () => {
+      if (!options.omitCommandedStart) {
+        emitFrameStarted(
+          finalUrl,
+          loaderId,
+          options.navigationType ?? (options.sameDocument ? "sameDocument" : "differentDocument"),
+        );
+      }
 
-    if (options.historyRewriteBeforeCommit) {
-      const rewrittenUrl = "https://example.test/outgoing#state";
-      emitFrameRequested(rewrittenUrl);
-      emitFrameStarted(rewrittenUrl, "outgoing-loader", "sameDocument");
-      this.emit<Protocol.Page.NavigatedWithinDocumentEvent>("Page.navigatedWithinDocument", {
-        frameId: MAIN_FRAME_ID,
-        url: rewrittenUrl,
-        navigationType: "historyApi",
-      });
-    }
+      if (options.historyRewriteBeforeCommit) {
+        const rewrittenUrl = "https://example.test/outgoing#state";
+        emitFrameRequested(rewrittenUrl);
+        emitFrameStarted(rewrittenUrl, "outgoing-loader", "sameDocument");
+        this.emit<Protocol.Page.NavigatedWithinDocumentEvent>("Page.navigatedWithinDocument", {
+          frameId: MAIN_FRAME_ID,
+          url: rewrittenUrl,
+          navigationType: "historyApi",
+        });
+      }
 
-    if (options.replacementUrl) {
-      emitFrameRequested(options.replacementUrl);
-      emitFrameStarted(options.replacementUrl, replacementLoaderId, "differentDocument");
-    }
+      if (options.replacementUrl) {
+        emitFrameRequested(options.replacementUrl);
+        emitFrameStarted(options.replacementUrl, replacementLoaderId, "differentDocument");
+      }
+    };
+    if (options.startTiming) setTimeout(emitNavigationStarts, 0);
+    else emitNavigationStarts();
 
     if (options.synchronousResponse) emitResponse();
 
@@ -594,6 +608,95 @@ describe("Page navigation responses", () => {
       expect(session.committedUrls).toHaveLength(1);
     },
   );
+
+  it.each(["commandAfterReply", "allAfterReply"] as const)(
+    "waits for the commanded start before judging an earlier navigation (%s)",
+    async (startTiming) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = {
+        precedingUrl: "https://example.test/preceding",
+        startTiming,
+      };
+      const page = createPage(session);
+
+      const response = await page.goto("https://example.test/destination");
+
+      expect(response?.url()).toBe("https://example.test/destination");
+      expect(session.committedUrls).toStrictEqual(["https://example.test/destination"]);
+    },
+  );
+
+  it.each(["commandAfterReply", "allAfterReply"] as const)(
+    "rejects a later replacement after the commanded start arrives late (%s)",
+    async (startTiming) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = {
+        precedingUrl: "https://example.test/preceding",
+        replacementUrl: "https://example.test/replacement",
+        skipCommandedCommit: true,
+        startTiming,
+      };
+      const page = createPage(session);
+
+      await expect(
+        page.goto("https://example.test/destination", { timeout: 1_000 }),
+      ).rejects.toThrow("Navigation was interrupted by another navigation");
+      expect(session.startedUrls).toStrictEqual([
+        "https://example.test/preceding",
+        "https://example.test/destination",
+        "https://example.test/replacement",
+      ]);
+      expect(session.committedUrls).not.toContain("https://example.test/destination");
+    },
+  );
+
+  it.each(["commandAfterReply", "allAfterReply"] as const)(
+    "reports a browser navigation failure without waiting for a delayed start (%s)",
+    async (startTiming) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = {
+        precedingUrl: "https://example.test/preceding",
+        navigationError: "net::ERR_ABORTED",
+        skipCommandedCommit: true,
+        startTiming,
+      };
+      const page = createPage(session);
+
+      await expect(page.goto("https://example.test/destination")).rejects.toThrow(
+        "net::ERR_ABORTED",
+      );
+      expect(session.startedUrls).not.toContain("https://example.test/destination");
+    },
+  );
+
+  it("accepts the commanded commit when its start event is missing", async () => {
+    const session = new NavigationCDPSession();
+    session.navigationOptions = {
+      precedingUrl: "https://example.test/preceding",
+      omitCommandedStart: true,
+    };
+    const page = createPage(session);
+
+    const response = await page.goto("https://example.test/destination");
+
+    expect(response?.url()).toBe("https://example.test/destination");
+    expect(session.committedUrls).toStrictEqual(["https://example.test/destination"]);
+  });
+
+  it("times out instead of accepting a replacement when the commanded start is missing", async () => {
+    const session = new NavigationCDPSession();
+    session.navigationOptions = {
+      replacementUrl: "https://example.test/replacement",
+      omitCommandedStart: true,
+      skipCommandedCommit: true,
+    };
+    const page = createPage(session);
+
+    await expect(page.goto("https://example.test/destination", { timeout: 100 })).rejects.toThrow(
+      TimeoutError,
+    );
+    expect(session.committedUrls).toStrictEqual(["https://example.test/replacement"]);
+  });
 
   it.each(navigationMethods)(
     "does not adopt a preceding commit before %s starts",
