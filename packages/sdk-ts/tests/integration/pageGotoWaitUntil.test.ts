@@ -13,6 +13,8 @@ describe("Page navigation waitUntil", () => {
   let stagehand: Stagehand;
   let onPageNavigationReady: (() => void) | undefined;
   let releasePageNavigation: (() => void) | undefined;
+  let onDelayedLinkRequested: (() => void) | undefined;
+  let releaseDelayedLink: (() => void) | undefined;
 
   beforeAll(async () => {
     fixtureServer = await startFixtureServer({
@@ -26,7 +28,14 @@ describe("Page navigation waitUntil", () => {
       },
       "/replacement": "<!doctype html><title>replacement</title>",
       "/link-source": `<!doctype html><title>source</title>
-        <a href="/delayed-document">Open the delayed page</a>`,
+        <a href="/pending-link-document">Open the delayed page</a>`,
+      "/pending-link-document": async () => {
+        await new Promise<void>((resolve) => {
+          releaseDelayedLink = resolve;
+          onDelayedLinkRequested?.();
+        });
+        return "<!doctype html><title>delayed</title>";
+      },
       "/page-navigation-source": `<!doctype html><title>source</title><button>Continue</button>
         <script>
           fetch("/navigation-trigger").then(() => location.href = "/replacement");
@@ -129,18 +138,29 @@ describe("Page navigation waitUntil", () => {
     "completes %s after clicking a delayed link",
     async (method) => {
       const page = await firstPage(stagehand);
-      await page.goto(`${fixtureServer.url}link-source`);
-      await page.locator("a").click();
+      const requested = new Promise<void>((resolve) => {
+        onDelayedLinkRequested = resolve;
+      });
+      try {
+        await page.goto(`${fixtureServer.url}link-source`);
+        await page.locator("a").click();
+        await requested;
 
-      const response =
-        method === "goto"
-          ? await page.goto(`${fixtureServer.url}replacement`, { waitUntil: "load" })
-          : await page.reload({ waitUntil: "load" });
+        // Keep the earlier navigation pending until the replacement command finishes.
+        const response =
+          method === "goto"
+            ? await page.goto(`${fixtureServer.url}replacement`, { waitUntil: "load" })
+            : await page.reload({ waitUntil: "load" });
 
-      expect(response?.status()).toBe(200);
-      await expect(page.url()).resolves.toBe(response?.url());
-      await expect(page.evaluate("document.readyState")).resolves.toBe("complete");
-      if (method === "goto") await expect(page.title()).resolves.toBe("replacement");
+        expect(response?.status()).toBe(200);
+        await expect(page.url()).resolves.toBe(response?.url());
+        await expect(page.evaluate("document.readyState")).resolves.toBe("complete");
+        await expect(page.title()).resolves.toBe(method === "goto" ? "replacement" : "source");
+      } finally {
+        releaseDelayedLink?.();
+        releaseDelayedLink = undefined;
+        onDelayedLinkRequested = undefined;
+      }
     },
   );
 

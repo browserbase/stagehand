@@ -12,6 +12,7 @@ type NavigationOptions = {
   finalUrl?: string;
   finishAfterLifecycle?: boolean;
   followupUrl?: string;
+  followupRequested?: boolean;
   historyRewriteBeforeCommit?: boolean;
   navigationError?: string;
   navigationType?: Protocol.Page.FrameStartedNavigatingEvent["navigationType"];
@@ -25,6 +26,7 @@ type NavigationOptions = {
   sameDocument?: boolean;
   status?: number;
   synchronousResponse?: boolean;
+  unrelatedRequestDisposition?: Protocol.Page.ClientNavigationDisposition;
 };
 
 class NavigationCDPSession implements CDPSessionLike {
@@ -143,12 +145,15 @@ class NavigationCDPSession implements CDPSessionLike {
       });
     };
 
-    const emitFrameRequested = (requestedUrl: string) => {
+    const emitFrameRequested = (
+      requestedUrl: string,
+      disposition: Protocol.Page.ClientNavigationDisposition = "currentTab",
+    ) => {
       this.emit<Protocol.Page.FrameRequestedNavigationEvent>("Page.frameRequestedNavigation", {
         frameId: MAIN_FRAME_ID,
         reason: "scriptInitiated",
         url: requestedUrl,
-        disposition: "currentTab",
+        disposition,
       });
     };
 
@@ -244,8 +249,13 @@ class NavigationCDPSession implements CDPSessionLike {
 
       let lifecycleUrl = finalUrl;
       let lifecycleLoaderId = committedLoaderId;
-      if (options.followupUrl) {
+      if (options.followupUrl && options.followupRequested !== false) {
         emitFrameRequested(options.followupUrl);
+      }
+      if (options.unrelatedRequestDisposition) {
+        emitFrameRequested("https://example.test/separate", options.unrelatedRequestDisposition);
+      }
+      if (options.followupUrl) {
         emitFrameStarted(options.followupUrl, followupLoaderId, "differentDocument");
         emitFrameNavigated(options.followupUrl, followupLoaderId);
         lifecycleUrl = options.followupUrl;
@@ -523,6 +533,55 @@ describe("Page navigation responses", () => {
       "https://example.test/followup",
     ]);
   });
+
+  it.each(["newTab", "newWindow", "download"] as const)(
+    "does not let a %s request excuse a later current-tab interruption",
+    async (disposition) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = {
+        unrelatedRequestDisposition: disposition,
+        followupUrl: "https://example.test/replacement",
+        followupRequested: false,
+      };
+      const page = createPage(session);
+
+      await expect(page.goto("https://example.test/destination")).rejects.toThrow(
+        "Navigation was interrupted by another navigation",
+      );
+    },
+  );
+
+  it.each(["newTab", "newWindow", "download"] as const)(
+    "completes the commanded navigation despite a %s request",
+    async (disposition) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = { unrelatedRequestDisposition: disposition };
+      const page = createPage(session);
+
+      const response = await page.goto("https://example.test/destination");
+
+      expect(response?.url()).toBe("https://example.test/destination");
+      expect(session.committedUrls).toStrictEqual(["https://example.test/destination"]);
+    },
+  );
+
+  it.each(["newTab", "newWindow", "download"] as const)(
+    "preserves a current-tab follow-up requested before a %s request",
+    async (disposition) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = {
+        followupUrl: "https://example.test/followup",
+        unrelatedRequestDisposition: disposition,
+      };
+      const page = createPage(session);
+
+      await expect(page.goto("https://example.test/destination")).resolves.not.toBeNull();
+      expect(session.committedUrls).toStrictEqual([
+        "https://example.test/destination",
+        "https://example.test/followup",
+      ]);
+    },
+  );
 
   it.each(navigationMethods)(
     "does not treat a preceding navigation as an interruption of %s",

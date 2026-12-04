@@ -172,6 +172,8 @@ export class LifecycleWatcher {
   installSessionListeners(): void {
     const onFrameRequestedNavigation = (evt: Protocol.Page.FrameRequestedNavigationEvent) => {
       if (evt?.frameId !== this.page.mainFrameId()) return;
+      // Requests targeting another tab, window, or a download cannot explain this frame's next start.
+      if (evt.disposition !== "currentTab") return;
       this.rendererNavigationRequested = true;
     };
 
