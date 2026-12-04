@@ -107,6 +107,8 @@ describe("Page WebMCP tool discovery", () => {
               annotations: {
                 readOnly: true,
                 untrustedContent: true,
+                consequential: true,
+                debugging: true,
                 autosubmit: false,
               },
               frameId: "frame-1",
@@ -141,6 +143,8 @@ describe("Page WebMCP tool discovery", () => {
         annotations: {
           readOnly: true,
           untrustedContent: true,
+          consequential: true,
+          debugging: true,
           autosubmit: false,
         },
         frameId: "frame-1",
@@ -162,15 +166,19 @@ describe("Page WebMCP tool discovery", () => {
     await page.subscribeWebMCPToolsChanged(listener);
     const identity = { name: "search", frameId: "frame-1" };
     const originalIdentity = { ...identity, toolId: "original" };
-    const original = { ...originalIdentity, description: "Search" };
-    const replacement = { ...original, toolId: "replacement" };
+    const original = {
+      ...originalIdentity,
+      description: "Search",
+      annotations: { consequential: false },
+    };
+    const replacement = { ...original, toolId: "replacement", annotations: { debugging: false } };
 
     session.emit("WebMCP.toolsAdded", { tools: [original] });
     session.emit("WebMCP.toolsAdded", { tools: [replacement] });
     session.emit("WebMCP.toolsRemoved", { tools: [originalIdentity] });
 
-    await expect(page.listWebMCPTools({ timeout: 0 })).resolves.toEqual([replacement]);
-    expect(listener.mock.calls.map(([{ event, tools }]) => ({ event, tools }))).toEqual([
+    await expect(page.listWebMCPTools({ timeout: 0 })).resolves.toStrictEqual([replacement]);
+    expect(listener.mock.calls.map(([{ event, tools }]) => ({ event, tools }))).toStrictEqual([
       { event: "toolsadded", tools: [original] },
       { event: "toolsremoved", tools: [originalIdentity] },
       { event: "toolsadded", tools: [replacement] },

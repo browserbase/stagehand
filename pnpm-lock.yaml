@@ -335,8 +335,8 @@ catalogs:
       specifier: ^7.0.6
       version: 7.0.6
     devtools-protocol:
-      specifier: ^0.0.1740066
-      version: 0.0.1740066
+      specifier: ^0.0.1756183
+      version: 0.0.1756183
     dotenv:
       specifier: ^17.4.2
       version: 17.4.2
@@ -959,7 +959,7 @@ importers:
         version: 7.0.155(zod@4.6.6)
       devtools-protocol:
         specifier: 'catalog:'
-        version: 0.0.1740066
+        version: 0.0.1756183
       zod:
         specifier: 'catalog:'
         version: 4.6.6
@@ -5409,8 +5409,8 @@ packages:
   devtools-protocol@0.0.1642743:
     resolution: {integrity: sha512-vTCGze95hGFayPNUXv2H/3cNt/Kqv3J7XqS519j7U8HYhmtD6+eVEPHp6nRHD64dDXJ022TU4reAYhjYyuxm8Q==}
 
-  devtools-protocol@0.0.1740066:
-    resolution: {integrity: sha512-eRiboX7pr1ex7j6c2VBWZNs8pXbbVT6AoKDanmdYMzyDPXdPx9UUHtI7mVz+4uh8/TT85R5VYqAAZugvsbyOjQ==}
+  devtools-protocol@0.0.1756183:
+    resolution: {integrity: sha512-ZRO5szxXXxeeNmZUfcbfsOan1hXrnluXbFxyYUDUeXrEGn1uUEgMueLfqzOPgWHHiMj0/j67OufnzNY366ccpQ==}
 
   didyoumean@1.2.2:
     resolution: {integrity: sha512-gxtyfqMg7GKyhQmb056K7M3xszy/myH8w+B4RT+QXBQsvAOdc3XymqDDPHx1BgPgsdAA5SIifona89YtRATDzw==}
@@ -14278,7 +14278,7 @@ snapshots:
 
   devtools-protocol@0.0.1642743: {}
 
-  devtools-protocol@0.0.1740066: {}
+  devtools-protocol@0.0.1756183: {}
 
   didyoumean@1.2.2: {}
 
