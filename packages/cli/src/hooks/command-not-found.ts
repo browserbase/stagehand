@@ -7,6 +7,18 @@ function toSpaced(commandId: string): string {
   return commandId.replaceAll(":", " ");
 }
 
+function hasArgumentAfterCommand(commandId: string): boolean {
+  // oclif gives `tab list all` and `tab:list:all` the same id. Match whole
+  // input tokens, leaving at least one token after the command.
+  let remaining = commandId;
+  for (const token of process.argv.slice(2, -1)) {
+    if (token === remaining) return true;
+    if (!remaining.startsWith(`${token}:`)) return false;
+    remaining = remaining.slice(token.length + 1);
+  }
+  return false;
+}
+
 const hook: Hook.CommandNotFound = async function ({ config, id }) {
   let attempted = "";
   let suggestion: string | null = null;
@@ -25,8 +37,12 @@ const hook: Hook.CommandNotFound = async function ({ config, id }) {
 
     const displayAttempted = toSpaced(attempted || (id.split(":")[0] ?? id));
     const command = suggestion === attempted ? config.findCommand(attempted) : undefined;
-    // oclif folds a positional argument into the id of a command that takes none.
-    if (command && Object.keys(command.args).length === 0 && id.startsWith(`${attempted}:`)) {
+    if (
+      command &&
+      Object.keys(command.args).length === 0 &&
+      id.startsWith(`${attempted}:`) &&
+      hasArgumentAfterCommand(attempted)
+    ) {
       message = `Unexpected argument: ${id.slice(attempted.length + 1)}`;
       process.stderr.write(
         `"${config.bin} ${displayAttempted}" takes no positional arguments. Run ${config.bin} ${displayAttempted} --help for usage.\n`,
