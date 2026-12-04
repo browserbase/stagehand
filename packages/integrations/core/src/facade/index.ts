@@ -49,14 +49,26 @@ export {
   type FacadeEnv,
 } from "./contract.js";
 export {
+  FACADE_KEEPER_PAGE_URL,
+  FACADE_REUSABLE_KEEPER_PAGE_URL,
   StagehandFacadeCleanupError,
   StagehandFacadeExecutionError,
   StagehandFacadeInputError,
   StagehandFacadeTools,
   StagehandFacadeSessionLostError,
   type StagehandFacadeRunReport,
+  type StagehandFacadeScreenshot,
+  type StagehandFacadeScreenshotArtifact,
   type StagehandFacadeToolsOptions,
 } from "./tools.js";
+export {
+  MAX_SCREENSHOT_SIDE_PX,
+  captureScreenshotWithinBase64Budget,
+  imageDimensions,
+  screenshotBase64BudgetFromArgs,
+  type ScreenshotOptions,
+  type TransportSafeScreenshot,
+} from "./screenshot-transport.js";
 export {
   DEFAULT_BROWSERBASE_SESSION_TIMEOUT_SECONDS,
   MAX_BROWSERBASE_SESSION_TIMEOUT_SECONDS,

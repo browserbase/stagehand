@@ -17,11 +17,13 @@ import {
   type FacadeSessionLoss,
 } from "../src/facade/contract.js";
 import {
+  FACADE_REUSABLE_KEEPER_PAGE_URL,
   StagehandFacadeInputError,
   StagehandFacadeSessionLostError,
   StagehandFacadeCleanupError,
   StagehandFacadeTools,
   type StagehandFacadeRunReport,
+  type StagehandFacadeScreenshotArtifact,
 } from "../src/facade/tools.js";
 
 type FakePage = ReturnType<typeof createFakePage>;
@@ -776,6 +778,88 @@ describe("StagehandFacadeTools keeper tab", () => {
     const tools = new StagehandFacadeTools(stagehand, { keeperPage: false });
     await tools.run(`return 1;`);
     expect(context.newPage).not.toHaveBeenCalled();
+  });
+
+  it("discovers and reuses a tagged keeper tab across stateless instances when keeperPage is 'reuse'", async () => {
+    const page = createFakePage("https://example.com");
+    const reusableKeeper = {
+      ...createFakePage(FACADE_REUSABLE_KEEPER_PAGE_URL),
+      pageId: "reusable-keeper",
+    };
+    const { stagehand, context, experimentalBatch } = createFakeStagehand(page);
+    context.pages.mockResolvedValueOnce([page]);
+    context.newPage.mockResolvedValueOnce(reusableKeeper);
+
+    const firstPodTools = new StagehandFacadeTools(stagehand, { keeperPage: "reuse" });
+    await firstPodTools.run(`return "pod-a";`);
+    expect(context.newPage).toHaveBeenCalledTimes(1);
+    expect(context.newPage).toHaveBeenCalledWith(FACADE_REUSABLE_KEEPER_PAGE_URL);
+    expect(context.setActivePage).toHaveBeenCalledWith(page);
+    expect(experimentalBatch.mock.calls[0]?.[1]).toStrictEqual({
+      hiddenPageIds: ["reusable-keeper"],
+    });
+
+    // Second stateless instance connects to the same browser where the keeper already exists
+    context.pages.mockResolvedValue([page, reusableKeeper]);
+    const secondPodTools = new StagehandFacadeTools(stagehand, { keeperPage: "reuse" });
+    await secondPodTools.run(`return "pod-b";`);
+    expect(context.newPage).toHaveBeenCalledTimes(1);
+    expect(experimentalBatch.mock.calls[1]?.[1]).toStrictEqual({
+      hiddenPageIds: ["reusable-keeper"],
+    });
+  });
+
+  it("hands validated screenshot artifacts to onScreenshotArtifacts without touching disk", async () => {
+    const page = createFakePage("https://example.com");
+    const { stagehand } = createFakeStagehand(page);
+    const nonExistentRoot = path.join(os.tmpdir(), `facade-no-disk-${Date.now()}`);
+    const received: StagehandFacadeScreenshotArtifact[] = [];
+    const tools = new StagehandFacadeTools(stagehand, {
+      artifactRoot: nonExistentRoot,
+      keeperPage: false,
+      onScreenshotArtifacts: (artifacts) => {
+        received.push(...artifacts);
+      },
+    });
+    const png = Buffer.from(PNG_BYTES).toString("base64");
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString("base64");
+    const artifacts = JSON.stringify([
+      { path: "shots/first.png", base64: png },
+      { path: "/tmp/second.jpg", base64: jpeg },
+    ]);
+
+    await expect(tools.run(`runtime.artifacts = () => ${artifacts}; return "ok";`)).resolves.toBe(
+      "ok",
+    );
+    expect(received).toEqual([
+      { path: "shots/first.png", data: png, mimeType: "image/png" },
+      { path: "/tmp/second.jpg", data: jpeg, mimeType: "image/jpeg" },
+    ]);
+    await expect(fsp.lstat(nonExistentRoot)).rejects.toThrow(/ENOENT/u);
+  });
+
+  it("rejects invalid artifacts before invoking onScreenshotArtifacts", async () => {
+    const page = createFakePage("https://example.com");
+    const { stagehand } = createFakeStagehand(page);
+    const onScreenshotArtifacts = vi.fn();
+    const tools = new StagehandFacadeTools(stagehand, {
+      keeperPage: false,
+      onScreenshotArtifacts,
+    });
+    const notImage = Buffer.from("not-an-image").toString("base64");
+    const png = Buffer.from(PNG_BYTES).toString("base64");
+
+    await expect(
+      tools.run(
+        `runtime.artifacts = () => ${JSON.stringify([{ path: "bad.png", base64: notImage }])}; return "ok";`,
+      ),
+    ).rejects.toThrow(SCREENSHOT_ARTIFACT_CONTENT_ERROR);
+    await expect(
+      tools.run(
+        `runtime.artifacts = () => ${JSON.stringify([{ path: "bad\0.png", base64: png }])}; return "ok";`,
+      ),
+    ).rejects.toThrow(SCREENSHOT_ARTIFACT_PATH_ERROR);
+    expect(onScreenshotArtifacts).not.toHaveBeenCalled();
   });
 });
 
