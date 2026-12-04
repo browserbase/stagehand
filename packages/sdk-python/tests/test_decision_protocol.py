@@ -208,7 +208,7 @@ def test_metadata_assignment_rejects_null_operation() -> None:
         metadata.operation = None
 
 
-def test_partial_probabilities_do_not_need_to_sum_to_one() -> None:
+def test_probability_structure_is_validated_separately_from_the_request() -> None:
     answer = {
         "type": "choice",
         "choice": "7",

@@ -1513,7 +1513,11 @@ async def test_generic_decision_scopes_criteria_to_the_answered_question(
     client = RPCClient(transport)
     result = {
         "answers": {
-            "first": {"type": "choice", "choice": choice, "probabilities": {score_id: 0.5}},
+            "first": {
+                "type": "choice",
+                "choice": choice,
+                "probabilities": {"first-only": 0.5, "shared": 0.5, score_id: 0.5},
+            },
             "second": {"type": "choice", "choice": "shared"},
         }
     }
@@ -1612,6 +1616,54 @@ async def test_generic_decision_revalidates_mutated_result_probabilities(
         response = await asyncio.wait_for(transport.outgoing.get(), 1)
         assert "error" in response
         assert cast(JSON, response["error"])["data"] == {"name": "ValidationError"}
+    finally:
+        remove()
+        await client.close()
+
+
+PROBABILITY_CASES = json.loads(
+    (Path(__file__).parents[2] / "protocol/tests/fixtures/decision-probabilities.json").read_text()
+)
+
+
+@pytest.mark.parametrize("case", PROBABILITY_CASES, ids=lambda case: case["name"])
+async def test_choice_probability_distributions(case: dict[str, object]) -> None:
+    transport = QueueTransport()
+    client = RPCClient(transport)
+    result = {
+        "answers": {
+            "target": {
+                "type": "choice",
+                "choice": case["choice"],
+                "confidence": 0,
+                **({"probabilities": case["probabilities"]} if "probabilities" in case else {}),
+            },
+            "match": {"type": "boolean", "probability": 0.2},
+        }
+    }
+    remove = register_decision_handler(client, lambda *_: DecisionResult.model_validate(result))
+    try:
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "decision.request",
+            "params": {
+                "state": [{"type": "text", "text": "Page"}],
+                "questions": {
+                    "target": {
+                        "type": "choice",
+                        "instructions": "Pick",
+                        "criteria": {id: None for id in cast(list[str], case["criteria"])},
+                    },
+                    "match": {"type": "boolean", "instructions": "Match?"},
+                },
+            },
+        })
+        response = await asyncio.wait_for(transport.outgoing.get(), 1)
+        if "error" in case:
+            assert cast(str, case["error"]) in cast(str, cast(JSON, response["error"])["message"])
+        else:
+            assert response["result"] == result
     finally:
         remove()
         await client.close()

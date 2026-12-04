@@ -581,6 +581,38 @@ export function createDecisionRequestResultSchema(
             });
           }
         }
+        if (answer.probabilities !== undefined) {
+          const probabilities = answer.probabilities;
+          for (const criterionId of question.criteria) {
+            if (!Object.hasOwn(probabilities, criterionId)) {
+              context.addIssue({
+                code: "custom",
+                path: ["answers", id, "probabilities", criterionId],
+                message: "Probabilities must include every criterion of the question",
+              });
+            }
+          }
+          const scores = Object.values(probabilities);
+          const total = scores.reduce((sum, probability) => sum + probability, 0);
+          // Allow floating-point addition error at the inclusive rounding boundary.
+          if (Math.abs(total - 1) > 0.01 + Number.EPSILON * scores.length) {
+            context.addIssue({
+              code: "custom",
+              path: ["answers", id, "probabilities"],
+              message: "Choice probabilities must sum to 1 within a tolerance of 0.01",
+            });
+          }
+          if (
+            Object.hasOwn(probabilities, answer.choice) &&
+            scores.some((probability) => probability > probabilities[answer.choice]!)
+          ) {
+            context.addIssue({
+              code: "custom",
+              path: ["answers", id, "choice"],
+              message: "Answered choice must have the highest probability (ties are allowed)",
+            });
+          }
+        }
       }
     }
     for (const id of questions.keys()) {

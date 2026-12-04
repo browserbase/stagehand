@@ -1,0 +1,195 @@
+[
+  {
+    "name": "omitted probabilities",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "firstName"
+  },
+  {
+    "name": "complete distribution",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "firstName",
+    "probabilities": {
+      "firstName": 0.8,
+      "Billing_Save": 0.2
+    }
+  },
+  {
+    "name": "reordered probabilities",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "firstName",
+    "probabilities": {
+      "Billing_Save": 0.2,
+      "firstName": 0.8
+    }
+  },
+  {
+    "name": "empty distribution",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "firstName",
+    "probabilities": {},
+    "error": "include every criterion"
+  },
+  {
+    "name": "missing criterion even when sum is one",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "firstName",
+    "probabilities": {
+      "firstName": 1
+    },
+    "error": "include every criterion"
+  },
+  {
+    "name": "extra criterion",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "firstName",
+    "probabilities": {
+      "firstName": 0.6,
+      "Billing_Save": 0.3,
+      "unknown": 0.1
+    },
+    "error": "Probability ID"
+  },
+  {
+    "name": "sum below tolerance",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "firstName",
+    "probabilities": {
+      "firstName": 0.7,
+      "Billing_Save": 0.28
+    },
+    "error": "sum to 1"
+  },
+  {
+    "name": "sum above tolerance",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "firstName",
+    "probabilities": {
+      "firstName": 0.7,
+      "Billing_Save": 0.32
+    },
+    "error": "sum to 1"
+  },
+  {
+    "name": "lower tolerance boundary",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "firstName",
+    "probabilities": {
+      "firstName": 0.7,
+      "Billing_Save": 0.29
+    }
+  },
+  {
+    "name": "upper tolerance boundary",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "firstName",
+    "probabilities": {
+      "firstName": 0.7,
+      "Billing_Save": 0.31
+    }
+  },
+  {
+    "name": "just below tolerance",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "firstName",
+    "probabilities": {
+      "firstName": 0.7,
+      "Billing_Save": 0.289999
+    },
+    "error": "sum to 1"
+  },
+  {
+    "name": "just above tolerance",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "firstName",
+    "probabilities": {
+      "firstName": 0.7,
+      "Billing_Save": 0.310001
+    },
+    "error": "sum to 1"
+  },
+  {
+    "name": "rounded thirds",
+    "criteria": ["firstName", "Billing_Save", "third"],
+    "choice": "firstName",
+    "probabilities": {
+      "firstName": 0.33,
+      "Billing_Save": 0.33,
+      "third": 0.33
+    }
+  },
+  {
+    "name": "choice is not the highest",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "firstName",
+    "probabilities": {
+      "firstName": 0.2,
+      "Billing_Save": 0.8
+    },
+    "error": "highest probability"
+  },
+  {
+    "name": "first tied choice",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "firstName",
+    "probabilities": {
+      "firstName": 0.5,
+      "Billing_Save": 0.5
+    }
+  },
+  {
+    "name": "second tied choice",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "Billing_Save",
+    "probabilities": {
+      "firstName": 0.5,
+      "Billing_Save": 0.5
+    }
+  },
+  {
+    "name": "nonmaximum tie",
+    "criteria": ["firstName", "Billing_Save", "third"],
+    "choice": "firstName",
+    "probabilities": {
+      "firstName": 0.2,
+      "Billing_Save": 0.2,
+      "third": 0.6
+    },
+    "error": "highest probability"
+  },
+  {
+    "name": "near tie is not a tie",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "firstName",
+    "probabilities": {
+      "firstName": 0.499999,
+      "Billing_Save": 0.500001
+    },
+    "error": "highest probability"
+  },
+  {
+    "name": "zero and one probabilities",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "firstName",
+    "probabilities": {
+      "firstName": 1,
+      "Billing_Save": 0
+    }
+  },
+  {
+    "name": "single criterion",
+    "criteria": ["firstName"],
+    "choice": "firstName",
+    "probabilities": {
+      "firstName": 1
+    }
+  },
+  {
+    "name": "single criterion below tolerance",
+    "criteria": ["firstName"],
+    "choice": "firstName",
+    "probabilities": {
+      "firstName": 0.98
+    },
+    "error": "sum to 1"
+  }
+]

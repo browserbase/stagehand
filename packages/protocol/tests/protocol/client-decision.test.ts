@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import probabilityCases from "../fixtures/decision-probabilities.json" with { type: "json" };
 import fixture from "../fixtures/decision-wire.json" with { type: "json" };
 import { encodeWireValue, wireSchema } from "../../json-rpc/wire-casing.js";
 import {
@@ -151,7 +152,7 @@ describe("client decision protocol", () => {
     ).toBe(false);
   });
 
-  it("allows nullable descriptions and partial probabilities without requiring a sum of one", () => {
+  it("allows nullable descriptions and omitted probabilities", () => {
     const params = DecisionRequestParamsSchema.parse({
       state: [{ type: "text", text: "Tree" }],
       questions: {
@@ -159,9 +160,37 @@ describe("client decision protocol", () => {
       },
     });
     const result = {
-      answers: { target: { type: "choice", choice: "one", probabilities: { one: 0.2 } } },
+      answers: { target: { type: "choice", choice: "one" } },
     };
     expect(createDecisionRequestResultSchema(params).parse(result)).toEqual(result);
+  });
+
+  it.each(probabilityCases)("validates choice distributions: $name", (testCase) => {
+    const params = DecisionRequestParamsSchema.parse({
+      state: [{ type: "text", text: "Page" }],
+      questions: {
+        target: {
+          type: "choice",
+          instructions: "Pick",
+          criteria: Object.fromEntries(testCase.criteria.map((id) => [id, null])),
+        },
+        match: { type: "boolean", instructions: "Match?" },
+      },
+    });
+    const result = {
+      answers: {
+        target: {
+          type: "choice",
+          choice: testCase.choice,
+          confidence: 0,
+          ...("probabilities" in testCase ? { probabilities: testCase.probabilities } : {}),
+        },
+        match: { type: "boolean", probability: 0.2 },
+      },
+    };
+    const validate = createDecisionRequestResultSchema(params);
+    if (testCase.error) expect(() => validate.parse(result)).toThrow(testCase.error);
+    else expect(validate.parse(result)).toEqual(result);
   });
 
   it.each([
@@ -269,8 +298,8 @@ describe("client decision protocol", () => {
       answers: {
         "Target_ID-1": {
           type: "choice",
-          choice: "Billing_Save-1",
-          probabilities: { "Billing_Save-1": probability },
+          choice: probability === 1 ? "Billing_Save-1" : "Profile_Save-2",
+          probabilities: { "Billing_Save-1": probability, "Profile_Save-2": 1 - probability },
           confidence: probability,
         },
         "Match_Exists-2": { type: "boolean", probability },

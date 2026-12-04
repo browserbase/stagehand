@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import math
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -127,6 +129,26 @@ def register_decision_handler(
                         raise ValueError(
                             "Probability ID must belong to the question's supplied criteria"
                         )
+                    if answer.probabilities is not None:
+                        probabilities = answer.probabilities
+                        if probabilities.keys() != criteria:
+                            raise ValueError(
+                                "Probabilities must include every criterion of the question"
+                            )
+                        total = math.fsum(probabilities.values())
+                        # Allow floating-point addition error at the inclusive rounding boundary.
+                        if abs(total - 1) > 0.01 + sys.float_info.epsilon * len(probabilities):
+                            raise ValueError(
+                                "Choice probabilities must sum to 1 within a tolerance of 0.01"
+                            )
+                        if any(
+                            probability > probabilities[answer.choice]
+                            for probability in probabilities.values()
+                        ):
+                            raise ValueError(
+                                "Answered choice must have the highest probability "
+                                "(ties are allowed)"
+                            )
             if answered != questions.keys():
                 raise ValueError("Each decision question must have exactly one answer")
             return validated
