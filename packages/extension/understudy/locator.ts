@@ -11,6 +11,7 @@ import {
   prepareElementForTyping,
   readElementInnerHTML,
   readElementInnerText,
+  readElementPaddingSize,
   readElementInputValue,
   readElementTextContent,
   scrollElementToPercent,
@@ -24,7 +25,10 @@ import {
   type ResolvedNodeBatch,
 } from "./selectorResolver.js";
 import { bytesToBase64, normalizeInputFiles } from "./fileUploadUtils.js";
-import type { MouseButton } from "@browserbasehq/stagehand-protocol/types";
+import type {
+  LocatorClickOptions,
+  LocatorClickPosition,
+} from "@browserbasehq/stagehand-browser-api/locator";
 import type { SetInputFilesArgument } from "../types/private/fileUpload.js";
 import type { NormalizedFilePayload } from "../types/private/locator.js";
 
@@ -333,10 +337,7 @@ export class Locator {
     }
   }
 
-  async click(
-    options?: { button?: MouseButton; clickCount?: number },
-    progress?: Progress,
-  ): Promise<void> {
+  async click(options?: LocatorClickOptions, progress?: Progress): Promise<void> {
     const session = this.frame.session;
     const { objectId } = await this.resolveNode(progress);
 
@@ -354,7 +355,22 @@ export class Locator {
         }),
       );
       if (!box.model) throw new Error(`Element not visible (no box model): ${this.selector}`);
-      const { cx, cy } = this.centerFromBoxContent(box.model.content);
+      let point = this.centerFromBoxContent(box.model.content);
+      if (options?.position) {
+        // The CDP quad includes transforms; offsets are measured in untransformed CSS pixels.
+        const size = await runLocatorStep(progress, "reading padding box dimensions", () =>
+          session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
+            objectId,
+            functionDeclaration: readElementPaddingSize.toString(),
+            returnByValue: true,
+          }),
+        );
+        if (size.exceptionDetails || !size.result.value) {
+          throw new Error(`Unable to read element padding box: ${this.selector}`);
+        }
+        point = this.pointFromBoxQuad(box.model.padding, options.position, size.result.value);
+      }
+      const { cx, cy } = point;
 
       const dispatches: Array<Promise<unknown>> = [];
       dispatches.push(
@@ -847,5 +863,33 @@ export class Locator {
     const cx = (xs[0] + xs[1] + xs[2] + xs[3]) / 4;
     const cy = (ys[0] + ys[1] + ys[2] + ys[3]) / 4;
     return { cx, cy };
+  }
+
+  private pointFromBoxQuad(
+    quad: number[],
+    position: LocatorClickPosition,
+    size: { width: number; height: number },
+  ): { cx: number; cy: number } {
+    if (!quad || quad.length < 8) {
+      throw new Error("Invalid box model padding quad");
+    }
+    if (!Number.isFinite(position.x) || !Number.isFinite(position.y)) {
+      throw new Error("locator().click() position must contain finite x and y values");
+    }
+
+    const [x1, y1, x2, y2, , , x4, y4] = quad;
+    const topX = x2 - x1;
+    const topY = y2 - y1;
+    const leftX = x4 - x1;
+    const leftY = y4 - y1;
+    const { width, height } = size;
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+      throw new Error(`Element not visible (empty box model): ${this.selector}`);
+    }
+
+    return {
+      cx: x1 + (topX / width) * position.x + (leftX / height) * position.y,
+      cy: y1 + (topY / width) * position.x + (leftY / height) * position.y,
+    };
   }
 }

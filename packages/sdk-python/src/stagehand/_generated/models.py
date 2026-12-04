@@ -1227,6 +1227,7 @@ class LocatorClickOptions(WireModel):
     """Milliseconds for the whole locator call. Zero disables the timeout."""
     button: Optional[MouseButton] = None
     click_count: Annotated[Optional[StrictInt], Field(gt=0, le=9007199254740991)] = None
+    position: Optional[LocatorClickPosition] = None
 
 
 class LocatorClickParams1(WireModel):
@@ -1252,6 +1253,15 @@ class LocatorClickParams2(WireModel):
 
 class LocatorClickParams(RootModel[Union[LocatorClickParams1, LocatorClickParams2]]):
     root: Union[LocatorClickParams1, LocatorClickParams2]
+
+
+class LocatorClickPosition(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    x: StrictFloat
+    y: StrictFloat
 
 
 class LocatorClickResult(WireModel):

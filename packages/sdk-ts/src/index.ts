@@ -18,6 +18,7 @@ export {
   type GetByRoleOptions,
   type AriaRole,
   type LocatorClickOptions,
+  type LocatorClickPosition,
   type LocatorHighlightOptions,
   type LocatorSendClickEventOptions,
   type LocatorTypeOptions,
