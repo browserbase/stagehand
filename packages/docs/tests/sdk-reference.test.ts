@@ -5,6 +5,10 @@ import python from "@ast-grep/lang-python";
 import { Lang, parse, registerDynamicLanguage, type SgNode } from "@ast-grep/napi";
 import { createProcessor } from "@mdx-js/mdx";
 import { describe, expect, it } from "vitest";
+import {
+  createDecisionRequestResultSchema,
+  DecisionRequestParamsSchema,
+} from "../../protocol/schemas.js";
 
 registerDynamicLanguage({ python });
 
@@ -205,6 +209,34 @@ const TYPESCRIPT_FIELD_SPELLINGS = uniqueSpellingsByWireName(
 );
 
 describe("SDK reference surface", () => {
+  it("keeps the decision request and result examples valid together", async () => {
+    const source = await readFile(resolve(V4_DOCS_ROOT, "configuration/models.mdx"), "utf8");
+    const section = source.split("## Decision model callbacks\n")[1]?.split("\n## ")[0];
+    expect(section).toBeDefined();
+    const tree = createProcessor({ format: "mdx" }).parse(section!) as MdxNode;
+    const examples = findNodeValues(tree, "code")
+      .filter((code) => code.trimStart().startsWith("{"))
+      .map((code) => JSON.parse(code));
+    expect(examples).toHaveLength(2);
+    const request = DecisionRequestParamsSchema.parse(examples[0]);
+    expect(request.questions.map(({ type }) => type)).toEqual(["choice", "boolean"]);
+    expect(createDecisionRequestResultSchema(request).parse(examples[1])).toEqual(examples[1]);
+  });
+
+  it.each(["configuration/models.mdx", "reference/prompt-locator.mdx", "reference/stagehand.mdx"])(
+    "removes the retired decision contract from %s",
+    async (path) => {
+      const source = await readFile(resolve(V4_DOCS_ROOT, path), "utf8");
+      expect(source).not.toMatch(
+        /DecisionChoose\w*|DecisionAnsweredResult|DecisionRefusedResult|decision\.choose/u,
+      );
+      expect(source).not.toMatch(/(?:async\s+)?choose\(request|["']choose["']\s*:/u);
+      expect(source).not.toMatch(
+        /none of these|does not\s+split requests|one callback call per action/iu,
+      );
+    },
+  );
+
   it("keeps every public callable in sync across TypeScript, Python, and reference pages", async () => {
     const [typescriptMethods, pythonMethods, referencePages] = await Promise.all([
       readTypescriptMethods(),
