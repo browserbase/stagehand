@@ -396,6 +396,7 @@ describe("scoped APC candidates in Chrome", () => {
       const choose = vi.spyOn(runtime, "decide").mockImplementation(async (input) => ({
         answers: [
           { questionId: "target", type: "choice", choice: choiceQuestion(input).criteria[0]!.id },
+          { questionId: "match", type: "boolean", probability: 1 },
         ],
       }));
       const router = new RPCRouter(runtime);
@@ -449,6 +450,7 @@ describe("scoped APC candidates in Chrome", () => {
                 "Save",
               ),
             },
+            { questionId: "match", type: "boolean", probability: 1 },
           ],
         };
       });
@@ -478,6 +480,7 @@ describe("scoped APC candidates in Chrome", () => {
         return {
           answers: [
             { questionId: "target", type: "choice", choice: choiceQuestion(input).criteria[0]!.id },
+            { questionId: "match", type: "boolean", probability: 1 },
           ],
         };
       });
@@ -499,6 +502,7 @@ describe("scoped APC candidates in Chrome", () => {
         return {
           answers: [
             { questionId: "target", type: "choice", choice: choiceQuestion(input).criteria[0]!.id },
+            { questionId: "match", type: "boolean", probability: 1 },
           ],
         };
       });
@@ -527,6 +531,7 @@ describe("scoped APC candidates in Chrome", () => {
               type: "choice",
               choice: choiceFromTree(request, "Nested action"),
             },
+            { questionId: "match", type: "boolean", probability: 1 },
           ],
         }));
         await sdkPage.locator(`#${mode}`).getByPrompt("nested action").click({ timeout: 10_000 });
@@ -565,7 +570,7 @@ describe("scoped APC candidates in Chrome", () => {
       }
       for (const selector of ["#same-a", "#cross"]) {
         await sdkPage.locator(selector).getByPrompt("child action").click({ timeout: 10_000 });
-        expect(choiceQuestion(choose.mock.calls.at(-1)![0]).criteria).toHaveLength(2);
+        expect(choiceQuestion(choose.mock.calls.at(-1)![0]).criteria).toHaveLength(1);
       }
       for (const { selectors, target: child, clicked } of childTargets) {
         expect(
@@ -630,6 +635,7 @@ describe("scoped APC candidates in Chrome", () => {
       vi.fn<PromptDecision>(async (input) => ({
         answers: [
           { questionId: "target", type: "choice", choice: choiceQuestion(input).criteria[0]!.id },
+          { questionId: "match", type: "boolean", probability: 1 },
         ],
       }));
 
@@ -639,6 +645,7 @@ describe("scoped APC candidates in Chrome", () => {
       const choose = vi.fn<PromptDecision>(async (input) => ({
         answers: [
           { questionId: "target", type: "choice", choice: choiceQuestion(input).criteria[2]!.id },
+          { questionId: "match", type: "boolean", probability: 1 },
         ],
       }));
       const result = await resolvePrompt(choose, {
@@ -658,14 +665,11 @@ describe("scoped APC candidates in Chrome", () => {
       expect(choiceQuestion(input).instructions).toContain(
         'They described the element as "save in the last section".',
       );
-      expect(choiceQuestion(input).criteria).toHaveLength(4);
+      expect(choiceQuestion(input).criteria).toHaveLength(3);
       const elementIds = [...input.state[0]!.text.matchAll(/^\s*\[(\d+)\]/gm)].map(
         (match) => match[1]!,
       );
-      expect(choiceQuestion(input).criteria).toEqual([
-        ...elementIds.map((id) => ({ id })),
-        { id: "0" },
-      ]);
+      expect(choiceQuestion(input).criteria).toEqual(elementIds.map((id) => ({ id })));
       expect(input.state[0]!.text).not.toContain("Outside");
     });
 
@@ -682,7 +686,7 @@ describe("scoped APC candidates in Chrome", () => {
       });
       expect(selected(result)).toEqual(await target("#third"));
       expect(choose).toHaveBeenCalledOnce();
-      expect(choiceQuestion(choose.mock.calls[0]![0]).criteria).toHaveLength(2);
+      expect(choiceQuestion(choose.mock.calls[0]![0]).criteria).toHaveLength(1);
     });
 
     it("skips inference for empty prefixes & scopes without eligible descendants", async () => {
@@ -699,25 +703,36 @@ describe("scoped APC candidates in Chrome", () => {
       expect(choose).not.toHaveBeenCalled();
     });
 
-    it("keeps none-of-these & refusal distinct even with one eligible candidate", async () => {
+    it("keeps no match & refusal distinct even with one eligible candidate", async () => {
       const choose = vi.fn<PromptDecision>(async (input) => ({
         answers: [
           {
             questionId: "target",
             type: "choice",
-            choice: choiceQuestion(input).criteria.at(-1)!.id,
+            choice: choiceQuestion(input).criteria[0]!.id,
           },
+          { questionId: "match", type: "boolean", probability: 0 },
         ],
       }));
       expect(await resolvePrompt(choose, { prefix: css("#b") })).toMatchObject({
         status: "no_match",
-        decision: { answers: [{ type: "choice" }] },
+        decision: { answers: [{ type: "choice" }, { type: "boolean", probability: 0 }] },
       });
-      expect(choiceQuestion(choose.mock.calls[0]![0]).criteria).toHaveLength(2);
-      choose.mockResolvedValue({ answers: [{ questionId: "target", type: "refusal" }] });
+      expect(choiceQuestion(choose.mock.calls[0]![0]).criteria).toHaveLength(1);
+      choose.mockResolvedValue({
+        answers: [
+          { questionId: "target", type: "refusal" },
+          { questionId: "match", type: "boolean", probability: 1 },
+        ],
+      });
       expect(await resolvePrompt(choose, { prefix: css("#b") })).toEqual({
         status: "refused",
-        decision: { answers: [{ questionId: "target", type: "refusal" }] },
+        decision: {
+          answers: [
+            { questionId: "target", type: "refusal" },
+            { questionId: "match", type: "boolean", probability: 1 },
+          ],
+        },
       });
     });
 
@@ -726,7 +741,7 @@ describe("scoped APC candidates in Chrome", () => {
       const choose = chooseFirst();
       const result = await resolvePrompt(choose, { prefix: css("#controls"), operation: "fill" });
       expect(selected(result)).toEqual(await target("#email"));
-      expect(choiceQuestion(choose.mock.calls[0]![0]).criteria).toHaveLength(2);
+      expect(choiceQuestion(choose.mock.calls[0]![0]).criteria).toHaveLength(1);
       expect(choose.mock.calls[0]![0].questions[0]!.instructions).toContain("fill action");
       expect(JSON.stringify(choose.mock.calls[0]![0])).not.toContain("secret-");
     });
@@ -742,10 +757,11 @@ describe("scoped APC candidates in Chrome", () => {
               type: "choice",
               choice: choiceFromTree(request, "Nested action"),
             },
+            { questionId: "match", type: "boolean", probability: 1 },
           ],
         }));
         const result = await resolvePrompt(choose, { prefix: css(`#${mode}`) });
-        expect(choiceQuestion(choose.mock.calls[0]![0]).criteria).toHaveLength(4);
+        expect(choiceQuestion(choose.mock.calls[0]![0]).criteria).toHaveLength(3);
         expect(
           await callTarget(selected(result), "function() { return [this.id, this.isConnected]; }"),
         ).toEqual([`${mode}-nested`, true]);
@@ -756,6 +772,7 @@ describe("scoped APC candidates in Chrome", () => {
               type: "choice",
               choice: choiceFromTree(request, "Slotted action"),
             },
+            { questionId: "match", type: "boolean", probability: 1 },
           ],
         }));
         const slotted = await resolvePrompt(choose, { prefix: css(`#${mode}`) });
@@ -770,7 +787,7 @@ describe("scoped APC candidates in Chrome", () => {
       const choose = chooseFirst();
       const unscoped = await resolvePrompt(choose);
       expect(selected(unscoped)).toEqual(await target("#main-button"));
-      expect(choiceQuestion(choose.mock.calls[0]![0]).criteria).toHaveLength(2);
+      expect(choiceQuestion(choose.mock.calls[0]![0]).criteria).toHaveLength(1);
       const frameTargets: ElementChainTarget[] = [];
       for (const selector of ["#same-a", "#same-b", "#cross"]) {
         const result = await resolvePrompt(choose, { prefix: css(selector) });
@@ -778,7 +795,7 @@ describe("scoped APC candidates in Chrome", () => {
         expect(
           await callTarget(resolved, "function() { return [this.id, this.isConnected]; }"),
         ).toEqual(["child-button", true]);
-        expect(choiceQuestion(choose.mock.calls.at(-1)![0]).criteria).toHaveLength(2);
+        expect(choiceQuestion(choose.mock.calls.at(-1)![0]).criteria).toHaveLength(1);
         frameTargets.push(resolved);
       }
       const [a, b, cross] = frameTargets;
@@ -810,6 +827,7 @@ describe("scoped APC candidates in Chrome", () => {
         return {
           answers: [
             { questionId: "target", type: "choice", choice: choiceQuestion(input).criteria[0]!.id },
+            { questionId: "match", type: "boolean", probability: 1 },
           ],
         };
       });
@@ -834,6 +852,7 @@ describe("scoped APC candidates in Chrome", () => {
         return {
           answers: [
             { questionId: "target", type: "choice", choice: choiceQuestion(input).criteria[0]!.id },
+            { questionId: "match", type: "boolean", probability: 1 },
           ],
         };
       });
@@ -856,6 +875,7 @@ describe("scoped APC candidates in Chrome", () => {
         return {
           answers: [
             { questionId: "target", type: "choice", choice: choiceQuestion(input).criteria[0]!.id },
+            { questionId: "match", type: "boolean", probability: 1 },
           ],
         };
       });
@@ -894,6 +914,7 @@ describe("scoped APC candidates in Chrome", () => {
               type: "choice",
               choice: request ? choiceQuestion(request).criteria[0]!.id : "late",
             },
+            { questionId: "match", type: "boolean", probability: 1 },
           ],
         });
         await stopped;
@@ -919,6 +940,7 @@ describe("scoped APC candidates in Chrome", () => {
               type: "choice",
               choice: request ? choiceQuestion(request).criteria[0]!.id : "late",
             },
+            { questionId: "match", type: "boolean", probability: 1 },
           ],
         });
       }

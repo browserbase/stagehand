@@ -334,39 +334,62 @@ describe("client decision requests", () => {
     }
   });
 
-  it.each(["SDK", "callback batch"] as const)(
-    "uses the registered decision callback for a prompt action through %s",
-    async (entry) => {
-      const decide = vi.fn<ClientDecisionModel["decide"]>(({ questions }) => ({
-        answers: [
+  it.each(
+    (["SDK", "callback batch"] as const).flatMap((entry) =>
+      (
+        [
+          { name: "default supports", config: { limits: { maxChoices: 1, maxQuestions: 2 } } },
           {
-            questionId: "target",
-            type: "choice",
-            choice: questions[0]!.type === "choice" ? questions[0]!.criteria[0]!.id : "invalid",
+            name: "choice-only support",
+            config: { supports: ["choice"] },
+            error: 'requires type "boolean"',
           },
-        ],
-      }));
-      const bridge = await connect({ decide });
-      try {
-        const session = { id: "main-session" } as CDPSessionLike;
-        const page = {
-          pageId: "p",
-          browserIsRemote: false,
-          logger: bridge.runtime.logger,
-          mainFrameId: () => "main",
-          mainFrame: () => new Frame(session, "main", "p", false, bridge.runtime.logger),
-          getSessionForFrame: () => session,
-          registry: { frames: new Map([["main", { lastSeen: { loaderId: "loader" } }]]) },
-        } as unknown as Page;
-        vi.spyOn(bridge.runtime, "contextActivePage").mockResolvedValue({ pageId: "p" });
-        vi.spyOn(bridge.runtime, "resolveUnderstudyPage").mockReturnValue(page);
-        const capture = vi.spyOn(apc, "queryAnnotatedPageContentCandidates").mockResolvedValue({
-          candidates: [{ id: "7", description: "Save button" }],
-          targetsById: new Map([["7", { frameId: "main", session, backendNodeId: 42 }]]),
-          tree: 'region: "Settings"\n  [7] button: "Save"',
-          unresolvedCount: 0,
-        });
-        const action = vi.spyOn(Locator.prototype, "click").mockResolvedValue();
+          {
+            name: "one-question limit",
+            config: { limits: { maxQuestions: 1 } },
+            error: "maxQuestions limit of 1",
+          },
+        ] satisfies { name: string; config: Omit<ClientDecisionModel, "decide">; error?: string }[]
+      ).map(({ name, config, error }) => ({
+        entry,
+        name,
+        config,
+        error,
+      })),
+    ),
+  )("runs a prompt action through $entry with $name", async ({ entry, config, error }) => {
+    const decide = vi.fn<ClientDecisionModel["decide"]>(({ questions }) => ({
+      answers: [
+        {
+          questionId: "target",
+          type: "choice",
+          choice: questions[0]!.type === "choice" ? questions[0]!.criteria[0]!.id : "invalid",
+        },
+        { questionId: "match", type: "boolean", probability: 1 },
+      ],
+    }));
+    const bridge = await connect({ ...config, decide });
+    try {
+      const session = { id: "main-session" } as CDPSessionLike;
+      const page = {
+        pageId: "p",
+        browserIsRemote: false,
+        logger: bridge.runtime.logger,
+        mainFrameId: () => "main",
+        mainFrame: () => new Frame(session, "main", "p", false, bridge.runtime.logger),
+        getSessionForFrame: () => session,
+        registry: { frames: new Map([["main", { lastSeen: { loaderId: "loader" } }]]) },
+      } as unknown as Page;
+      vi.spyOn(bridge.runtime, "contextActivePage").mockResolvedValue({ pageId: "p" });
+      vi.spyOn(bridge.runtime, "resolveUnderstudyPage").mockReturnValue(page);
+      const capture = vi.spyOn(apc, "queryAnnotatedPageContentCandidates").mockResolvedValue({
+        candidates: [{ id: "7", description: "Save button" }],
+        targetsById: new Map([["7", { frameId: "main", session, backendNodeId: 42 }]]),
+        tree: 'region: "Settings"\n  [7] button: "Save"',
+        unresolvedCount: 0,
+      });
+      const action = vi.spyOn(Locator.prototype, "click").mockResolvedValue();
+      const run = async () => {
         if (entry === "SDK") {
           const publicPage = await bridge.stagehand.browser.context.activePage();
           await publicPage!.getByPrompt("save settings").click({ timeout: 1000 });
@@ -383,36 +406,53 @@ describe("client decision requests", () => {
             },
           );
         }
+      };
+      if (error) {
+        await expect(run()).rejects.toThrow(error);
         expect(capture).toHaveBeenCalledOnce();
-        expect(action).toHaveBeenCalledOnce();
-        expect(decide).toHaveBeenCalledOnce();
-        expect(decide.mock.calls[0]![0]).toEqual({
-          state: [{ type: "text", text: 'region: "Settings"\n  [7] button: "Save"' }],
-          questions: [
-            {
-              id: "target",
-              type: "choice",
-              instructions: expect.stringContaining(
-                'They described the element as "save settings".',
-              ),
-              criteria: [{ id: "7" }, { id: "0" }],
-            },
-          ],
-          metadata: { source: "getByPrompt", operation: "click" },
-        });
-        expect(decide.mock.calls[0]![0].questions[0]!.instructions).toContain("click action");
-        expect(decide.mock.calls[0]![0].questions[0]!.instructions).toContain('ID "0"');
+        expect(decide).not.toHaveBeenCalled();
+        expect(action).not.toHaveBeenCalled();
         expect(
           bridge.workerMessages.filter(
             (message) => "method" in message && message.method === "decision.request",
           ),
-        ).toHaveLength(1);
-      } finally {
-        vi.restoreAllMocks();
-        await bridge.close();
+        ).toHaveLength(0);
+        return;
       }
-    },
-  );
+      await run();
+      expect(capture).toHaveBeenCalledOnce();
+      expect(action).toHaveBeenCalledOnce();
+      expect(decide).toHaveBeenCalledOnce();
+      expect(decide.mock.calls[0]![0]).toEqual({
+        state: [{ type: "text", text: 'region: "Settings"\n  [7] button: "Save"' }],
+        questions: [
+          {
+            id: "target",
+            type: "choice",
+            instructions: expect.stringContaining('They described the element as "save settings".'),
+            criteria: [{ id: "7" }],
+          },
+          {
+            id: "match",
+            type: "boolean",
+            instructions: expect.stringContaining(
+              "Does any of the supplied candidate elements match",
+            ),
+          },
+        ],
+        metadata: { source: "getByPrompt", operation: "click" },
+      });
+      expect(decide.mock.calls[0]![0].questions[0]!.instructions).toContain("click action");
+      expect(
+        bridge.workerMessages.filter(
+          (message) => "method" in message && message.method === "decision.request",
+        ),
+      ).toHaveLength(1);
+    } finally {
+      vi.restoreAllMocks();
+      await bridge.close();
+    }
+  });
 
   it("reports missing configuration without dispatching inference", async () => {
     const bridge = await connect();
