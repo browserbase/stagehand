@@ -16,8 +16,10 @@ from pydantic import (
     StrictStr,
 )
 from stagehand._validation import (
+    DecisionChoiceQuestionValidation,
     DecisionChooseParamsValidation,
     DecisionOptionsValidation,
+    DecisionRequestParamsValidation,
     LocatorChainValidation,
     LocatorFilterStepValidation,
     PageScreenshotOptionsValidation,
@@ -706,8 +708,28 @@ class DecisionAnsweredResult(DecisionOptionsValidation):
     id: Annotated[StrictStr, Field(min_length=1)]
 
 
+class DecisionBooleanAnswer(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    question_id: Annotated[StrictStr, Field(min_length=1)]
+    type: Literal["boolean"]
+    probability: Annotated[StrictFloat, Field(ge=0.0, le=1.0)]
+
+
+class DecisionBooleanQuestion(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    id: Annotated[StrictStr, Field(min_length=1)]
+    instructions: Annotated[StrictStr, Field(min_length=1)]
+    type: Literal["boolean"]
+
+
 class DecisionCancelParams(WireModel):
-    """Cancel decision.choose on the same connection; ignore completed or unknown IDs"""
+    """Cancel a decision request on the same connection; ignore completed or unknown IDs"""
 
     model_config = ConfigDict(
         extra="forbid",
@@ -727,6 +749,40 @@ class DecisionChoice(DecisionOptionsValidation):
     """Evidence for the choice, not instructions"""
 
 
+class DecisionChoiceAnswer(DecisionOptionsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    question_id: Annotated[StrictStr, Field(min_length=1)]
+    type: Literal["choice"]
+    choice: Annotated[StrictStr, Field(min_length=1)]
+    probabilities: Annotated[
+        Optional[list[DecisionChoiceProbability]], Field(frozen=True)
+    ] = None
+    confidence: Annotated[Optional[StrictFloat], Field(ge=0.0, le=1.0)] = None
+
+
+class DecisionChoiceProbability(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    id: Annotated[StrictStr, Field(min_length=1)]
+    probability: Annotated[StrictFloat, Field(ge=0.0, le=1.0)]
+
+
+class DecisionChoiceQuestion(DecisionChoiceQuestionValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    id: Annotated[StrictStr, Field(min_length=1)]
+    instructions: Annotated[StrictStr, Field(min_length=1)]
+    type: Literal["choice"]
+    criteria: Annotated[list[DecisionChoice], Field(frozen=True, min_length=1)]
+
+
 class DecisionChooseParams(DecisionChooseParamsValidation):
     model_config = ConfigDict(
         extra="forbid",
@@ -737,6 +793,27 @@ class DecisionChooseParams(DecisionChooseParamsValidation):
     choices: Annotated[list[DecisionChoice], Field(frozen=True, min_length=1)]
     timeout_ms: Annotated[Optional[StrictFloat], Field(ge=0.0)] = None
     """Remaining operation budget in milliseconds; omitted when unlimited"""
+
+
+class DecisionQuestion(
+    RootModel[Union[DecisionChoiceQuestion, DecisionBooleanQuestion]]
+):
+    root: Union[DecisionChoiceQuestion, DecisionBooleanQuestion]
+
+
+class DecisionRefusalAnswer(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    question_id: Annotated[StrictStr, Field(min_length=1)]
+    type: Literal["refusal"]
+
+
+class DecisionAnswer(
+    RootModel[Union[DecisionChoiceAnswer, DecisionBooleanAnswer, DecisionRefusalAnswer]]
+):
+    root: Union[DecisionChoiceAnswer, DecisionBooleanAnswer, DecisionRefusalAnswer]
 
 
 class DecisionRefusedResult(DecisionOptionsValidation):
@@ -753,6 +830,50 @@ class DecisionChooseResult(
     RootModel[Union[DecisionAnsweredResult, DecisionRefusedResult]]
 ):
     root: Union[DecisionAnsweredResult, DecisionRefusedResult]
+
+
+class DecisionRequestMetadata(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    source: Annotated[StrictStr, Field(min_length=1)]
+    operation: Annotated[StrictStr, Field(min_length=1)]
+
+
+class DecisionRequestParams(DecisionRequestParamsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    state: Annotated[list[DecisionStatePart], Field(frozen=True, min_length=1)]
+    questions: Annotated[list[DecisionQuestion], Field(frozen=True, min_length=1)]
+    metadata: Optional[DecisionRequestMetadata] = None
+    timeout_ms: Annotated[Optional[StrictFloat], Field(ge=0.0)] = None
+    """Remaining operation budget in milliseconds; omitted when unlimited"""
+
+
+class DecisionRequestResult(DecisionOptionsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    usage: Optional[DecisionUsage] = None
+    diagnostics: Optional[dict[StrictStr, Optional[FieldSchema9]]] = None
+    answers: Annotated[list[DecisionAnswer], Field(frozen=True, min_length=1)]
+
+
+class DecisionTextStatePart(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    type: Literal["text"]
+    text: Annotated[StrictStr, Field(min_length=1)]
+
+
+class DecisionStatePart(RootModel[DecisionTextStatePart]):
+    root: DecisionTextStatePart
 
 
 class DecisionUsage(DecisionOptionsValidation):

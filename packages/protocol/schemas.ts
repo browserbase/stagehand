@@ -461,7 +461,8 @@ export const DecisionCancelParamsSchema = z
   })
   .meta({
     id: "DecisionCancelParams",
-    description: "Cancel decision.choose on the same connection; ignore completed or unknown IDs",
+    description:
+      "Cancel a decision request on the same connection; ignore completed or unknown IDs",
   });
 
 /** Providers may report only the usage fields they actually measure. */
@@ -504,6 +505,189 @@ export function createDecisionChooseResultSchema(
         path: ["id"],
         message: "Answered ID must belong to the supplied choices",
       });
+    }
+  });
+}
+
+export const DecisionTextStatePartSchema = z
+  .strictObject({ type: z.literal("text"), text: z.string().min(1) })
+  .meta({ id: "DecisionTextStatePart" });
+
+export const DecisionStatePartSchema = z
+  .discriminatedUnion("type", [DecisionTextStatePartSchema])
+  .meta({ id: "DecisionStatePart" });
+
+const DecisionQuestionBaseSchema = z.strictObject({
+  id: z.string().min(1),
+  instructions: z.string().min(1),
+});
+
+export const DecisionChoiceQuestionSchema = DecisionQuestionBaseSchema.extend({
+  type: z.literal("choice"),
+  criteria: z.array(DecisionChoiceSchema).min(1).readonly(),
+})
+  .superRefine((question, context) => {
+    const ids = new Set<string>();
+    for (const [index, criterion] of question.criteria.entries()) {
+      if (ids.has(criterion.id)) {
+        context.addIssue({
+          code: "custom",
+          path: ["criteria", index, "id"],
+          message: "Decision criterion IDs must be unique within a question",
+        });
+      }
+      ids.add(criterion.id);
+    }
+  })
+  .meta({ id: "DecisionChoiceQuestion" });
+
+export const DecisionBooleanQuestionSchema = DecisionQuestionBaseSchema.extend({
+  type: z.literal("boolean"),
+}).meta({ id: "DecisionBooleanQuestion" });
+
+export const DecisionQuestionSchema = z
+  .discriminatedUnion("type", [DecisionChoiceQuestionSchema, DecisionBooleanQuestionSchema])
+  .meta({ id: "DecisionQuestion" });
+
+export const DecisionRequestMetadataSchema = z
+  .strictObject({ source: z.string().min(1), operation: z.string().min(1) })
+  .meta({ id: "DecisionRequestMetadata" });
+
+export const DecisionRequestParamsSchema = z
+  .strictObject({
+    state: z.array(DecisionStatePartSchema).min(1).readonly(),
+    questions: z.array(DecisionQuestionSchema).min(1).readonly(),
+    metadata: DecisionRequestMetadataSchema.optional(),
+    timeoutMs: z.number().nonnegative().optional().meta({
+      description: "Remaining operation budget in milliseconds; omitted when unlimited",
+    }),
+  })
+  .superRefine((params, context) => {
+    const ids = new Set<string>();
+    for (const [index, question] of params.questions.entries()) {
+      if (ids.has(question.id)) {
+        context.addIssue({
+          code: "custom",
+          path: ["questions", index, "id"],
+          message: "Decision question IDs must be unique",
+        });
+      }
+      ids.add(question.id);
+    }
+  })
+  .meta({ id: "DecisionRequestParams" });
+
+const DecisionProbabilitySchema = z.number().min(0).max(1);
+
+export const DecisionChoiceProbabilitySchema = z
+  .strictObject({ id: z.string().min(1), probability: DecisionProbabilitySchema })
+  .meta({ id: "DecisionChoiceProbability" });
+
+export const DecisionChoiceAnswerSchema = z
+  .strictObject({
+    questionId: z.string().min(1),
+    type: z.literal("choice"),
+    choice: z.string().min(1),
+    probabilities: z.array(DecisionChoiceProbabilitySchema).readonly().optional(),
+    confidence: DecisionProbabilitySchema.optional(),
+  })
+  .meta({ id: "DecisionChoiceAnswer" });
+
+export const DecisionBooleanAnswerSchema = z
+  .strictObject({
+    questionId: z.string().min(1),
+    type: z.literal("boolean"),
+    probability: DecisionProbabilitySchema,
+  })
+  .meta({ id: "DecisionBooleanAnswer" });
+
+export const DecisionRefusalAnswerSchema = z
+  .strictObject({ questionId: z.string().min(1), type: z.literal("refusal") })
+  .meta({ id: "DecisionRefusalAnswer" });
+
+export const DecisionAnswerSchema = z
+  .discriminatedUnion("type", [
+    DecisionChoiceAnswerSchema,
+    DecisionBooleanAnswerSchema,
+    DecisionRefusalAnswerSchema,
+  ])
+  .meta({ id: "DecisionAnswer" });
+
+export const DecisionRequestResultSchema = DecisionResultMetadataSchema.extend({
+  answers: z.array(DecisionAnswerSchema).min(1).readonly(),
+}).meta({ id: "DecisionRequestResult" });
+
+/** Validate answers against a snapshot of the questions sent to the callback. */
+export function createDecisionRequestResultSchema(
+  params: z.output<typeof DecisionRequestParamsSchema>,
+) {
+  const questions = new Map(
+    params.questions.map((question) => [
+      question.id,
+      {
+        type: question.type,
+        criteria: new Set(
+          question.type === "choice" ? question.criteria.map((criterion) => criterion.id) : [],
+        ),
+      },
+    ]),
+  );
+  return DecisionRequestResultSchema.superRefine((result, context) => {
+    const answered = new Set<string>();
+    for (const [index, answer] of result.answers.entries()) {
+      const question = questions.get(answer.questionId);
+      if (!question) {
+        context.addIssue({
+          code: "custom",
+          path: ["answers", index, "questionId"],
+          message: "Answer questionId must belong to the supplied questions",
+        });
+        continue;
+      }
+      if (answered.has(answer.questionId)) {
+        context.addIssue({
+          code: "custom",
+          path: ["answers", index, "questionId"],
+          message: "Each decision question must have exactly one answer",
+        });
+      }
+      answered.add(answer.questionId);
+      if (answer.type === "refusal") continue;
+      if (answer.type !== question.type) {
+        context.addIssue({
+          code: "custom",
+          path: ["answers", index, "type"],
+          message: "Answer type must match the question type or be refusal",
+        });
+        continue;
+      }
+      if (answer.type === "choice") {
+        if (!question.criteria.has(answer.choice)) {
+          context.addIssue({
+            code: "custom",
+            path: ["answers", index, "choice"],
+            message: "Answered choice must belong to the question's supplied criteria",
+          });
+        }
+        for (const [probabilityIndex, probability] of (answer.probabilities ?? []).entries()) {
+          if (!question.criteria.has(probability.id)) {
+            context.addIssue({
+              code: "custom",
+              path: ["answers", index, "probabilities", probabilityIndex, "id"],
+              message: "Probability ID must belong to the question's supplied criteria",
+            });
+          }
+        }
+      }
+    }
+    for (const id of questions.keys()) {
+      if (!answered.has(id)) {
+        context.addIssue({
+          code: "custom",
+          path: ["answers"],
+          message: `Missing answer for decision question ${id}`,
+        });
+      }
     }
   });
 }

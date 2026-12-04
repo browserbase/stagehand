@@ -239,15 +239,78 @@ class ContextClearCookiesParams(TypedDict):
     options: NotRequired[ClearCookieOptions]
 
 
+class DecisionBooleanAnswer(TypedDict):
+    question_id: str
+    type: Literal["boolean"]
+    probability: float
+
+
+class DecisionBooleanQuestion(TypedDict):
+    id: str
+    instructions: str
+    type: Literal["boolean"]
+
+
 class DecisionChoice(TypedDict):
     id: str
     description: NotRequired[str]
+
+
+class DecisionChoiceProbability(TypedDict):
+    id: str
+    probability: float
+
+
+class DecisionChoiceAnswer(TypedDict):
+    question_id: str
+    type: Literal["choice"]
+    choice: str
+    probabilities: NotRequired[list[DecisionChoiceProbability]]
+    confidence: NotRequired[float]
+
+
+class DecisionChoiceQuestion(TypedDict):
+    id: str
+    instructions: str
+    type: Literal["choice"]
+    criteria: list[DecisionChoice]
 
 
 class DecisionChooseParams(TypedDict):
     input: str
     instructions: str
     choices: list[DecisionChoice]
+    timeout_ms: NotRequired[float]
+
+
+DecisionQuestion: TypeAlias = DecisionChoiceQuestion | DecisionBooleanQuestion
+
+
+class DecisionRefusalAnswer(TypedDict):
+    question_id: str
+    type: Literal["refusal"]
+
+
+DecisionAnswer: TypeAlias = DecisionChoiceAnswer | DecisionBooleanAnswer | DecisionRefusalAnswer
+
+
+class DecisionRequestMetadata(TypedDict):
+    source: str
+    operation: str
+
+
+class DecisionTextStatePart(TypedDict):
+    type: Literal["text"]
+    text: str
+
+
+DecisionStatePart: TypeAlias = DecisionTextStatePart
+
+
+class DecisionRequestParams(TypedDict):
+    state: list[DecisionStatePart]
+    questions: list[DecisionQuestion]
+    metadata: NotRequired[DecisionRequestMetadata]
     timeout_ms: NotRequired[float]
 
 
@@ -358,6 +421,12 @@ class DecisionRefusedResult(TypedDict):
 
 
 DecisionChooseResult: TypeAlias = DecisionAnsweredResult | DecisionRefusedResult
+
+
+class DecisionRequestResult(TypedDict):
+    usage: NotRequired[DecisionUsage]
+    diagnostics: NotRequired[dict[str, FieldSchema9]]
+    answers: list[DecisionAnswer]
 
 
 GoogleModelName: TypeAlias = str

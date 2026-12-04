@@ -121,6 +121,9 @@ class DecisionOptionsValidation(WireModel):
         "total_tokens",
         "reasoning_tokens",
         "cached_input_tokens",
+        "metadata",
+        "probabilities",
+        "confidence",
         mode="before",
         check_fields=False,
     )
@@ -139,6 +142,26 @@ class DecisionChooseParamsValidation(DecisionOptionsValidation):
         if len(set(ids)) != len(ids):
             raise ValueError("Decision choice IDs must be unique")
         return choices
+
+
+class DecisionChoiceQuestionValidation(DecisionOptionsValidation):
+    @field_validator("criteria", check_fields=False)
+    @classmethod
+    def require_unique_criteria(cls, criteria: list[BaseModel]) -> list[BaseModel]:
+        ids = [criterion.model_dump()["id"] for criterion in criteria]
+        if len(set(ids)) != len(ids):
+            raise ValueError("Decision criterion IDs must be unique within a question")
+        return criteria
+
+
+class DecisionRequestParamsValidation(DecisionOptionsValidation):
+    @field_validator("questions", check_fields=False)
+    @classmethod
+    def require_unique_questions(cls, questions: list[BaseModel]) -> list[BaseModel]:
+        ids = [question.model_dump()["id"] for question in questions]
+        if len(set(ids)) != len(ids):
+            raise ValueError("Decision question IDs must be unique")
+        return questions
 
 
 class RoleSelectorQueryValidation(WireModel):

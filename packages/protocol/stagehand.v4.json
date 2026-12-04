@@ -136,6 +136,19 @@
           "required": ["params", "result"],
           "additionalProperties": false
         },
+        "decision.request": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/$defs/DecisionRequestParams"
+            },
+            "result": {
+              "$ref": "#/$defs/DecisionRequestResult"
+            }
+          },
+          "required": ["params", "result"],
+          "additionalProperties": false
+        },
         "context.pages": {
           "type": "object",
           "properties": {
@@ -1058,6 +1071,7 @@
         "browserbase.request",
         "llm.generate",
         "decision.choose",
+        "decision.request",
         "context.pages",
         "context.new_page",
         "context.active_page",
@@ -3644,6 +3658,252 @@
         }
       },
       "required": ["status"],
+      "additionalProperties": false
+    },
+    "DecisionRequestParams": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "readOnly": true,
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DecisionStatePart"
+          }
+        },
+        "questions": {
+          "readOnly": true,
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DecisionQuestion"
+          }
+        },
+        "metadata": {
+          "$ref": "#/$defs/DecisionRequestMetadata"
+        },
+        "timeout_ms": {
+          "description": "Remaining operation budget in milliseconds; omitted when unlimited",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": ["state", "questions"],
+      "additionalProperties": false
+    },
+    "DecisionStatePart": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DecisionTextStatePart"
+        }
+      ]
+    },
+    "DecisionTextStatePart": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "text"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": ["type", "text"],
+      "additionalProperties": false
+    },
+    "DecisionQuestion": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DecisionChoiceQuestion"
+        },
+        {
+          "$ref": "#/$defs/DecisionBooleanQuestion"
+        }
+      ]
+    },
+    "DecisionChoiceQuestion": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "instructions": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "const": "choice"
+        },
+        "criteria": {
+          "readOnly": true,
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DecisionChoice"
+          }
+        }
+      },
+      "required": ["id", "instructions", "type", "criteria"],
+      "additionalProperties": false
+    },
+    "DecisionBooleanQuestion": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "instructions": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "const": "boolean"
+        }
+      },
+      "required": ["id", "instructions", "type"],
+      "additionalProperties": false
+    },
+    "DecisionRequestMetadata": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": ["source", "operation"],
+      "additionalProperties": false
+    },
+    "DecisionRequestResult": {
+      "type": "object",
+      "properties": {
+        "usage": {
+          "$ref": "#/$defs/DecisionUsage"
+        },
+        "diagnostics": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema9"
+          }
+        },
+        "answers": {
+          "readOnly": true,
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DecisionAnswer"
+          }
+        }
+      },
+      "required": ["answers"],
+      "additionalProperties": false
+    },
+    "DecisionAnswer": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DecisionChoiceAnswer"
+        },
+        {
+          "$ref": "#/$defs/DecisionBooleanAnswer"
+        },
+        {
+          "$ref": "#/$defs/DecisionRefusalAnswer"
+        }
+      ]
+    },
+    "DecisionChoiceAnswer": {
+      "type": "object",
+      "properties": {
+        "question_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "const": "choice"
+        },
+        "choice": {
+          "type": "string",
+          "minLength": 1
+        },
+        "probabilities": {
+          "readOnly": true,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DecisionChoiceProbability"
+          }
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": ["question_id", "type", "choice"],
+      "additionalProperties": false
+    },
+    "DecisionChoiceProbability": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "probability": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": ["id", "probability"],
+      "additionalProperties": false
+    },
+    "DecisionBooleanAnswer": {
+      "type": "object",
+      "properties": {
+        "question_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "const": "boolean"
+        },
+        "probability": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": ["question_id", "type", "probability"],
+      "additionalProperties": false
+    },
+    "DecisionRefusalAnswer": {
+      "type": "object",
+      "properties": {
+        "question_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "const": "refusal"
+        }
+      },
+      "required": ["question_id", "type"],
       "additionalProperties": false
     },
     "ContextPagesResult": {
@@ -6306,7 +6566,7 @@
       },
       "required": ["request_id", "reason"],
       "additionalProperties": false,
-      "description": "Cancel decision.choose on the same connection; ignore completed or unknown IDs"
+      "description": "Cancel a decision request on the same connection; ignore completed or unknown IDs"
     },
     "JSONRPCRequestId": {
       "type": "integer",
@@ -7098,6 +7358,33 @@
             },
             "params": {
               "$ref": "#/$defs/DecisionChooseParams"
+            },
+            "traceparent": {
+              "type": "string"
+            },
+            "tracestate": {
+              "type": "string"
+            }
+          },
+          "required": ["jsonrpc", "id", "method", "params"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "type": "string",
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/JSONRPCRequestId"
+            },
+            "method": {
+              "type": "string",
+              "const": "decision.request"
+            },
+            "params": {
+              "$ref": "#/$defs/DecisionRequestParams"
             },
             "traceparent": {
               "type": "string"

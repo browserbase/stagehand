@@ -139,3 +139,100 @@ def test_choice_constructor_omits_absent_description() -> None:
     assert choice.description == "Route to support"
     with pytest.raises(ValidationError):
         choice.description = ""
+
+
+GENERIC_REQUEST = FIXTURE["request"]["params"]
+
+
+def test_generic_request_preserves_evidence_and_ids() -> None:
+    parsed = models.DecisionRequestParams.model_validate(GENERIC_REQUEST)
+    assert parsed.model_dump(mode="json", exclude_unset=True) == GENERIC_REQUEST
+
+
+@pytest.mark.parametrize("result", FIXTURE["request"]["results"])
+def test_generic_answers_preserve_ids_usage_and_diagnostics(result: dict[str, object]) -> None:
+    parsed = models.DecisionRequestResult.model_validate(result)
+    assert parsed.model_dump(mode="json", exclude_unset=True) == result
+
+
+@pytest.mark.parametrize("parsed", [False, True])
+def test_generic_duplicate_question_ids_are_rejected(parsed: bool) -> None:
+    question = GENERIC_REQUEST["questions"][0]
+    if parsed:
+        question = models.DecisionQuestion.model_validate(question)
+    with pytest.raises(ValidationError, match="question IDs must be unique"):
+        models.DecisionRequestParams.model_validate({
+            **GENERIC_REQUEST,
+            "questions": (question, question),
+        })
+
+
+@pytest.mark.parametrize("parsed", [False, True])
+def test_generic_duplicate_criterion_ids_are_rejected(parsed: bool) -> None:
+    criterion = {"id": "same"}
+    if parsed:
+        criterion = models.DecisionChoice.model_validate(criterion)
+    with pytest.raises(ValidationError, match="criterion IDs must be unique"):
+        models.DecisionChoiceQuestion.model_validate({
+            **GENERIC_REQUEST["questions"][0],
+            "criteria": (criterion, criterion),
+        })
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"state": []},
+        {"state": [{"type": "image", "text": "image"}]},
+        {"state": [{"type": "text", "text": ""}]},
+        {"questions": []},
+        {"metadata": None},
+        {"timeout_ms": None},
+        {"timeout_ms": -1},
+        {"input": "old input"},
+    ],
+)
+def test_invalid_generic_requests_are_rejected(fields: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        models.DecisionRequestParams.model_validate({**GENERIC_REQUEST, **fields})
+
+
+@pytest.mark.parametrize("probability", [-0.01, 1.01, float("nan"), float("inf"), "0.5", None])
+def test_generic_probability_and_confidence_bounds(probability: object) -> None:
+    for answer in [
+        {"question_id": "match", "type": "boolean", "probability": probability},
+        {"question_id": "target", "type": "choice", "choice": "1", "confidence": probability},
+        {
+            "question_id": "target",
+            "type": "choice",
+            "choice": "1",
+            "probabilities": [{"id": "1", "probability": probability}],
+        },
+    ]:
+        with pytest.raises(ValidationError):
+            models.DecisionRequestResult.model_validate({"answers": [answer]})
+
+
+@pytest.mark.parametrize("probability", [0, 1])
+def test_generic_probability_bounds_are_inclusive(probability: int) -> None:
+    wire = {"answers": [{"question_id": "match", "type": "boolean", "probability": probability}]}
+    parsed = models.DecisionRequestResult.model_validate(wire)
+    assert parsed.model_dump(mode="json", exclude_unset=True) == wire
+
+
+@pytest.mark.parametrize("field", ["usage", "diagnostics"])
+def test_generic_result_rejects_null_metadata(field: str) -> None:
+    with pytest.raises(ValidationError):
+        models.DecisionRequestResult.model_validate({
+            **FIXTURE["request"]["results"][0],
+            field: None,
+        })
+
+
+def test_generic_optional_answer_fields_can_be_omitted_but_not_null() -> None:
+    answer = {"question_id": "target", "type": "choice", "choice": "1"}
+    parsed = models.DecisionChoiceAnswer.model_validate(answer)
+    assert parsed.model_dump(mode="json", exclude_unset=True) == answer
+    for field in ["probabilities", "confidence"]:
+        with pytest.raises(ValidationError):
+            models.DecisionChoiceAnswer.model_validate({**answer, field: None})

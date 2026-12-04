@@ -16,6 +16,8 @@ import {
   DecisionCancelParamsSchema,
   DecisionChooseParamsSchema,
   DecisionChooseResultSchema,
+  DecisionRequestParamsSchema,
+  DecisionRequestResultSchema,
   ContextActivePageResultSchema,
   ContextAddCookiesParamsSchema,
   ContextAddInitScriptParamsSchema,
@@ -195,6 +197,12 @@ export const StagehandMethods = {
     name: "decision.choose",
     params: DecisionChooseParamsSchema,
     result: DecisionChooseResultSchema,
+    resultWire: { opaqueKeys: ["diagnostics"] },
+  },
+  decisionRequest: {
+    name: "decision.request",
+    params: DecisionRequestParamsSchema,
+    result: DecisionRequestResultSchema,
     resultWire: { opaqueKeys: ["diagnostics"] },
   },
   contextPages: {
