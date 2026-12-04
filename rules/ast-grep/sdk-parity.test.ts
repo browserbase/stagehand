@@ -25,10 +25,6 @@ const extensionRouterUrl = new URL("../../packages/extension/rpcRouter.ts", impo
 const protocolUrl = new URL("../../packages/protocol/stagehand.v4.json", import.meta.url);
 const registryUrl = new URL("../../packages/protocol/schema-registry.ts", import.meta.url);
 
-// The old decision.choose protocol method remains registered until plan 11c commit 6.
-// Filter expected coverage only, so runtime use of the retired method still fails parity.
-const retiredOperations = new Set(["decision.choose"]);
-
 const pythonWireResultModels: Readonly<Record<string, string>> = {
   "page.webmcp_invocation_result": "WireWebMCPToolResponse",
   "stagehand.extract": "_ExtractWireResult",
@@ -132,11 +128,6 @@ describe("TypeScript and Python SDK operations remain in sync", () => {
 
   it("references every active protocol operation in each client", async () => {
     const registry = await stagehandMethodNames();
-    for (const operation of retiredOperations) {
-      expect([...registry.values()], "Retired operations must still be registered").toContain(
-        operation,
-      );
-    }
     await assertOperationCoverage(registry, { typescript: typescriptSource, python: pythonSource });
   });
 
@@ -146,9 +137,7 @@ describe("TypeScript and Python SDK operations remain in sync", () => {
       extensionRouterOperations(),
       protocolOperations("typescript", typescriptSource, registry, "inbound"),
     ]);
-    const registeredOperations = [...registry.values()]
-      .filter((method) => !retiredOperations.has(method))
-      .sort();
+    const registeredOperations = [...registry.values()].sort();
     const handledByBothEndpoints = extensionInbound.filter((method) =>
       typescriptInbound.includes(method),
     );
@@ -480,9 +469,7 @@ async function assertOperationCoverage(
   sources: Record<SdkLanguage, URL>,
 ): Promise<void> {
   for (const language of ["typescript", "python"] as const) {
-    const registeredOperations = [...registry.values()]
-      .filter((method) => !retiredOperations.has(method))
-      .sort();
+    const registeredOperations = [...registry.values()].sort();
     expect(
       await protocolOperations(language, sources[language], registry),
       `${language} must reference every active StagehandMethods operation`,

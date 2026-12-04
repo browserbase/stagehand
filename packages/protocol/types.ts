@@ -24,12 +24,8 @@ import type {
   DecisionAnswerSchema,
   DecisionRequestResultSchema,
   DecisionChoiceSchema,
-  DecisionChooseParamsSchema,
-  DecisionChooseResultSchema,
   DecisionCancelParamsSchema,
   DecisionUsageSchema,
-  DecisionAnsweredResultSchema,
-  DecisionRefusedResultSchema,
   BrowserbaseCancelParamsSchema,
   BrowserbaseHttpResponseSchema,
   BrowserbaseRequestParamsSchema,
@@ -381,12 +377,8 @@ export type DecisionRefusalAnswer = z.infer<typeof DecisionRefusalAnswerSchema>;
 export type DecisionAnswer = z.infer<typeof DecisionAnswerSchema>;
 export type DecisionRequestResult = z.infer<typeof DecisionRequestResultSchema>;
 export type DecisionChoice = z.infer<typeof DecisionChoiceSchema>;
-export type DecisionChooseParams = z.infer<typeof DecisionChooseParamsSchema>;
-export type DecisionChooseResult = z.infer<typeof DecisionChooseResultSchema>;
 export type DecisionCancelParams = z.infer<typeof DecisionCancelParamsSchema>;
 export type DecisionUsage = z.infer<typeof DecisionUsageSchema>;
-export type DecisionAnsweredResult = z.infer<typeof DecisionAnsweredResultSchema>;
-export type DecisionRefusedResult = z.infer<typeof DecisionRefusedResultSchema>;
 export type Action = z.infer<typeof ActionSchema>;
 export type ActOptions = z.infer<typeof ActOptionsSchema>;
 export type ActResultData = z.infer<typeof ActResultDataSchema>;

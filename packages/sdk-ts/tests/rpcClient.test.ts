@@ -25,13 +25,13 @@ import {
 
 const decisionFixture = {
   params: {
-    state: [{ type: "text", text: wireFixture.params.input }],
+    state: wireFixture.params.state,
     questions: [
       {
         id: "target",
         type: "choice",
-        instructions: wireFixture.params.instructions,
-        criteria: wireFixture.params.choices,
+        instructions: wireFixture.params.questions[0]!.instructions,
+        criteria: wireFixture.params.questions[0]!.criteria,
       },
     ],
     timeout_ms: wireFixture.params.timeout_ms,
@@ -94,84 +94,84 @@ class ManualCDPTransport implements CDPTransport {
   }
 }
 
-describe.each([
-  { name: "described", choices: wireFixture.params.choices },
-  ...wireFixture.choiceSets,
-])("decision RPC registration with $name choices", ({ choices }) => {
-  const request = z.record(z.string(), z.json()).parse({
-    ...decisionFixture.params,
-    questions: [{ ...decisionFixture.params.questions[0], criteria: choices }],
-  });
-  it.each(["Billing_Save-1", "None_Match-3", "injected"])(
-    "validates choice %s against the original request",
-    async (id) => {
-      const transport = new ManualCDPTransport();
-      const client = new RPCClient(transport);
-      const cancel = vi.fn();
-      const removeCancellation = registerDecisionCancellation(client, cancel);
-      const removeHandler = registerDecisionHandler(client, async (params, context) => {
-        expect(context.requestId).toBe(42);
-        expect(params.state).toEqual(decisionFixture.params.state);
-        expect(params.questions[0]!.instructions).toBe(
-          decisionFixture.params.questions[0]!.instructions,
-        );
-        const question = params.questions[0]!;
-        if (question.type !== "choice") throw new Error("Expected choice question");
-        expect(question.criteria).toEqual(choices);
-        question.criteria[0]!.id = "injected";
-        return {
-          answers: [{ questionId: "target", type: "choice", choice: id }],
-          diagnostics: { providerRequestID: "preserved" },
-        };
-      });
-      try {
-        await transport.receive({
-          jsonrpc: "2.0",
-          id: 42,
-          method: "decision.request",
-          params: request,
+describe.each(wireFixture.criteriaSets)(
+  "decision RPC registration with $name criteria",
+  ({ criteria }) => {
+    const request = z.record(z.string(), z.json()).parse({
+      ...decisionFixture.params,
+      questions: [{ ...decisionFixture.params.questions[0], criteria }],
+    });
+    it.each(["Billing_Save-1", "Profile_Save-2", "injected"])(
+      "validates choice %s against the original request",
+      async (id) => {
+        const transport = new ManualCDPTransport();
+        const client = new RPCClient(transport);
+        const cancel = vi.fn();
+        const removeCancellation = registerDecisionCancellation(client, cancel);
+        const removeHandler = registerDecisionHandler(client, async (params, context) => {
+          expect(context.requestId).toBe(42);
+          expect(params.state).toEqual(decisionFixture.params.state);
+          expect(params.questions[0]!.instructions).toBe(
+            decisionFixture.params.questions[0]!.instructions,
+          );
+          const question = params.questions[0]!;
+          if (question.type !== "choice") throw new Error("Expected choice question");
+          expect(question.criteria).toEqual(criteria);
+          question.criteria[0]!.id = "injected";
+          return {
+            answers: [{ questionId: "target", type: "choice", choice: id }],
+            diagnostics: { providerRequestID: "preserved" },
+          };
         });
-        if (id === "injected") expect(transport.sent[0]).toHaveProperty("error");
-        else
-          expect(transport.sent[0]).toEqual({
+        try {
+          await transport.receive({
             jsonrpc: "2.0",
             id: 42,
-            result: {
-              answers: [{ question_id: "target", type: "choice", choice: id }],
-              diagnostics: { providerRequestID: "preserved" },
-            },
+            method: "decision.request",
+            params: request,
           });
-        await transport.receive({
-          jsonrpc: "2.0",
-          method: "decision.cancel",
-          params: { request_id: 42, reason: "timeout" },
-        });
-        expect(cancel).toHaveBeenCalledExactlyOnceWith({ requestId: 42, reason: "timeout" });
-        expect(transport.sent).toHaveLength(1);
-        removeCancellation();
-        removeHandler();
-        await transport.receive({
-          jsonrpc: "2.0",
-          method: "decision.cancel",
-          params: { request_id: 42, reason: "cancelled" },
-        });
-        expect(cancel).toHaveBeenCalledOnce();
-        await transport.receive({
-          jsonrpc: "2.0",
-          id: 43,
-          method: "decision.request",
-          params: request,
-        });
-        expect(transport.sent[1]).toMatchObject({
-          id: 43,
-          error: { code: JSONRPCErrorCodes.methodNotFound },
-        });
-      } finally {
-        client.close();
-      }
-    },
-  );
-});
+          if (id === "injected") expect(transport.sent[0]).toHaveProperty("error");
+          else
+            expect(transport.sent[0]).toEqual({
+              jsonrpc: "2.0",
+              id: 42,
+              result: {
+                answers: [{ question_id: "target", type: "choice", choice: id }],
+                diagnostics: { providerRequestID: "preserved" },
+              },
+            });
+          await transport.receive({
+            jsonrpc: "2.0",
+            method: "decision.cancel",
+            params: { request_id: 42, reason: "timeout" },
+          });
+          expect(cancel).toHaveBeenCalledExactlyOnceWith({ requestId: 42, reason: "timeout" });
+          expect(transport.sent).toHaveLength(1);
+          removeCancellation();
+          removeHandler();
+          await transport.receive({
+            jsonrpc: "2.0",
+            method: "decision.cancel",
+            params: { request_id: 42, reason: "cancelled" },
+          });
+          expect(cancel).toHaveBeenCalledOnce();
+          await transport.receive({
+            jsonrpc: "2.0",
+            id: 43,
+            method: "decision.request",
+            params: request,
+          });
+          expect(transport.sent[1]).toMatchObject({
+            id: 43,
+            error: { code: JSONRPCErrorCodes.methodNotFound },
+          });
+        } finally {
+          client.close();
+        }
+      },
+    );
+  },
+);
 
 describe("decision callback lifecycle", () => {
   afterEach(() => vi.useRealTimers());
@@ -185,7 +185,10 @@ describe("decision callback lifecycle", () => {
         jsonrpc: "2.0",
         id,
         method: "decision.request",
-        params: { ...params, ...(timeoutMs === undefined ? {} : { timeout_ms: timeoutMs }) },
+        params: z.record(z.string(), z.json()).parse({
+          ...params,
+          ...(timeoutMs === undefined ? {} : { timeout_ms: timeoutMs }),
+        }),
       });
     const cancel = (id: number, reason: "cancelled" | "timeout" = "cancelled") =>
       transport.receive({

@@ -1020,7 +1020,7 @@ async def test_locator_timeout_error_keeps_remote_message_and_details() -> None:
 
 
 @pytest.mark.parametrize("choice_style", ["described", "ID-only", "mixed"])
-@pytest.mark.parametrize("answered_id", ["Billing_Save-1", "None_Match-3", "injected"])
+@pytest.mark.parametrize("answered_id", ["Billing_Save-1", "Profile_Save-2", "injected"])
 async def test_decision_registration_validates_original_choices_and_unregisters(
     answered_id: str,
     choice_style: str,
@@ -1028,19 +1028,18 @@ async def test_decision_registration_validates_original_choices_and_unregisters(
     fixture = json.loads(
         (Path(__file__).parents[2] / "protocol/tests/fixtures/decision-wire.json").read_text()
     )
-    if choice_style != "described":
-        fixture["params"]["choices"] = next(
-            case["choices"] for case in fixture["choiceSets"] if case["name"] == choice_style
-        )
     params = fixture["params"]
     fixture["params"] = {
-        "state": [{"type": "text", "text": params["input"]}],
+        "state": params["state"],
         "questions": [
             {
+                **params["questions"][0],
                 "id": "target",
-                "type": "choice",
-                "instructions": params["instructions"],
-                "criteria": params["choices"],
+                "criteria": next(
+                    case["criteria"]
+                    for case in fixture["criteriaSets"]
+                    if case["name"] == choice_style
+                ),
             }
         ],
         "timeout_ms": params["timeout_ms"],
@@ -1373,7 +1372,7 @@ async def test_close_suppresses_late_handler_result_or_error(fail: bool) -> None
 
 GENERIC_DECISION_FIXTURE = json.loads(
     (Path(__file__).parents[2] / "protocol/tests/fixtures/decision-wire.json").read_text()
-)["request"]
+)
 
 
 @pytest.mark.parametrize("wire_result", GENERIC_DECISION_FIXTURE["results"])

@@ -17,7 +17,6 @@ from pydantic import (
 )
 from stagehand._validation import (
     DecisionChoiceQuestionValidation,
-    DecisionChooseParamsValidation,
     DecisionOptionsValidation,
     DecisionRequestParamsValidation,
     LocatorChainValidation,
@@ -699,17 +698,6 @@ class CookieFilter(RootModel[Union[StrictStr, CookieRegex]]):
     root: Union[StrictStr, CookieRegex]
 
 
-class DecisionAnsweredResult(DecisionOptionsValidation):
-    model_config = ConfigDict(
-        extra="forbid",
-        validate_by_name=True,
-    )
-    usage: Optional[DecisionUsage] = None
-    diagnostics: Optional[dict[StrictStr, Optional[FieldSchema9]]] = None
-    status: Literal["answered"]
-    id: Annotated[StrictStr, Field(min_length=1)]
-
-
 class DecisionBooleanAnswer(WireModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -785,18 +773,6 @@ class DecisionChoiceQuestion(DecisionChoiceQuestionValidation):
     criteria: Annotated[list[DecisionChoice], Field(frozen=True, min_length=1)]
 
 
-class DecisionChooseParams(DecisionChooseParamsValidation):
-    model_config = ConfigDict(
-        extra="forbid",
-        validate_by_name=True,
-    )
-    input: Annotated[StrictStr, Field(min_length=1)]
-    instructions: Annotated[StrictStr, Field(min_length=1)]
-    choices: Annotated[list[DecisionChoice], Field(frozen=True, min_length=1)]
-    timeout_ms: Annotated[Optional[StrictFloat], Field(ge=0.0)] = None
-    """Remaining operation budget in milliseconds; omitted when unlimited"""
-
-
 class DecisionModelLimits(DecisionOptionsValidation):
     model_config = ConfigDict(
         extra="forbid",
@@ -832,22 +808,6 @@ class DecisionAnswer(
     RootModel[Union[DecisionChoiceAnswer, DecisionBooleanAnswer, DecisionRefusalAnswer]]
 ):
     root: Union[DecisionChoiceAnswer, DecisionBooleanAnswer, DecisionRefusalAnswer]
-
-
-class DecisionRefusedResult(DecisionOptionsValidation):
-    model_config = ConfigDict(
-        extra="forbid",
-        validate_by_name=True,
-    )
-    usage: Optional[DecisionUsage] = None
-    diagnostics: Optional[dict[StrictStr, Optional[FieldSchema9]]] = None
-    status: Literal["refused"]
-
-
-class DecisionChooseResult(
-    RootModel[Union[DecisionAnsweredResult, DecisionRefusedResult]]
-):
-    root: Union[DecisionAnsweredResult, DecisionRefusedResult]
 
 
 class DecisionRequestMetadata(WireModel):

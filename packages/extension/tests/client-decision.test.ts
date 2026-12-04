@@ -35,25 +35,22 @@ import type { Page } from "../understudy/page.js";
 
 const fixture = {
   params: {
-    state: [{ type: "text", text: wireFixture.params.input }],
+    state: wireFixture.params.state,
     questions: [
       {
         id: "target",
         type: "choice",
-        instructions: wireFixture.params.instructions,
-        criteria: wireFixture.params.choices,
+        instructions: wireFixture.params.questions[0]!.instructions,
+        criteria: wireFixture.params.questions[0]!.criteria,
       },
     ],
     timeout_ms: wireFixture.params.timeout_ms,
   },
-  results: wireFixture.results.map(({ status, ...result }) => ({
-    answers: [
-      status === "answered" && "id" in result
-        ? { question_id: "target", type: "choice", choice: result.id }
-        : { question_id: "target", type: "refusal" },
-    ],
-    ...("usage" in result ? { usage: result.usage } : {}),
-    ...("diagnostics" in result ? { diagnostics: result.diagnostics } : {}),
+  results: wireFixture.results.map((result) => ({
+    ...result,
+    answers: result.answers
+      .filter(({ question_id }) => question_id === "Target_ID-1")
+      .map((answer) => ({ ...answer, question_id: "target" })),
   })),
 };
 
@@ -190,11 +187,9 @@ describe("client decision requests", () => {
   );
 
   it("passes mixed questions, reordered answers, capabilities, and limits across the connection", async () => {
-    const params = wireSchema(DecisionRequestParamsSchema).parse(wireFixture.request.params);
+    const params = wireSchema(DecisionRequestParamsSchema).parse(wireFixture.params);
     const method = StagehandMethods.decisionRequest;
-    const result = wireSchema(method.result, method.resultWire).parse(
-      wireFixture.request.results[0],
-    );
+    const result = wireSchema(method.result, method.resultWire).parse(wireFixture.results[0]);
     result.answers = [...result.answers].reverse();
     const decide = vi.fn<ClientDecisionModel["decide"]>(() => result);
     const bridge = await connect({
@@ -221,9 +216,9 @@ describe("client decision requests", () => {
         ),
       ).toMatchObject({
         params: {
-          state: wireFixture.request.params.state,
-          questions: wireFixture.request.params.questions,
-          metadata: wireFixture.request.params.metadata,
+          state: wireFixture.params.state,
+          questions: wireFixture.params.questions,
+          metadata: wireFixture.params.metadata,
         },
       });
     } finally {

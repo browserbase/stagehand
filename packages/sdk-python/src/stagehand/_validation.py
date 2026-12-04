@@ -137,16 +137,6 @@ class DecisionOptionsValidation(WireModel):
         return value
 
 
-class DecisionChooseParamsValidation(DecisionOptionsValidation):
-    @field_validator("choices", check_fields=False)
-    @classmethod
-    def require_unique_choices(cls, choices: list[BaseModel]) -> list[BaseModel]:
-        ids = [choice.model_dump()["id"] for choice in choices]
-        if len(set(ids)) != len(ids):
-            raise ValueError("Decision choice IDs must be unique")
-        return choices
-
-
 class DecisionChoiceQuestionValidation(DecisionOptionsValidation):
     @field_validator("criteria", check_fields=False)
     @classmethod

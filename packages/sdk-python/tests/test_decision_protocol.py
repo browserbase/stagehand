@@ -11,23 +11,16 @@ FIXTURE = json.loads(
 )
 
 
-@pytest.mark.parametrize(
-    "choices",
-    [FIXTURE["params"]["choices"], *[case["choices"] for case in FIXTURE["choiceSets"]]],
-    ids=["described", *[case["name"] for case in FIXTURE["choiceSets"]]],
-)
-def test_selection_task_round_trips_without_changing_evidence_or_ids(
-    choices: list[dict[str, object]],
+@pytest.mark.parametrize("case", FIXTURE["criteriaSets"], ids=lambda case: case["name"])
+def test_request_round_trips_criteria_without_changing_evidence_or_ids(
+    case: dict[str, object],
 ) -> None:
-    wire = {**FIXTURE["params"], "choices": choices}
-    params = models.DecisionChooseParams.model_validate(wire)
+    wire = {
+        **FIXTURE["params"],
+        "questions": [{**FIXTURE["params"]["questions"][0], "criteria": case["criteria"]}],
+    }
+    params = models.DecisionRequestParams.model_validate(wire)
     assert params.model_dump(mode="json", exclude_unset=True) == wire
-
-
-@pytest.mark.parametrize("result", FIXTURE["results"])
-def test_outcomes_preserve_usage_and_diagnostics(result: dict[str, object]) -> None:
-    parsed = models.DecisionChooseResult.model_validate(result)
-    assert parsed.model_dump(mode="json", exclude_unset=True) == result
 
 
 @pytest.mark.parametrize("params", FIXTURE["cancellations"])
@@ -36,78 +29,37 @@ def test_cancellation_preserves_request_ids(params: dict[str, object]) -> None:
     assert parsed.model_dump(mode="json", exclude_unset=True) == params
 
 
-@pytest.mark.parametrize(
-    "fields",
-    [
-        {"input": ""},
-        {"instructions": ""},
-        {"choices": []},
-        {"choices": [{"id": "", "description": "Save"}]},
-        {"choices": [{"id": "1", "description": ""}]},
-        {"choices": [{"id": "1", "description": None}]},
-        {"choices": [{"id": "1", "description": 42}]},
-        {"choices": [{"id": "1"}, {"id": "1", "description": "Duplicate"}]},
-        {"choices": [FIXTURE["params"]["choices"][0]] * 2},
-        {"input": None},
-        {"timeout_ms": -1},
-        {"timeout_ms": None},
-        {"action": "click"},
-        {"prompt": "Save"},
-        {"candidates": FIXTURE["params"]["choices"]},
-    ],
-)
-def test_invalid_requests_are_rejected(fields: dict[str, object]) -> None:
-    with pytest.raises(ValidationError):
-        models.DecisionChooseParams.model_validate({**FIXTURE["params"], **fields})
-
-
-@pytest.mark.parametrize("parsed", [False, True])
-def test_duplicate_ids_are_rejected_after_sequence_parsing(parsed: bool) -> None:
-    choice = FIXTURE["params"]["choices"][0]
-    if parsed:
-        choice = models.DecisionChoice.model_validate(choice)
-    with pytest.raises(ValidationError, match="IDs must be unique"):
-        models.DecisionChooseParams.model_validate({
-            **FIXTURE["params"],
-            "choices": (choice, choice),
-        })
-
-
 def test_request_has_no_provider_choice_cap_or_required_timeout() -> None:
     params = {key: value for key, value in FIXTURE["params"].items() if key != "timeout_ms"}
-    params["choices"] = [{"id": str(i), "description": "Save"} for i in range(300)]
-    result = models.DecisionChooseParams.model_validate(params)
+    params["questions"] = [
+        {
+            **FIXTURE["params"]["questions"][0],
+            "criteria": [{"id": str(i), "description": "Save"} for i in range(300)],
+        }
+    ]
+    result = models.DecisionRequestParams.model_validate(params)
     assert result.model_dump(exclude_unset=True) == params
 
 
 @pytest.mark.parametrize(
-    "result",
+    "fields",
     [
-        {"status": "answered"},
-        {"status": "answered", "id": ""},
-        {"status": "answered", "id": ["Billing_Save-1"]},
-        {"status": "selected", "id": "Billing_Save-1"},
-        {"status": "no_match"},
-        {"status": "no_match", "id": "Billing_Save-1"},
-        {"status": "refused", "id": "Billing_Save-1"},
-        {"status": "refused", "usage": {"input_tokens": -1}},
-        {"status": "refused", "usage": {"output_tokens": 1.5}},
-        {"status": "refused", "usage": {"input_tokens": None}},
-        {"status": "refused", "usage": None},
-        {"status": "refused", "diagnostics": None},
-        {"status": "answered", "value": True},
+        {"usage": {"input_tokens": -1}},
+        {"usage": {"output_tokens": 1.5}},
+        {"usage": {"input_tokens": None}},
+        {"status": "answered", "id": "Billing_Save-1"},
     ],
 )
-def test_invalid_outcomes_are_rejected(result: dict[str, object]) -> None:
+def test_invalid_result_fields_are_rejected(fields: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
-        models.DecisionChooseResult.model_validate(result)
+        models.DecisionRequestResult.model_validate({**FIXTURE["results"][0], **fields})
 
 
 def test_assignment_cannot_introduce_null_options() -> None:
-    params = models.DecisionChooseParams.model_validate(FIXTURE["params"])
+    params = models.DecisionRequestParams.model_validate(FIXTURE["params"])
     with pytest.raises(ValidationError):
         params.timeout_ms = None
-    result = models.DecisionRefusedResult(status="refused")
+    result = models.DecisionRequestResult.model_validate(FIXTURE["results"][2])
     with pytest.raises(ValidationError):
         result.usage = None
     with pytest.raises(ValidationError):
@@ -130,6 +82,20 @@ def test_capability_reference_cannot_include_provider_secrets() -> None:
         })
 
 
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"id": ""},
+        {"description": ""},
+        {"description": None},
+        {"description": 42},
+    ],
+)
+def test_invalid_choice_fields_are_rejected(fields: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        models.DecisionChoice.model_validate({"id": "route", **fields})
+
+
 def test_choice_constructor_omits_absent_description() -> None:
     choice = models.DecisionChoice(id="route")
     assert choice.model_dump(mode="json", exclude_unset=True) == {"id": "route"}
@@ -145,7 +111,7 @@ def test_choice_constructor_omits_absent_description() -> None:
         choice.description = ""
 
 
-GENERIC_REQUEST = FIXTURE["request"]["params"]
+GENERIC_REQUEST = FIXTURE["params"]
 
 
 def test_generic_request_preserves_evidence_and_ids() -> None:
@@ -153,7 +119,7 @@ def test_generic_request_preserves_evidence_and_ids() -> None:
     assert parsed.model_dump(mode="json", exclude_unset=True) == GENERIC_REQUEST
 
 
-@pytest.mark.parametrize("result", FIXTURE["request"]["results"])
+@pytest.mark.parametrize("result", FIXTURE["results"])
 def test_generic_answers_preserve_ids_usage_and_diagnostics(result: dict[str, object]) -> None:
     parsed = models.DecisionRequestResult.model_validate(result)
     assert parsed.model_dump(mode="json", exclude_unset=True) == result
@@ -228,7 +194,7 @@ def test_generic_probability_bounds_are_inclusive(probability: int) -> None:
 def test_generic_result_rejects_null_metadata(field: str) -> None:
     with pytest.raises(ValidationError):
         models.DecisionRequestResult.model_validate({
-            **FIXTURE["request"]["results"][0],
+            **FIXTURE["results"][0],
             field: None,
         })
 

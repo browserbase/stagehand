@@ -8,109 +8,53 @@ import {
   StagehandRpcRequestSchema,
 } from "../../schema-registry.js";
 import {
-  createDecisionChooseResultSchema,
   createDecisionRequestResultSchema,
+  DecisionChoiceSchema,
   DecisionRequestParamsSchema,
   ClientDecisionModelReferenceSchema,
   DecisionRequestResultSchema,
-  DecisionChooseParamsSchema,
-  DecisionChooseResultSchema,
   StagehandInitParamsSchema,
   STAGEHAND_PROTOCOL_VERSION,
 } from "../../schemas.js";
 
-const parseRequest = () => wireSchema(DecisionChooseParamsSchema).parse(fixture.params);
-
 describe("client decision protocol", () => {
-  it.each([{ name: "described", choices: fixture.params.choices }, ...fixture.choiceSets])(
-    "round-trips $name choices without changing evidence or IDs",
-    ({ choices }) => {
-      const params = { ...fixture.params, choices };
+  it.each([{ id: "" }, { description: "" }, { description: null }, { description: 42 }])(
+    "rejects malformed choice evidence: %j",
+    (fields) => {
+      expect(DecisionChoiceSchema.safeParse({ id: "route", ...fields }).success).toBe(false);
+    },
+  );
+
+  it.each(fixture.criteriaSets)(
+    "round-trips $name criteria without changing evidence or IDs",
+    ({ criteria }) => {
+      const params = {
+        ...fixture.params,
+        questions: [{ ...fixture.params.questions[0], criteria }],
+      };
       const request = StagehandRpcRequestSchema.parse({
         jsonrpc: "2.0",
         id: 0,
-        method: StagehandMethods.decisionChoose.name,
+        method: StagehandMethods.decisionRequest.name,
         params,
       });
-      expect(request.params).toEqual(wireSchema(DecisionChooseParamsSchema).parse(params));
+      expect(request.params).toEqual(wireSchema(DecisionRequestParamsSchema).parse(params));
       expect(encodeWireValue(request.params)).toEqual(params);
     },
   );
 
-  it.each(fixture.results)("round-trips $status with opaque diagnostics", (wireResult) => {
-    const method = StagehandMethods.decisionChoose;
-    const result = wireSchema(method.result, method.resultWire).parse(wireResult);
-    expect(encodeWireValue(result, method.resultWire)).toEqual(wireResult);
-    expect(result.usage).toEqual("usage" in wireResult ? { inputTokens: 12 } : undefined);
-  });
-
-  it("does not impose provider choice limits", () => {
-    const choices = Array.from({ length: 300 }, (_, id) => ({
-      id: String(id),
-      description: "Save",
-    }));
-    expect(DecisionChooseParamsSchema.parse({ ...parseRequest(), choices }).choices).toHaveLength(
-      300,
+  it("rejects the retired single-choice method", () => {
+    expect(
+      StagehandRpcRequestSchema.safeParse({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "decision.choose",
+        params: fixture.params,
+      }).success,
+    ).toBe(false);
+    expect(Object.values(StagehandMethods).map(({ name }) => name)).not.toContain(
+      "decision.choose",
     );
-  });
-
-  it.each([
-    { input: "" },
-    { instructions: "" },
-    { choices: [] },
-    { choices: [{ id: "", description: "Save" }] },
-    { choices: [{ id: "1", description: "" }] },
-    { choices: [{ id: "1", description: null }] },
-    { choices: [{ id: "1", description: 42 }] },
-    { choices: [{ id: "1" }, { id: "1", description: "Duplicate" }] },
-    { choices: [fixture.params.choices[0], fixture.params.choices[0]] },
-    { input: null },
-    { timeoutMs: -1 },
-    { timeoutMs: null },
-    { action: "click" },
-    { prompt: "Save" },
-    { candidates: fixture.params.choices },
-  ])("rejects invalid or obsolete request fields: %j", (fields) => {
-    expect(DecisionChooseParamsSchema.safeParse({ ...parseRequest(), ...fields }).success).toBe(
-      false,
-    );
-  });
-
-  it("allows an unlimited request without a wire timeout", () => {
-    const { timeoutMs: _, ...request } = parseRequest();
-    expect(DecisionChooseParamsSchema.parse(request)).toEqual(request);
-  });
-
-  it("checks selected IDs against the original choices even if application code mutates them", () => {
-    const params = parseRequest();
-    const validate = createDecisionChooseResultSchema(params);
-    params.choices[0]!.id = "injected";
-    expect(validate.parse(fixture.results[1])).toEqual({ status: "answered", id: "None_Match-3" });
-    expect(validate.parse({ status: "refused" })).toEqual({ status: "refused" });
-    expect(validate.parse({ status: "answered", id: "Billing_Save-1" })).toEqual({
-      status: "answered",
-      id: "Billing_Save-1",
-    });
-    expect(validate.safeParse({ status: "answered", id: "injected" }).success).toBe(false);
-    expect(validate.safeParse({ status: "answered", id: "none" }).success).toBe(false);
-  });
-
-  it.each([
-    { status: "answered" },
-    { status: "answered", id: "" },
-    { status: "answered", id: ["Billing_Save-1"] },
-    { status: "selected", id: "Billing_Save-1" },
-    { status: "no_match" },
-    { status: "no_match", id: "Billing_Save-1" },
-    { status: "refused", id: "Billing_Save-1" },
-    { status: "refused", usage: { inputTokens: -1 } },
-    { status: "refused", usage: { outputTokens: 1.5 } },
-    { status: "refused", usage: { inputTokens: null } },
-    { status: "refused", usage: null },
-    { status: "refused", diagnostics: null },
-    { status: "answered", value: true },
-  ])("rejects invalid outcomes: %j", (result) => {
-    expect(DecisionChooseResultSchema.safeParse(result).success).toBe(false);
   });
 
   it.each(fixture.cancellations)("registers one-way cancellation for $request_id", (params) => {
@@ -156,37 +100,30 @@ describe("client decision protocol", () => {
   });
 });
 
-const parseGenericRequest = () =>
-  wireSchema(DecisionRequestParamsSchema).parse(fixture.request.params);
+const parseGenericRequest = () => wireSchema(DecisionRequestParamsSchema).parse(fixture.params);
 const parseGenericResult = () => {
   const method = StagehandMethods.decisionRequest;
-  return wireSchema(method.result, method.resultWire).parse(fixture.request.results[0]);
+  return wireSchema(method.result, method.resultWire).parse(fixture.results[0]);
 };
 
 describe("generic client decision protocol", () => {
-  it("registers decision.request alongside decision.choose and preserves evidence and IDs", () => {
+  it("registers decision.request and preserves evidence and IDs", () => {
     const request = StagehandRpcRequestSchema.parse({
       jsonrpc: "2.0",
       id: 1,
       method: StagehandMethods.decisionRequest.name,
-      params: fixture.request.params,
+      params: fixture.params,
     });
     expect(request.params).toEqual(parseGenericRequest());
-    expect(encodeWireValue(request.params)).toEqual(fixture.request.params);
-    expect(StagehandMethods.decisionChoose.name).toBe("decision.choose");
+    expect(encodeWireValue(request.params)).toEqual(fixture.params);
   });
 
-  it.each(fixture.request.results)(
-    "round-trips answers with opaque diagnostics: %j",
-    (wireResult) => {
-      const method = StagehandMethods.decisionRequest;
-      const result = wireSchema(method.result, method.resultWire).parse(wireResult);
-      expect(encodeWireValue(result, method.resultWire)).toEqual(wireResult);
-      expect(createDecisionRequestResultSchema(parseGenericRequest()).parse(result)).toEqual(
-        result,
-      );
-    },
-  );
+  it.each(fixture.results)("round-trips answers with opaque diagnostics: %j", (wireResult) => {
+    const method = StagehandMethods.decisionRequest;
+    const result = wireSchema(method.result, method.resultWire).parse(wireResult);
+    expect(encodeWireValue(result, method.resultWire)).toEqual(wireResult);
+    expect(createDecisionRequestResultSchema(parseGenericRequest()).parse(result)).toEqual(result);
+  });
 
   it("allows omitted metadata and timeout, and has no provider-specific batch or choice cap", () => {
     const question = {
@@ -208,7 +145,7 @@ describe("generic client decision protocol", () => {
     { state: [{ type: "image", text: "image" }] },
     { state: [{ type: "text", text: "Page tree", extra: true }] },
     { questions: [] },
-    { questions: [fixture.request.params.questions[0], fixture.request.params.questions[0]] },
+    { questions: [fixture.params.questions[0], fixture.params.questions[0]] },
     { questions: [{ id: "", type: "boolean", instructions: "Match?" }] },
     { questions: [{ id: "match", type: "boolean", instructions: "" }] },
     { questions: [{ id: "match", type: "score", instructions: "Match?" }] },
@@ -438,6 +375,7 @@ describe("generic client decision protocol", () => {
     { usage: null },
     { usage: { inputTokens: -1 } },
     { usage: { outputTokens: 1.5 } },
+    { usage: { inputTokens: null } },
     { diagnostics: null },
     { status: "answered" },
   ])("rejects malformed result metadata: %j", (fields) => {

@@ -272,13 +272,6 @@ class DecisionChoiceQuestion(TypedDict):
     criteria: list[DecisionChoice]
 
 
-class DecisionChooseParams(TypedDict):
-    input: str
-    instructions: str
-    choices: list[DecisionChoice]
-    timeout_ms: NotRequired[float]
-
-
 class DecisionModelLimits(TypedDict):
     max_choices: NotRequired[int]
     max_questions: NotRequired[int]
@@ -415,22 +408,6 @@ FieldSchema8: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema8"],
 
 
 FieldSchema9: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema9"], dict[str, "FieldSchema9"]]]
-
-
-class DecisionAnsweredResult(TypedDict):
-    usage: NotRequired[DecisionUsage]
-    diagnostics: NotRequired[dict[str, FieldSchema9]]
-    status: Literal["answered"]
-    id: str
-
-
-class DecisionRefusedResult(TypedDict):
-    usage: NotRequired[DecisionUsage]
-    diagnostics: NotRequired[dict[str, FieldSchema9]]
-    status: Literal["refused"]
-
-
-DecisionChooseResult: TypeAlias = DecisionAnsweredResult | DecisionRefusedResult
 
 
 class DecisionRequestResult(TypedDict):

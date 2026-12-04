@@ -430,30 +430,6 @@ export const DecisionChoiceSchema = z
   })
   .meta({ id: "DecisionChoice" });
 
-export const DecisionChooseParamsSchema = z
-  .strictObject({
-    input: z.string().min(1),
-    instructions: z.string().min(1),
-    choices: z.array(DecisionChoiceSchema).min(1).readonly(),
-    timeoutMs: z.number().nonnegative().optional().meta({
-      description: "Remaining operation budget in milliseconds; omitted when unlimited",
-    }),
-  })
-  .superRefine((params, context) => {
-    const ids = new Set<string>();
-    for (const [index, choice] of params.choices.entries()) {
-      if (ids.has(choice.id)) {
-        context.addIssue({
-          code: "custom",
-          path: ["choices", index, "id"],
-          message: "Decision choice IDs must be unique",
-        });
-      }
-      ids.add(choice.id);
-    }
-  })
-  .meta({ id: "DecisionChooseParams" });
-
 export const DecisionCancelParamsSchema = z
   .strictObject({
     requestId: JSONRPCRequestIdSchema,
@@ -480,34 +456,6 @@ const DecisionResultMetadataSchema = z.strictObject({
   usage: DecisionUsageSchema.optional(),
   diagnostics: z.record(z.string(), z.json()).optional(),
 });
-
-export const DecisionAnsweredResultSchema = DecisionResultMetadataSchema.extend({
-  status: z.literal("answered"),
-  id: z.string().min(1),
-}).meta({ id: "DecisionAnsweredResult" });
-
-export const DecisionRefusedResultSchema = DecisionResultMetadataSchema.extend({
-  status: z.literal("refused"),
-}).meta({ id: "DecisionRefusedResult" });
-
-export const DecisionChooseResultSchema = z
-  .discriminatedUnion("status", [DecisionAnsweredResultSchema, DecisionRefusedResultSchema])
-  .meta({ id: "DecisionChooseResult" });
-
-export function createDecisionChooseResultSchema(
-  params: z.output<typeof DecisionChooseParamsSchema>,
-) {
-  const ids = new Set(params.choices.map((choice) => choice.id));
-  return DecisionChooseResultSchema.superRefine((result, context) => {
-    if (result.status === "answered" && !ids.has(result.id)) {
-      context.addIssue({
-        code: "custom",
-        path: ["id"],
-        message: "Answered ID must belong to the supplied choices",
-      });
-    }
-  });
-}
 
 export const DecisionTextStatePartSchema = z
   .strictObject({ type: z.literal("text"), text: z.string().min(1) })

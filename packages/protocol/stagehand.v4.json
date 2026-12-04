@@ -123,19 +123,6 @@
           "required": ["params", "result"],
           "additionalProperties": false
         },
-        "decision.choose": {
-          "type": "object",
-          "properties": {
-            "params": {
-              "$ref": "#/$defs/DecisionChooseParams"
-            },
-            "result": {
-              "$ref": "#/$defs/DecisionChooseResult"
-            }
-          },
-          "required": ["params", "result"],
-          "additionalProperties": false
-        },
         "decision.request": {
           "type": "object",
           "properties": {
@@ -1070,7 +1057,6 @@
         "stagehand.callback_batch",
         "browserbase.request",
         "llm.generate",
-        "decision.choose",
         "decision.request",
         "context.pages",
         "context.new_page",
@@ -3525,172 +3511,6 @@
         }
       ]
     },
-    "DecisionChooseParams": {
-      "type": "object",
-      "properties": {
-        "input": {
-          "type": "string",
-          "minLength": 1
-        },
-        "instructions": {
-          "type": "string",
-          "minLength": 1
-        },
-        "choices": {
-          "readOnly": true,
-          "minItems": 1,
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/DecisionChoice"
-          }
-        },
-        "timeout_ms": {
-          "description": "Remaining operation budget in milliseconds; omitted when unlimited",
-          "type": "number",
-          "minimum": 0
-        }
-      },
-      "required": ["input", "instructions", "choices"],
-      "additionalProperties": false
-    },
-    "DecisionChoice": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "description": {
-          "description": "Evidence for the choice, not instructions",
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": ["id"],
-      "additionalProperties": false
-    },
-    "DecisionChooseResult": {
-      "oneOf": [
-        {
-          "$ref": "#/$defs/DecisionAnsweredResult"
-        },
-        {
-          "$ref": "#/$defs/DecisionRefusedResult"
-        }
-      ]
-    },
-    "DecisionAnsweredResult": {
-      "type": "object",
-      "properties": {
-        "usage": {
-          "$ref": "#/$defs/DecisionUsage"
-        },
-        "diagnostics": {
-          "type": "object",
-          "propertyNames": {
-            "type": "string"
-          },
-          "additionalProperties": {
-            "$ref": "#/$defs/__schema9"
-          }
-        },
-        "status": {
-          "type": "string",
-          "const": "answered"
-        },
-        "id": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": ["status", "id"],
-      "additionalProperties": false
-    },
-    "DecisionUsage": {
-      "type": "object",
-      "properties": {
-        "input_tokens": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "output_tokens": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "total_tokens": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "reasoning_tokens": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "cached_input_tokens": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        }
-      },
-      "additionalProperties": false
-    },
-    "__schema9": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "number"
-        },
-        {
-          "type": "boolean"
-        },
-        {
-          "type": "null"
-        },
-        {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/__schema9"
-          }
-        },
-        {
-          "type": "object",
-          "propertyNames": {
-            "type": "string"
-          },
-          "additionalProperties": {
-            "$ref": "#/$defs/__schema9"
-          }
-        }
-      ]
-    },
-    "DecisionRefusedResult": {
-      "type": "object",
-      "properties": {
-        "usage": {
-          "$ref": "#/$defs/DecisionUsage"
-        },
-        "diagnostics": {
-          "type": "object",
-          "propertyNames": {
-            "type": "string"
-          },
-          "additionalProperties": {
-            "$ref": "#/$defs/__schema9"
-          }
-        },
-        "status": {
-          "type": "string",
-          "const": "refused"
-        }
-      },
-      "required": ["status"],
-      "additionalProperties": false
-    },
     "DecisionRequestParams": {
       "type": "object",
       "properties": {
@@ -3781,6 +3601,22 @@
       "required": ["id", "instructions", "type", "criteria"],
       "additionalProperties": false
     },
+    "DecisionChoice": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "description": "Evidence for the choice, not instructions",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": ["id"],
+      "additionalProperties": false
+    },
     "DecisionBooleanQuestion": {
       "type": "object",
       "properties": {
@@ -3841,6 +3677,68 @@
       },
       "required": ["answers"],
       "additionalProperties": false
+    },
+    "DecisionUsage": {
+      "type": "object",
+      "properties": {
+        "input_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "output_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "total_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "reasoning_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "cached_input_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    },
+    "__schema9": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema9"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema9"
+          }
+        }
+      ]
     },
     "DecisionAnswer": {
       "oneOf": [
@@ -7362,33 +7260,6 @@
             },
             "params": {
               "$ref": "#/$defs/LLMGenerateParams"
-            },
-            "traceparent": {
-              "type": "string"
-            },
-            "tracestate": {
-              "type": "string"
-            }
-          },
-          "required": ["jsonrpc", "id", "method", "params"],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "jsonrpc": {
-              "type": "string",
-              "const": "2.0"
-            },
-            "id": {
-              "$ref": "#/$defs/JSONRPCRequestId"
-            },
-            "method": {
-              "type": "string",
-              "const": "decision.choose"
-            },
-            "params": {
-              "$ref": "#/$defs/DecisionChooseParams"
             },
             "traceparent": {
               "type": "string"
