@@ -17,6 +17,9 @@ The callback is invoked even when only one eligible candidate exists, and its ch
 include a “none of these” option. With no eligible candidates, the action fails without
 calling the model.
 
+The model receives a scoped page tree, the requested action, & your element description.
+It selects an ID from the eligible elements. See the [callback contract](/v4/configuration/models#request-and-result).
+
 A prompt locator supports only the actions below. It has no reads, `count()`, `first()`,
 `nth()`, filters, further queries, or use as a screenshot mask or act/observe/extract scope.
 Use `click`, `hover`, `fill`, `type`, `scrollTo` / `scroll_to`,
@@ -31,7 +34,7 @@ detachment or frame navigation, the action fails.
 
 Each action makes a fresh selection; reusing a prompt locator does not cache a chosen
 element. File reading in the SDK happens before this budget starts, and uploaded file
-contents are not included in the model's candidate descriptions.
+contents are not included in the decision request.
 
 | Situation | Result |
 | --- | --- |
