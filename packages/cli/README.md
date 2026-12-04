@@ -268,7 +268,14 @@ browse functions dev index.ts              # local development server (--port, -
 browse functions publish index.ts          # package and upload (--dry-run to preview)
 browse functions invoke <function-id> --params '{"url":"https://example.com"}'
 browse functions invoke --check-status <invocation-id>
+browse functions delete <function-id>
+browse functions recover <function-id>
 ```
+
+Deleting a Function immediately retires its deployments. You can recover it for
+up to seven days; after that, recovery is unavailable. Delete and recover exit
+nonzero when the Function is missing, inaccessible, or not in the required
+state. Recovery also exits nonzero when an active Function already uses its name.
 
 ## Templates
 
