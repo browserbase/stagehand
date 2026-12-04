@@ -187,6 +187,16 @@ describe("scoped APC candidates in Chrome", () => {
     }
   }
 
+  function choiceFromTree(request: Parameters<PromptDecision>[0], text: string): string {
+    const matches = request.input
+      .split("\n")
+      .filter((line) => line.includes(text) && /^\s*\[\d+\]/.test(line));
+    expect(matches).toHaveLength(1);
+    const id = matches[0]!.match(/^\s*\[(\d+)\]/)![1]!;
+    expect(request.choices).toContainEqual({ id });
+    return id;
+  }
+
   it("captures once, preserves scope order & dedupes overlapping live targets", async () => {
     const a = await target("#a");
     const b = await target("#b");
@@ -400,6 +410,33 @@ describe("scoped APC candidates in Chrome", () => {
       return { sdkPage: new browserApi.Page(client, { pageId: page.pageId }), choose };
     }
 
+    it("selects the billing Save button from shared context & acts without recapturing", async () => {
+      const expected = await target("#third");
+      await callTarget(
+        expected,
+        "function() { this.addEventListener('click', () => { this.ownerDocument.body.dataset.clicked = this.id; }); }",
+      );
+      const capture = vi.spyOn(page, "captureAnnotatedPageContent");
+      const { sdkPage, choose } = publicPage();
+      choose.mockImplementation(async (request) => {
+        expect(request.input).toContain("Profile settings");
+        expect(request.input).toContain("Billing settings");
+        expect(request.input).not.toContain("Outside");
+        expect(request.instructions).toContain(
+          'They described the element as "save billing settings".',
+        );
+        const billing = request.input.slice(request.input.indexOf("Billing settings"));
+        return { status: "answered", id: choiceFromTree({ ...request, input: billing }, "Save") };
+      });
+      await sdkPage
+        .locator("section")
+        .getByPrompt("save billing settings")
+        .click({ timeout: 10_000 });
+      expect(await page.evaluate(() => document.body.dataset.clicked)).toBe("third");
+      expect(capture).toHaveBeenCalledOnce();
+      expect(choose).toHaveBeenCalledOnce();
+    });
+
     it("acts on the original scoped element after it is renamed & moved", async () => {
       const { sdkPage, choose } = publicPage();
       const capture = vi.spyOn(page, "captureAnnotatedPageContent");
@@ -451,9 +488,9 @@ describe("scoped APC candidates in Chrome", () => {
           `function() { this.addEventListener('click', () => { this.dataset.clicked = 'yes'; }); }`,
         );
         const { sdkPage, choose } = publicPage();
-        choose.mockImplementation(async ({ choices }) => ({
+        choose.mockImplementation(async (request) => ({
           status: "answered",
-          id: choices.find(({ description }) => description?.includes("Nested action"))!.id,
+          id: choiceFromTree(request, "Nested action"),
         }));
         await sdkPage.locator(`#${mode}`).getByPrompt("nested action").click({ timeout: 10_000 });
         expect(await callTarget(expected, "function() { return this.dataset.clicked; }")).toBe(
@@ -573,12 +610,16 @@ describe("scoped APC candidates in Chrome", () => {
       expect(capture).toHaveBeenCalledOnce();
       expect(choose).toHaveBeenCalledOnce();
       const input = choose.mock.calls[0]![0];
-      expect(input.input).toBe("save in the last section");
+      expect(input.input).toContain("Profile settings");
+      expect(input.input).toContain("Billing settings");
+      expect(input.input).not.toContain("save in the last section");
+      expect(input.instructions).toContain(
+        'They described the element as "save in the last section".',
+      );
       expect(input.choices).toHaveLength(4);
-      expect(
-        input.choices.slice(0, -1).every(({ description }) => description?.includes("Save")),
-      ).toBe(true);
-      expect(input.choices.some(({ description }) => description?.includes("Outside"))).toBe(false);
+      const elementIds = [...input.input.matchAll(/^\s*\[(\d+)\]/gm)].map((match) => match[1]!);
+      expect(input.choices).toEqual([...elementIds.map((id) => ({ id })), { id: "0" }]);
+      expect(input.input).not.toContain("Outside");
     });
 
     it("applies deterministic filters & indices before selecting from one candidate", async () => {
@@ -642,18 +683,18 @@ describe("scoped APC candidates in Chrome", () => {
       "selects live nested & slotted targets within a %s shadow root scope",
       async (mode) => {
         await page.goto(new URL("/shadows", fixture.url).href);
-        const choose = vi.fn<PromptDecision>(async ({ choices }) => ({
+        const choose = vi.fn<PromptDecision>(async (request) => ({
           status: "answered",
-          id: choices.find(({ description }) => description?.includes("Nested action"))!.id,
+          id: choiceFromTree(request, "Nested action"),
         }));
         const result = await resolvePrompt(choose, { prefix: css(`#${mode}`) });
         expect(choose.mock.calls[0]![0].choices).toHaveLength(4);
         expect(
           await callTarget(selected(result), "function() { return [this.id, this.isConnected]; }"),
         ).toEqual([`${mode}-nested`, true]);
-        choose.mockImplementation(async ({ choices }) => ({
+        choose.mockImplementation(async (request) => ({
           status: "answered",
-          id: choices.find(({ description }) => description?.includes("Slotted action"))!.id,
+          id: choiceFromTree(request, "Slotted action"),
         }));
         const slotted = await resolvePrompt(choose, { prefix: css(`#${mode}`) });
         expect(

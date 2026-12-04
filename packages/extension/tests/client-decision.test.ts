@@ -172,9 +172,9 @@ describe("client decision requests", () => {
         vi.spyOn(bridge.runtime, "contextActivePage").mockResolvedValue({ pageId: "p" });
         vi.spyOn(bridge.runtime, "resolveUnderstudyPage").mockReturnValue(page);
         const capture = vi.spyOn(apc, "queryAnnotatedPageContentCandidates").mockResolvedValue({
-          candidates: [{ id: "save", description: "Save button" }],
-          targetsById: new Map([["save", { frameId: "main", session, backendNodeId: 42 }]]),
-          tree: "",
+          candidates: [{ id: "7", description: "Save button" }],
+          targetsById: new Map([["7", { frameId: "main", session, backendNodeId: 42 }]]),
+          tree: 'region: "Settings"\n  [7] button: "Save"',
           unresolvedCount: 0,
         });
         const action = vi.spyOn(Locator.prototype, "click").mockResolvedValue();
@@ -197,10 +197,13 @@ describe("client decision requests", () => {
         expect(capture).toHaveBeenCalledOnce();
         expect(action).toHaveBeenCalledOnce();
         expect(choose).toHaveBeenCalledOnce();
-        expect(choose.mock.calls[0]![0]).toMatchObject({
-          input: "save settings",
-          choices: [{ id: "save", description: "Save button" }, { id: "none" }],
+        expect(choose.mock.calls[0]![0]).toEqual({
+          input: 'region: "Settings"\n  [7] button: "Save"',
+          instructions: expect.stringContaining('They described the element as "save settings".'),
+          choices: [{ id: "7" }, { id: "0" }],
         });
+        expect(choose.mock.calls[0]![0].instructions).toContain("click action");
+        expect(choose.mock.calls[0]![0].instructions).toContain('ID "0"');
         expect(
           bridge.workerMessages.filter(
             (message) => "method" in message && message.method === "decision.choose",
