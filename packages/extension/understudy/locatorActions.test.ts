@@ -41,6 +41,8 @@ type Action = (typeof actions)[number][0];
 function createLocator(selector = "button") {
   const send = vi.fn(async (method: string, params?: object): Promise<unknown> => {
     if (method === "DOM.getBoxModel") return { model: { content: [0, 0, 10, 0, 10, 10, 0, 10] } };
+    if (method === "Page.getLayoutMetrics") return { cssVisualViewport: { pageX: 0, pageY: 0 } };
+    if (method === "DOM.getNodeForLocation") return { backendNodeId: 1, frameId: "root" };
     if (method === "DOM.describeNode") return { node: { backendNodeId: 1 } };
     if (method === "Runtime.evaluate") return { result: { value: 2 } };
     if (method === "Runtime.callFunctionOn") {
@@ -314,6 +316,22 @@ describe("locator action deadlines", () => {
     ]);
     gate.resolve({});
     await pending;
+  });
+
+  it("does not send input if hit testing finishes after the deadline", async () => {
+    const { locator, send } = createLocator();
+    const gate = deferred();
+    const respond = send.getMockImplementation()!;
+    send.mockImplementation((name, params) =>
+      name === "DOM.getNodeForLocation" ? gate.promise : respond(name, params),
+    );
+    const pending = locator.click(undefined, createProgress());
+    const rejected = expect(pending).rejects.toThrow(TimeoutError);
+    await vi.advanceTimersByTimeAsync(100);
+    await rejected;
+    gate.resolve({ backendNodeId: 1, frameId: "root" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send.mock.calls.some(([name]) => name === "Input.dispatchMouseEvent")).toBe(false);
   });
 
   it("stops dispatching a click burst once the deadline passes", async () => {
@@ -665,6 +683,9 @@ describe("locator action deadlines", () => {
       );
       const respond = send.getMockImplementation()!;
       send.mockImplementation(async (method, params) => {
+        if (method === "Page.getLayoutMetrics")
+          return { cssVisualViewport: { pageX: 0, pageY: 0 } };
+        if (method === "DOM.getNodeForLocation") return { backendNodeId: 1, frameId: "root" };
         if (method === "DOM.describeNode") {
           if (kind === "expired") vi.spyOn(performance, "now").mockReturnValue(101);
           throw error;

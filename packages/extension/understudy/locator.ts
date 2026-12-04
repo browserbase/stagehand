@@ -8,14 +8,17 @@ import {
   focusElement,
   isElementChecked,
   isElementVisible,
+  isLocatorClickReceiver,
   prepareElementForTyping,
   readElementInnerHTML,
   readElementInnerText,
   readElementInputValue,
   readElementTextContent,
+  scrollElementToCenter,
   scrollElementToPercent,
   selectElementOptions,
 } from "../dom/locatorScripts/scripts.js";
+import { executionContexts } from "./executionContextRegistry.js";
 import type { Frame } from "./frame.js";
 import { type Progress, runLocatorStep } from "./progress.js";
 import {
@@ -348,13 +351,27 @@ export class Locator {
         session.send("DOM.scrollIntoViewIfNeeded", { objectId }),
       );
 
-      const box = await runLocatorStep(progress, "reading element geometry", () =>
-        session.send<Protocol.DOM.GetBoxModelResponse>("DOM.getBoxModel", {
-          objectId,
-        }),
+      const target = await runLocatorStep(progress, "describing click target", () =>
+        session.send<Protocol.DOM.DescribeNodeResponse>("DOM.describeNode", { objectId }),
       );
-      if (!box.model) throw new Error(`Element not visible (no box model): ${this.selector}`);
-      const { cx, cy } = this.centerFromBoxContent(box.model.content);
+      let point = await this.resolveClickPoint(objectId, target.node.backendNodeId, progress);
+      if (point.interceptor !== undefined) {
+        const scroll = await runLocatorStep(progress, "centering intercepted click target", () =>
+          session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
+            objectId,
+            functionDeclaration: scrollElementToCenter.toString(),
+            returnByValue: true,
+          }),
+        );
+        if (scroll.exceptionDetails) {
+          throw new Error(`Could not center click target: ${this.selector}`);
+        }
+        point = await this.resolveClickPoint(objectId, target.node.backendNodeId, progress);
+      }
+      if (point.interceptor !== undefined) {
+        throw new Error(`${point.interceptor} intercepts pointer events for: ${this.selector}`);
+      }
+      const { cx, cy } = point;
 
       const dispatches: Array<Promise<unknown>> = [];
       dispatches.push(
@@ -400,6 +417,87 @@ export class Locator {
       else await release();
       progress?.throwIfStopped();
     }
+  }
+
+  private async resolveClickPoint(
+    objectId: Protocol.Runtime.RemoteObjectId,
+    targetId: Protocol.DOM.BackendNodeId,
+    progress?: Progress,
+  ): Promise<{ cx: number; cy: number; interceptor?: string }> {
+    const session = this.frame.session;
+    // The box and mouse input use viewport coordinates; the DOM hit test uses document coordinates.
+    const [box, { cssVisualViewport }] = await Promise.all([
+      runLocatorStep(progress, "reading element geometry", () =>
+        session.send<Protocol.DOM.GetBoxModelResponse>("DOM.getBoxModel", { objectId }),
+      ),
+      runLocatorStep(progress, "reading click viewport", () =>
+        session.send<Protocol.Page.GetLayoutMetricsResponse>("Page.getLayoutMetrics"),
+      ),
+    ]);
+    if (!box.model) throw new Error(`Element not visible (no box model): ${this.selector}`);
+    const center = this.centerFromBoxContent(box.model.content);
+    const cx = Math.floor(center.cx);
+    const cy = Math.floor(center.cy);
+    const hit = await runLocatorStep(progress, "hit-testing click point", () =>
+      session
+        .send<Protocol.DOM.GetNodeForLocationResponse>("DOM.getNodeForLocation", {
+          x: Math.floor(cx + cssVisualViewport.pageX),
+          y: Math.floor(cy + cssVisualViewport.pageY),
+        })
+        .catch((error: unknown) => {
+          if (error instanceof Error && error.message.includes("No node found at given location")) {
+            return null;
+          }
+          throw error;
+        }),
+    );
+    if (!hit) return { cx, cy, interceptor: "No hit-testable element" };
+    if (hit.backendNodeId === targetId) return { cx, cy };
+
+    if (hit.frameId === this.frame.frameId) {
+      const { contextId } = await executionContexts.waitForLocatorWorld(
+        session,
+        this.frame.frameId,
+        1000,
+        progress,
+      );
+      const release = (hitId?: string) =>
+        hitId
+          ? session.send("Runtime.releaseObject", { objectId: hitId }).catch(() => {})
+          : undefined;
+      const { object } = await runLocatorStep(
+        progress,
+        "resolving click receiver",
+        () =>
+          session.send<Protocol.DOM.ResolveNodeResponse>("DOM.resolveNode", {
+            backendNodeId: hit.backendNodeId,
+            executionContextId: contextId,
+          }),
+        ({ object }) => release(object.objectId),
+      );
+      try {
+        if (object.objectId) {
+          const { result } = await runLocatorStep(progress, "checking click receiver", () =>
+            session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
+              objectId,
+              functionDeclaration: isLocatorClickReceiver.toString(),
+              arguments: [{ objectId: object.objectId }],
+              returnByValue: true,
+            }),
+          );
+          if (result.value === true) return { cx, cy };
+        }
+      } finally {
+        if (progress) await progress.cleanup(() => release(object.objectId));
+        else await release(object.objectId);
+      }
+    }
+    const { node } = await runLocatorStep(progress, "describing click interceptor", () =>
+      session.send<Protocol.DOM.DescribeNodeResponse>("DOM.describeNode", {
+        backendNodeId: hit.backendNodeId,
+      }),
+    );
+    return { cx, cy, interceptor: `<${node.localName || node.nodeName}>` };
   }
 
   async sendClickEvent(
