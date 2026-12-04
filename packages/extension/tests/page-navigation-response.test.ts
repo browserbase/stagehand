@@ -13,9 +13,14 @@ type NavigationOptions = {
   finishAfterLifecycle?: boolean;
   followupUrl?: string;
   historyRewriteBeforeCommit?: boolean;
+  navigationError?: string;
   navigationType?: Protocol.Page.FrameStartedNavigatingEvent["navigationType"];
   omitLoaderId?: boolean;
+  precedingUrl?: string;
+  precedingCommit?: boolean;
+  precedingStartUnobserved?: boolean;
   replacementUrl?: string;
+  skipCommandedCommit?: boolean;
   restoredLoaderId?: string;
   sameDocument?: boolean;
   status?: number;
@@ -47,6 +52,9 @@ class NavigationCDPSession implements CDPSessionLike {
       });
       return {
         frameId: MAIN_FRAME_ID,
+        ...(this.navigationOptions.navigationError
+          ? { errorText: this.navigationOptions.navigationError }
+          : {}),
         ...(this.navigationOptions.sameDocument || this.navigationOptions.omitLoaderId
           ? {}
           : { loaderId }),
@@ -54,7 +62,12 @@ class NavigationCDPSession implements CDPSessionLike {
     }
 
     if (method === "Page.reload") {
-      this.dispatchNavigation(this.currentUrl, this.navigationOptions);
+      this.dispatchNavigation(this.currentUrl, {
+        ...this.navigationOptions,
+        navigationType: (params as { ignoreCache?: boolean })?.ignoreCache
+          ? "reloadBypassingCache"
+          : "reload",
+      });
       return {} as Result;
     }
 
@@ -174,6 +187,17 @@ class NavigationCDPSession implements CDPSessionLike {
       });
     };
 
+    if (options.precedingUrl) {
+      const precedingLoaderId = `${loaderId}-preceding`;
+      if (!options.precedingStartUnobserved) {
+        emitFrameRequested(options.precedingUrl);
+        emitFrameStarted(options.precedingUrl, precedingLoaderId, "differentDocument");
+      }
+      if (options.precedingCommit) {
+        emitFrameNavigated(options.precedingUrl, precedingLoaderId);
+      }
+    }
+
     emitFrameStarted(
       finalUrl,
       loaderId,
@@ -209,11 +233,13 @@ class NavigationCDPSession implements CDPSessionLike {
       }
 
       const committedLoaderId = options.restoredLoaderId ?? loaderId;
-      emitFrameNavigated(
-        finalUrl,
-        committedLoaderId,
-        options.restoredLoaderId ? "BackForwardCacheRestore" : "Navigation",
-      );
+      if (!options.skipCommandedCommit) {
+        emitFrameNavigated(
+          finalUrl,
+          committedLoaderId,
+          options.restoredLoaderId ? "BackForwardCacheRestore" : "Navigation",
+        );
+      }
       if (!options.synchronousResponse) emitResponse();
 
       let lifecycleUrl = finalUrl;
@@ -359,6 +385,14 @@ describe("Page navigation responses", () => {
     ]);
   });
 
+  it("matches a cache-bypassing reload after a preceding navigation", async () => {
+    const session = new NavigationCDPSession();
+    session.navigationOptions = { precedingUrl: "https://example.test/preceding" };
+    const page = createPage(session);
+
+    await expect(page.reload({ ignoreCache: true })).resolves.not.toBeNull();
+  });
+
   it("keeps the response alive when loading finishes after navigation returns", async () => {
     const session = new NavigationCDPSession();
     session.navigationOptions = { finishAfterLifecycle: true };
@@ -458,6 +492,22 @@ describe("Page navigation responses", () => {
     await expect(page.goto("https://example.test/current#details")).resolves.toBeNull();
   });
 
+  it.each(["goBack", "goForward"] as const)(
+    "completes a same-document %s after a preceding navigation",
+    async (method) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = {
+        sameDocument: true,
+        emitResponse: false,
+        precedingUrl: "https://example.test/preceding",
+      };
+      const page = createPage(session);
+
+      await expect(runNavigation(page, session, method)).resolves.toBeNull();
+      expect(session.committedUrls).toHaveLength(0);
+    },
+  );
+
   it("follows a navigation requested by the commanded document after it commits", async () => {
     const session = new NavigationCDPSession();
     session.navigationOptions = {
@@ -473,6 +523,99 @@ describe("Page navigation responses", () => {
       "https://example.test/followup",
     ]);
   });
+
+  it.each(navigationMethods)(
+    "does not treat a preceding navigation as an interruption of %s",
+    async (method) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = { precedingUrl: "https://example.test/preceding" };
+      const page = createPage(session);
+
+      await expect(runNavigation(page, session, method)).resolves.not.toBeNull();
+      expect(session.committedUrls).toHaveLength(1);
+    },
+  );
+
+  it.each(navigationMethods)(
+    "does not adopt a preceding commit before %s starts",
+    async (method) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = {
+        precedingUrl: "https://example.test/preceding",
+        precedingCommit: true,
+      };
+      const page = createPage(session);
+
+      await expect(runNavigation(page, session, method)).resolves.not.toBeNull();
+      expect(session.committedUrls).toHaveLength(2);
+    },
+  );
+
+  it.each(navigationMethods)(
+    "rejects a later replacement of %s even when an earlier navigation exists",
+    async (method) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = {
+        precedingUrl: "https://example.test/preceding",
+        replacementUrl: "https://example.test/replacement",
+        skipCommandedCommit: true,
+      };
+      const page = createPage(session);
+
+      await expect(runNavigation(page, session, method)).rejects.toThrow(
+        "Navigation was interrupted by another navigation",
+      );
+    },
+  );
+
+  it.each(navigationMethods)(
+    "ignores a preceding commit whose start predates the %s watcher",
+    async (method) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = {
+        precedingUrl: "https://example.test/preceding",
+        precedingCommit: true,
+        precedingStartUnobserved: true,
+      };
+      const page = createPage(session);
+
+      await expect(runNavigation(page, session, method)).resolves.not.toBeNull();
+    },
+  );
+
+  it.each(navigationMethods)(
+    "rejects when %s is replaced without ever committing",
+    async (method) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = {
+        replacementUrl: "https://example.test/replacement",
+        skipCommandedCommit: true,
+      };
+      const page = createPage(session);
+
+      await expect(runNavigation(page, session, method)).rejects.toThrow(
+        "Navigation was interrupted by another navigation",
+      );
+    },
+  );
+
+  it.each([false, true])(
+    "rejects an aborted goto without a loader id (history rewrite: %s)",
+    async (historyRewriteBeforeCommit) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = {
+        emitResponse: false,
+        omitLoaderId: true,
+        navigationError: "net::ERR_ABORTED",
+        replacementUrl: "https://example.test/replacement",
+        skipCommandedCommit: true,
+        historyRewriteBeforeCommit,
+      };
+      const page = createPage(session);
+
+      await expect(runNavigation(page, session, "goto")).rejects.toThrow("net::ERR_ABORTED");
+    },
+  );
 
   it.each(navigationMethods)(
     "rejects when %s is replaced before its commanded document commits",

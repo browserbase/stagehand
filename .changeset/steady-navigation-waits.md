@@ -4,4 +4,4 @@
 "@browserbasehq/stagehand-python": patch
 ---
 
-Make `goto()`, `reload()`, `goBack()`, and `goForward()` reject interrupted navigations while preserving cached history navigation.
+Make `goto()`, `reload()`, `goBack()`, and `goForward()` reject when a later navigation replaces the active command.

@@ -35,6 +35,8 @@ export class LifecycleWatcher {
   commandedLoaderCommitted = false;
   commandedHistoryNavigation = false;
   expectLoaderFromNavigationStart = false;
+  expectedNavigationType: "reload" | "history" | undefined;
+  commandResponsePending = true;
   rendererNavigationRequested = false;
   navigationEventSequence = 0;
   readonly crossDocumentStarts = new Map<string, number>();
@@ -66,6 +68,8 @@ export class LifecycleWatcher {
     this.abortPromise = new Promise<never>((_, reject) => {
       this.abortReject = reject;
     });
+    // Interruption can arrive before the navigation command replies and wait() starts.
+    void this.abortPromise.catch(() => {});
     this.resetNavigationStart();
 
     if (this.navigationCommandId === undefined) {
@@ -79,11 +83,14 @@ export class LifecycleWatcher {
   }
 
   public setExpectedLoaderId(loaderId: string | undefined): void {
+    this.commandResponsePending = false;
     if (!loaderId) return;
     this.setCommandedLoaderId(loaderId);
   }
 
-  public expectNavigationWithoutKnownLoader(): void {
+  public expectNavigationWithoutKnownLoader(navigationType: "reload" | "history"): void {
+    this.commandResponsePending = false;
+    this.expectedNavigationType = navigationType;
     this.expectLoaderFromNavigationStart = true;
   }
 
@@ -112,6 +119,7 @@ export class LifecycleWatcher {
     const deadline = Date.now() + this.timeout;
 
     try {
+      if (this.abortError) throw this.abortError;
       const sameDocument = await this.awaitNavigationStart(deadline);
       if (sameDocument) return;
 
@@ -169,12 +177,21 @@ export class LifecycleWatcher {
 
     const onFrameStartedNavigating = (evt: Protocol.Page.FrameStartedNavigatingEvent) => {
       if (evt?.frameId !== this.page.mainFrameId()) return;
+      if (this.isSuperseded()) {
+        this.triggerAbort(new Error("Navigation was superseded by a new request"));
+        return;
+      }
 
       const requestedByDocument = this.rendererNavigationRequested;
       this.rendererNavigationRequested = false;
+      const matchesCommandType =
+        this.expectedNavigationType === "reload"
+          ? evt.navigationType === "reload" || evt.navigationType === "reloadBypassingCache"
+          : evt.navigationType === "historyDifferentDocument" ||
+            evt.navigationType === "historySameDocument";
 
       if (evt.navigationType === "sameDocument" || evt.navigationType === "historySameDocument") {
-        if (this.expectLoaderFromNavigationStart && !requestedByDocument) {
+        if (this.expectLoaderFromNavigationStart && matchesCommandType && !requestedByDocument) {
           this.expectLoaderFromNavigationStart = false;
         }
         return;
@@ -188,7 +205,7 @@ export class LifecycleWatcher {
         this.crossDocumentStarts.set(loaderId, sequence);
       }
 
-      if (this.expectLoaderFromNavigationStart && !this.commandedLoaderId) {
+      if (this.expectLoaderFromNavigationStart && matchesCommandType && !this.commandedLoaderId) {
         this.commandedHistoryNavigation = evt.navigationType === "historyDifferentDocument";
         this.setCommandedLoaderId(loaderId);
       }
@@ -237,6 +254,10 @@ export class LifecycleWatcher {
       }
 
       if (!this.commandedLoaderId) {
+        // Events from an earlier navigation can arrive while the command is
+        // starting, even if their start predates this watcher. Wait for the
+        // command's reply or matching reload/history start before choosing a loader.
+        if (this.commandResponsePending || this.expectLoaderFromNavigationStart) return;
         this.setCommandedLoaderId(loaderId);
       }
 
@@ -393,9 +414,14 @@ export class LifecycleWatcher {
   private abortIfInterrupted(commandedCommitSequence?: number): void {
     const commandedLoaderId = this.commandedLoaderId;
     if (!commandedLoaderId) return;
+    const commandedStartSequence = this.crossDocumentStarts.get(commandedLoaderId);
 
     for (const [loaderId, startSequence] of this.crossDocumentStarts) {
       if (loaderId === commandedLoaderId) continue;
+      // A command replaces earlier navigations; only a later start can interrupt it.
+      if (commandedStartSequence !== undefined && startSequence < commandedStartSequence) {
+        continue;
+      }
       if (commandedCommitSequence !== undefined && startSequence > commandedCommitSequence) {
         continue;
       }

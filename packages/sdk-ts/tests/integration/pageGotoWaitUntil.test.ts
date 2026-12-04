@@ -11,6 +11,8 @@ import {
 describe("Page navigation waitUntil", () => {
   let fixtureServer: FixtureServer;
   let stagehand: Stagehand;
+  let onPageNavigationReady: (() => void) | undefined;
+  let releasePageNavigation: (() => void) | undefined;
 
   beforeAll(async () => {
     fixtureServer = await startFixtureServer({
@@ -23,6 +25,25 @@ describe("Page navigation waitUntil", () => {
         return "<!doctype html><title>delayed</title>";
       },
       "/replacement": "<!doctype html><title>replacement</title>",
+      "/link-source": `<!doctype html><title>source</title>
+        <a href="/delayed-document">Open the delayed page</a>`,
+      "/page-navigation-source": `<!doctype html><title>source</title><button>Continue</button>
+        <script>
+          fetch("/navigation-trigger").then(() => location.href = "/replacement");
+        </script>`,
+      "/navigation-trigger": async () => {
+        const released = new Promise<void>((resolve) => {
+          releasePageNavigation = resolve;
+        });
+        onPageNavigationReady?.();
+        await released;
+        return "continue";
+      },
+      "/pending-document": async () => {
+        releasePageNavigation?.();
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        return "<!doctype html><title>pending</title>";
+      },
       "/cached-first": `<!doctype html><title>first</title><script>
         addEventListener("pageshow", event => {
           document.documentElement.dataset.restored = String(event.persisted);
@@ -67,7 +88,7 @@ describe("Page navigation waitUntil", () => {
       waitUntil: "load",
     });
     const firstRejected = expect(firstNavigation).rejects.toThrow(
-      "Navigation was interrupted by another navigation",
+      "Navigation was superseded by a new request",
     );
 
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -103,4 +124,47 @@ describe("Page navigation waitUntil", () => {
       }
     },
   );
+
+  it.each(["goto", "reload"] as const)(
+    "completes %s after clicking a delayed link",
+    async (method) => {
+      const page = await firstPage(stagehand);
+      await page.goto(`${fixtureServer.url}link-source`);
+      await page.locator("a").click();
+
+      const response =
+        method === "goto"
+          ? await page.goto(`${fixtureServer.url}replacement`, { waitUntil: "load" })
+          : await page.reload({ waitUntil: "load" });
+
+      expect(response?.status()).toBe(200);
+      await expect(page.url()).resolves.toBe(response?.url());
+      await expect(page.evaluate("document.readyState")).resolves.toBe("complete");
+      if (method === "goto") await expect(page.title()).resolves.toBe("replacement");
+    },
+  );
+
+  it("rejects a pending command replaced by a page-started navigation", async () => {
+    const page = await firstPage(stagehand);
+    const requested = new Promise<void>((resolve) => {
+      onPageNavigationReady = resolve;
+    });
+    try {
+      await page.goto(`${fixtureServer.url}page-navigation-source`);
+      await requested;
+      await page.locator("button").click();
+      await expect(
+        page.goto(`${fixtureServer.url}pending-document`, {
+          waitUntil: "load",
+          timeout: 5_000,
+        }),
+      ).rejects.toThrow(/Navigation was interrupted by another navigation|net::ERR_ABORTED/);
+      await page.waitForFunction("document.title === 'replacement'");
+      await expect(page.url()).resolves.toBe(`${fixtureServer.url}replacement`);
+    } finally {
+      releasePageNavigation?.();
+      releasePageNavigation = undefined;
+      onPageNavigationReady = undefined;
+    }
+  });
 });
