@@ -31,12 +31,22 @@ export class LifecycleWatcher {
   disposed = false;
 
   expectedLoaderId: string | undefined;
-  initialLoaderId: string | undefined;
+  commandedLoaderId: string | undefined;
+  commandedLoaderCommitted = false;
+  commandedHistoryNavigation = false;
+  expectLoaderFromNavigationStart = false;
+  expectedNavigationType: "reload" | "history" | undefined;
+  commandResponsePending = true;
+  rendererNavigationRequested = false;
+  navigationEventSequence = 0;
+  readonly crossDocumentStarts = new Map<string, number>();
+  readonly loaderCommits = new Map<string, number>();
+  readonly allowedFollowupLoaders = new Set<string>();
   pendingFollowupNavigation = false;
   navigationStarted = false;
   sameDocumentNavigation = false;
   resolveNavigationStart!: (sameDocument: boolean) => void;
-  navigationStartPromise: Promise<boolean>;
+  navigationStartPromise!: Promise<boolean>;
 
   constructor(params: {
     page: Page;
@@ -58,14 +68,9 @@ export class LifecycleWatcher {
     this.abortPromise = new Promise<never>((_, reject) => {
       this.abortReject = reject;
     });
-    this.navigationStartPromise = new Promise<boolean>((resolve) => {
-      this.resolveNavigationStart = (sameDocument) => {
-        if (this.navigationStarted) return;
-        this.navigationStarted = true;
-        this.sameDocumentNavigation = sameDocument;
-        resolve(sameDocument);
-      };
-    });
+    // Interruption can arrive before the navigation command replies and wait() starts.
+    void this.abortPromise.catch(() => {});
+    this.resetNavigationStart();
 
     if (this.navigationCommandId === undefined) {
       const loaderId = this.page.registry.frames.get(this.page.mainFrameId())?.lastSeen?.loaderId;
@@ -78,17 +83,43 @@ export class LifecycleWatcher {
   }
 
   public setExpectedLoaderId(loaderId: string | undefined): void {
+    this.commandResponsePending = false;
     if (!loaderId) return;
+    this.setCommandedLoaderId(loaderId);
+  }
+
+  public expectNavigationWithoutKnownLoader(navigationType: "reload" | "history"): void {
+    this.commandResponsePending = false;
+    this.expectedNavigationType = navigationType;
+    this.expectLoaderFromNavigationStart = true;
+  }
+
+  private setCommandedLoaderId(loaderId: string): void {
+    this.commandedLoaderId = loaderId;
+    this.commandedLoaderCommitted = false;
+    this.expectLoaderFromNavigationStart = false;
     this.expectedLoaderId = loaderId;
-    this.initialLoaderId = loaderId;
     this.currentLoaderId = loaderId;
     this.idleStartTime = Date.now();
+
+    if (this.navigationStarted && this.sameDocumentNavigation) {
+      this.resetNavigationStart();
+    }
+
+    const commitSequence = this.loaderCommits.get(loaderId);
+    this.abortIfInterrupted(commitSequence);
+    if (commitSequence !== undefined) {
+      this.commandedLoaderCommitted = true;
+      this.rendererNavigationRequested = false;
+      this.resolveNavigationStart(false);
+    }
   }
 
   public async wait(): Promise<void> {
     const deadline = Date.now() + this.timeout;
 
     try {
+      if (this.abortError) throw this.abortError;
       const sameDocument = await this.awaitNavigationStart(deadline);
       if (sameDocument) return;
 
@@ -139,6 +170,62 @@ export class LifecycleWatcher {
   }
 
   installSessionListeners(): void {
+    const onFrameRequestedNavigation = (evt: Protocol.Page.FrameRequestedNavigationEvent) => {
+      if (evt?.frameId !== this.page.mainFrameId()) return;
+      // Requests targeting another tab, window, or a download cannot explain this frame's next start.
+      if (evt.disposition !== "currentTab") return;
+      this.rendererNavigationRequested = true;
+    };
+
+    const onFrameStartedNavigating = (evt: Protocol.Page.FrameStartedNavigatingEvent) => {
+      if (evt?.frameId !== this.page.mainFrameId()) return;
+      if (this.isSuperseded()) {
+        this.triggerAbort(new Error("Navigation was superseded by a new request"));
+        return;
+      }
+
+      const requestedByDocument = this.rendererNavigationRequested;
+      this.rendererNavigationRequested = false;
+      const matchesCommandType =
+        this.expectedNavigationType === "reload"
+          ? evt.navigationType === "reload" || evt.navigationType === "reloadBypassingCache"
+          : evt.navigationType === "historyDifferentDocument" ||
+            evt.navigationType === "historySameDocument";
+
+      if (evt.navigationType === "sameDocument" || evt.navigationType === "historySameDocument") {
+        if (this.expectLoaderFromNavigationStart && matchesCommandType && !requestedByDocument) {
+          this.expectLoaderFromNavigationStart = false;
+        }
+        return;
+      }
+      if (this.navigationCommandId === undefined) return;
+
+      const loaderId = evt.loaderId;
+      if (!loaderId) return;
+      const sequence = ++this.navigationEventSequence;
+      if (!this.crossDocumentStarts.has(loaderId)) {
+        this.crossDocumentStarts.set(loaderId, sequence);
+      }
+
+      if (this.expectLoaderFromNavigationStart && matchesCommandType && !this.commandedLoaderId) {
+        this.commandedHistoryNavigation = evt.navigationType === "historyDifferentDocument";
+        this.setCommandedLoaderId(loaderId);
+      }
+
+      if (!this.commandedLoaderId || loaderId === this.commandedLoaderId) return;
+      if (!this.commandedLoaderCommitted) {
+        this.abortIfInterrupted();
+        return;
+      }
+
+      if (requestedByDocument) {
+        this.allowedFollowupLoaders.add(loaderId);
+        return;
+      }
+
+      this.triggerAbort(new Error("Navigation was interrupted by another navigation"));
+    };
+
     const onFrameNavigated = (evt: Protocol.Page.FrameNavigatedEvent) => {
       if (!evt?.frame?.id) return;
 
@@ -147,28 +234,62 @@ export class LifecycleWatcher {
 
       const loaderId = evt.frame.loaderId;
       if (!loaderId) return;
+      const commitSequence = ++this.navigationEventSequence;
+      if (!this.loaderCommits.has(loaderId)) {
+        this.loaderCommits.set(loaderId, commitSequence);
+      }
       if (this.isSuperseded()) {
         this.triggerAbort(new Error("Navigation was superseded by a new request"));
         return;
       }
-      this.resolveNavigationStart(false);
 
-      if (!this.initialLoaderId) {
-        this.initialLoaderId = loaderId;
-        this.currentLoaderId = loaderId;
-        this.idleStartTime = Date.now();
-      }
-
-      if (!this.expectedLoaderId) {
-        this.expectedLoaderId = loaderId;
-        this.currentLoaderId = loaderId;
-        this.idleStartTime = Date.now();
+      if (this.navigationCommandId === undefined) {
+        this.resolveNavigationStart(false);
+        if (!this.expectedLoaderId) {
+          this.expectedLoaderId = loaderId;
+          this.currentLoaderId = loaderId;
+          this.idleStartTime = Date.now();
+        } else if (loaderId !== this.expectedLoaderId) {
+          this.adoptNewMainLoader(loaderId);
+        }
         return;
       }
 
-      if (loaderId !== this.expectedLoaderId) {
-        this.adoptNewMainLoader(loaderId);
+      if (!this.commandedLoaderId) {
+        // Events from an earlier navigation can arrive while the command is
+        // starting, even if their start predates this watcher. Wait for the
+        // command's reply or matching reload/history start before choosing a loader.
+        if (this.commandResponsePending || this.expectLoaderFromNavigationStart) return;
+        this.setCommandedLoaderId(loaderId);
       }
+
+      if (!this.commandedLoaderId) return;
+
+      // A cached history entry commits with its original document's loader, not
+      // the provisional loader from frameStartedNavigating. Keep the commanded
+      // loader for interruption checks and use the restored loader for load waits.
+      const restoresCommandedHistory =
+        this.commandedHistoryNavigation &&
+        !this.commandedLoaderCommitted &&
+        evt.type === "BackForwardCacheRestore";
+      if (loaderId === this.commandedLoaderId || restoresCommandedHistory) {
+        this.commandedLoaderCommitted = true;
+        this.rendererNavigationRequested = false;
+        this.expectedLoaderId = loaderId;
+        this.currentLoaderId = loaderId;
+        this.idleStartTime = Date.now();
+        this.abortIfInterrupted(commitSequence);
+        this.resolveNavigationStart(false);
+        return;
+      }
+
+      if (!this.commandedLoaderCommitted) return;
+      if (this.abortError) return;
+
+      const startWasObserved = this.crossDocumentStarts.has(loaderId);
+      if (startWasObserved && !this.allowedFollowupLoaders.has(loaderId)) return;
+      this.allowedFollowupLoaders.delete(loaderId);
+      this.adoptNewMainLoader(loaderId);
     };
 
     const onFrameDetached = (evt: Protocol.Page.FrameDetachedEvent) => {
@@ -185,8 +306,19 @@ export class LifecycleWatcher {
         this.triggerAbort(new Error("Navigation was superseded by a new request"));
         return;
       }
+      if (this.commandedLoaderId || this.expectLoaderFromNavigationStart) return;
       this.resolveNavigationStart(true);
     };
+
+    this.mainSession.on("Page.frameRequestedNavigation", onFrameRequestedNavigation);
+    this.cleanupCallbacks.push(() => {
+      this.mainSession.off("Page.frameRequestedNavigation", onFrameRequestedNavigation);
+    });
+
+    this.mainSession.on("Page.frameStartedNavigating", onFrameStartedNavigating);
+    this.cleanupCallbacks.push(() => {
+      this.mainSession.off("Page.frameStartedNavigating", onFrameStartedNavigating);
+    });
 
     this.mainSession.on("Page.frameNavigated", onFrameNavigated);
     this.cleanupCallbacks.push(() => {
@@ -267,6 +399,42 @@ export class LifecycleWatcher {
       this.abortReject = null;
     }
   }
+
+  private resetNavigationStart(): void {
+    this.navigationStarted = false;
+    this.sameDocumentNavigation = false;
+    this.navigationStartPromise = new Promise<boolean>((resolve) => {
+      this.resolveNavigationStart = (sameDocument) => {
+        if (this.navigationStarted) return;
+        this.navigationStarted = true;
+        this.sameDocumentNavigation = sameDocument;
+        resolve(sameDocument);
+      };
+    });
+  }
+
+  private abortIfInterrupted(commandedCommitSequence?: number): void {
+    const commandedLoaderId = this.commandedLoaderId;
+    if (!commandedLoaderId) return;
+    const commandedStartSequence = this.crossDocumentStarts.get(commandedLoaderId);
+    // The command reply can precede its start event. Until that event arrives,
+    // recorded starts cannot be classified as earlier or later than the command.
+    if (commandedStartSequence === undefined) return;
+
+    for (const [loaderId, startSequence] of this.crossDocumentStarts) {
+      if (loaderId === commandedLoaderId) continue;
+      // A command replaces earlier navigations; only a later start can interrupt it.
+      if (startSequence < commandedStartSequence) {
+        continue;
+      }
+      if (commandedCommitSequence !== undefined && startSequence > commandedCommitSequence) {
+        continue;
+      }
+      this.triggerAbort(new Error("Navigation was interrupted by another navigation"));
+      return;
+    }
+  }
+
   waitForNetworkIdle(deadline: number): Promise<void> {
     this.pendingFollowupNavigation = false;
     const remaining = this.timeRemaining(deadline);
