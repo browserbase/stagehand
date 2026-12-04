@@ -65,6 +65,7 @@ describe("prompt target resolution", () => {
         ["first", { frameId: "main", session: main, backendNodeId: 1 }],
         ["second", { frameId: "main", session: main, backendNodeId: 2 }],
       ]),
+      tree: "",
       unresolvedCount: 0,
     };
     query = vi

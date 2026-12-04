@@ -147,6 +147,9 @@ describe("scoped APC candidates in Chrome", () => {
   }
 
   async function ids(result: ApcCandidateResult): Promise<string[]> {
+    const markers = [...result.tree.matchAll(/^\s*\[(\d+)\]/gm)].map((match) => match[1]);
+    expect(markers.sort()).toEqual(result.candidates.map((candidate) => candidate.id).sort());
+    expect(new Set(markers).size).toBe(markers.length);
     const values: string[] = [];
     for (const candidate of result.candidates) {
       const target = result.targetsById.get(candidate.id)!;
@@ -194,6 +197,17 @@ describe("scoped APC candidates in Chrome", () => {
     expect(await ids(result)).toEqual(["third", "first", "second"]);
     expect(result.unresolvedCount).toBe(0);
     expect(new Set(result.candidates.map((candidate) => candidate.id)).size).toBe(3);
+    const profile = result.tree.indexOf("Profile settings");
+    const billing = result.tree.indexOf("Billing settings");
+    expect(profile).toBeGreaterThanOrEqual(0);
+    expect(billing).toBeGreaterThan(profile);
+    for (const candidate of result.candidates.slice(1)) {
+      const marker = result.tree.indexOf(`[${candidate.id}]`);
+      expect(marker).toBeGreaterThan(profile);
+      expect(marker).toBeLessThan(billing);
+    }
+    expect(result.tree.indexOf(`[${result.candidates[0]!.id}]`)).toBeGreaterThan(billing);
+    expect(result.tree).not.toContain("Outside");
     const first = result.targetsById.get(result.candidates[1]!.id)!;
     await callTarget(first, "function() { this.click(); }");
     expect(await page.evaluate(() => document.body.dataset.clicked)).toBe("first");
@@ -204,7 +218,9 @@ describe("scoped APC candidates in Chrome", () => {
     const capture = vi.spyOn(page, "captureAnnotatedPageContent");
     expect((await query([])).candidates).toEqual([]);
     expect(capture).not.toHaveBeenCalled();
-    expect((await query([elementScope(button)])).candidates).toEqual([]);
+    const empty = await query([elementScope(button)]);
+    expect(empty.candidates).toEqual([]);
+    expect(empty.tree).toBe("");
     expect(await ids(await query([documentScope()]))).toEqual([
       "first",
       "second",
@@ -223,6 +239,10 @@ describe("scoped APC candidates in Chrome", () => {
         [`${mode}-button`, `${mode}-nested`, `${mode}-slotted`].sort(),
       );
       expect(result.unresolvedCount).toBe(0);
+      expect(result.tree).not.toContain("Outside");
+      expect(result.tree).toContain("Shadow action");
+      expect(result.tree).toContain("Nested action");
+      expect(result.tree).toContain("Slotted action");
       expect(result.candidates.every((candidate) => candidate.description.includes("action"))).toBe(
         true,
       );
@@ -234,13 +254,18 @@ describe("scoped APC candidates in Chrome", () => {
     const sameA = await target("#same-a");
     const sameB = await target("#same-b");
     const cross = await target("#cross");
-    expect(await ids(await query([documentScope()]))).toEqual(["main-button"]);
+    const main = await query([documentScope()]);
+    expect(await ids(main)).toEqual(["main-button"]);
+    expect(main.tree).not.toContain("Child action");
     expect((await query([elementScope(cross)])).candidates).toEqual([]);
 
     const a = await query([frameScope(sameA)]);
     const b = await query([frameScope(sameB)]);
     const outer = await query([frameScope(cross)]);
-    for (const result of [a, b, outer]) expect(await ids(result)).toEqual(["child-button"]);
+    for (const result of [a, b, outer]) {
+      expect(await ids(result)).toEqual(["child-button"]);
+      expect(result.tree).not.toContain("Main action");
+    }
     const [aTarget, bTarget, outerTarget] = [a, b, outer].map(
       (result) => [...result.targetsById.values()][0]!,
     );
@@ -268,6 +293,8 @@ describe("scoped APC candidates in Chrome", () => {
     // Chrome's capture marks readonly inputs as disabled too.
     expect(await ids(click)).toEqual(["email", "single", "multiple", "upload"]);
     expect(JSON.stringify([fill.candidates, click.candidates])).not.toContain("secret-");
+    expect(fill.tree + click.tree).not.toContain("secret-");
+    expect(fill.tree).not.toMatch(/Fixed|Basic|Pro|Closed|Blue/);
 
     const selects = await query([controls], "selectOption");
     expect(await ids(selects)).toEqual(["single", "multiple"]);

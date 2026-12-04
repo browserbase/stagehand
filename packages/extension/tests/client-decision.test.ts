@@ -174,6 +174,7 @@ describe("client decision requests", () => {
         const capture = vi.spyOn(apc, "queryAnnotatedPageContentCandidates").mockResolvedValue({
           candidates: [{ id: "save", description: "Save button" }],
           targetsById: new Map([["save", { frameId: "main", session, backendNodeId: 42 }]]),
+          tree: "",
           unresolvedCount: 0,
         });
         const action = vi.spyOn(Locator.prototype, "click").mockResolvedValue();

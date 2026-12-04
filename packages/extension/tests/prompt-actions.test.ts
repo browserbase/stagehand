@@ -47,6 +47,7 @@ function setup() {
   const query = vi.spyOn(apc, "queryAnnotatedPageContentCandidates").mockResolvedValue({
     candidates: [{ id: "save", description: "Save button" }],
     targetsById: new Map([["save", { frameId: "main", session, backendNodeId: 42 }]]),
+    tree: "",
     unresolvedCount: 0,
   });
   const choose = vi
@@ -182,7 +183,12 @@ describe("terminal prompt action dispatch", () => {
 
   it("skips inference & action for an empty candidate set", async () => {
     const { dispatch, query, choose, send } = setup();
-    query.mockResolvedValue({ candidates: [], targetsById: new Map(), unresolvedCount: 0 });
+    query.mockResolvedValue({
+      tree: "",
+      candidates: [],
+      targetsById: new Map(),
+      unresolvedCount: 0,
+    });
     await expect(dispatch()).rejects.toMatchObject({ name: "PromptLocatorNoMatchError" });
     expect(choose).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
