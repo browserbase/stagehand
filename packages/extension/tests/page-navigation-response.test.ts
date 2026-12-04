@@ -13,8 +13,10 @@ type NavigationOptions = {
   finishAfterLifecycle?: boolean;
   followupUrl?: string;
   historyRewriteBeforeCommit?: boolean;
+  navigationType?: Protocol.Page.FrameStartedNavigatingEvent["navigationType"];
   omitLoaderId?: boolean;
   replacementUrl?: string;
+  restoredLoaderId?: string;
   sameDocument?: boolean;
   status?: number;
   synchronousResponse?: boolean;
@@ -69,7 +71,12 @@ class NavigationCDPSession implements CDPSessionLike {
       if (nextIndex === -1) throw new Error(`Unknown history entry ${entryId}`);
       this.historyIndex = nextIndex;
       this.currentUrl = this.historyEntries[nextIndex]!.url;
-      this.dispatchNavigation(this.currentUrl, this.navigationOptions);
+      this.dispatchNavigation(this.currentUrl, {
+        ...this.navigationOptions,
+        navigationType: this.navigationOptions.sameDocument
+          ? "historySameDocument"
+          : "historyDifferentDocument",
+      });
       return {} as Result;
     }
 
@@ -111,7 +118,7 @@ class NavigationCDPSession implements CDPSessionLike {
     const followupLoaderId = `${loaderId}-followup`;
 
     const emitResponse = () => {
-      if (options.emitResponse === false) return;
+      if (options.emitResponse === false || options.restoredLoaderId) return;
       this.emit<Protocol.Network.ResponseReceivedEvent>("Network.responseReceived", {
         requestId,
         loaderId,
@@ -145,7 +152,11 @@ class NavigationCDPSession implements CDPSessionLike {
       });
     };
 
-    const emitFrameNavigated = (committedUrl: string, committedLoaderId: string) => {
+    const emitFrameNavigated = (
+      committedUrl: string,
+      committedLoaderId: string,
+      type: Protocol.Page.NavigationType = "Navigation",
+    ) => {
       this.committedUrls.push(committedUrl);
       this.emit<Protocol.Page.FrameNavigatedEvent>("Page.frameNavigated", {
         frame: {
@@ -159,14 +170,14 @@ class NavigationCDPSession implements CDPSessionLike {
           crossOriginIsolatedContextType: "NotIsolated",
           gatedAPIFeatures: [],
         },
-        type: "Navigation",
+        type,
       });
     };
 
     emitFrameStarted(
       finalUrl,
       loaderId,
-      options.sameDocument ? "sameDocument" : "differentDocument",
+      options.navigationType ?? (options.sameDocument ? "sameDocument" : "differentDocument"),
     );
 
     if (options.historyRewriteBeforeCommit) {
@@ -197,11 +208,16 @@ class NavigationCDPSession implements CDPSessionLike {
         return;
       }
 
-      emitFrameNavigated(finalUrl, loaderId);
+      const committedLoaderId = options.restoredLoaderId ?? loaderId;
+      emitFrameNavigated(
+        finalUrl,
+        committedLoaderId,
+        options.restoredLoaderId ? "BackForwardCacheRestore" : "Navigation",
+      );
       if (!options.synchronousResponse) emitResponse();
 
       let lifecycleUrl = finalUrl;
-      let lifecycleLoaderId = loaderId;
+      let lifecycleLoaderId = committedLoaderId;
       if (options.followupUrl) {
         emitFrameRequested(options.followupUrl);
         emitFrameStarted(options.followupUrl, followupLoaderId, "differentDocument");
@@ -216,7 +232,7 @@ class NavigationCDPSession implements CDPSessionLike {
 
       this.currentUrl = lifecycleUrl;
       const emitFinished = () => {
-        if (options.emitResponse === false) return;
+        if (options.emitResponse === false || options.restoredLoaderId) return;
         this.emit<Protocol.Network.LoadingFinishedEvent>("Network.loadingFinished", {
           requestId,
           timestamp: sequence,
@@ -384,6 +400,44 @@ describe("Page navigation responses", () => {
     await expect(page.goBack()).resolves.toBeNull();
     await expect(page.goForward()).resolves.toBeNull();
     expect(session.callsFor("Page.navigateToHistoryEntry")).toHaveLength(0);
+  });
+
+  it.each(["goBack", "goForward"] as const)(
+    "completes %s when a cached document restores its original loader",
+    async (method) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = { restoredLoaderId: "cached-loader" };
+      const page = createPage(session);
+
+      await expect(runNavigation(page, session, method)).resolves.toBeNull();
+      expect(session.committedUrls).toHaveLength(1);
+    },
+  );
+
+  it.each(["goBack", "goForward"] as const)(
+    "rejects interrupted %s even when a cached document restores",
+    async (method) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = {
+        restoredLoaderId: "cached-loader",
+        replacementUrl: "https://example.test/replacement",
+      };
+      const page = createPage(session);
+
+      await expect(runNavigation(page, session, method)).rejects.toThrow(
+        "Navigation was interrupted by another navigation",
+      );
+    },
+  );
+
+  it("does not accept a cached document restore as a goto commit", async () => {
+    const session = new NavigationCDPSession();
+    session.navigationOptions = { restoredLoaderId: "cached-loader" };
+    const page = createPage(session);
+
+    await expect(page.goto("https://example.test/destination", { timeout: 50 })).rejects.toThrow(
+      "Navigation start timed out",
+    );
   });
 
   it.each(["data:text/html,<p>inline</p>", "about:blank"])(

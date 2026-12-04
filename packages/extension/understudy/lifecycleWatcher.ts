@@ -33,6 +33,7 @@ export class LifecycleWatcher {
   expectedLoaderId: string | undefined;
   commandedLoaderId: string | undefined;
   commandedLoaderCommitted = false;
+  commandedHistoryNavigation = false;
   expectLoaderFromNavigationStart = false;
   rendererNavigationRequested = false;
   navigationEventSequence = 0;
@@ -188,6 +189,7 @@ export class LifecycleWatcher {
       }
 
       if (this.expectLoaderFromNavigationStart && !this.commandedLoaderId) {
+        this.commandedHistoryNavigation = evt.navigationType === "historyDifferentDocument";
         this.setCommandedLoaderId(loaderId);
       }
 
@@ -240,7 +242,14 @@ export class LifecycleWatcher {
 
       if (!this.commandedLoaderId) return;
 
-      if (loaderId === this.commandedLoaderId) {
+      // A cached history entry commits with its original document's loader, not
+      // the provisional loader from frameStartedNavigating. Keep the commanded
+      // loader for interruption checks and use the restored loader for load waits.
+      const restoresCommandedHistory =
+        this.commandedHistoryNavigation &&
+        !this.commandedLoaderCommitted &&
+        evt.type === "BackForwardCacheRestore";
+      if (loaderId === this.commandedLoaderId || restoresCommandedHistory) {
         this.commandedLoaderCommitted = true;
         this.rendererNavigationRequested = false;
         this.expectedLoaderId = loaderId;

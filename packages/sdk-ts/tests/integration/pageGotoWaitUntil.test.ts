@@ -8,7 +8,7 @@ import {
   type FixtureServer,
 } from "./_support.js";
 
-describe("Page.goto() waitUntil", () => {
+describe("Page navigation waitUntil", () => {
   let fixtureServer: FixtureServer;
   let stagehand: Stagehand;
 
@@ -23,6 +23,16 @@ describe("Page.goto() waitUntil", () => {
         return "<!doctype html><title>delayed</title>";
       },
       "/replacement": "<!doctype html><title>replacement</title>",
+      "/cached-first": `<!doctype html><title>first</title><script>
+        addEventListener("pageshow", event => {
+          document.documentElement.dataset.restored = String(event.persisted);
+        });
+      </script>`,
+      "/cached-second": `<!doctype html><title>second</title><script>
+        addEventListener("pageshow", event => {
+          document.documentElement.dataset.restored = String(event.persisted);
+        });
+      </script>`,
       "/slow.js": async () => {
         await new Promise((resolve) => setTimeout(resolve, 1_000));
         return {
@@ -68,4 +78,29 @@ describe("Page.goto() waitUntil", () => {
     await Promise.all([firstRejected, replacement]);
     await expect(page.title()).resolves.toBe("replacement");
   });
+
+  it.each(["domcontentloaded", "load", "networkidle"] as const)(
+    "completes cached back and forward navigation with waitUntil %s",
+    async (waitUntil) => {
+      const page = await stagehand.browser.context.newPage();
+      try {
+        await page.goto(`${fixtureServer.url}cached-first`, { waitUntil: "load" });
+        await page.goto(`${fixtureServer.url}cached-second`, { waitUntil: "load" });
+
+        await expect(page.goBack({ waitUntil, timeout: 5_000 })).resolves.toBeNull();
+        await expect(page.title()).resolves.toBe("first");
+        await expect(page.evaluate("document.documentElement.dataset.restored")).resolves.toBe(
+          "true",
+        );
+
+        await expect(page.goForward({ waitUntil, timeout: 5_000 })).resolves.toBeNull();
+        await expect(page.title()).resolves.toBe("second");
+        await expect(page.evaluate("document.documentElement.dataset.restored")).resolves.toBe(
+          "true",
+        );
+      } finally {
+        await page.close();
+      }
+    },
+  );
 });
