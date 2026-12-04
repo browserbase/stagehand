@@ -2370,6 +2370,13 @@ export class Page {
       End: { key: "End", code: "End", vk: 35 },
       PageUp: { key: "PageUp", code: "PageUp", vk: 33 },
       PageDown: { key: "PageDown", code: "PageDown", vk: 34 },
+      Insert: { key: "Insert", code: "Insert", vk: 45 },
+      ...Object.fromEntries(
+        Array.from({ length: 12 }, (_, i) => {
+          const key = `F${i + 1}`;
+          return [key, { key, code: key, vk: 112 + i }];
+        }),
+      ),
       Alt: { key: "Alt", code: "AltLeft", vk: 18 },
       Control: { key: "Control", code: "ControlLeft", vk: 17 },
       Meta: { key: "Meta", code: "MetaLeft", vk: 91 },
