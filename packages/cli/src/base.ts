@@ -16,6 +16,17 @@ function isOclifError(err: Error): boolean {
 export abstract class BrowseCommand extends Command {
   public override async init(): Promise<void> {
     await super.init();
+    const setupModule = "./lib/setup/config.js";
+    const setup = await import(setupModule).catch((error: NodeJS.ErrnoException) => {
+      // The local-only build omits setup and saved cloud credentials.
+      if (
+        error.code !== "ERR_MODULE_NOT_FOUND" ||
+        !/[\\/]lib[\\/]setup[\\/]config\.js/.test(error.message)
+      )
+        throw error;
+      return undefined;
+    });
+    await setup?.loadSetupEnvironment();
     setCliVersion(this.config.version);
   }
 
