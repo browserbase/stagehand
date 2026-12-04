@@ -3,6 +3,49 @@
 This changelog covers the public Stagehand TypeScript and Python SDKs. Entries before 4.0.0
 describe the TypeScript SDK.
 
+## TypeScript SDK 4.6.0
+
+### Minor Changes
+
+- [#3623](https://github.com/browserbase/stagehand/pull/3623) [`f8f90a4`](https://github.com/browserbase/stagehand/commit/f8f90a4166a1da4761083148977faab990527109) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add `Locator.filter()` to match locators by included or excluded text.
+
+### Patch Changes
+
+- [#3596](https://github.com/browserbase/stagehand/pull/3596) [`3d901dc`](https://github.com/browserbase/stagehand/commit/3d901dc9ed8fb6ddba7e0cc9080b6d47f6172dcf) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Fix `Page.dragAndDrop()` intermittently failing to drop on native HTML drag targets.
+
+## Python SDK 4.6.0
+
+### Minor Changes
+
+- [#3623](https://github.com/browserbase/stagehand/pull/3623) [`f8f90a4`](https://github.com/browserbase/stagehand/commit/f8f90a4166a1da4761083148977faab990527109) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add `Locator.filter()` to match locators by included or excluded text.
+
+### Patch Changes
+
+- [#3596](https://github.com/browserbase/stagehand/pull/3596) [`3d901dc`](https://github.com/browserbase/stagehand/commit/3d901dc9ed8fb6ddba7e0cc9080b6d47f6172dcf) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Fix `Page.dragAndDrop()` intermittently failing to drop on native HTML drag targets.
+
+## Extension Runtime 1.5.0
+
+### Minor Changes
+
+- [#3623](https://github.com/browserbase/stagehand/pull/3623) [`f8f90a4`](https://github.com/browserbase/stagehand/commit/f8f90a4166a1da4761083148977faab990527109) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add `Locator.filter()` to match locators by included or excluded text.
+
+### Patch Changes
+
+- [#3596](https://github.com/browserbase/stagehand/pull/3596) [`3d901dc`](https://github.com/browserbase/stagehand/commit/3d901dc9ed8fb6ddba7e0cc9080b6d47f6172dcf) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Fix `Page.dragAndDrop()` intermittently failing to drop on native HTML drag targets.
+
+## Protocol 3.3.0
+
+### Minor Changes
+
+- [#3623](https://github.com/browserbase/stagehand/pull/3623) [`f8f90a4`](https://github.com/browserbase/stagehand/commit/f8f90a4166a1da4761083148977faab990527109) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add `Locator.filter()` to match locators by included or excluded text.
+
+## Eve Extension 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [[`f8f90a4`](https://github.com/browserbase/stagehand/commit/f8f90a4166a1da4761083148977faab990527109), [`3d901dc`](https://github.com/browserbase/stagehand/commit/3d901dc9ed8fb6ddba7e0cc9080b6d47f6172dcf)]:
+  - @browserbasehq/stagehand@4.6.0
+
 ## TypeScript SDK 4.5.0
 
 ### Minor Changes
