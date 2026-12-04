@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import net, { type AddressInfo, type Server, type Socket } from "node:net";
+import { StringDecoder } from "node:string_decoder";
 import type { ProbeEvidence } from "stagehand-v3";
 import { sanitizeErrorMessage } from "@browserbasehq/stagehand-integrations/harness";
 import { EvalsError } from "../../errors.js";
@@ -153,17 +154,18 @@ function firstImageBlock(result: unknown): Buffer | undefined {
 }
 
 class LineDecoder {
+  private readonly decoder = new StringDecoder("utf8");
   private carry = "";
 
   feed(chunk: Buffer | string): string[] {
-    this.carry += chunk.toString();
+    this.carry += typeof chunk === "string" ? chunk : this.decoder.write(chunk);
     const lines = this.carry.split("\n");
     this.carry = lines.pop() ?? "";
     return lines.map((line) => line.replace(/\r$/u, ""));
   }
 
   flush(): string | undefined {
-    const rest = this.carry.replace(/\r$/u, "");
+    const rest = (this.carry + this.decoder.end()).replace(/\r$/u, "");
     this.carry = "";
     return rest || undefined;
   }
