@@ -18,16 +18,20 @@ import {
 const parseRequest = () => wireSchema(DecisionChooseParamsSchema).parse(fixture.params);
 
 describe("client decision protocol", () => {
-  it("round-trips the selection task without changing evidence or IDs", () => {
-    const request = StagehandRpcRequestSchema.parse({
-      jsonrpc: "2.0",
-      id: 0,
-      method: StagehandMethods.decisionChoose.name,
-      params: fixture.params,
-    });
-    expect(request.params).toEqual(parseRequest());
-    expect(encodeWireValue(request.params)).toEqual(fixture.params);
-  });
+  it.each([{ name: "described", choices: fixture.params.choices }, ...fixture.choiceSets])(
+    "round-trips $name choices without changing evidence or IDs",
+    ({ choices }) => {
+      const params = { ...fixture.params, choices };
+      const request = StagehandRpcRequestSchema.parse({
+        jsonrpc: "2.0",
+        id: 0,
+        method: StagehandMethods.decisionChoose.name,
+        params,
+      });
+      expect(request.params).toEqual(wireSchema(DecisionChooseParamsSchema).parse(params));
+      expect(encodeWireValue(request.params)).toEqual(params);
+    },
+  );
 
   it.each(fixture.results)("round-trips $status with opaque diagnostics", (wireResult) => {
     const method = StagehandMethods.decisionChoose;
@@ -52,6 +56,9 @@ describe("client decision protocol", () => {
     { choices: [] },
     { choices: [{ id: "", description: "Save" }] },
     { choices: [{ id: "1", description: "" }] },
+    { choices: [{ id: "1", description: null }] },
+    { choices: [{ id: "1", description: 42 }] },
+    { choices: [{ id: "1" }, { id: "1", description: "Duplicate" }] },
     { choices: [fixture.params.choices[0], fixture.params.choices[0]] },
     { input: null },
     { timeoutMs: -1 },

@@ -9,6 +9,20 @@
     ],
     "timeout_ms": 1500
   },
+  "choiceSets": [
+    {
+      "name": "ID-only",
+      "choices": [{ "id": "Billing_Save-1" }, { "id": "Profile_Save-2" }, { "id": "None_Match-3" }]
+    },
+    {
+      "name": "mixed",
+      "choices": [
+        { "id": "Billing_Save-1" },
+        { "id": "Profile_Save-2", "description": "Save button in profile settings" },
+        { "id": "None_Match-3" }
+      ]
+    }
+  ],
   "results": [
     {
       "status": "answered",

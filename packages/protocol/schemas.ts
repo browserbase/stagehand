@@ -425,6 +425,7 @@ export const DecisionChoiceSchema = z
     description: z
       .string()
       .min(1)
+      .optional()
       .meta({ description: "Evidence for the choice, not instructions" }),
   })
   .meta({ id: "DecisionChoice" });

@@ -426,7 +426,7 @@ describe("scoped APC candidates in Chrome", () => {
         const { sdkPage, choose } = publicPage();
         choose.mockImplementation(async ({ choices }) => ({
           status: "answered",
-          id: choices.find(({ description }) => description.includes("Nested action"))!.id,
+          id: choices.find(({ description }) => description?.includes("Nested action"))!.id,
         }));
         await sdkPage.locator(`#${mode}`).getByPrompt("nested action").click({ timeout: 10_000 });
         expect(await callTarget(expected, "function() { return this.dataset.clicked; }")).toBe(
@@ -549,9 +549,9 @@ describe("scoped APC candidates in Chrome", () => {
       expect(input.input).toBe("save in the last section");
       expect(input.choices).toHaveLength(4);
       expect(
-        input.choices.slice(0, -1).every(({ description }) => description.includes("Save")),
+        input.choices.slice(0, -1).every(({ description }) => description?.includes("Save")),
       ).toBe(true);
-      expect(input.choices.some(({ description }) => description.includes("Outside"))).toBe(false);
+      expect(input.choices.some(({ description }) => description?.includes("Outside"))).toBe(false);
     });
 
     it("applies deterministic filters & indices before selecting from one candidate", async () => {
@@ -617,7 +617,7 @@ describe("scoped APC candidates in Chrome", () => {
         await page.goto(new URL("/shadows", fixture.url).href);
         const choose = vi.fn<PromptDecision>(async ({ choices }) => ({
           status: "answered",
-          id: choices.find(({ description }) => description.includes("Nested action"))!.id,
+          id: choices.find(({ description }) => description?.includes("Nested action"))!.id,
         }));
         const result = await resolvePrompt(choose, { prefix: css(`#${mode}`) });
         expect(choose.mock.calls[0]![0].choices).toHaveLength(4);
@@ -626,7 +626,7 @@ describe("scoped APC candidates in Chrome", () => {
         ).toEqual([`${mode}-nested`, true]);
         choose.mockImplementation(async ({ choices }) => ({
           status: "answered",
-          id: choices.find(({ description }) => description.includes("Slotted action"))!.id,
+          id: choices.find(({ description }) => description?.includes("Slotted action"))!.id,
         }));
         const slotted = await resolvePrompt(choose, { prefix: css(`#${mode}`) });
         expect(
