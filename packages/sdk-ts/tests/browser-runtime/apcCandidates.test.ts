@@ -719,7 +719,12 @@ describe("scoped APC candidates in Chrome", () => {
       }));
       expect(await resolvePrompt(choose, { prefix: css("#b") })).toMatchObject({
         status: "no_match",
-        decision: { answers: [{ type: "choice" }, { type: "boolean", probability: 0 }] },
+        decision: {
+          answers: {
+            target: { type: "choice" },
+            match: { type: "boolean", probability: 0 },
+          },
+        },
       });
       expect(Object.keys(choiceQuestion(choose.mock.calls[0]![0]).criteria)).toHaveLength(1);
       choose.mockResolvedValue({
