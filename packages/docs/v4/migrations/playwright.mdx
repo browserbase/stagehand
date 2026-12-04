@@ -183,7 +183,7 @@ A Stagehand browser has exactly one context, so there's no isolation-per-context
 
 #### getByRole and getByText
 
-Stagehand 4.5 adds `page.getByRole()` and `page.getByText()` with Playwright-compatible behavior in TypeScript and Python. `getByRole()` queries the accessibility tree; `getByText()` finds the smallest elements containing the text. Both support chaining and work inside iframes. In Go, use CSS, XPath, or the [tag-and-locate pattern](#the-tag-and-locate-pattern).
+`page.getByRole()` and `page.getByText()` have Playwright-compatible behavior in TypeScript and Python. `getByRole()` queries the accessibility tree; `getByText()` finds the smallest elements containing the text. Both support chaining and work inside iframes. In Go, use CSS, XPath, or the [tag-and-locate pattern](#the-tag-and-locate-pattern).
 
 ```typescript
 // Direct port from Playwright, no model needed
@@ -392,10 +392,6 @@ Use the built-in `getByRole()`, `getByText()`, and locator chaining when they fi
 ### The tag-and-locate pattern
 
 One obstacle shapes every recipe here: `page.evaluate()` returns JSON, so it can't hand an element back. Work around it by stamping matches with a temporary attribute inside the page, then addressing them with an ordinary locator.
-
-<Warning>
-Under `tsx` (esbuild with `keepNames`), functions declared inside an `evaluate()` callback get wrapped in a `__name()` helper that doesn't exist in the page, so the call fails with an opaque `Error: Uncaught`. Compile with `tsc` and run with `node`, or run `await browser.context.addInitScript("globalThis.__name = (fn) => fn;");` before any page loads.
-</Warning>
 
 Here's an example that finds visible elements by computed style (something the built-in locators can't do):
 
@@ -1012,11 +1008,9 @@ DEBUGGING WHAT YOU PORTED
 
 **`page.click()` clicks the wrong thing, or nothing.** You passed a selector to the coordinate API. Use `page.locator(selector).click()`.
 
-**`Property 'getByRole' does not exist on type 'Page'`.** You're on a version older than 4.5. Upgrade to `@browserbasehq/stagehand@4.5.0` or later. In Go, use CSS, `text=`, or the [tag-and-locate pattern](#the-tag-and-locate-pattern).
+**`Property 'getByRole' does not exist on type 'Page'`.** Upgrade to the latest `@browserbasehq/stagehand`. In Go, use CSS, `text=`, or the [tag-and-locate pattern](#the-tag-and-locate-pattern).
 
 **Console handler collects nothing.** `onConsole()` passes a CDP event, not a `ConsoleMessage`. Read `event.params.args`, not `msg.text()`. Cast `event.params` first; it's typed as generic JSON.
-
-**`page.evaluate()` throws `Error: Uncaught` under `tsx`.** See the [warning in tag-and-locate](#the-tag-and-locate-pattern).
 
 **A Playwright page won't type-check as `act()`'s `page` option.** v4 has no page interop, so that option only accepts a page from `browser.context`.
 
