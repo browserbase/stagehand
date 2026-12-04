@@ -1,3 +1,4 @@
+import { nodeBrowserApiPlatform } from "./nodeBrowserApiPlatform.js";
 import { DEFAULT_LOCATOR_TIMEOUT_MS } from "@browserbasehq/stagehand-protocol/schemas";
 import {
   ROOT_CONTEXT,
@@ -51,7 +52,6 @@ type PendingRequest = {
 
 export type RPCRequestContext = {
   readonly requestId: number;
-  /** Aborted when the RPC connection closes. */
   readonly signal: AbortSignal;
 };
 
@@ -62,7 +62,6 @@ type RegisteredRequestHandler = {
 
 type RPCSendOptions = {
   signal?: AbortSignal;
-  /** Replaces the method's derived response deadline for this one request. */
   responseTimeoutMs?: number;
 };
 
@@ -82,6 +81,7 @@ const DEFAULT_OPERATION_TIMEOUT_MS = new Map<string, number>([
   [StagehandMethods.pageWebMCPTools.name, 1_000],
 ]);
 const UNBOUNDED_BY_DEFAULT_METHODS = new Set<string>([
+  StagehandMethods.pageWaitForFunction.name,
   StagehandMethods.stagehandInit.name,
   StagehandMethods.stagehandClose.name,
   StagehandMethods.stagehandAct.name,
@@ -146,6 +146,8 @@ export type CDPTransport = {
 };
 
 export class RPCClient {
+  readonly platform = nodeBrowserApiPlatform;
+
   readonly serviceWorker: ServiceWorkerInfo;
   readonly browserWebSocketDebuggerUrl?: string;
   nextRequestId = 1;
@@ -558,6 +560,7 @@ export function rpcResponseTimeoutMs(method: string, params: unknown): number | 
     case StagehandMethods.pagePDF.name:
     case StagehandMethods.pageSnapshot.name:
     case StagehandMethods.pageWaitForSelector.name:
+    case StagehandMethods.pageWaitForFunction.name:
     case StagehandMethods.pageWebMCPTools.name:
     case StagehandMethods.pageWebMCPInvocationResult.name:
       operationTimeoutMs = numericProperty(recordProperty(params, "options"), "timeout");
@@ -574,7 +577,8 @@ export function rpcResponseTimeoutMs(method: string, params: unknown): number | 
     if (
       (method === StagehandMethods.pagePDF.name ||
         method === StagehandMethods.pageSnapshot.name ||
-        method === StagehandMethods.pageWaitForSelector.name) &&
+        method === StagehandMethods.pageWaitForSelector.name ||
+        method === StagehandMethods.pageWaitForFunction.name) &&
       operationTimeoutMs === 0
     )
       return undefined;
@@ -586,8 +590,6 @@ export function rpcResponseTimeoutMs(method: string, params: unknown): number | 
     return RPC_RESPONSE_GRACE_MS + defaultOperationTimeoutMs;
   }
 
-  // These operations had no v3 deadline. Keep the server as the owner of their
-  // lifetime instead of turning the transport grace period into a 10s ceiling.
   if (UNBOUNDED_BY_DEFAULT_METHODS.has(method)) {
     return undefined;
   }

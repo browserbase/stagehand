@@ -1,8 +1,20 @@
+import re
 from collections.abc import Mapping
-from typing import Annotated
+from typing import Annotated, Self, cast
 from urllib.parse import urlparse
 
-from pydantic import AfterValidator, AnyUrl, BaseModel, ConfigDict, TypeAdapter, model_validator
+from pydantic import (
+    AfterValidator,
+    AnyUrl,
+    BaseModel,
+    ConfigDict,
+    TypeAdapter,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    WrapValidator,
+    field_validator,
+    model_validator,
+)
 from typing_extensions import override
 
 _url_adapter = TypeAdapter(AnyUrl)
@@ -15,6 +27,67 @@ def _validate_url(value: str) -> str:
 
 WireUrl = Annotated[str, AfterValidator(_validate_url)]
 
+# RFC 9110 field names are tokens. Restrict values to ASCII so HTTP discovery
+# and WebSocket handshakes encode them identically; allow only internal whitespace.
+_HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+_HEADER_VALUE = re.compile(r"[\t\x20-\x7e]*")
+
+
+def _validate_headers(value: Mapping[str, str]) -> Mapping[str, str]:
+    for name, header_value in value.items():
+        if not _HEADER_NAME.fullmatch(name):
+            raise ValueError
+        if not _HEADER_VALUE.fullmatch(header_value) or header_value != header_value.strip(" \t"):
+            raise ValueError
+    return value
+
+
+def _redact_header_validation_errors(
+    value: object, handler: ValidatorFunctionWrapHandler
+) -> dict[str, str]:
+    try:
+        return cast(dict[str, str], handler(value))
+    except ValidationError:
+        # Error inputs, locations, and validator context can all contain credentials.
+        # Rebuild the error rather than only hiding inputs in its formatted message.
+        raise ValidationError.from_exception_data(
+            "CDP headers",
+            [
+                {
+                    "type": "value_error",
+                    "loc": (),
+                    "input": "[redacted]",
+                    "ctx": {
+                        "error": ValueError(
+                            "headers must map valid HTTP header names to ASCII string values "
+                            "without leading or trailing spaces or tabs"
+                        )
+                    },
+                }
+            ],
+            hide_input=True,
+        ) from None
+
+
+WireHeaders = Annotated[
+    dict[str, str],
+    AfterValidator(_validate_headers),
+    WrapValidator(_redact_header_validation_errors),
+]
+
+
+def _validate_websocket_url(value: str) -> str:
+    parsed = urlparse(value)
+    if parsed.scheme not in ("ws", "wss") or not parsed.hostname:
+        raise ValueError("must be a ws:// or wss:// URL with a host")
+    _url_adapter.validate_python(value)
+    if parsed.port == 0:
+        raise ValueError("port must be between 1 and 65535")
+    return value
+
+
+WireWebSocketUrl = Annotated[str, AfterValidator(_validate_websocket_url)]
+
 
 class WireModel(BaseModel):
     model_config = ConfigDict(validate_assignment=True, allow_inf_nan=False)
@@ -22,11 +95,99 @@ class WireModel(BaseModel):
     @override
     def model_post_init(self, context: object, /) -> None:
         super().model_post_init(context)
-        # Protocol defaults must survive `model_dump(exclude_unset=True)` at the wire boundary.
         for name, field in type(self).model_fields.items():
             value = getattr(self, name)
             if name not in self.model_fields_set and not field.is_required() and value is not None:
                 self.model_fields_set.add(name)
+
+
+class RoleSelectorQueryValidation(WireModel):
+    @field_validator(
+        "name",
+        "exact",
+        "checked",
+        "pressed",
+        "selected",
+        "expanded",
+        "disabled",
+        "level",
+        mode="before",
+        check_fields=False,
+    )
+    @classmethod
+    def reject_null_options(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("role query options cannot be null")
+        return value
+
+    @model_validator(mode="after")
+    def validate_role_options(self) -> Self:
+        query = self.model_dump(mode="json", exclude_unset=True)
+        role = query["value"]
+        support = {
+            "checked": {
+                "checkbox",
+                "menuitemcheckbox",
+                "menuitemradio",
+                "option",
+                "radio",
+                "switch",
+                "treeitem",
+            },
+            "pressed": {"button"},
+            "selected": {
+                "columnheader",
+                "gridcell",
+                "option",
+                "row",
+                "rowheader",
+                "tab",
+                "treeitem",
+            },
+            "expanded": {
+                "application",
+                "button",
+                "checkbox",
+                "columnheader",
+                "combobox",
+                "gridcell",
+                "link",
+                "listbox",
+                "menuitem",
+                "menuitemcheckbox",
+                "menuitemradio",
+                "row",
+                "rowheader",
+                "switch",
+                "tab",
+                "treeitem",
+            },
+            "level": {"heading", "listitem", "row", "treeitem"},
+        }
+        for option, roles in support.items():
+            if query.get(option) is not None and role not in roles:
+                raise ValueError(f"{option} is not supported for role {role}")
+        if query.get("checked") == "mixed" and role in {"radio", "menuitemradio", "switch"}:
+            raise ValueError(f"Mixed checked state is not supported for role {role}")
+        return self
+
+
+class LocatorFilterStepValidation(WireModel):
+    @field_validator("has_text", "has_not_text", mode="before", check_fields=False)
+    @classmethod
+    def reject_null_filters(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("text filters cannot be null")
+        return value
+
+
+class LocatorChainValidation(WireModel):
+    @field_validator("steps", mode="after", check_fields=False)
+    @classmethod
+    def require_leading_query(cls, steps: list[BaseModel]) -> list[BaseModel]:
+        if steps and steps[0].model_dump().get("type") != "query":
+            raise ValueError("locator chains must start with a query")
+        return steps
 
 
 class PageScreenshotOptionsValidation(WireModel):

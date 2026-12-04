@@ -36,6 +36,7 @@ _DEFAULT_OPERATION_TIMEOUT_MS = {
     "page.webmcp_tools": 1_000,
 }
 _UNBOUNDED_BY_DEFAULT_METHODS = {
+    "page.wait_for_function",
     "stagehand.init",
     "stagehand.close",
     "stagehand.act",
@@ -186,7 +187,6 @@ class RPCClient:
         if self._closed:
             raise RuntimeError("RPC client is closed") from self._close_reason
 
-        # Revalidate at the wire boundary because nested lists and dictionaries remain mutable.
         encoded_params = params.model_dump_json(
             by_alias=True,
             exclude_unset=True,
@@ -328,7 +328,6 @@ class RPCClient:
         return remove
 
     def on_close(self, listener: Callable[[], Awaitable[None]]) -> Callable[[], None]:
-        """Register cleanup to run after incoming request tasks have stopped."""
         if self._closed:
             raise RuntimeError("RPC client is closed") from self._close_reason
         token = object()
@@ -581,8 +580,9 @@ class RPCClient:
 
 
 def _rpc_response_timeout_seconds(method: str, params: BaseModel) -> float | None:
+    wire_params = params.model_dump(mode="python", exclude_none=True, exclude_unset=True)
     if method.startswith("locator."):
-        timeout = _numeric_property(_property(params, "options"), "timeout")
+        timeout = _numeric_property(_property(wire_params, "options"), "timeout")
         if timeout == 0:
             return None
         if timeout is None:
@@ -602,29 +602,30 @@ def _rpc_response_timeout_seconds(method: str, params: BaseModel) -> float | Non
         "page.screenshot",
         "page.pdf",
         "page.snapshot",
+        "page.wait_for_function",
         "page.wait_for_selector",
         "page.webmcp_tools",
         "page.webmcp_invocation_result",
     }:
-        operation_timeout_ms = _numeric_property(_property(params, "options"), "timeout")
+        operation_timeout_ms = _numeric_property(_property(wire_params, "options"), "timeout")
     elif method == "page.wait_for_load_state":
-        operation_timeout_ms = _numeric_property(params, "timeout")
+        operation_timeout_ms = _numeric_property(wire_params, "timeout")
     elif method == "page.wait_for_timeout":
-        operation_timeout_ms = _numeric_property(params, "ms")
+        operation_timeout_ms = _numeric_property(wire_params, "ms")
 
     if operation_timeout_ms is not None:
-        if (
-            method in {"page.pdf", "page.snapshot", "page.wait_for_selector"}
-            and operation_timeout_ms == 0
-        ):
+        if operation_timeout_ms == 0 and method in {
+            "page.pdf",
+            "page.snapshot",
+            "page.wait_for_function",
+            "page.wait_for_selector",
+        }:
             return None
         return (_RPC_RESPONSE_GRACE_MS + max(0, operation_timeout_ms)) / 1_000
 
     if (default_timeout_ms := _DEFAULT_OPERATION_TIMEOUT_MS.get(method)) is not None:
         return (_RPC_RESPONSE_GRACE_MS + default_timeout_ms) / 1_000
 
-    # These operations had no v3 deadline. Keep the server as the owner of their
-    # lifetime instead of turning the transport grace period into a 10s ceiling.
     if method in _UNBOUNDED_BY_DEFAULT_METHODS:
         return None
 

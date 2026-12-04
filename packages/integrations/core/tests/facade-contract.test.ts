@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  browserSessionLostError,
   CodeModeRunInputSchema,
+  DEFAULT_ARTIFACT_DIRECTORY,
   FACADE_AGENT_INSTRUCTIONS,
   FACADE_LEGACY_TOOLS,
   FACADE_TOOLS,
+  FACADE_TOOLS_EXPLICIT_SNAPSHOT,
   facadeSurfaceFromArgs,
   facadeToolsFor,
   facadeToolsForSurface,
@@ -13,6 +16,8 @@ import {
   STALE_SNAPSHOT_ID_ERROR,
   explicitSnapshotActionsEnabled,
   facadeAgentInstructions,
+  screenshotArtifactWriteError,
+  staleSnapshotIdError,
 } from "../src/facade/contract.js";
 import { StagehandFacadeConfigError, stagehandFacadeConfigFromEnv } from "../src/facade/config.js";
 
@@ -22,6 +27,35 @@ describe("Stagehand facade contract", () => {
       type: "local",
       launchOptions: { headless: false },
     });
+  });
+
+  it("reads STAGEHAND_FACADE_QUIET_WAIT, off by default", () => {
+    expect(stagehandFacadeConfigFromEnv({}).quietWait).toBe(false);
+    for (const on of ["1", "true", "YES", " on "]) {
+      expect(stagehandFacadeConfigFromEnv({ STAGEHAND_FACADE_QUIET_WAIT: on }).quietWait).toBe(
+        true,
+      );
+    }
+    for (const off of ["", "0", "false", "off"]) {
+      expect(stagehandFacadeConfigFromEnv({ STAGEHAND_FACADE_QUIET_WAIT: off }).quietWait).toBe(
+        false,
+      );
+    }
+    expect(() => stagehandFacadeConfigFromEnv({ STAGEHAND_FACADE_QUIET_WAIT: "maybe" })).toThrow(
+      new StagehandFacadeConfigError(
+        'STAGEHAND_FACADE_QUIET_WAIT must be a boolean (got "maybe").',
+      ),
+    );
+  });
+
+  it("reads STAGEHAND_FACADE_ARTIFACT_ROOT only when it is set", () => {
+    expect(stagehandFacadeConfigFromEnv({})).not.toHaveProperty("artifactRoot");
+    expect(stagehandFacadeConfigFromEnv({ STAGEHAND_FACADE_ARTIFACT_ROOT: " out " })).toMatchObject(
+      { artifactRoot: "out" },
+    );
+    expect(
+      stagehandFacadeConfigFromEnv({ STAGEHAND_FACADE_ARTIFACT_ROOT: "  " }),
+    ).not.toHaveProperty("artifactRoot");
   });
 
   it("ignores malformed Browserbase-only options in local mode", () => {
@@ -101,7 +135,6 @@ describe("Stagehand facade contract", () => {
     expect(tools[0].description).toContain('Prefer "actions" with snapshot IDs');
     expect(tools[1].description).toContain("before acting by ID");
     expect(tools[2].description).toContain("before reporting done");
-    // Same input schemas — prompt-only variant, not a new surface.
     expect(tools.map((t) => t.inputSchema)).toEqual(FACADE_TOOLS.map((t) => t.inputSchema));
     expect(facadeToolsFor("legacy", { EXPLICIT_SNAPSHOT_ACTIONS: "1" })).toBe(FACADE_LEGACY_TOOLS);
   });
@@ -123,6 +156,18 @@ describe("Stagehand facade contract", () => {
     expect(FACADE_TOOLS[2].description).toContain('{"type":"jpeg","quality":40,"fullPage":false}');
   });
 
+  it("tells the agent where page.screenshot({ path }) files land", () => {
+    for (const tool of [
+      FACADE_TOOLS[0],
+      FACADE_LEGACY_TOOLS[0],
+      FACADE_TOOLS_EXPLICIT_SNAPSHOT[0],
+    ]) {
+      expect(tool.description).toContain(
+        `page.screenshot({ path }) saves a .png, .jpg or .jpeg file relative to the host's artifact directory (./${DEFAULT_ARTIFACT_DIRECTORY} under`,
+      );
+    }
+  });
+
   it("advertises the Playwright idiom and no Stagehand AI methods", () => {
     expect(FACADE_TOOLS[0].description).toContain("page, context, and browser in scope");
     expect(FACADE_TOOLS[0].description).toContain("Playwright-shaped API");
@@ -141,7 +186,7 @@ describe("Stagehand facade contract", () => {
       "screenshot",
     ]);
     expect(FACADE_LEGACY_TOOLS[0].description).toBe(
-      'Browse and automate websites in the persistent Stagehand browser. Navigate with JavaScript such as await page.goto("https://example.com"); there is no separate navigate or start tool. Execute either a JavaScript workflow against the Stagehand Playwright facade or a batch of actions using IDs from the latest snapshot. Provide exactly one of code or actions. Each action must use "op" (never "kind") and "id" (never "ref"). Copy the bracketed snapshot ID as a string. Examples: {"actions":[{"op":"click","id":"1-42"}]}, {"actions":[{"op":"fill","id":"2-14","value":"Miami"}]}, {"actions":[{"op":"select","id":"3-9","values":"Lowest price"}]}.',
+      'Browse and automate websites in the persistent Stagehand browser. Navigate with JavaScript such as await page.goto("https://example.com"); there is no separate navigate or start tool. page.screenshot({ path }) saves a .png, .jpg or .jpeg file relative to the host\'s artifact directory (./stagehand-artifacts under the host\'s working directory unless the host configures another). Execute either a JavaScript workflow against the Stagehand Playwright facade or a batch of actions using IDs from the latest snapshot. Provide exactly one of code or actions. Each action must use "op" (never "kind") and "id" (never "ref"). Copy the bracketed snapshot ID as a string. Examples: {"actions":[{"op":"click","id":"1-42"}]}, {"actions":[{"op":"fill","id":"2-14","value":"Miami"}]}, {"actions":[{"op":"select","id":"3-9","values":"Lowest price"}]}.',
     );
     expect(FACADE_LEGACY_TOOLS[0].inputSchema).toBe(FACADE_TOOLS[0].inputSchema);
     expect(FACADE_LEGACY_TOOLS[1]).toBe(FACADE_TOOLS[1]);
@@ -171,6 +216,20 @@ describe("Stagehand facade contract", () => {
     );
     expect(STALE_SNAPSHOT_ID_ERROR).toBe(
       'Snapshot ID "${id}" is stale or not actionable; call snapshot again.',
+    );
+  });
+
+  it("inserts facade error values literally", () => {
+    const value = "$'$`$&$$";
+
+    expect(staleSnapshotIdError(value)).toBe(
+      `Snapshot ID "${value}" is stale or not actionable; call snapshot again.`,
+    );
+    expect(screenshotArtifactWriteError(value)).toBe(
+      `Screenshot artifact could not be written (${value}).`,
+    );
+    expect(browserSessionLostError(value)).toBe(
+      `Browser session lost (${value}). The task cannot continue; report your final result now.`,
     );
   });
 

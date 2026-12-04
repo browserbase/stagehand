@@ -142,6 +142,7 @@ describe("Page WebMCP invocation lifecycle", () => {
     await expect(
       page.invokeWebMCPTool("frame-2", "search", {
         input: { searchQuery: "Stagehand" },
+        toolId: "child-tool-id",
       }),
     ).resolves.toStrictEqual({
       invocationId: "child-invocation",
@@ -156,7 +157,7 @@ describe("Page WebMCP invocation lifecycle", () => {
         method: "WebMCP.invokeTool",
         params: {
           frameId: "frame-2",
-          toolName: "search",
+          toolId: "child-tool-id",
           input: { searchQuery: "Stagehand" },
         },
       },
@@ -328,7 +329,7 @@ describe("Page WebMCP invocation lifecycle", () => {
     const resolvers = new Map<string, () => void>();
     const session = new FakeCDPSession({
       "WebMCP.invokeTool": (currentSession, params) => {
-        const { toolName } = params as Protocol.WebMCP.InvokeToolRequest;
+        const { toolName } = params as { toolName: string };
         const invocationId = `${toolName}-invocation`;
         currentSession.emit<Protocol.WebMCP.ToolRespondedEvent>("WebMCP.toolResponded", {
           invocationId,
