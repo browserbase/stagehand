@@ -195,7 +195,8 @@ export const StagehandMethods = {
     name: "decision.request",
     params: DecisionRequestParamsSchema,
     result: DecisionRequestResultSchema,
-    resultWire: { opaqueKeys: ["diagnostics"] },
+    paramsWire: { preserveMapKeys: ["questions"], opaqueKeys: ["criteria"] },
+    resultWire: { preserveMapKeys: ["answers"], opaqueKeys: ["probabilities", "diagnostics"] },
   },
   contextPages: {
     name: "context.pages",

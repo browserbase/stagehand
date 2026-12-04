@@ -219,7 +219,7 @@ describe("SDK reference surface", () => {
       .map((code) => JSON.parse(code));
     expect(examples).toHaveLength(2);
     const request = DecisionRequestParamsSchema.parse(examples[0]);
-    expect(request.questions.map(({ type }) => type)).toEqual(["choice", "boolean"]);
+    expect(Object.values(request.questions).map(({ type }) => type)).toEqual(["choice", "boolean"]);
     expect(createDecisionRequestResultSchema(request).parse(examples[1])).toEqual(examples[1]);
   });
 

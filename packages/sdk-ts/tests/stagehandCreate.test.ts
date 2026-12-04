@@ -457,7 +457,7 @@ describe("Stagehand.create", () => {
     async (fail) => {
       const cdp = new FakeCDPClient();
       const decide = vi.fn<ClientDecisionModel["decide"]>(() => ({
-        answers: [{ questionId: "target", type: "choice", choice: "none" }],
+        answers: { target: { type: "choice", choice: "none" } },
       }));
       cdp.beforeInit = () =>
         cdp.emit({
@@ -466,14 +466,13 @@ describe("Stagehand.create", () => {
           method: "decision.request",
           params: {
             state: [{ type: "text", text: "Save" }],
-            questions: [
-              {
-                id: "target",
+            questions: {
+              target: {
                 type: "choice",
                 instructions: "Choose one",
-                criteria: [{ id: "none", description: "None of these" }],
+                criteria: { none: "None of these" },
               },
-            ],
+            },
           },
         });
       if (fail) cdp.initError = new Error("initialization failed");
@@ -489,7 +488,7 @@ describe("Stagehand.create", () => {
       expect(cdp.requests).toContainEqual({
         jsonrpc: "2.0",
         id: 99,
-        result: { answers: [{ question_id: "target", type: "choice", choice: "none" }] },
+        result: { answers: { target: { type: "choice", choice: "none" } } },
       });
       expect(cdp.requestsFor("stagehand.init")[0]).toMatchObject({
         params: { decision_model: { source: "client", supports: ["choice", "boolean"] } },
@@ -503,14 +502,9 @@ describe("Stagehand.create", () => {
         method: "decision.request",
         params: {
           state: [{ type: "text", text: "Save" }],
-          questions: [
-            {
-              id: "target",
-              type: "choice",
-              instructions: "Choose one",
-              criteria: [{ id: "none", description: "None" }],
-            },
-          ],
+          questions: {
+            target: { type: "choice", instructions: "Choose one", criteria: { none: "None" } },
+          },
         },
       });
       expect(decide).toHaveBeenCalledOnce();
@@ -524,7 +518,7 @@ describe("Stagehand.create", () => {
 
   it("defaults decision capabilities without requiring them on the public input type", () => {
     const decisionModel: ClientDecisionModel = {
-      decide: () => ({ answers: [{ questionId: "target", type: "refusal" }] }),
+      decide: () => ({ answers: { target: { type: "refusal" } } }),
     };
     expect(StagehandCreateOptionsSchema.shape.decisionModel.parse(decisionModel)).toEqual({
       ...decisionModel,
@@ -538,7 +532,7 @@ describe("Stagehand.create", () => {
     { limits: { maxQuestions: 400 } },
     { limits: {} },
   ])("accepts optional capabilities and limits: %j", (fields) => {
-    const decisionModel = { decide: () => ({ answers: [] }), ...fields };
+    const decisionModel = { decide: () => ({ answers: {} }), ...fields };
     expect(StagehandCreateOptionsSchema.shape.decisionModel.safeParse(decisionModel).success).toBe(
       true,
     );
@@ -558,7 +552,7 @@ describe("Stagehand.create", () => {
   ])("rejects invalid capability declarations: %j", (fields) => {
     expect(
       StagehandCreateOptionsSchema.shape.decisionModel.safeParse({
-        decide: () => ({ answers: [] }),
+        decide: () => ({ answers: {} }),
         ...fields,
       }).success,
     ).toBe(false);
@@ -568,7 +562,7 @@ describe("Stagehand.create", () => {
     { choose: () => ({ status: "refused" }) },
     { source: "client" },
     { decide: "invalid" },
-    { decide: () => ({ answers: [{ questionId: "target", type: "refusal" }] }), apiKey: "secret" },
+    { decide: () => ({ answers: { target: { type: "refusal" } } }), apiKey: "secret" },
   ])("rejects invalid decision configuration: %j", (decisionModel) => {
     expect(StagehandCreateOptionsSchema.shape.decisionModel.safeParse(decisionModel).success).toBe(
       false,
@@ -590,7 +584,7 @@ describe("Stagehand.create", () => {
     const stagehand = await Stagehand.create({
       browser,
       model: { generate },
-      decisionModel: { decide: () => ({ answers: [{ questionId: "target", type: "refusal" }] }) },
+      decisionModel: { decide: () => ({ answers: { target: { type: "refusal" } } }) },
     });
 
     expect(cdp.requestsFor("stagehand.init")[0]).toMatchObject({

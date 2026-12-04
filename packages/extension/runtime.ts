@@ -553,14 +553,14 @@ export class StagehandRuntime {
     signal?: AbortSignal,
   ): Promise<DecisionRequestResult> {
     const { limits } = this.requireDecisionCapabilities(input.questions);
-    for (const question of input.questions) {
+    for (const [id, question] of Object.entries(input.questions)) {
       if (
         question.type === "choice" &&
         limits?.maxChoices !== undefined &&
-        question.criteria.length > limits.maxChoices
+        Object.keys(question.criteria).length > limits.maxChoices
       ) {
         throw new DecisionModelConfigurationError(
-          `Decision question "${question.id}" has ${question.criteria.length} choices, exceeding the configured decision model maxChoices limit of ${limits.maxChoices}`,
+          `Decision question "${id}" has ${Object.keys(question.criteria).length} choices, exceeding the configured decision model maxChoices limit of ${limits.maxChoices}`,
         );
       }
     }
@@ -575,22 +575,22 @@ export class StagehandRuntime {
   }
 
   private requireDecisionCapabilities(
-    questions: readonly Pick<DecisionQuestion, "id" | "type">[],
+    questions: Readonly<Record<string, Pick<DecisionQuestion, "type">>>,
   ): ClientDecisionModelReference {
     const state = this.state.getState();
     if (state.status !== "initialized" || !state.initParams.decisionModel) {
       throw new DecisionModelNotConfiguredError();
     }
     const { supports, limits } = state.initParams.decisionModel;
-    if (limits?.maxQuestions !== undefined && questions.length > limits.maxQuestions) {
+    if (limits?.maxQuestions !== undefined && Object.keys(questions).length > limits.maxQuestions) {
       throw new DecisionModelConfigurationError(
-        `Decision request has ${questions.length} questions, exceeding the configured decision model maxQuestions limit of ${limits.maxQuestions}`,
+        `Decision request has ${Object.keys(questions).length} questions, exceeding the configured decision model maxQuestions limit of ${limits.maxQuestions}`,
       );
     }
-    for (const question of questions) {
+    for (const [id, question] of Object.entries(questions)) {
       if (!supports.includes(question.type)) {
         throw new DecisionModelConfigurationError(
-          `Decision question "${question.id}" requires type "${question.type}", which is not in the configured decision model supports list: ${supports.join(", ")}`,
+          `Decision question "${id}" requires type "${question.type}", which is not in the configured decision model supports list: ${supports.join(", ")}`,
         );
       }
     }
@@ -1175,10 +1175,10 @@ export class StagehandRuntime {
         if (!operation) throw new Error("Prompt locators only support terminal actions");
         // These requirements are known before scope resolution or page capture.
         // Candidate counts are checked against maxChoices when the request is ready.
-        this.requireDecisionCapabilities([
-          { id: "target", type: "choice" },
-          { id: "match", type: "boolean" },
-        ]);
+        this.requireDecisionCapabilities({
+          target: { type: "choice" },
+          match: { type: "boolean" },
+        });
         const locator = await resolvePromptLocator(
           this.resolveUnderstudyPage(params.pageId),
           params,

@@ -71,10 +71,10 @@ function setup(
     unresolvedCount: 0,
   });
   const choose = vi.spyOn(runtime, "decide").mockResolvedValue({
-    answers: [
-      { questionId: "target", type: "choice", choice: "save" },
-      { questionId: "match", type: "boolean", probability: 1 },
-    ],
+    answers: {
+      target: { type: "choice", choice: "save" },
+      match: { type: "boolean", probability: 1 },
+    },
   });
   const router = new RPCRouter(runtime);
   const dispatch = (method = "locator.click", params: Record<string, unknown> = {}) =>
@@ -258,19 +258,17 @@ describe("terminal prompt action dispatch", () => {
       expect(choose).toHaveBeenCalledOnce();
       expect(choose.mock.calls[0]![0]).toEqual({
         state: [{ type: "text", text: 'region: "Settings"\n  [save] button: "Save"' }],
-        questions: [
-          {
-            id: "target",
+        questions: {
+          target: {
             type: "choice",
             instructions: expect.stringContaining(`${decisionOperation} action`),
-            criteria: [{ id: "save" }],
+            criteria: { save: null },
           },
-          {
-            id: "match",
+          match: {
             type: "boolean",
             instructions: expect.stringContaining(`${decisionOperation} action`),
           },
-        ],
+        },
         metadata: { source: "getByPrompt", operation: decisionOperation },
       });
       expect(JSON.stringify(choose.mock.calls[0]![0])).not.toContain("secret");
@@ -282,26 +280,20 @@ describe("terminal prompt action dispatch", () => {
   it.each<{ status: string; answers: DecisionRequestResult["answers"]; error: string }>([
     {
       status: "no_match",
-      answers: [
-        { questionId: "target", type: "choice", choice: "save", confidence: 1 },
-        { questionId: "match", type: "boolean", probability: 0.49 },
-      ],
+      answers: {
+        target: { type: "choice", choice: "save", confidence: 1 },
+        match: { type: "boolean", probability: 0.49 },
+      },
       error: "PromptLocatorNoMatchError",
     },
     {
       status: "target refused",
-      answers: [
-        { questionId: "target", type: "refusal" },
-        { questionId: "match", type: "boolean", probability: 1 },
-      ],
+      answers: { target: { type: "refusal" }, match: { type: "boolean", probability: 1 } },
       error: "PromptLocatorRefusedError",
     },
     {
       status: "match refused",
-      answers: [
-        { questionId: "target", type: "choice", choice: "save" },
-        { questionId: "match", type: "refusal" },
-      ],
+      answers: { target: { type: "choice", choice: "save" }, match: { type: "refusal" } },
       error: "PromptLocatorRefusedError",
     },
   ])("reports $status without acting", async ({ answers, error }) => {
@@ -315,10 +307,10 @@ describe("terminal prompt action dispatch", () => {
     const { dispatch, choose } = setup();
     const action = vi.spyOn(Locator.prototype, "click").mockResolvedValue();
     choose.mockResolvedValue({
-      answers: [
-        { questionId: "match", type: "boolean", probability: 0.5 },
-        { questionId: "target", type: "choice", choice: "save" },
-      ],
+      answers: {
+        match: { type: "boolean", probability: 0.5 },
+        target: { type: "choice", choice: "save" },
+      },
     });
     await expect(dispatch()).resolves.toEqual({ clicked: true });
     expect(action).toHaveBeenCalledOnce();
@@ -351,40 +343,33 @@ describe("terminal prompt action dispatch", () => {
   it.each<{ name: string; answers: DecisionRequestResult["answers"] }>([
     {
       name: "unknown choice even when the match probability is low",
-      answers: [
-        { questionId: "target", type: "choice", choice: "injected" },
-        { questionId: "match", type: "boolean", probability: 0 },
-      ],
+      answers: {
+        target: { type: "choice", choice: "injected" },
+        match: { type: "boolean", probability: 0 },
+      },
     },
     {
       name: "missing match answer",
-      answers: [{ questionId: "target", type: "choice", choice: "save" }],
+      answers: { target: { type: "choice", choice: "save" } },
     },
     {
       name: "missing target answer",
-      answers: [{ questionId: "match", type: "boolean", probability: 1 }],
+      answers: { match: { type: "boolean", probability: 1 } },
     },
-    {
-      name: "duplicate answer",
-      answers: [
-        { questionId: "target", type: "choice", choice: "save" },
-        { questionId: "match", type: "boolean", probability: 1 },
-        { questionId: "match", type: "boolean", probability: 0 },
-      ],
-    },
+
     {
       name: "mismatched answer type",
-      answers: [
-        { questionId: "target", type: "choice", choice: "save" },
-        { questionId: "match", type: "choice", choice: "save" },
-      ],
+      answers: {
+        target: { type: "choice", choice: "save" },
+        match: { type: "choice", choice: "save" },
+      },
     },
     ...[-0.1, 1.1, NaN, Infinity].map((probability) => ({
       name: `invalid match probability ${probability}`,
-      answers: [
-        { questionId: "target", type: "choice" as const, choice: "save" },
-        { questionId: "match", type: "boolean" as const, probability },
-      ],
+      answers: {
+        target: { type: "choice" as const, choice: "save" },
+        match: { type: "boolean" as const, probability },
+      },
     })),
   ])("rejects $name without resolving a target", async ({ answers }) => {
     const { dispatch, choose, send } = setup();
@@ -495,10 +480,10 @@ describe("prompt action budget", () => {
     choose.mockImplementationOnce(async () => {
       await vi.advanceTimersByTimeAsync(30);
       return {
-        answers: [
-          { questionId: "target", type: "choice", choice: "save" },
-          { questionId: "match", type: "boolean", probability: 1 },
-        ],
+        answers: {
+          target: { type: "choice", choice: "save" },
+          match: { type: "boolean", probability: 1 },
+        },
       };
     });
     const action = vi
@@ -520,10 +505,10 @@ describe("prompt action budget", () => {
     await vi.advanceTimersByTimeAsync(100);
     await stopped;
     work.resolve({
-      answers: [
-        { questionId: "target", type: "choice", choice: "save" },
-        { questionId: "match", type: "boolean", probability: 1 },
-      ],
+      answers: {
+        target: { type: "choice", choice: "save" },
+        match: { type: "boolean", probability: 1 },
+      },
     });
     await vi.advanceTimersByTimeAsync(0);
     expect(send).not.toHaveBeenCalled();

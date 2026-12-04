@@ -10,27 +10,20 @@
         "text": "<Profile_Save-2>Save profile settings</Profile_Save-2>"
       }
     ],
-    "questions": [
-      {
-        "id": "Target_ID-1",
+    "questions": {
+      "Target_ID-1": {
         "type": "choice",
         "instructions": "Which element should receive the click to save billing settings?",
-        "criteria": [
-          {
-            "id": "Billing_Save-1"
-          },
-          {
-            "id": "Profile_Save-2",
-            "description": "Save button in profile settings"
-          }
-        ]
+        "criteria": {
+          "Billing_Save-1": null,
+          "Profile_Save-2": "Save button in profile settings"
+        }
       },
-      {
-        "id": "Match_Exists-2",
+      "Match_Exists-2": {
         "type": "boolean",
         "instructions": "Does any element match the request to save billing settings?"
       }
-    ],
+    },
     "metadata": {
       "source": "getByPrompt",
       "operation": "click"
@@ -39,29 +32,21 @@
   },
   "results": [
     {
-      "answers": [
-        {
-          "question_id": "Target_ID-1",
+      "answers": {
+        "Target_ID-1": {
           "type": "choice",
           "choice": "Billing_Save-1",
-          "probabilities": [
-            {
-              "id": "Billing_Save-1",
-              "probability": 0.9
-            },
-            {
-              "id": "Profile_Save-2",
-              "probability": 0.1
-            }
-          ],
+          "probabilities": {
+            "Billing_Save-1": 0.9,
+            "Profile_Save-2": 0.1
+          },
           "confidence": 0.9
         },
-        {
-          "question_id": "Match_Exists-2",
+        "Match_Exists-2": {
           "type": "boolean",
           "probability": 0.95
         }
-      ],
+      },
       "usage": {
         "input_tokens": 12
       },
@@ -77,29 +62,25 @@
       }
     },
     {
-      "answers": [
-        {
-          "question_id": "Match_Exists-2",
+      "answers": {
+        "Match_Exists-2": {
           "type": "boolean",
           "probability": 0
         },
-        {
-          "question_id": "Target_ID-1",
+        "Target_ID-1": {
           "type": "refusal"
         }
-      ]
+      }
     },
     {
-      "answers": [
-        {
-          "question_id": "Target_ID-1",
+      "answers": {
+        "Target_ID-1": {
           "type": "refusal"
         },
-        {
-          "question_id": "Match_Exists-2",
+        "Match_Exists-2": {
           "type": "refusal"
         }
-      ]
+      }
     }
   ],
   "cancellations": [
@@ -115,39 +96,24 @@
   "criteriaSets": [
     {
       "name": "described",
-      "criteria": [
-        {
-          "id": "Billing_Save-1",
-          "description": "Save button in billing settings"
-        },
-        {
-          "id": "Profile_Save-2",
-          "description": "Save button in profile settings"
-        }
-      ]
+      "criteria": {
+        "Billing_Save-1": "Save button in billing settings",
+        "Profile_Save-2": "Save button in profile settings"
+      }
     },
     {
       "name": "ID-only",
-      "criteria": [
-        {
-          "id": "Billing_Save-1"
-        },
-        {
-          "id": "Profile_Save-2"
-        }
-      ]
+      "criteria": {
+        "Billing_Save-1": null,
+        "Profile_Save-2": null
+      }
     },
     {
       "name": "mixed",
-      "criteria": [
-        {
-          "id": "Billing_Save-1"
-        },
-        {
-          "id": "Profile_Save-2",
-          "description": "Save button in profile settings"
-        }
-      ]
+      "criteria": {
+        "Billing_Save-1": null,
+        "Profile_Save-2": "Save button in profile settings"
+      }
     }
   ]
 }

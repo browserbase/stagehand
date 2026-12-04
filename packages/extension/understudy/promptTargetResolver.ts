@@ -77,25 +77,23 @@ export class PromptTargetResolver {
       ];
       const input: Omit<DecisionRequestParams, "timeoutMs"> = {
         state: [{ type: "text", text: tree }],
-        questions: [
-          {
-            id: "target",
+        questions: {
+          target: {
             type: "choice",
             instructions: [
               ...instructions,
               "Which element should the action be taken on? Choose a supplied element ID from the tree.",
             ].join(" "),
-            criteria: candidates.map(({ id }) => ({ id })),
+            criteria: Object.fromEntries(candidates.map(({ id }) => [id, null])),
           },
-          {
-            id: "match",
+          match: {
             type: "boolean",
             instructions: [
               ...instructions,
               "Does any element marked with an [ID] in the tree match the user's description for this action?",
             ].join(" "),
           },
-        ],
+        },
         metadata: { source: "getByPrompt", operation },
       };
       const resultSchema = createDecisionRequestResultSchema(input);
@@ -103,8 +101,8 @@ export class PromptTargetResolver {
         await progress.run("choosing prompt target", () => this.decide(input, progress)),
       );
       frames.assertUnchanged();
-      const targetAnswer = decision.answers.find((answer) => answer.questionId === "target");
-      const matchAnswer = decision.answers.find((answer) => answer.questionId === "match");
+      const targetAnswer = decision.answers.target;
+      const matchAnswer = decision.answers.match;
       if (targetAnswer?.type === "refusal" || matchAnswer?.type === "refusal")
         return { status: "refused", decision };
       if (targetAnswer?.type !== "choice" || matchAnswer?.type !== "boolean")

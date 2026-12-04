@@ -1696,12 +1696,12 @@ Provider clients and credentials stay in your process.
 
 ### Request and result
 
-A `DecisionRequest` contains shared evidence and a list of questions:
+A `DecisionRequest` contains shared evidence and a map of questions keyed by ID:
 
 | Field | Meaning |
 | --- | --- |
 | `state` | Shared evidence as typed parts. Currently each part is `{ type: "text", text }`. Prompt locators supply a scoped page tree with selectable element IDs. |
-| `questions` | Questions with unique `id` values, a `type`, and `instructions`. A `choice` question also has `criteria`: `DecisionCriterion` entries with unique string IDs and optional descriptions, `{ id, description? }`. A `boolean` question asks for a probability. |
+| `questions` | A map from question ID to a `type` and `instructions`. A `choice` question also has `criteria`: a map from criterion ID to a description string or `null` when no description is supplied. A `boolean` question asks for a probability. |
 | `metadata` | Optional object with required `source` and optional `operation`. Prompt locators send `{ source: "getByPrompt", operation: "click" }` for a click. |
 
 For example, a prompt locator asks which candidate to select and whether any candidate matches:
@@ -1709,32 +1709,30 @@ For example, a prompt locator asks which candidate to select and whether any can
 ```json
 {
   "state": [{ "type": "text", "text": "[7] button: Save billing settings\n[12] button: Save profile settings" }],
-  "questions": [
-    {
-      "id": "target",
+  "questions": {
+    "target": {
       "type": "choice",
       "instructions": "Which element should receive the click to save billing settings?",
-      "criteria": [{ "id": "7" }, { "id": "12" }]
+      "criteria": { "7": null, "12": null }
     },
-    {
-      "id": "match",
+    "match": {
       "type": "boolean",
       "instructions": "Does any element marked with an [ID] in the tree match the request to save billing settings?"
     }
-  ],
+  },
   "metadata": { "source": "getByPrompt", "operation": "click" }
 }
 ```
 
-Return a `DecisionResult` with exactly one answer per question. Answers are matched by
-`questionId` (`question_id` in Python), so their order does not matter. Preserve question
+Return a `DecisionResult` with exactly one answer per question. The `answers` map must have
+exactly the same keys as `questions`; order does not matter. Preserve question
 and criterion IDs unchanged; they belong to the request and must not be hard-coded.
 
 - A `choice` answer returns `choice`, one of that question's criterion IDs. It may also
-  include `probabilities`, a list of `{ id, probability }` entries with unique IDs for
-  supplied criteria, and `confidence`.
+  include `probabilities`, a map from supplied criterion IDs to probabilities, and
+  `confidence`.
 - A `boolean` answer returns `probability`, the probability that the answer is yes.
-- A refusal is `{ questionId, type: "refusal" }` for the question the model declined to answer.
+- A refusal is `{ type: "refusal" }` under the key of the question the model declined to answer.
   If your callback cannot answer the request at all, throw an error.
 - Every probability and confidence must be between 0 and 1, inclusive. Each answer's
   type must match its question, or be `refusal`.
@@ -1743,24 +1741,24 @@ This result answers both questions and includes optional token usage and opaque 
 
 ```json
 {
-  "answers": [
-    {
-      "questionId": "target",
+  "answers": {
+    "target": {
       "type": "choice",
       "choice": "7",
-      "probabilities": [{ "id": "7", "probability": 0.9 }, { "id": "12", "probability": 0.1 }],
+      "probabilities": { "7": 0.9, "12": 0.1 },
       "confidence": 0.9
     },
-    { "questionId": "match", "type": "boolean", "probability": 0.95 }
-  ],
+    "match": { "type": "boolean", "probability": 0.95 }
+  },
   "usage": { "inputTokens": 1200 },
   "diagnostics": { "providerRequestID": "request_1" }
 }
 ```
 
 `usage` and `diagnostics` apply to the whole result. Omit unavailable fields rather than
-setting them to null. In Python, use snake_case protocol fields such as `question_id`
-and `input_tokens`; keys inside `diagnostics` are preserved unchanged.
+setting them to null. Criterion descriptions may be null. In Python, use snake_case
+protocol fields such as `input_tokens`. IDs used as map keys and keys inside
+`diagnostics` are preserved unchanged in both languages.
 
 Python callbacks return a `DecisionResult` model. For the request above:
 
@@ -1768,17 +1766,17 @@ Python callbacks return a `DecisionResult` model. For the request above:
 from stagehand import DecisionResult
 
 result = DecisionResult.model_validate({
-    "answers": [
-        {"question_id": "target", "type": "choice", "choice": "7"},
-        {"question_id": "match", "type": "boolean", "probability": 0.95},
-    ],
+    "answers": {
+        "target": {"type": "choice", "choice": "7"},
+        "match": {"type": "boolean", "probability": 0.95},
+    },
     "usage": {"input_tokens": 1200},
 })
 ```
 
 Python's `request.state` and `request.questions` contain concrete models: access
-`request.state[0].text`, `request.questions[0].type`, and a choice question's `.criteria`
-directly. Use `isinstance(question, DecisionChoiceQuestion)` to narrow a question's type.
+`request.state[0].text`, `request.questions["target"].type`, and a choice question's
+`.criteria` mapping directly. Descriptions are plain strings or `None`. Use `isinstance(question, DecisionChoiceQuestion)` to narrow a question's type.
 
 For `source: "getByPrompt"`, `metadata.operation` uses the same action names in both SDKs:
 

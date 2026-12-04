@@ -8,6 +8,8 @@ from pydantic import (
     AnyUrl,
     BaseModel,
     ConfigDict,
+    Field,
+    StrictStr,
     TypeAdapter,
     ValidationError,
     ValidatorFunctionWrapHandler,
@@ -26,6 +28,7 @@ def _validate_url(value: str) -> str:
 
 
 WireUrl = Annotated[str, AfterValidator(_validate_url)]
+DecisionDescription = Annotated[StrictStr, Field(min_length=1)] | None
 
 # RFC 9110 field names are tokens. Restrict values to ASCII so HTTP discovery
 # and WebSocket handshakes encode them identically; allow only internal whitespace.
@@ -136,36 +139,6 @@ class DecisionOptionsValidation(WireModel):
         if value is None:
             raise ValueError("Decision options must be omitted rather than null")
         return value
-
-
-class DecisionChoiceAnswerValidation(DecisionOptionsValidation):
-    @field_validator("probabilities", check_fields=False)
-    @classmethod
-    def require_unique_probability_ids(cls, scores: list[BaseModel]) -> list[BaseModel]:
-        ids = [score.model_dump()["id"] for score in scores]
-        if len(set(ids)) != len(ids):
-            raise ValueError("Decision probability IDs must be unique within an answer")
-        return scores
-
-
-class DecisionChoiceQuestionValidation(DecisionOptionsValidation):
-    @field_validator("criteria", check_fields=False)
-    @classmethod
-    def require_unique_criteria(cls, criteria: list[BaseModel]) -> list[BaseModel]:
-        ids = [criterion.model_dump()["id"] for criterion in criteria]
-        if len(set(ids)) != len(ids):
-            raise ValueError("Decision criterion IDs must be unique within a question")
-        return criteria
-
-
-class DecisionRequestParamsValidation(DecisionOptionsValidation):
-    @field_validator("questions", check_fields=False)
-    @classmethod
-    def require_unique_questions(cls, questions: list[BaseModel]) -> list[BaseModel]:
-        ids = [question.model_dump()["id"] for question in questions]
-        if len(set(ids)) != len(ids):
-            raise ValueError("Decision question IDs must be unique")
-        return questions
 
 
 class RoleSelectorQueryValidation(WireModel):

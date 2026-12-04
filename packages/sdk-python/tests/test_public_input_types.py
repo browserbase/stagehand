@@ -1,5 +1,5 @@
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from types import UnionType
 from typing import Union, get_args, get_origin, get_type_hints, is_typeddict
 
@@ -14,7 +14,6 @@ from stagehand import (
     CookieParam,
     DecisionBooleanQuestion,
     DecisionChoiceQuestion,
-    DecisionCriterion,
     DecisionQuestion,
     DecisionRequest,
     DecisionStatePart,
@@ -48,24 +47,21 @@ def test_tool_hooks_expose_concrete_callback_types() -> None:
 def test_decision_request_exposes_concrete_public_models() -> None:
     assert DecisionQuestion == DecisionChoiceQuestion | DecisionBooleanQuestion
     assert DecisionStatePart is DecisionTextStatePart
-    assert get_type_hints(DecisionRequest)["questions"] == tuple[DecisionQuestion, ...]
+    assert get_type_hints(DecisionRequest)["questions"] == Mapping[str, DecisionQuestion]
     request = DecisionRequest(
         state=(DecisionTextStatePart(type="text", text="[7] Save"),),
-        questions=(
-            DecisionChoiceQuestion(
-                id="target",
-                type="choice",
-                instructions="Pick",
-                criteria=[DecisionCriterion(id="7")],
+        questions={
+            "target": DecisionChoiceQuestion(
+                type="choice", instructions="Pick", criteria={"7": None}
             ),
-            DecisionBooleanQuestion(id="match", type="boolean", instructions="Match?"),
-        ),
+            "match": DecisionBooleanQuestion(type="boolean", instructions="Match?"),
+        },
     )
     assert request.state[0].text == "[7] Save"
-    question = request.questions[0]
+    question = request.questions["target"]
     assert isinstance(question, DecisionChoiceQuestion)
-    assert question.criteria[0].id == "7"
-    assert request.questions[1].type == "boolean"
+    assert question.criteria == {"7": None}
+    assert request.questions["match"].type == "boolean"
 
 
 def _is_typed_dict_shape(value: object) -> bool:

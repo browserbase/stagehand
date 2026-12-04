@@ -36,34 +36,32 @@ import type { Page } from "../understudy/page.js";
 const fixture = {
   params: {
     state: wireFixture.params.state,
-    questions: [
-      {
-        id: "target",
+    questions: {
+      target: {
         type: "choice",
-        instructions: wireFixture.params.questions[0]!.instructions,
-        criteria: wireFixture.params.questions[0]!.criteria,
+        instructions: wireFixture.params.questions["Target_ID-1"]!.instructions,
+        criteria: wireFixture.params.questions["Target_ID-1"]!.criteria,
       },
-    ],
+    },
     timeout_ms: wireFixture.params.timeout_ms,
   },
   results: wireFixture.results.map((result) => ({
     ...result,
-    answers: result.answers
-      .filter(({ question_id }) => question_id === "Target_ID-1")
-      .map((answer) => ({ ...answer, question_id: "target" })),
+    answers: { target: result.answers["Target_ID-1"] },
   })),
 };
 
-const input = () => wireSchema(DecisionRequestParamsSchema).parse(fixture.params);
+const input = () =>
+  wireSchema(DecisionRequestParamsSchema, StagehandMethods.decisionRequest.paramsWire).parse(
+    fixture.params,
+  );
 
-const choiceQuestion = (id: string, count: number): DecisionQuestion => ({
-  id,
+const choiceQuestion = (count: number): DecisionQuestion => ({
   type: "choice",
   instructions: "Pick a target",
-  criteria: Array.from({ length: count }, (_, index) => ({ id: String(index) })),
+  criteria: Object.fromEntries(Array.from({ length: count }, (_, index) => [String(index), null])),
 });
 const booleanQuestion: DecisionQuestion = {
-  id: "match",
   type: "boolean",
   instructions: "Does a target match?",
 };
@@ -187,10 +185,13 @@ describe("client decision requests", () => {
   );
 
   it("passes mixed questions, reordered answers, capabilities, and limits across the connection", async () => {
-    const params = wireSchema(DecisionRequestParamsSchema).parse(wireFixture.params);
+    const params = wireSchema(
+      DecisionRequestParamsSchema,
+      StagehandMethods.decisionRequest.paramsWire,
+    ).parse(wireFixture.params);
     const method = StagehandMethods.decisionRequest;
     const result = wireSchema(method.result, method.resultWire).parse(wireFixture.results[0]);
-    result.answers = [...result.answers].reverse();
+    result.answers = Object.fromEntries(Object.entries(result.answers).reverse());
     const decide = vi.fn<ClientDecisionModel["decide"]>(() => result);
     const bridge = await connect({
       decide,
@@ -229,41 +230,43 @@ describe("client decision requests", () => {
   it.each<{
     name: string;
     config: Omit<ClientDecisionModel, "decide">;
-    questions: DecisionQuestion[];
+    questions: Record<string, DecisionQuestion>;
   }>([
     {
       name: "default supports and omitted limits",
       config: {},
-      questions: [choiceQuestion("target", 256), booleanQuestion],
+      questions: { target: choiceQuestion(256), match: booleanQuestion },
     },
     {
       name: "explicit choice-only support",
       config: { supports: ["choice"] },
-      questions: [choiceQuestion("target", 2)],
+      questions: { target: choiceQuestion(2) },
     },
     {
       name: "explicit boolean-only support",
       config: { supports: ["boolean"], limits: { maxChoices: 1 } },
-      questions: [booleanQuestion],
+      questions: { match: booleanQuestion },
     },
     {
       name: "exact limits with maxChoices applied to each question separately",
       config: { limits: { maxChoices: 2, maxQuestions: 3 } },
-      questions: [choiceQuestion("first", 2), choiceQuestion("second", 2), booleanQuestion],
+      questions: { first: choiceQuestion(2), second: choiceQuestion(2), match: booleanQuestion },
     },
     {
       name: "omitted maxChoices with maxQuestions set",
       config: { limits: { maxQuestions: 1 } },
-      questions: [choiceQuestion("target", 256)],
+      questions: { target: choiceQuestion(256) },
     },
     {
       name: "omitted maxQuestions with maxChoices set",
       config: { limits: { maxChoices: 1 } },
-      questions: [choiceQuestion("first", 1), choiceQuestion("second", 1), booleanQuestion],
+      questions: { first: choiceQuestion(1), second: choiceQuestion(1), match: booleanQuestion },
     },
   ])("dispatches requests within $name", async ({ config, questions }) => {
     const result: DecisionRequestResult = {
-      answers: questions.map(({ id }) => ({ questionId: id, type: "refusal" })),
+      answers: Object.fromEntries(
+        Object.keys(questions).map((id) => [id, { type: "refusal" as const }]),
+      ),
     };
     const decide = vi.fn<ClientDecisionModel["decide"]>(() => result);
     const bridge = await connect({ ...config, decide });
@@ -280,39 +283,39 @@ describe("client decision requests", () => {
   it.each<{
     name: string;
     config: Omit<ClientDecisionModel, "decide">;
-    questions: DecisionQuestion[];
+    questions: Record<string, DecisionQuestion>;
     message: string;
   }>([
     {
       name: "an unsupported boolean question after a supported choice question",
       config: { supports: ["choice"] },
-      questions: [choiceQuestion("target", 2), booleanQuestion],
+      questions: { target: choiceQuestion(2), match: booleanQuestion },
       message:
         'Decision question "match" requires type "boolean", which is not in the configured decision model supports list: choice',
     },
     {
       name: "an unsupported choice question",
       config: { supports: ["boolean"] },
-      questions: [choiceQuestion("target", 2)],
+      questions: { target: choiceQuestion(2) },
       message:
         'Decision question "target" requires type "choice", which is not in the configured decision model supports list: boolean',
     },
     {
       name: "too many questions including boolean questions",
       config: { limits: { maxQuestions: 1 } },
-      questions: [choiceQuestion("target", 2), booleanQuestion],
+      questions: { target: choiceQuestion(2), match: booleanQuestion },
       message:
         "Decision request has 2 questions, exceeding the configured decision model maxQuestions limit of 1",
     },
     {
       name: "too many choices in a later question",
       config: { limits: { maxChoices: 2 } },
-      questions: [choiceQuestion("first", 2), booleanQuestion, choiceQuestion("last", 3)],
+      questions: { first: choiceQuestion(2), match: booleanQuestion, last: choiceQuestion(3) },
       message:
         'Decision question "last" has 3 choices, exceeding the configured decision model maxChoices limit of 2',
     },
   ])("rejects $name before dispatch", async ({ config, questions, message }) => {
-    const decide = vi.fn<ClientDecisionModel["decide"]>(() => ({ answers: [] }));
+    const decide = vi.fn<ClientDecisionModel["decide"]>(() => ({ answers: {} }));
     const bridge = await connect({ ...config, decide });
     try {
       await expect(bridge.decide(undefined, undefined, { ...input(), questions })).rejects.toEqual(
@@ -354,14 +357,16 @@ describe("client decision requests", () => {
     ),
   )("runs a prompt action through $entry with $name", async ({ entry, config, error }) => {
     const decide = vi.fn<ClientDecisionModel["decide"]>(({ questions }) => ({
-      answers: [
-        {
-          questionId: "target",
+      answers: {
+        target: {
           type: "choice",
-          choice: questions[0]!.type === "choice" ? questions[0]!.criteria[0]!.id : "invalid",
+          choice:
+            questions.target!.type === "choice"
+              ? Object.keys(questions.target!.criteria)[0]!
+              : "invalid",
         },
-        { questionId: "match", type: "boolean", probability: 1 },
-      ],
+        match: { type: "boolean", probability: 1 },
+      },
     }));
     const bridge = await connect({ ...config, decide });
     try {
@@ -420,24 +425,22 @@ describe("client decision requests", () => {
       expect(decide).toHaveBeenCalledOnce();
       expect(decide.mock.calls[0]![0]).toEqual({
         state: [{ type: "text", text: 'region: "Settings"\n  [7] button: "Save"' }],
-        questions: [
-          {
-            id: "target",
+        questions: {
+          target: {
             type: "choice",
             instructions: expect.stringContaining('They described the element as "save settings".'),
-            criteria: [{ id: "7" }],
+            criteria: { "7": null },
           },
-          {
-            id: "match",
+          match: {
             type: "boolean",
             instructions: expect.stringContaining(
               "Does any element marked with an [ID] in the tree match",
             ),
           },
-        ],
+        },
         metadata: { source: "getByPrompt", operation: "click" },
       });
-      expect(decide.mock.calls[0]![0].questions[0]!.instructions).toContain("click action");
+      expect(decide.mock.calls[0]![0].questions.target!.instructions).toContain("click action");
       expect(
         bridge.workerMessages.filter(
           (message) => "method" in message && message.method === "decision.request",
@@ -470,7 +473,7 @@ describe("client decision requests", () => {
       const bridge = await connect({
         decide() {
           if (failure === "provider failure") throw new Error("provider unavailable");
-          return { answers: [{ questionId: "target", type: "choice", choice: "unknown" }] };
+          return { answers: { target: { type: "choice", choice: "unknown" } } };
         },
       });
       try {
@@ -485,8 +488,8 @@ describe("client decision requests", () => {
 
   it("validates answers in the runtime against the original request", async () => {
     const request = vi.fn(async (params): Promise<DecisionRequestResult> => {
-      params.questions[0].criteria[0].id = "injected";
-      return { answers: [{ questionId: "target", type: "choice", choice: "injected" }] };
+      params.questions.target.criteria = { injected: null };
+      return { answers: { target: { type: "choice", choice: "injected" } } };
     });
     await expect(
       runWithProgress({ name: "decide", timeout: 0 }, (progress) =>
@@ -526,7 +529,7 @@ describe("client decision requests", () => {
       ]);
       expect(bridge.rpc.pending.size).toBe(0);
       late.resolve({
-        answers: [{ questionId: "target", type: "choice", choice: "Billing_Save-1" }],
+        answers: { target: { type: "choice", choice: "Billing_Save-1" } },
       });
       await vi.advanceTimersByTimeAsync(0);
       expect(bridge.rpc.pending.size).toBe(0);
@@ -573,7 +576,7 @@ describe("client decision requests", () => {
 
   it("rejects an already cancelled call without dispatch & omits unlimited wire deadlines", async () => {
     const decide = vi.fn<ClientDecisionModel["decide"]>(() => ({
-      answers: [{ questionId: "target", type: "refusal" }],
+      answers: { target: { type: "refusal" } },
     }));
     const bridge = await connect({ decide });
     const progress = new Progress("decide", 0);
@@ -586,7 +589,7 @@ describe("client decision requests", () => {
         ),
       ).toBe(false);
       await expect(bridge.decide(progress)).resolves.toEqual({
-        answers: [{ questionId: "target", type: "refusal" }],
+        answers: { target: { type: "refusal" } },
       });
       const request = bridge.workerMessages.find(
         (message) => "method" in message && message.method === "decision.request",

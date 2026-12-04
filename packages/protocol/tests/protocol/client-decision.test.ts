@@ -9,8 +9,6 @@ import {
 } from "../../schema-registry.js";
 import {
   createDecisionRequestResultSchema,
-  DecisionCriterionSchema,
-  DecisionChoiceAnswerSchema,
   DecisionRequestMetadataSchema,
   DecisionRequestParamsSchema,
   ClientDecisionModelReferenceSchema,
@@ -19,94 +17,35 @@ import {
   STAGEHAND_PROTOCOL_VERSION,
 } from "../../schemas.js";
 
+const method = StagehandMethods.decisionRequest;
+const parseGenericRequest = () =>
+  wireSchema(method.params, method.paramsWire).parse(fixture.params);
+const parseGenericResult = () =>
+  wireSchema(method.result, method.resultWire).parse(fixture.results[0]);
+
 describe("client decision protocol", () => {
-  it("allows source-only metadata and preserves optional operation values", () => {
-    for (const metadata of [
-      { source: "waitForReady" },
-      { source: "getByPrompt", operation: "upload" },
-    ]) {
-      expect(DecisionRequestMetadataSchema.parse(metadata)).toEqual(metadata);
-      expect(
-        DecisionRequestParamsSchema.parse({ ...parseGenericRequest(), metadata }).metadata,
-      ).toEqual(metadata);
-    }
-  });
-
-  it.each([{ source: "test", operation: "" }, { source: "test", operation: null }, {}])(
-    "rejects invalid metadata: %j",
-    (metadata) => {
-      expect(DecisionRequestMetadataSchema.safeParse(metadata).success).toBe(false);
-    },
-  );
-
-  it.each([0.2, 0.8])(
-    "rejects repeated probability IDs even with probability %s",
-    (probability) => {
-      const answer = {
-        questionId: "target",
-        type: "choice",
-        choice: "7",
-        probabilities: [
-          { id: "7", probability: 0.2 },
-          { id: "7", probability },
-        ],
-      };
-      expect(() => DecisionChoiceAnswerSchema.parse(answer)).toThrow(
-        "probability IDs must be unique",
-      );
-    },
-  );
-
-  it("allows partial scores without requiring their sum to be one", () => {
-    const answer = {
-      questionId: "target",
-      type: "choice",
-      choice: "7",
-      probabilities: [
-        { id: "7", probability: 0.2 },
-        { id: "12", probability: 0.3 },
-      ],
+  it.each(fixture.criteriaSets)("round-trips $name criteria and ID keys", ({ criteria }) => {
+    const params = {
+      ...fixture.params,
+      questions: {
+        "Target_ID-1": { ...fixture.params.questions["Target_ID-1"], criteria },
+        "Match_Exists-2": fixture.params.questions["Match_Exists-2"],
+      },
     };
-    expect(DecisionChoiceAnswerSchema.parse(answer)).toEqual(answer);
+    const request = StagehandRpcRequestSchema.parse({
+      jsonrpc: "2.0",
+      id: 0,
+      method: method.name,
+      params,
+    });
+    expect(request.params).toEqual(wireSchema(method.params, method.paramsWire).parse(params));
+    expect(encodeWireValue(request.params, method.paramsWire)).toEqual(params);
   });
 
-  it.each([{ id: "" }, { description: "" }, { description: null }, { description: 42 }])(
-    "rejects malformed choice evidence: %j",
-    (fields) => {
-      expect(DecisionCriterionSchema.safeParse({ id: "route", ...fields }).success).toBe(false);
-    },
-  );
-
-  it.each(fixture.criteriaSets)(
-    "round-trips $name criteria without changing evidence or IDs",
-    ({ criteria }) => {
-      const params = {
-        ...fixture.params,
-        questions: [{ ...fixture.params.questions[0], criteria }],
-      };
-      const request = StagehandRpcRequestSchema.parse({
-        jsonrpc: "2.0",
-        id: 0,
-        method: StagehandMethods.decisionRequest.name,
-        params,
-      });
-      expect(request.params).toEqual(wireSchema(DecisionRequestParamsSchema).parse(params));
-      expect(encodeWireValue(request.params)).toEqual(params);
-    },
-  );
-
-  it("rejects the retired single-choice method", () => {
-    expect(
-      StagehandRpcRequestSchema.safeParse({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "decision.choose",
-        params: fixture.params,
-      }).success,
-    ).toBe(false);
-    expect(Object.values(StagehandMethods).map(({ name }) => name)).not.toContain(
-      "decision.choose",
-    );
+  it.each(fixture.results)("round-trips answers with opaque diagnostics: %j", (wireResult) => {
+    const result = wireSchema(method.result, method.resultWire).parse(wireResult);
+    expect(encodeWireValue(result, method.resultWire)).toEqual(wireResult);
+    expect(createDecisionRequestResultSchema(parseGenericRequest()).parse(result)).toEqual(result);
   });
 
   it.each(fixture.cancellations)("registers one-way cancellation for $request_id", (params) => {
@@ -126,303 +65,241 @@ describe("client decision protocol", () => {
     ).toBe(false);
   });
 
-  it("advertises decision capability independently from generation & preserves old initialization", () => {
-    const base = {
-      protocolVersion: STAGEHAND_PROTOCOL_VERSION,
-      clientInfo: { name: "test", version: "1.0.0" },
-    };
-    expect(StagehandInitParamsSchema.parse(base).decisionModel).toBeUndefined();
-    const params = StagehandInitParamsSchema.parse({
-      ...base,
-      decisionModel: { source: "client", supports: ["choice", "boolean"] },
-    });
-    expect(encodeWireValue(params)).toMatchObject({
-      decision_model: { source: "client", supports: ["choice", "boolean"] },
-    });
-    expect(params.model).toBeUndefined();
+  it("rejects the retired single-choice method", () => {
     expect(
-      StagehandInitParamsSchema.parse({ ...params, model: { source: "client" } }).model,
-    ).toEqual({ source: "client" });
-    expect(
-      StagehandInitParamsSchema.safeParse({
-        ...base,
-        decisionModel: { source: "client", supports: ["choice", "boolean"], apiKey: "secret" },
+      StagehandRpcRequestSchema.safeParse({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "decision.choose",
+        params: fixture.params,
       }).success,
     ).toBe(false);
   });
-});
 
-const parseGenericRequest = () => wireSchema(DecisionRequestParamsSchema).parse(fixture.params);
-const parseGenericResult = () => {
-  const method = StagehandMethods.decisionRequest;
-  return wireSchema(method.result, method.resultWire).parse(fixture.results[0]);
-};
-
-describe("generic client decision protocol", () => {
-  it("registers decision.request and preserves evidence and IDs", () => {
-    const request = StagehandRpcRequestSchema.parse({
-      jsonrpc: "2.0",
-      id: 1,
-      method: StagehandMethods.decisionRequest.name,
-      params: fixture.params,
+  it("advertises decision capabilities independently from generation", () => {
+    const base = {
+      protocolVersion: STAGEHAND_PROTOCOL_VERSION,
+      clientInfo: { name: "test", version: "1" },
+    };
+    expect(StagehandInitParamsSchema.parse(base).decisionModel).toBeUndefined();
+    const decisionModel = { source: "client", supports: ["choice", "boolean"] };
+    const parsed = StagehandInitParamsSchema.parse({
+      ...base,
+      decisionModel,
+      model: { source: "client" },
     });
-    expect(request.params).toEqual(parseGenericRequest());
-    expect(encodeWireValue(request.params)).toEqual(fixture.params);
+    expect(parsed.decisionModel).toEqual(decisionModel);
+    expect(parsed.model).toEqual({ source: "client" });
+    expect(
+      StagehandInitParamsSchema.safeParse({
+        ...base,
+        decisionModel: { ...decisionModel, apiKey: "secret" },
+      }).success,
+    ).toBe(false);
   });
 
-  it.each(fixture.results)("round-trips answers with opaque diagnostics: %j", (wireResult) => {
-    const method = StagehandMethods.decisionRequest;
-    const result = wireSchema(method.result, method.resultWire).parse(wireResult);
-    expect(encodeWireValue(result, method.resultWire)).toEqual(wireResult);
-    expect(createDecisionRequestResultSchema(parseGenericRequest()).parse(result)).toEqual(result);
-  });
-
-  it("allows omitted metadata and timeout, and has no provider-specific batch or choice cap", () => {
+  it("allows omitted metadata and timeout without a provider-specific question or choice cap", () => {
     const question = {
-      id: "target",
       type: "choice",
-      instructions: "Pick an element",
-      criteria: Array.from({ length: 300 }, (_, id) => ({ id: String(id) })),
+      instructions: "Pick",
+      criteria: Object.fromEntries(Array.from({ length: 300 }, (_, i) => [String(i), null])),
     };
     const request = {
-      state: [{ type: "text", text: "Page tree" }],
-      questions: Array.from({ length: 500 }, (_, id) => ({ ...question, id: String(id) })),
+      state: [{ type: "text", text: "Tree" }],
+      questions: Object.fromEntries(Array.from({ length: 500 }, (_, i) => [String(i), question])),
     };
     expect(DecisionRequestParamsSchema.parse(request)).toEqual(request);
   });
 
+  it.each([{ source: "waitForReady" }, { source: "getByPrompt", operation: "upload" }])(
+    "accepts metadata %j",
+    (metadata) => {
+      expect(DecisionRequestMetadataSchema.parse(metadata)).toEqual(metadata);
+    },
+  );
+  it.each([
+    {},
+    { source: "" },
+    { source: "test", operation: null },
+    { source: "test", operation: "" },
+  ])("rejects metadata %j", (metadata) => {
+    expect(DecisionRequestMetadataSchema.safeParse(metadata).success).toBe(false);
+  });
+
   it.each([
     { state: [] },
-    { state: [{ type: "text", text: "" }] },
     { state: [{ type: "image", text: "image" }] },
-    { state: [{ type: "text", text: "Page tree", extra: true }] },
+    { state: [{ type: "text", text: "" }] },
+    { questions: {} },
     { questions: [] },
-    { questions: [fixture.params.questions[0], fixture.params.questions[0]] },
-    { questions: [{ id: "", type: "boolean", instructions: "Match?" }] },
-    { questions: [{ id: "match", type: "boolean", instructions: "" }] },
-    { questions: [{ id: "match", type: "score", instructions: "Match?" }] },
-    {
-      questions: [
-        { id: "match", type: "boolean", instructions: "Match?", criteria: [{ id: "1" }] },
-      ],
-    },
-    { questions: [{ id: "target", type: "choice", instructions: "Pick", criteria: [] }] },
-    { questions: [{ id: "target", type: "choice", instructions: "Pick", criteria: [{ id: "" }] }] },
-    {
-      questions: [
-        {
-          id: "target",
-          type: "choice",
-          instructions: "Pick",
-          criteria: [{ id: "1", description: null }],
-        },
-      ],
-    },
-    {
-      questions: [
-        {
-          id: "target",
-          type: "choice",
-          instructions: "Pick",
-          criteria: [{ id: "1" }, { id: "1" }],
-        },
-      ],
-    },
+    { questions: { "": { type: "boolean", instructions: "Match?" } } },
+    ...[{}, { "": null }, { one: "" }, { one: 42 }, [{ id: "one" }]].map((criteria) => ({
+      questions: { target: { type: "choice", instructions: "Pick", criteria } },
+    })),
+    { questions: { target: { id: "target", type: "boolean", instructions: "Match?" } } },
+    { questions: { target: { type: "boolean", instructions: "" } } },
+    { questions: { target: { type: "score", instructions: "Score" } } },
+    { questions: { target: { type: "boolean", instructions: "Match?", criteria: { one: null } } } },
     { metadata: null },
-    { metadata: { source: "", operation: "click" } },
-    { metadata: { source: "getByPrompt", operation: "" } },
-    { metadata: { source: "getByPrompt", operation: "click", extra: true } },
     { timeoutMs: -1 },
     { timeoutMs: null },
     { input: "old input" },
-    { choices: [{ id: "1" }] },
-  ])("rejects invalid generic request fields: %j", (fields) => {
+    { choices: [{ id: "one" }] },
+  ])("rejects invalid requests %j", (fields) => {
     expect(
       DecisionRequestParamsSchema.safeParse({ ...parseGenericRequest(), ...fields }).success,
     ).toBe(false);
   });
 
-  it("matches answers by ID, permits per-question refusals, and does not require scores", () => {
-    const validate = createDecisionRequestResultSchema(parseGenericRequest());
+  it("allows nullable descriptions and partial probabilities without requiring a sum of one", () => {
+    const params = DecisionRequestParamsSchema.parse({
+      state: [{ type: "text", text: "Tree" }],
+      questions: {
+        target: { type: "choice", instructions: "Pick", criteria: { one: null, two: "Save" } },
+      },
+    });
     const result = {
-      answers: [
-        { questionId: "Match_Exists-2", type: "refusal" },
-        { questionId: "Target_ID-1", type: "choice", choice: "Billing_Save-1" },
-      ],
+      answers: { target: { type: "choice", choice: "one", probabilities: { one: 0.2 } } },
     };
-    expect(validate.parse(result)).toEqual(result);
+    expect(createDecisionRequestResultSchema(params).parse(result)).toEqual(result);
   });
 
   it.each([
+    {},
     [],
-    [{ questionId: "Target_ID-1", type: "refusal" }],
-    [
-      { questionId: "Target_ID-1", type: "refusal" },
-      { questionId: "Target_ID-1", type: "refusal" },
-    ],
-    [
-      { questionId: "Target_ID-1", type: "refusal" },
-      { questionId: "unknown", type: "refusal" },
-    ],
-    [
-      { questionId: "Target_ID-1", type: "boolean", probability: 0.5 },
-      { questionId: "Match_Exists-2", type: "refusal" },
-    ],
-    [
-      { questionId: "Target_ID-1", type: "refusal" },
-      { questionId: "Match_Exists-2", type: "choice", choice: "Billing_Save-1" },
-    ],
-    [
-      { questionId: "Target_ID-1", type: "choice", choice: "unknown" },
-      { questionId: "Match_Exists-2", type: "refusal" },
-    ],
-    [
-      {
-        questionId: "Target_ID-1",
-        type: "choice",
-        choice: "Billing_Save-1",
-        probabilities: [{ id: "unknown", probability: 0.5 }],
-      },
-      { questionId: "Match_Exists-2", type: "refusal" },
-    ],
-  ])("rejects missing, duplicate, unknown, or mismatched answers: %j", (...answers) => {
+    { "Target_ID-1": { type: "refusal" } },
+    { "Target_ID-1": { type: "refusal" }, unknown: { type: "refusal" } },
+    { "Target_ID-1": { type: "boolean", probability: 0.5 }, "Match_Exists-2": { type: "refusal" } },
+    {
+      "Target_ID-1": { type: "refusal" },
+      "Match_Exists-2": { type: "choice", choice: "Billing_Save-1" },
+    },
+    { "Target_ID-1": { type: "choice", choice: "unknown" }, "Match_Exists-2": { type: "refusal" } },
+    {
+      "Target_ID-1": { type: "choice", choice: "Billing_Save-1", probabilities: { unknown: 0.5 } },
+      "Match_Exists-2": { type: "refusal" },
+    },
+  ])("rejects missing, unknown, or mismatched answers: %j", (answers) => {
     expect(
       createDecisionRequestResultSchema(parseGenericRequest()).safeParse({ answers }).success,
     ).toBe(false);
   });
 
-  it.each(["extra", "Target_ID-1"])(
-    "rejects an extra or duplicate answer %s when every question is answered",
-    (questionId) => {
-      const result = parseGenericResult();
-      expect(
-        createDecisionRequestResultSchema(parseGenericRequest()).safeParse({
-          ...result,
-          answers: [...result.answers, { questionId, type: "refusal" }],
-        }).success,
-      ).toBe(false);
-    },
-  );
+  it("rejects extra answers when every question is answered", () => {
+    const result = parseGenericResult();
+    expect(
+      createDecisionRequestResultSchema(parseGenericRequest()).safeParse({
+        answers: { ...result.answers, extra: { type: "refusal" } },
+      }).success,
+    ).toBe(false);
+  });
 
-  it("checks criteria against their own question and allows criteria IDs to repeat across questions", () => {
+  it("checks criteria against their own question and permits shared IDs", () => {
     const params = DecisionRequestParamsSchema.parse({
       state: [{ type: "text", text: "Tree" }],
-      questions: [
-        {
-          id: "first",
+      questions: {
+        first: {
           type: "choice",
           instructions: "Pick",
-          criteria: [{ id: "shared" }, { id: "first-only" }],
+          criteria: { shared: null, "first-only": null },
         },
-        {
-          id: "second",
+        second: {
           type: "choice",
           instructions: "Pick",
-          criteria: [{ id: "shared" }, { id: "second-only" }],
+          criteria: { shared: null, "second-only": null },
         },
-      ],
+      },
     });
     const validate = createDecisionRequestResultSchema(params);
     expect(
       validate.safeParse({
-        answers: params.questions.map(({ id }) => ({
-          questionId: id,
-          type: "choice",
-          choice: "shared",
-        })),
+        answers: Object.fromEntries(
+          Object.keys(params.questions).map((id) => [id, { type: "choice", choice: "shared" }]),
+        ),
       }).success,
     ).toBe(true);
     for (const answer of [
       { choice: "first-only" },
-      { choice: "shared", probabilities: [{ id: "first-only", probability: 0.5 }] },
+      { choice: "shared", probabilities: { "first-only": 0.5 } },
     ]) {
       expect(
         validate.safeParse({
-          answers: [
-            { questionId: "first", type: "refusal" },
-            { questionId: "second", type: "choice", ...answer },
-          ],
+          answers: { first: { type: "refusal" }, second: { type: "choice", ...answer } },
         }).success,
       ).toBe(false);
     }
   });
 
-  it("snapshots question IDs, types, and criteria before application code can mutate them", () => {
+  it("snapshots question keys, types, and criteria before callback mutation", () => {
     const params = parseGenericRequest();
     const validate = createDecisionRequestResultSchema(params);
-    const question = params.questions[0]!;
-    if (question.type !== "choice") throw new Error("Expected choice question");
-    question.id = "injected-question";
-    question.criteria[0]!.id = "injected-choice";
-    Object.assign(params.questions[1]!, { type: "choice" });
+    const question = params.questions["Target_ID-1"]!;
+    if (question.type !== "choice") throw new Error("Expected choice");
+    params.questions = { ...params.questions, injected: question };
+    question.criteria = { ...question.criteria, "injected-choice": null };
+    Object.assign(params.questions["Match_Exists-2"]!, { type: "choice" });
     expect(validate.parse(parseGenericResult())).toEqual(parseGenericResult());
-    for (const answer of [
-      { questionId: "injected-question", type: "refusal" },
-      { questionId: "Target_ID-1", type: "choice", choice: "injected-choice" },
+    for (const answers of [
+      { injected: { type: "refusal" } },
+      { "Target_ID-1": { type: "choice", choice: "injected-choice" } },
     ]) {
       expect(
-        validate.safeParse({ answers: [answer, { questionId: "Match_Exists-2", type: "refusal" }] })
+        validate.safeParse({ answers: { ...answers, "Match_Exists-2": { type: "refusal" } } })
           .success,
       ).toBe(false);
     }
   });
 
   it.each([-0.01, 1.01, NaN, Infinity, -Infinity, "0.5", null])(
-    "rejects invalid probabilities and confidence: %j",
+    "rejects invalid scores %j",
     (probability) => {
       for (const answer of [
-        { questionId: "match", type: "boolean", probability },
-        { questionId: "target", type: "choice", choice: "1", confidence: probability },
-        {
-          questionId: "target",
-          type: "choice",
-          choice: "1",
-          probabilities: [{ id: "1", probability }],
-        },
+        { type: "boolean", probability },
+        { type: "choice", choice: "one", confidence: probability },
+        { type: "choice", choice: "one", probabilities: { one: probability } },
       ]) {
-        expect(DecisionRequestResultSchema.safeParse({ answers: [answer] }).success).toBe(false);
+        expect(DecisionRequestResultSchema.safeParse({ answers: { target: answer } }).success).toBe(
+          false,
+        );
       }
     },
   );
-
-  it.each([0, 1])("accepts inclusive probability bounds: %j", (probability) => {
-    const result = parseGenericResult();
-    const answers = [
-      {
-        questionId: "Target_ID-1",
-        type: "choice",
-        choice: "Billing_Save-1",
-        confidence: probability,
-        probabilities: [{ id: "Billing_Save-1", probability }],
+  it.each([0, 1])("accepts inclusive score bound %s", (probability) => {
+    const result = {
+      answers: {
+        "Target_ID-1": {
+          type: "choice",
+          choice: "Billing_Save-1",
+          probabilities: { "Billing_Save-1": probability },
+          confidence: probability,
+        },
+        "Match_Exists-2": { type: "boolean", probability },
       },
-      { questionId: "Match_Exists-2", type: "boolean", probability },
-    ];
-    expect(
-      createDecisionRequestResultSchema(parseGenericRequest()).parse({ ...result, answers })
-        .answers,
-    ).toEqual(answers);
+    };
+    expect(createDecisionRequestResultSchema(parseGenericRequest()).parse(result)).toEqual(result);
   });
-
   it.each([
-    { questionId: "", type: "refusal" },
-    { questionId: "target", type: "choice" },
-    { questionId: "target", type: "choice", choice: "" },
-    { questionId: "target", type: "choice", choice: "1", probabilities: null },
-    {
-      questionId: "target",
-      type: "choice",
-      choice: "1",
-      probabilities: [{ id: "", probability: 0.5 }],
-    },
-    { questionId: "match", type: "boolean" },
-    { questionId: "match", type: "boolean", probability: 0.5, choice: "1" },
-    { questionId: "target", type: "refusal", choice: "1" },
-    { questionId: "target", type: "refusal", probability: 0.5 },
-    { questionId: "target", type: "unknown" },
-  ])("rejects malformed answers: %j", (answer) => {
-    expect(DecisionRequestResultSchema.safeParse({ answers: [answer] }).success).toBe(false);
+    { type: "choice" },
+    { type: "choice", choice: "" },
+    { type: "choice", choice: "one", probabilities: null },
+    { type: "choice", choice: "one", probabilities: { "": 0.5 } },
+    { type: "choice", choice: "one", probabilities: [{ id: "one", probability: 0.5 }] },
+    { type: "boolean" },
+    { type: "boolean", probability: 0.5, choice: "one" },
+    { type: "refusal", choice: "one" },
+    { type: "refusal", probability: 0.5 },
+    { type: "unknown" },
+    { type: "refusal", questionId: "target" },
+  ])("rejects malformed answers %j", (answer) => {
+    expect(DecisionRequestResultSchema.safeParse({ answers: { target: answer } }).success).toBe(
+      false,
+    );
   });
-
+  it("rejects an empty answer ID", () => {
+    expect(
+      DecisionRequestResultSchema.safeParse({ answers: { "": { type: "refusal" } } }).success,
+    ).toBe(false);
+  });
   it.each([
     { usage: null },
     { usage: { inputTokens: -1 } },
@@ -430,7 +307,7 @@ describe("generic client decision protocol", () => {
     { usage: { inputTokens: null } },
     { diagnostics: null },
     { status: "answered" },
-  ])("rejects malformed result metadata: %j", (fields) => {
+  ])("rejects invalid result metadata %j", (fields) => {
     expect(
       DecisionRequestResultSchema.safeParse({ ...parseGenericResult(), ...fields }).success,
     ).toBe(false);

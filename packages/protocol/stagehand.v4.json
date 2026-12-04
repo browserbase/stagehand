@@ -3524,11 +3524,15 @@
         },
         "questions": {
           "readOnly": true,
-          "minItems": 1,
-          "type": "array",
-          "items": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1
+          },
+          "additionalProperties": {
             "$ref": "#/$defs/DecisionQuestion"
-          }
+          },
+          "minProperties": 1
         },
         "metadata": {
           "$ref": "#/$defs/DecisionRequestMetadata"
@@ -3577,10 +3581,6 @@
     "DecisionChoiceQuestion": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
         "instructions": {
           "type": "string",
           "minLength": 1
@@ -3591,39 +3591,31 @@
         },
         "criteria": {
           "readOnly": true,
-          "minItems": 1,
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/DecisionCriterion"
-          }
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minProperties": 1
         }
       },
-      "required": ["id", "instructions", "type", "criteria"],
-      "additionalProperties": false
-    },
-    "DecisionCriterion": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "description": {
-          "description": "Evidence for the choice, not instructions",
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": ["id"],
+      "required": ["instructions", "type", "criteria"],
       "additionalProperties": false
     },
     "DecisionBooleanQuestion": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
         "instructions": {
           "type": "string",
           "minLength": 1
@@ -3633,7 +3625,7 @@
           "const": "boolean"
         }
       },
-      "required": ["id", "instructions", "type"],
+      "required": ["instructions", "type"],
       "additionalProperties": false
     },
     "DecisionRequestMetadata": {
@@ -3668,11 +3660,15 @@
         },
         "answers": {
           "readOnly": true,
-          "minItems": 1,
-          "type": "array",
-          "items": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1
+          },
+          "additionalProperties": {
             "$ref": "#/$defs/DecisionAnswer"
-          }
+          },
+          "minProperties": 1
         }
       },
       "required": ["answers"],
@@ -3756,10 +3752,6 @@
     "DecisionChoiceAnswer": {
       "type": "object",
       "properties": {
-        "question_id": {
-          "type": "string",
-          "minLength": 1
-        },
         "type": {
           "type": "string",
           "const": "choice"
@@ -3770,9 +3762,15 @@
         },
         "probabilities": {
           "readOnly": true,
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/DecisionChoiceProbability"
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
           }
         },
         "confidence": {
@@ -3781,32 +3779,12 @@
           "maximum": 1
         }
       },
-      "required": ["question_id", "type", "choice"],
-      "additionalProperties": false
-    },
-    "DecisionChoiceProbability": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "probability": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        }
-      },
-      "required": ["id", "probability"],
+      "required": ["type", "choice"],
       "additionalProperties": false
     },
     "DecisionBooleanAnswer": {
       "type": "object",
       "properties": {
-        "question_id": {
-          "type": "string",
-          "minLength": 1
-        },
         "type": {
           "type": "string",
           "const": "boolean"
@@ -3817,22 +3795,18 @@
           "maximum": 1
         }
       },
-      "required": ["question_id", "type", "probability"],
+      "required": ["type", "probability"],
       "additionalProperties": false
     },
     "DecisionRefusalAnswer": {
       "type": "object",
       "properties": {
-        "question_id": {
-          "type": "string",
-          "minLength": 1
-        },
         "type": {
           "type": "string",
           "const": "refusal"
         }
       },
-      "required": ["question_id", "type"],
+      "required": ["type"],
       "additionalProperties": false
     },
     "ContextPagesResult": {

@@ -53,13 +53,13 @@ def register_decision_handler(
             raise RuntimeError("Decision request ID is already in use")
         # Snapshot membership before application code can mutate the request models.
         questions = {
-            question.root.id: (
+            question_id: (
                 question.root.type,
-                frozenset(criterion.id for criterion in question.root.criteria)
+                frozenset(question.root.criteria)
                 if isinstance(question.root, DecisionChoiceQuestion)
                 else frozenset(),
             )
-            for question in params.questions
+            for question_id, question in params.questions.items()
         }
         loop = asyncio.get_running_loop()
         deadline = (
@@ -75,7 +75,10 @@ def register_decision_handler(
             result = decide(
                 DecisionRequest(
                     tuple(part.root for part in params.state),
-                    tuple(question.root for question in params.questions),
+                    {
+                        question_id: question.root
+                        for question_id, question in params.questions.items()
+                    },
                     params.metadata,
                 ),
                 callback_context,
@@ -104,14 +107,12 @@ def register_decision_handler(
                 raise RuntimeError("Decision callback was cancelled")
             validated = request.task.result()
             answered: set[str] = set()
-            for wrapped_answer in validated.answers:
+            for question_id, wrapped_answer in validated.answers.items():
                 answer = wrapped_answer.root
-                question = questions.get(answer.question_id)
+                question = questions.get(question_id)
                 if question is None:
-                    raise ValueError("Answer question_id must belong to the supplied questions")
-                if answer.question_id in answered:
-                    raise ValueError("Each decision question must have exactly one answer")
-                answered.add(answer.question_id)
+                    raise ValueError("Answer ID must belong to the supplied questions")
+                answered.add(question_id)
                 if isinstance(answer, DecisionRefusalAnswer):
                     continue
                 question_type, criteria = question
@@ -122,7 +123,7 @@ def register_decision_handler(
                         raise ValueError(
                             "Answered choice must belong to the question's supplied criteria"
                         )
-                    if any(score.id not in criteria for score in answer.probabilities or []):
+                    if any(id not in criteria for id in answer.probabilities or {}):
                         raise ValueError(
                             "Probability ID must belong to the question's supplied criteria"
                         )

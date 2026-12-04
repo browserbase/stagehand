@@ -2,7 +2,6 @@ import { RPCResponseTimeoutError } from "../src/rpcErrors.js";
 import type {
   DecisionResult,
   DecisionContext,
-  DecisionCriterion,
   DecisionQuestion,
   DecisionChoiceQuestion,
   DecisionBooleanQuestion,
@@ -10,7 +9,6 @@ import type {
   DecisionChoiceAnswer,
   DecisionBooleanAnswer,
   DecisionRefusalAnswer,
-  DecisionChoiceProbability,
   DecisionStatePart,
   DecisionTextStatePart,
 } from "../src/index.js";
@@ -40,14 +38,13 @@ import {
 const decisionFixture = {
   params: {
     state: wireFixture.params.state,
-    questions: [
-      {
-        id: "target",
+    questions: {
+      target: {
         type: "choice",
-        instructions: wireFixture.params.questions[0]!.instructions,
-        criteria: wireFixture.params.questions[0]!.criteria,
+        instructions: wireFixture.params.questions["Target_ID-1"]!.instructions,
+        criteria: wireFixture.params.questions["Target_ID-1"]!.criteria,
       },
-    ],
+    },
     timeout_ms: wireFixture.params.timeout_ms,
   },
 };
@@ -60,10 +57,10 @@ it("exports the concrete decision types alongside their unions", () => {
     DecisionChoiceAnswer | DecisionBooleanAnswer | DecisionRefusalAnswer
   >();
   expectTypeOf<DecisionStatePart>().toEqualTypeOf<DecisionTextStatePart>();
-  expectTypeOf<DecisionChoiceQuestion["criteria"][number]>().toEqualTypeOf<DecisionCriterion>();
+  expectTypeOf<DecisionChoiceQuestion["criteria"][string]>().toEqualTypeOf<string | null>();
   expectTypeOf<
-    NonNullable<DecisionChoiceAnswer["probabilities"]>[number]
-  >().toEqualTypeOf<DecisionChoiceProbability>();
+    NonNullable<DecisionChoiceAnswer["probabilities"]>[string]
+  >().toEqualTypeOf<number>();
 });
 
 const UppercaseMethod = {
@@ -127,7 +124,7 @@ describe.each(wireFixture.criteriaSets)(
   ({ criteria }) => {
     const request = z.record(z.string(), z.json()).parse({
       ...decisionFixture.params,
-      questions: [{ ...decisionFixture.params.questions[0], criteria }],
+      questions: { target: { ...decisionFixture.params.questions.target, criteria } },
     });
     it.each(["Billing_Save-1", "Profile_Save-2", "injected"])(
       "validates choice %s against the original request",
@@ -139,15 +136,15 @@ describe.each(wireFixture.criteriaSets)(
         const removeHandler = registerDecisionHandler(client, async (params, context) => {
           expect(context.requestId).toBe(42);
           expect(params.state).toEqual(decisionFixture.params.state);
-          expect(params.questions[0]!.instructions).toBe(
-            decisionFixture.params.questions[0]!.instructions,
+          expect(params.questions.target!.instructions).toBe(
+            decisionFixture.params.questions.target!.instructions,
           );
-          const question = params.questions[0]!;
+          const question = params.questions.target!;
           if (question.type !== "choice") throw new Error("Expected choice question");
           expect(question.criteria).toEqual(criteria);
-          question.criteria[0]!.id = "injected";
+          question.criteria = { ...question.criteria, injected: null };
           return {
-            answers: [{ questionId: "target", type: "choice", choice: id }],
+            answers: { target: { type: "choice", choice: id } },
             diagnostics: { providerRequestID: "preserved" },
           };
         });
@@ -164,7 +161,7 @@ describe.each(wireFixture.criteriaSets)(
               jsonrpc: "2.0",
               id: 42,
               result: {
-                answers: [{ question_id: "target", type: "choice", choice: id }],
+                answers: { target: { type: "choice", choice: id } },
                 diagnostics: { providerRequestID: "preserved" },
               },
             });
@@ -202,23 +199,15 @@ describe.each(wireFixture.criteriaSets)(
 );
 
 describe("decision callback lifecycle", () => {
-  it("delivers source-only metadata and rejects duplicate scores returned by the callback", async () => {
+  it("delivers source-only metadata and rejects unknown score IDs returned by the callback", async () => {
     const transport = new ManualCDPTransport();
     const client = new RPCClient(transport);
     const remove = registerDecisionHandler(client, (request) => {
       expect(request.metadata).toEqual({ source: "waitForReady" });
       return {
-        answers: [
-          {
-            questionId: "target",
-            type: "choice",
-            choice: "Billing_Save-1",
-            probabilities: [
-              { id: "Billing_Save-1", probability: 0.5 },
-              { id: "Billing_Save-1", probability: 0.5 },
-            ],
-          },
-        ],
+        answers: {
+          target: { type: "choice", choice: "Billing_Save-1", probabilities: { unknown: 0.5 } },
+        },
       };
     });
     try {
@@ -233,7 +222,7 @@ describe("decision callback lifecycle", () => {
       expect(transport.sent[0]).toMatchObject({
         id: 42,
         error: {
-          message: expect.stringContaining("probability IDs must be unique"),
+          message: expect.stringContaining("Probability ID must belong"),
         },
       });
     } finally {
@@ -290,7 +279,7 @@ describe("decision callback lifecycle", () => {
     ]);
     if (late === "resolve")
       work.resolve({
-        answers: [{ questionId: "target", type: "choice", choice: "Billing_Save-1" }],
+        answers: { target: { type: "choice", choice: "Billing_Save-1" } },
       });
     else work.reject(new Error("late provider failure"));
     await vi.advanceTimersByTimeAsync(0);
@@ -327,7 +316,7 @@ describe("decision callback lifecycle", () => {
       expect(contexts[0]!.signal.aborted).toBe(true);
       expect(contexts[1]!.signal.aborted).toBe(false);
       expect(contexts[1]!.remainingMs()).toBe(Infinity);
-      work[1]!.resolve({ answers: [{ questionId: "target", type: "refusal" }] });
+      work[1]!.resolve({ answers: { target: { type: "refusal" } } });
       await requests[1];
       await cancel(1);
       expect(contexts[1]!.signal.aborted).toBe(false);
@@ -338,9 +327,9 @@ describe("decision callback lifecycle", () => {
       });
       expect(transport.sent[1]).toMatchObject({
         id: 1,
-        result: { answers: [{ question_id: "target", type: "refusal" }] },
+        result: { answers: { target: { type: "refusal" } } },
       });
-      work[0]!.resolve({ answers: [{ questionId: "target", type: "refusal" }] });
+      work[0]!.resolve({ answers: { target: { type: "refusal" } } });
       await vi.advanceTimersByTimeAsync(0);
       expect(transport.sent).toHaveLength(2);
       remove();
@@ -375,7 +364,7 @@ describe("decision callback lifecycle", () => {
   it("does not invoke an expired callback & caps long deadline timers", async () => {
     vi.useFakeTimers();
     const expired = setup(0);
-    const choose = vi.fn(() => ({ answers: [{ questionId: "target", type: "refusal" as const }] }));
+    const choose = vi.fn(() => ({ answers: { target: { type: "refusal" as const } } }));
     registerDecisionHandler(expired.client, choose);
     await expired.send(1);
     expect(choose).not.toHaveBeenCalled();

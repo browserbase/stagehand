@@ -17,13 +17,11 @@ import type {
   DecisionQuestionSchema,
   DecisionRequestMetadataSchema,
   DecisionRequestParamsSchema,
-  DecisionChoiceProbabilitySchema,
   DecisionChoiceAnswerSchema,
   DecisionBooleanAnswerSchema,
   DecisionRefusalAnswerSchema,
   DecisionAnswerSchema,
   DecisionRequestResultSchema,
-  DecisionCriterionSchema,
   DecisionCancelParamsSchema,
   DecisionUsageSchema,
   BrowserbaseCancelParamsSchema,
@@ -370,13 +368,11 @@ export type DecisionBooleanQuestion = z.infer<typeof DecisionBooleanQuestionSche
 export type DecisionQuestion = z.infer<typeof DecisionQuestionSchema>;
 export type DecisionRequestMetadata = z.infer<typeof DecisionRequestMetadataSchema>;
 export type DecisionRequestParams = z.infer<typeof DecisionRequestParamsSchema>;
-export type DecisionChoiceProbability = z.infer<typeof DecisionChoiceProbabilitySchema>;
 export type DecisionChoiceAnswer = z.infer<typeof DecisionChoiceAnswerSchema>;
 export type DecisionBooleanAnswer = z.infer<typeof DecisionBooleanAnswerSchema>;
 export type DecisionRefusalAnswer = z.infer<typeof DecisionRefusalAnswerSchema>;
 export type DecisionAnswer = z.infer<typeof DecisionAnswerSchema>;
 export type DecisionRequestResult = z.infer<typeof DecisionRequestResultSchema>;
-export type DecisionCriterion = z.infer<typeof DecisionCriterionSchema>;
 export type DecisionCancelParams = z.infer<typeof DecisionCancelParamsSchema>;
 export type DecisionUsage = z.infer<typeof DecisionUsageSchema>;
 export type Action = z.infer<typeof ActionSchema>;

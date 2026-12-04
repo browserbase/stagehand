@@ -165,12 +165,10 @@ export type {
   DecisionContext,
 } from "./decisionRpc.js";
 export type {
-  DecisionCriterion,
   DecisionChoiceQuestion,
   DecisionBooleanQuestion,
   DecisionQuestion,
   DecisionChoiceAnswer,
-  DecisionChoiceProbability,
   DecisionBooleanAnswer,
   DecisionRefusalAnswer,
   DecisionAnswer,

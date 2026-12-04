@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TypeAlias
 
@@ -20,7 +20,7 @@ DecisionStatePart: TypeAlias = DecisionTextStatePart
 @dataclass(frozen=True)
 class DecisionRequest:
     state: tuple[DecisionStatePart, ...]
-    questions: tuple[DecisionQuestion, ...]
+    questions: Mapping[str, DecisionQuestion]
     metadata: DecisionRequestMetadata | None = None
 
 

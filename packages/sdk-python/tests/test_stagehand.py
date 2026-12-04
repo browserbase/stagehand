@@ -351,7 +351,7 @@ async def test_create_builds_client_browserbase_wire_params(
         model=generate,
         decision_model={
             "decide": lambda *_: DecisionResult.model_validate({
-                "answers": [{"question_id": "target", "type": "refusal"}]
+                "answers": {"target": {"type": "refusal"}}
             })
         },
         logging={"level": "debug"},
@@ -926,27 +926,24 @@ async def test_client_decision_configuration_and_answers(
 
     def decide(request: DecisionRequest, context: DecisionContext) -> DecisionResult:
         assert request.state[0].text == "save billing settings"
-        question = request.questions[0]
+        question = request.questions["target"]
         assert isinstance(question, DecisionChoiceQuestion)
         assert question.instructions == "Choose the matching option"
-        assert question.criteria[0].id == "none"
+        assert question.criteria == {"none": "None of these"}
         assert not hasattr(request, "timeout_ms")
         assert context.request_id == 42
         assert 0 < context.remaining_ms() <= 1500
         if outcome == "error":
             raise RuntimeError("provider unavailable")
         if outcome == "refused":
-            return DecisionResult.model_validate({
-                "answers": [{"question_id": "target", "type": "refusal"}]
-            })
+            return DecisionResult.model_validate({"answers": {"target": {"type": "refusal"}}})
         return DecisionResult.model_validate({
-            "answers": [
-                {
-                    "question_id": "target",
+            "answers": {
+                "target": {
                     "type": "choice",
                     "choice": "unknown" if outcome == "unknown" else "none",
                 }
-            ],
+            },
             "diagnostics": {"providerRequestID": "preserved"},
         })
 
@@ -963,14 +960,13 @@ async def test_client_decision_configuration_and_answers(
     )
     request = DecisionRequestParams.model_validate({
         "state": [{"type": "text", "text": "save billing settings"}],
-        "questions": [
-            {
-                "id": "target",
+        "questions": {
+            "target": {
                 "type": "choice",
                 "instructions": "Choose the matching option",
-                "criteria": [{"id": "none", "description": "None of these"}],
+                "criteria": {"none": "None of these"},
             }
-        ],
+        },
         "timeout_ms": 1500,
     })
     try:
@@ -981,7 +977,7 @@ async def test_client_decision_configuration_and_answers(
                 await handler(request, RPCRequestContext(request_id=42))
         else:
             result = await handler(request, RPCRequestContext(request_id=42))
-            answer = result.answers[0].root
+            answer = result.answers["target"].root
             assert answer.type == ("choice" if outcome == "answered" else "refusal")
             if isinstance(answer, DecisionChoiceAnswer):
                 assert answer.choice == "none"
@@ -1034,9 +1030,7 @@ async def test_failed_initialization_removes_decision_handler(
     browser, _ = _browser_handle()
 
     async def decide(_: DecisionRequest, __: DecisionContext) -> DecisionResult:
-        return DecisionResult.model_validate({
-            "answers": [{"question_id": "target", "type": "refusal"}]
-        })
+        return DecisionResult.model_validate({"answers": {"target": {"type": "refusal"}}})
 
     with pytest.raises(RPCError, match="init failed"):
         await Stagehand.create(browser=browser, decision_model={"decide": decide})

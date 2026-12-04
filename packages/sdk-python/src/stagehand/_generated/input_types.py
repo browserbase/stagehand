@@ -236,40 +236,26 @@ class ContextClearCookiesParams(TypedDict):
 
 
 class DecisionBooleanAnswer(TypedDict):
-    question_id: str
     type: Literal["boolean"]
     probability: float
 
 
 class DecisionBooleanQuestion(TypedDict):
-    id: str
     instructions: str
     type: Literal["boolean"]
 
 
-class DecisionChoiceProbability(TypedDict):
-    id: str
-    probability: float
-
-
 class DecisionChoiceAnswer(TypedDict):
-    question_id: str
     type: Literal["choice"]
     choice: str
-    probabilities: NotRequired[list[DecisionChoiceProbability]]
+    probabilities: NotRequired[dict[str, float]]
     confidence: NotRequired[float]
 
 
-class DecisionCriterion(TypedDict):
-    id: str
-    description: NotRequired[str]
-
-
 class DecisionChoiceQuestion(TypedDict):
-    id: str
     instructions: str
     type: Literal["choice"]
-    criteria: list[DecisionCriterion]
+    criteria: dict[str, str | None]
 
 
 class DecisionModelLimits(TypedDict):
@@ -290,7 +276,6 @@ class ClientDecisionModelReference(TypedDict):
 
 
 class DecisionRefusalAnswer(TypedDict):
-    question_id: str
     type: Literal["refusal"]
 
 
@@ -312,7 +297,7 @@ DecisionStatePart: TypeAlias = DecisionTextStatePart
 
 class DecisionRequestParams(TypedDict):
     state: list[DecisionStatePart]
-    questions: list[DecisionQuestion]
+    questions: dict[str, DecisionQuestion]
     metadata: NotRequired[DecisionRequestMetadata]
     timeout_ms: NotRequired[float]
 
@@ -413,7 +398,7 @@ FieldSchema9: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema9"],
 class DecisionRequestResult(TypedDict):
     usage: NotRequired[DecisionUsage]
     diagnostics: NotRequired[dict[str, FieldSchema9]]
-    answers: list[DecisionAnswer]
+    answers: dict[str, DecisionAnswer]
 
 
 GoogleModelName: TypeAlias = str
