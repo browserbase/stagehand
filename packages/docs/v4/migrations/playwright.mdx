@@ -183,7 +183,7 @@ A Stagehand browser has exactly one context, so there's no isolation-per-context
 
 #### getByRole and getByText
 
-Stagehand 4.5 adds `page.getByRole()` and `page.getByText()` with Playwright-compatible behavior in TypeScript and Python. `getByRole()` queries the accessibility tree; `getByText()` finds the smallest elements containing the text. Both support chaining and work inside iframes. The Go SDK does not yet have these methods. Use CSS, XPath, or the [tag-and-locate pattern](#the-tag-and-locate-pattern).
+Stagehand 4.5 adds `page.getByRole()` and `page.getByText()` with Playwright-compatible behavior in TypeScript and Python. `getByRole()` queries the accessibility tree; `getByText()` finds the smallest elements containing the text. Both support chaining and work inside iframes. In Go, use CSS, XPath, or the [tag-and-locate pattern](#the-tag-and-locate-pattern).
 
 ```typescript
 // Direct port from Playwright, no model needed
@@ -237,29 +237,19 @@ Role and text locators also chain: `cards.getByRole("button")` or `checkout.getB
 
 #### Filtering
 
-<Note>
-`locator.filter()` is not yet available. Use a `count()`/`nth()` loop instead:
-</Note>
-
-Until `filter()` ships, narrow results with `count()` and `nth()`, or [filter in the page](#filter-and-strict-mode):
+Narrow results with `count()` and `nth()`, or [filter in the page](#filter-and-strict-mode):
 
 ```typescript
 const cards = page.locator(".card");
 const count = await cards.count();
 for (let i = 0; i < count; i++) {
   const text = await cards.nth(i).textContent();
-  // Normalize whitespace and compare case-insensitively, like filter({ hasText })
+  // Normalize whitespace and compare case-insensitively
   if (text?.replace(/\s+/g, " ").trim().toLowerCase().includes("billing")) {
     await cards.nth(i).locator("button").click();
     break;
   }
 }
-```
-
-When `filter()` is available, the same code becomes:
-
-```typescript
-await page.locator(".card").filter({ hasText: "Billing" }).locator("button").click();
 ```
 
 #### Combining methods
@@ -649,8 +639,8 @@ Reach for `page.locator()` everywhere a selector is stable. A model call per ste
 | `page.getByPlaceholder()`, `getByAltText()`, `getByTitle()` | `page.locator('[placeholder*="..."]')`, and the same for `alt` and `title` |
 | `page.getByTestId()` | `page.locator("[data-testid=...]")` |
 | `locator.locator()` | Same (TS/Python only). Chain into iframes |
-| `locator.filter()` | Not yet available. Use `count()` + `nth()` loop |
-| `locator.and()`, `or()` | No equivalent. Use CSS `:is()`, `:not()`, or separate queries |
+| `locator.filter()` | Use `count()` + `nth()` loop |
+| `locator.and()`, `or()` | Use CSS `:is()`, `:not()`, or separate queries |
 | `locator.first()`, `nth()` | Same names |
 | `locator.last()` | `nth(count - 1)` |
 | `locator.all()`, `allTextContents()` | `count()` plus `nth()`, or `extract()` |
@@ -808,8 +798,8 @@ SELECTORS
   Use *= because Playwright's default is a substring match.
 - locator.locator(x) -> same (TS/Python only). Chain into iframes:
   page.locator("iframe").locator("button.submit").
-- locator.filter({ hasText, hasNotText }) -> not yet available. Use a
-  count() and nth() loop to filter matches.
+- locator.filter({ hasText, hasNotText }) -> use a count() and nth() loop
+  to filter matches.
 - No locator.and() or or(). Use CSS :is() or :not(), or separate queries.
 - first() and nth() exist. last() is nth(await locator.count() - 1).
   all() and allTextContents() are a count() and nth() loop, or one extract().
@@ -817,7 +807,7 @@ SELECTORS
   first. Where the original relied on strict mode, assert count() === 1 first.
 - Stuck finding a target? Read (await page.snapshot()).formattedTree, which is
   the accessibility tree, and use the paired xpathMap.
-- Go SDK: getByRole, getByText, and locator.locator() are not yet available.
+- Go SDK: getByRole, getByText, and locator.locator() are TypeScript/Python only.
   Use CSS, XPath, or tagAndLocate below.
 
 TAG AND LOCATE (Go SDK, or custom queries the built-ins don't cover)
@@ -1022,9 +1012,7 @@ DEBUGGING WHAT YOU PORTED
 
 **`page.click()` clicks the wrong thing, or nothing.** You passed a selector to the coordinate API. Use `page.locator(selector).click()`.
 
-**`Property 'getByRole' does not exist on type 'Page'`.** You're on a version older than 4.5. Upgrade to `@browserbasehq/stagehand@4.5.0` or later. In Go, which doesn't have `getBy*` yet, use CSS, `text=`, or the [tag-and-locate pattern](#the-tag-and-locate-pattern).
-
-**`Property 'filter' does not exist on type 'Locator'`.** `filter()` is not yet available. Use the `count()`/`nth()` loop in [Filtering](#filtering).
+**`Property 'getByRole' does not exist on type 'Page'`.** You're on a version older than 4.5. Upgrade to `@browserbasehq/stagehand@4.5.0` or later. In Go, use CSS, `text=`, or the [tag-and-locate pattern](#the-tag-and-locate-pattern).
 
 **Console handler collects nothing.** `onConsole()` passes a CDP event, not a `ConsoleMessage`. Read `event.params.args`, not `msg.text()`. Cast `event.params` first; it's typed as generic JSON.
 
