@@ -611,6 +611,78 @@
     {
       "source": "/v4/examples/ai-sdk-research-agent",
       "destination": "/v4/cookbooks/ai-sdk-research-agent"
+    },
+    {
+      "source": "/get_started/introduction",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/get_started/quickstart",
+      "destination": "/v4/first-steps/quickstart"
+    },
+    {
+      "source": "/getting-started/quickstart",
+      "destination": "/v4/first-steps/quickstart"
+    },
+    {
+      "source": "/quickstart",
+      "destination": "/v4/first-steps/quickstart"
+    },
+    {
+      "source": "/get-started/quickstart",
+      "destination": "/v4/first-steps/quickstart"
+    },
+    {
+      "source": "/v4/getting-started/quickstart",
+      "destination": "/v4/first-steps/quickstart"
+    },
+    {
+      "source": "/v4/quickstart",
+      "destination": "/v4/first-steps/quickstart"
+    },
+    {
+      "source": "/v4/basics/quickstart",
+      "destination": "/v4/first-steps/quickstart"
+    },
+    {
+      "source": "/v4/introduction",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/v3/introduction",
+      "destination": "/v3/first-steps/introduction"
+    },
+    {
+      "source": "/v3/basics/quickstart",
+      "destination": "/v3/first-steps/quickstart"
+    },
+    {
+      "source": "/v3/basics/caching",
+      "destination": "/v3/best-practices/caching"
+    },
+    {
+      "source": "/v4/configuration/browsers",
+      "destination": "/v4/configuration/browser"
+    },
+    {
+      "source": "/v4/the-basics/act",
+      "destination": "/v4/basics/act"
+    },
+    {
+      "source": "/v4/migrations/v3-to-v4",
+      "destination": "/v4/migrations/v3"
+    },
+    {
+      "source": "/v4/best_practices/caching",
+      "destination": "/v4/best-practices/caching"
+    },
+    {
+      "source": "/v4/configuration/caching",
+      "destination": "/v4/best-practices/caching"
+    },
+    {
+      "source": "/v4/best-practices/caching-actions",
+      "destination": "/v4/best-practices/caching"
     }
   ]
 }
