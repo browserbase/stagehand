@@ -28,6 +28,11 @@ const operationActions = {
 } as const satisfies Partial<Record<keyof Locator, ApcAction>>;
 
 export type ApcLocatorOperation = keyof typeof operationActions;
+
+export function isApcLocatorOperation(value: unknown): value is ApcLocatorOperation {
+  return typeof value === "string" && Object.hasOwn(operationActions, value);
+}
+
 export type ApcCandidateResult = {
   candidates: readonly { id: string; description: string }[];
   targetsById: ReadonlyMap<string, ElementChainTarget>;
@@ -43,7 +48,7 @@ export async function queryAnnotatedPageContentCandidates(
   progress.throwIfStopped();
   if (!Array.isArray(options.scopes))
     throw new Error("APC candidates require an explicit scope list");
-  if (!Object.hasOwn(operationActions, options.operation))
+  if (!isApcLocatorOperation(options.operation))
     throw new Error("Unsupported APC action operation");
   if (!options.scopes.length) return { candidates: [], targetsById: new Map(), unresolvedCount: 0 };
 
