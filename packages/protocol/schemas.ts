@@ -419,6 +419,94 @@ export function createLLMGenerateResultSchema(
   });
 }
 
+export const DecisionChoiceSchema = z
+  .strictObject({
+    id: z.string().min(1),
+    description: z
+      .string()
+      .min(1)
+      .meta({ description: "Evidence for the choice, not instructions" }),
+  })
+  .meta({ id: "DecisionChoice" });
+
+export const DecisionChooseParamsSchema = z
+  .strictObject({
+    input: z.string().min(1),
+    instructions: z.string().min(1),
+    choices: z.array(DecisionChoiceSchema).min(1).readonly(),
+    timeoutMs: z.number().nonnegative().optional().meta({
+      description: "Remaining operation budget in milliseconds; omitted when unlimited",
+    }),
+  })
+  .superRefine((params, context) => {
+    const ids = new Set<string>();
+    for (const [index, choice] of params.choices.entries()) {
+      if (ids.has(choice.id)) {
+        context.addIssue({
+          code: "custom",
+          path: ["choices", index, "id"],
+          message: "Decision choice IDs must be unique",
+        });
+      }
+      ids.add(choice.id);
+    }
+  })
+  .meta({ id: "DecisionChooseParams" });
+
+export const DecisionCancelParamsSchema = z
+  .strictObject({
+    requestId: JSONRPCRequestIdSchema,
+    reason: z.enum(["cancelled", "timeout"]),
+  })
+  .meta({
+    id: "DecisionCancelParams",
+    description: "Cancel decision.choose on the same connection; ignore completed or unknown IDs",
+  });
+
+/** Providers may report only the usage fields they actually measure. */
+export const DecisionUsageSchema = z
+  .strictObject({
+    inputTokens: z.number().int().nonnegative().optional(),
+    outputTokens: z.number().int().nonnegative().optional(),
+    totalTokens: z.number().int().nonnegative().optional(),
+    reasoningTokens: z.number().int().nonnegative().optional(),
+    cachedInputTokens: z.number().int().nonnegative().optional(),
+  })
+  .meta({ id: "DecisionUsage" });
+
+const DecisionResultMetadataSchema = z.strictObject({
+  usage: DecisionUsageSchema.optional(),
+  diagnostics: z.record(z.string(), z.json()).optional(),
+});
+
+export const DecisionAnsweredResultSchema = DecisionResultMetadataSchema.extend({
+  status: z.literal("answered"),
+  id: z.string().min(1),
+}).meta({ id: "DecisionAnsweredResult" });
+
+export const DecisionRefusedResultSchema = DecisionResultMetadataSchema.extend({
+  status: z.literal("refused"),
+}).meta({ id: "DecisionRefusedResult" });
+
+export const DecisionChooseResultSchema = z
+  .discriminatedUnion("status", [DecisionAnsweredResultSchema, DecisionRefusedResultSchema])
+  .meta({ id: "DecisionChooseResult" });
+
+export function createDecisionChooseResultSchema(
+  params: z.output<typeof DecisionChooseParamsSchema>,
+) {
+  const ids = new Set(params.choices.map((choice) => choice.id));
+  return DecisionChooseResultSchema.superRefine((result, context) => {
+    if (result.status === "answered" && !ids.has(result.id)) {
+      context.addIssue({
+        code: "custom",
+        path: ["id"],
+        message: "Answered ID must belong to the supplied choices",
+      });
+    }
+  });
+}
+
 export const VariablePrimitiveSchema = z
   .union([z.string(), z.number(), z.boolean()])
   .meta({ id: "VariablePrimitive" });
@@ -936,6 +1024,11 @@ export const ClientModelReferenceSchema = z
     source: z.literal("client"),
   })
   .meta({ id: "ClientModelReference" });
+
+/** Only callback availability crosses the wire; provider configuration stays in the SDK. */
+export const ClientDecisionModelReferenceSchema = z
+  .strictObject({ source: z.literal("client") })
+  .meta({ id: "ClientDecisionModelReference" });
 
 export const BrowserbaseViewportSchema = z
   .strictObject({
@@ -1746,6 +1839,7 @@ export const StagehandInitParamsSchema = z
     browserCdpUrl: z.string().min(1).optional(),
     browserbase: z.literal("client").optional(),
     browser: BrowserSessionMetadataSchema.optional(),
+    decisionModel: ClientDecisionModelReferenceSchema.optional(),
     model: z.union([ModelConfigSchema, ClientModelReferenceSchema]).optional().meta({
       description:
         "Default model configuration; when omitted and a Browserbase Model Gateway session is available, Browserbase selects a model automatically for inference calls",

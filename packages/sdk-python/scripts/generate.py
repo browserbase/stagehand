@@ -55,6 +55,10 @@ PYDANTIC_CONFIG = GenerateConfig(
     ],
     type_mappings=["string+byte=string", "string+uuid=string"],
     base_class_map={
+        "DecisionChooseParams": "stagehand._validation.DecisionChooseParamsValidation",
+        "DecisionAnsweredResult": "stagehand._validation.DecisionOptionsValidation",
+        "DecisionRefusedResult": "stagehand._validation.DecisionOptionsValidation",
+        "DecisionUsage": "stagehand._validation.DecisionOptionsValidation",
         "RoleSelectorQuery": "stagehand._validation.RoleSelectorQueryValidation",
         "LocatorChain": "stagehand._validation.LocatorChainValidation",
         "LocatorFilterStep": "stagehand._validation.LocatorFilterStepValidation",

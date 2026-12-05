@@ -7,6 +7,14 @@ import type {
 } from "./schema-registry.js";
 import type {
   ActionSchema,
+  ClientDecisionModelReferenceSchema,
+  DecisionChoiceSchema,
+  DecisionChooseParamsSchema,
+  DecisionChooseResultSchema,
+  DecisionCancelParamsSchema,
+  DecisionUsageSchema,
+  DecisionAnsweredResultSchema,
+  DecisionRefusedResultSchema,
   BrowserbaseCancelParamsSchema,
   BrowserbaseHttpResponseSchema,
   BrowserbaseRequestParamsSchema,
@@ -338,6 +346,14 @@ export type LLMUsage = z.infer<typeof LLMUsageSchema>;
 export type LLMGenerateParams = z.infer<typeof LLMGenerateParamsSchema>;
 export type LLMGenerateResult = z.infer<typeof LLMGenerateResultSchema>;
 export type ClientModelReference = z.infer<typeof ClientModelReferenceSchema>;
+export type ClientDecisionModelReference = z.infer<typeof ClientDecisionModelReferenceSchema>;
+export type DecisionChoice = z.infer<typeof DecisionChoiceSchema>;
+export type DecisionChooseParams = z.infer<typeof DecisionChooseParamsSchema>;
+export type DecisionChooseResult = z.infer<typeof DecisionChooseResultSchema>;
+export type DecisionCancelParams = z.infer<typeof DecisionCancelParamsSchema>;
+export type DecisionUsage = z.infer<typeof DecisionUsageSchema>;
+export type DecisionAnsweredResult = z.infer<typeof DecisionAnsweredResultSchema>;
+export type DecisionRefusedResult = z.infer<typeof DecisionRefusedResultSchema>;
 export type Action = z.infer<typeof ActionSchema>;
 export type ActOptions = z.infer<typeof ActOptionsSchema>;
 export type ActResultData = z.infer<typeof ActResultDataSchema>;
