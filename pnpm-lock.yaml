@@ -346,6 +346,9 @@ catalogs:
     eve:
       specifier: 0.71.2
       version: 0.71.2
+    fast-check:
+      specifier: 4.11.0
+      version: 4.11.0
     fflate:
       specifier: ^0.8.3
       version: 0.8.3
@@ -975,13 +978,16 @@ importers:
         version: link:../protocol
       '@bufbuild/protoc-gen-es':
         specifier: 'catalog:'
-        version: 2.15.0(@bufbuild/protobuf@2.15.0)
+        version: 2.15.0(@bufbuild/protobuf@2.15.0)(supports-color@8.1.1)
       '@types/chrome':
         specifier: 'catalog:'
         version: 0.2.2
       '@types/node':
         specifier: 'catalog:'
         version: 24.13.2
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.11.0
       fflate:
         specifier: 'catalog:'
         version: 0.8.3
@@ -1406,6 +1412,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 24.13.2
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.11.0
       oxfmt:
         specifier: 'catalog:'
         version: 0.76.0
@@ -1470,6 +1479,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 24.13.2
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.11.0
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
@@ -5827,6 +5839,10 @@ packages:
     engines: {node: '>= 10.17.0'}
     hasBin: true
 
+  fast-check@4.11.0:
+    resolution: {integrity: sha512-V4Uc238rhQOdQlc+Gz7JG6SGBtrWnWL8d/6RyiBeCMcNKMhF6DZ0KkAVHJSyNV5r4lA0PmIpZ6iRpTVoz4qjoA==}
+    engines: {node: '>=12.17.0'}
+
   fast-copy@4.3.1:
     resolution: {integrity: sha512-CRzQaTFOFUs6PuhsAq7lk9Zqr995soJBcFNZlfJS/5keTSl1awREV9dZW4xS2nX4pWbhIIR0xp4h+J8PQxCkvg==}
 
@@ -8297,6 +8313,9 @@ packages:
     deprecated: < 24.15.0 is no longer supported
     hasBin: true
 
+  pure-rand@8.4.2:
+    resolution: {integrity: sha512-vvuOGgcuPJAirlHvuQw1TrOiw7ptaIXXmIbNuiNOY6lNGJJH49PQ1Kj4nd783nPdQhQdicgOjVI2yI/9BD6/Ng==}
+
   qs@6.16.2:
     resolution: {integrity: sha512-VYdnB5S7/0IeXzBacUtwNAaM6d7Y/PgYnNC7bJCI6meqA/OgnsQbZMtVW8Dt2D1PHgbHGtYmhSoEIgvt7xZ2ZA==}
     engines: {node: '>=0.6'}
@@ -10641,18 +10660,18 @@ snapshots:
 
   '@bufbuild/protobuf@2.15.0': {}
 
-  '@bufbuild/protoc-gen-es@2.15.0(@bufbuild/protobuf@2.15.0)':
+  '@bufbuild/protoc-gen-es@2.15.0(@bufbuild/protobuf@2.15.0)(supports-color@8.1.1)':
     dependencies:
-      '@bufbuild/protoplugin': 2.15.0
+      '@bufbuild/protoplugin': 2.15.0(supports-color@8.1.1)
     optionalDependencies:
       '@bufbuild/protobuf': 2.15.0
     transitivePeerDependencies:
       - supports-color
 
-  '@bufbuild/protoplugin@2.15.0':
+  '@bufbuild/protoplugin@2.15.0(supports-color@8.1.1)':
     dependencies:
       '@bufbuild/protobuf': 2.15.0
-      '@typescript/vfs': 1.6.4(typescript@5.4.5)
+      '@typescript/vfs': 1.6.4(supports-color@8.1.1)(typescript@5.4.5)
       typescript: 5.4.5
     transitivePeerDependencies:
       - supports-color
@@ -13228,7 +13247,7 @@ snapshots:
       '@types/node': 20.19.43
     optional: true
 
-  '@typescript/vfs@1.6.4(typescript@5.4.5)':
+  '@typescript/vfs@1.6.4(supports-color@8.1.1)(typescript@5.4.5)':
     dependencies:
       debug: 4.4.3(supports-color@8.1.1)
       typescript: 5.4.5
@@ -14810,6 +14829,10 @@ snapshots:
       '@types/yauzl': 2.10.3
     transitivePeerDependencies:
       - supports-color
+
+  fast-check@4.11.0:
+    dependencies:
+      pure-rand: 8.4.2
 
   fast-copy@4.3.1: {}
 
@@ -17527,6 +17550,8 @@ snapshots:
       - supports-color
       - typescript
       - utf-8-validate
+
+  pure-rand@8.4.2: {}
 
   qs@6.16.2:
     dependencies:
