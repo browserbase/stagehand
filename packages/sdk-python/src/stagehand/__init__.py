@@ -98,6 +98,7 @@ from .page import (
     ToolsRemovedListener,
     WebMCPToolIdentity,
 )
+from .prompt_locator import PromptLocator
 from .response import Response
 from .stagehand import Stagehand
 from .webmcp import (
@@ -160,6 +161,7 @@ __all__ = [
     "LLMUsage",
     "LoadState",
     "Locator",
+    "PromptLocator",
     "ModelConfig",
     "MouseButton",
     "NavigationSecurityDetails",

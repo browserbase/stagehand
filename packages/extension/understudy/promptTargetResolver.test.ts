@@ -286,25 +286,6 @@ describe("prompt target resolution", () => {
     },
   );
 
-  it.each(["count", "textContent", "constructor", "toString"])(
-    "rejects unsupported operation %s before querying",
-    async (operation) => {
-      await expect(
-        resolver.resolve({ ...request, operation: operation as never, prefix }, progress),
-      ).rejects.toThrow("Unsupported prompt action");
-      expect(resolve).not.toHaveBeenCalled();
-      expect(query).not.toHaveBeenCalled();
-      expect(choose).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(["", "  ", null])("rejects invalid prompt %s before querying", async (prompt) => {
-    await expect(
-      resolver.resolve({ ...request, prompt: prompt as string }, progress),
-    ).rejects.toThrow("nonempty string");
-    expect(query).not.toHaveBeenCalled();
-  });
-
   it.each(["navigation", "session", "detach"])(
     "rejects %s during selection without retargeting",
     async (change) => {

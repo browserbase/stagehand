@@ -629,6 +629,13 @@ class LocatorFillParams1(TypedDict):
     value: str
 
 
+class LocatorHoverParams1(TypedDict):
+    page_id: str
+    selector: str
+    nth: NotRequired[int]
+    options: NotRequired[LocatorOptions]
+
+
 class LocatorParams1(TypedDict):
     page_id: str
     selector: str
@@ -1209,17 +1216,11 @@ class LocatorClickParams2(TypedDict):
     options: NotRequired[LocatorClickOptions]
 
 
-LocatorClickParams: TypeAlias = LocatorClickParams1 | LocatorClickParams2
-
-
 class LocatorFillParams2(TypedDict):
     chain: LocatorChain
     page_id: str
     options: NotRequired[LocatorOptions]
     value: str
-
-
-LocatorFillParams: TypeAlias = LocatorFillParams1 | LocatorFillParams2
 
 
 class LocatorHighlightParams2(TypedDict):
@@ -1229,6 +1230,12 @@ class LocatorHighlightParams2(TypedDict):
 
 
 LocatorHighlightParams: TypeAlias = LocatorHighlightParams1 | LocatorHighlightParams2
+
+
+class LocatorHoverParams2(TypedDict):
+    chain: LocatorChain
+    page_id: str
+    options: NotRequired[LocatorOptions]
 
 
 LocatorInput: TypeAlias = Locator | ChainLocator
@@ -1262,9 +1269,6 @@ class LocatorScrollToParams2(TypedDict):
     percent: float | str
 
 
-LocatorScrollToParams: TypeAlias = LocatorScrollToParams1 | LocatorScrollToParams2
-
-
 class LocatorSelectOptionParams2(TypedDict):
     chain: LocatorChain
     page_id: str
@@ -1272,16 +1276,10 @@ class LocatorSelectOptionParams2(TypedDict):
     values: str | list[str]
 
 
-LocatorSelectOptionParams: TypeAlias = LocatorSelectOptionParams1 | LocatorSelectOptionParams2
-
-
 class LocatorSendClickEventParams2(TypedDict):
     chain: LocatorChain
     page_id: str
     options: NotRequired[LocatorSendClickEventOptions]
-
-
-LocatorSendClickEventParams: TypeAlias = LocatorSendClickEventParams1 | LocatorSendClickEventParams2
 
 
 class LocatorSetInputFilesParams2(TypedDict):
@@ -1291,17 +1289,11 @@ class LocatorSetInputFilesParams2(TypedDict):
     files: list[InputFilePayload]
 
 
-LocatorSetInputFilesParams: TypeAlias = LocatorSetInputFilesParams1 | LocatorSetInputFilesParams2
-
-
 class LocatorTypeParams2(TypedDict):
     chain: LocatorChain
     page_id: str
     options: NotRequired[LocatorTypeOptions]
     text: str
-
-
-LocatorTypeParams: TypeAlias = LocatorTypeParams1 | LocatorTypeParams2
 
 
 class PageScreenshotOptions(TypedDict):
@@ -1322,6 +1314,88 @@ class PageScreenshotOptions(TypedDict):
 class PageScreenshotParams(TypedDict):
     page_id: str
     options: NotRequired[PageScreenshotOptions]
+
+
+class PromptLocatorQuery(TypedDict):
+    value: str
+    prefix: NotRequired[LocatorChain]
+
+
+class LocatorClickParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorClickOptions]
+
+
+LocatorClickParams: TypeAlias = LocatorClickParams1 | LocatorClickParams2 | LocatorClickParams3
+
+
+class LocatorFillParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorOptions]
+    value: str
+
+
+LocatorFillParams: TypeAlias = LocatorFillParams1 | LocatorFillParams2 | LocatorFillParams3
+
+
+class LocatorHoverParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorOptions]
+
+
+LocatorHoverParams: TypeAlias = LocatorHoverParams1 | LocatorHoverParams2 | LocatorHoverParams3
+
+
+class LocatorScrollToParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorOptions]
+    percent: float | str
+
+
+LocatorScrollToParams: TypeAlias = LocatorScrollToParams1 | LocatorScrollToParams2 | LocatorScrollToParams3
+
+
+class LocatorSelectOptionParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorOptions]
+    values: str | list[str]
+
+
+LocatorSelectOptionParams: TypeAlias = LocatorSelectOptionParams1 | LocatorSelectOptionParams2 | LocatorSelectOptionParams3
+
+
+class LocatorSendClickEventParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorSendClickEventOptions]
+
+
+LocatorSendClickEventParams: TypeAlias = LocatorSendClickEventParams1 | LocatorSendClickEventParams2 | LocatorSendClickEventParams3
+
+
+class LocatorSetInputFilesParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorOptions]
+    files: list[InputFilePayload]
+
+
+LocatorSetInputFilesParams: TypeAlias = LocatorSetInputFilesParams1 | LocatorSetInputFilesParams2 | LocatorSetInputFilesParams3
+
+
+class LocatorTypeParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorTypeOptions]
+    text: str
+
+
+LocatorTypeParams: TypeAlias = LocatorTypeParams1 | LocatorTypeParams2 | LocatorTypeParams3
 
 
 class SnapshotResult(TypedDict):

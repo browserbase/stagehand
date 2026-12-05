@@ -777,7 +777,7 @@
           "type": "object",
           "properties": {
             "params": {
-              "$ref": "#/$defs/LocatorParams"
+              "$ref": "#/$defs/LocatorHoverParams"
             },
             "result": {
               "$ref": "#/$defs/LocatorHoverResult"
@@ -5255,6 +5255,22 @@
           },
           "required": ["chain", "page_id"],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "prompt": {
+              "$ref": "#/$defs/PromptLocatorQuery"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorClickOptions"
+            }
+          },
+          "required": ["page_id", "prompt"],
+          "additionalProperties": false
         }
       ]
     },
@@ -5275,6 +5291,20 @@
           "maximum": 9007199254740991
         }
       },
+      "additionalProperties": false
+    },
+    "PromptLocatorQuery": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "prefix": {
+          "$ref": "#/$defs/LocatorChain"
+        }
+      },
+      "required": ["value"],
       "additionalProperties": false
     },
     "LocatorClickResult": {
@@ -5333,6 +5363,25 @@
           },
           "required": ["chain", "page_id", "value"],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "prompt": {
+              "$ref": "#/$defs/PromptLocatorQuery"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": ["page_id", "prompt", "value"],
+          "additionalProperties": false
         }
       ]
     },
@@ -5356,6 +5405,75 @@
         }
       },
       "required": ["filled"],
+      "additionalProperties": false
+    },
+    "LocatorHoverParams": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "selector": {
+              "type": "string",
+              "minLength": 1
+            },
+            "nth": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            }
+          },
+          "required": ["page_id", "selector"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "chain": {
+              "$ref": "#/$defs/LocatorChain"
+            },
+            "page_id": {
+              "type": "string"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            }
+          },
+          "required": ["chain", "page_id"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "prompt": {
+              "$ref": "#/$defs/PromptLocatorQuery"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            }
+          },
+          "required": ["page_id", "prompt"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "LocatorHoverResult": {
+      "type": "object",
+      "properties": {
+        "hovered": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": ["hovered"],
       "additionalProperties": false
     },
     "LocatorParams": {
@@ -5399,17 +5517,6 @@
           "additionalProperties": false
         }
       ]
-    },
-    "LocatorHoverResult": {
-      "type": "object",
-      "properties": {
-        "hovered": {
-          "type": "boolean",
-          "const": true
-        }
-      },
-      "required": ["hovered"],
-      "additionalProperties": false
     },
     "LocatorCountResult": {
       "type": "integer",
@@ -5478,6 +5585,25 @@
             }
           },
           "required": ["chain", "page_id", "percent"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "prompt": {
+              "$ref": "#/$defs/PromptLocatorQuery"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            },
+            "percent": {
+              "type": ["number", "string"]
+            }
+          },
+          "required": ["page_id", "prompt", "percent"],
           "additionalProperties": false
         }
       ]
@@ -5639,6 +5765,22 @@
           },
           "required": ["chain", "page_id"],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "prompt": {
+              "$ref": "#/$defs/PromptLocatorQuery"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorSendClickEventOptions"
+            }
+          },
+          "required": ["page_id", "prompt"],
+          "additionalProperties": false
         }
       ]
     },
@@ -5720,6 +5862,25 @@
             }
           },
           "required": ["chain", "page_id", "text"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "prompt": {
+              "$ref": "#/$defs/PromptLocatorQuery"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorTypeOptions"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": ["page_id", "prompt", "text"],
           "additionalProperties": false
         }
       ]
@@ -5815,6 +5976,35 @@
           },
           "required": ["chain", "page_id", "values"],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "prompt": {
+              "$ref": "#/$defs/PromptLocatorQuery"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            },
+            "values": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          "required": ["page_id", "prompt", "values"],
+          "additionalProperties": false
         }
       ]
     },
@@ -5874,6 +6064,28 @@
             }
           },
           "required": ["chain", "page_id", "files"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "prompt": {
+              "$ref": "#/$defs/PromptLocatorQuery"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/InputFilePayload"
+              }
+            }
+          },
+          "required": ["page_id", "prompt", "files"],
           "additionalProperties": false
         }
       ]
@@ -8235,7 +8447,7 @@
               "const": "locator.hover"
             },
             "params": {
-              "$ref": "#/$defs/LocatorParams"
+              "$ref": "#/$defs/LocatorHoverParams"
             },
             "traceparent": {
               "type": "string"

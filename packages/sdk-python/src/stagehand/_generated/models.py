@@ -21,6 +21,7 @@ from stagehand._validation import (
     LocatorChainValidation,
     LocatorFilterStepValidation,
     PageScreenshotOptionsValidation,
+    PromptLocatorQueryValidation,
     RoleSelectorQueryValidation,
     StagehandInitParamsValidation,
     TelemetryConfigValidation,
@@ -1348,8 +1349,20 @@ class LocatorClickParams2(WireModel):
     options: Optional[LocatorClickOptions] = None
 
 
-class LocatorClickParams(RootModel[Union[LocatorClickParams1, LocatorClickParams2]]):
-    root: Union[LocatorClickParams1, LocatorClickParams2]
+class LocatorClickParams3(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    prompt: PromptLocatorQuery
+    options: Optional[LocatorClickOptions] = None
+
+
+class LocatorClickParams(
+    RootModel[Union[LocatorClickParams1, LocatorClickParams2, LocatorClickParams3]]
+):
+    root: Union[LocatorClickParams1, LocatorClickParams2, LocatorClickParams3]
 
 
 class LocatorClickResult(WireModel):
@@ -1397,8 +1410,21 @@ class LocatorFillParams2(WireModel):
     value: StrictStr
 
 
-class LocatorFillParams(RootModel[Union[LocatorFillParams1, LocatorFillParams2]]):
-    root: Union[LocatorFillParams1, LocatorFillParams2]
+class LocatorFillParams3(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    prompt: PromptLocatorQuery
+    options: Optional[LocatorOptions] = None
+    value: StrictStr
+
+
+class LocatorFillParams(
+    RootModel[Union[LocatorFillParams1, LocatorFillParams2, LocatorFillParams3]]
+):
+    root: Union[LocatorFillParams1, LocatorFillParams2, LocatorFillParams3]
 
 
 class LocatorFillResult(WireModel):
@@ -1473,6 +1499,43 @@ class LocatorHighlightResult(WireModel):
         validate_by_name=True,
     )
     highlighted: Literal[True]
+
+
+class LocatorHoverParams1(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    selector: Annotated[StrictStr, Field(min_length=1)]
+    nth: Annotated[Optional[StrictInt], Field(ge=0, le=9007199254740991)] = None
+    options: Optional[LocatorOptions] = None
+
+
+class LocatorHoverParams2(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    chain: LocatorChain
+    page_id: StrictStr
+    options: Optional[LocatorOptions] = None
+
+
+class LocatorHoverParams3(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    prompt: PromptLocatorQuery
+    options: Optional[LocatorOptions] = None
+
+
+class LocatorHoverParams(
+    RootModel[Union[LocatorHoverParams1, LocatorHoverParams2, LocatorHoverParams3]]
+):
+    root: Union[LocatorHoverParams1, LocatorHoverParams2, LocatorHoverParams3]
 
 
 class LocatorHoverResult(WireModel):
@@ -1625,10 +1688,21 @@ class LocatorScrollToParams2(WireModel):
     percent: Union[StrictFloat, StrictStr]
 
 
+class LocatorScrollToParams3(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    prompt: PromptLocatorQuery
+    options: Optional[LocatorOptions] = None
+    percent: Union[StrictFloat, StrictStr]
+
+
 class LocatorScrollToParams(
-    RootModel[Union[LocatorScrollToParams1, LocatorScrollToParams2]]
+    RootModel[Union[LocatorScrollToParams1, LocatorScrollToParams2, LocatorScrollToParams3]]
 ):
-    root: Union[LocatorScrollToParams1, LocatorScrollToParams2]
+    root: Union[LocatorScrollToParams1, LocatorScrollToParams2, LocatorScrollToParams3]
 
 
 class LocatorScrollToResult(WireModel):
@@ -1662,10 +1736,21 @@ class LocatorSelectOptionParams2(WireModel):
     values: Union[StrictStr, list[StrictStr]]
 
 
+class LocatorSelectOptionParams3(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    prompt: PromptLocatorQuery
+    options: Optional[LocatorOptions] = None
+    values: Union[StrictStr, list[StrictStr]]
+
+
 class LocatorSelectOptionParams(
-    RootModel[Union[LocatorSelectOptionParams1, LocatorSelectOptionParams2]]
+    RootModel[Union[LocatorSelectOptionParams1, LocatorSelectOptionParams2, LocatorSelectOptionParams3]]
 ):
-    root: Union[LocatorSelectOptionParams1, LocatorSelectOptionParams2]
+    root: Union[LocatorSelectOptionParams1, LocatorSelectOptionParams2, LocatorSelectOptionParams3]
 
 
 class LocatorSelectOptionResult(RootModel[list[StrictStr]]):
@@ -1706,10 +1791,20 @@ class LocatorSendClickEventParams2(WireModel):
     options: Optional[LocatorSendClickEventOptions] = None
 
 
+class LocatorSendClickEventParams3(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    prompt: PromptLocatorQuery
+    options: Optional[LocatorSendClickEventOptions] = None
+
+
 class LocatorSendClickEventParams(
-    RootModel[Union[LocatorSendClickEventParams1, LocatorSendClickEventParams2]]
+    RootModel[Union[LocatorSendClickEventParams1, LocatorSendClickEventParams2, LocatorSendClickEventParams3]]
 ):
-    root: Union[LocatorSendClickEventParams1, LocatorSendClickEventParams2]
+    root: Union[LocatorSendClickEventParams1, LocatorSendClickEventParams2, LocatorSendClickEventParams3]
 
 
 class LocatorSendClickEventResult(WireModel):
@@ -1743,10 +1838,21 @@ class LocatorSetInputFilesParams2(WireModel):
     files: list[InputFilePayload]
 
 
+class LocatorSetInputFilesParams3(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    prompt: PromptLocatorQuery
+    options: Optional[LocatorOptions] = None
+    files: list[InputFilePayload]
+
+
 class LocatorSetInputFilesParams(
-    RootModel[Union[LocatorSetInputFilesParams1, LocatorSetInputFilesParams2]]
+    RootModel[Union[LocatorSetInputFilesParams1, LocatorSetInputFilesParams2, LocatorSetInputFilesParams3]]
 ):
-    root: Union[LocatorSetInputFilesParams1, LocatorSetInputFilesParams2]
+    root: Union[LocatorSetInputFilesParams1, LocatorSetInputFilesParams2, LocatorSetInputFilesParams3]
 
 
 class LocatorSetInputFilesResult(WireModel):
@@ -1800,8 +1906,21 @@ class LocatorTypeParams2(WireModel):
     text: StrictStr
 
 
-class LocatorTypeParams(RootModel[Union[LocatorTypeParams1, LocatorTypeParams2]]):
-    root: Union[LocatorTypeParams1, LocatorTypeParams2]
+class LocatorTypeParams3(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    prompt: PromptLocatorQuery
+    options: Optional[LocatorTypeOptions] = None
+    text: StrictStr
+
+
+class LocatorTypeParams(
+    RootModel[Union[LocatorTypeParams1, LocatorTypeParams2, LocatorTypeParams3]]
+):
+    root: Union[LocatorTypeParams1, LocatorTypeParams2, LocatorTypeParams3]
 
 
 class LocatorTypeResult(WireModel):
@@ -2620,6 +2739,15 @@ class PageWebMCPToolsResult(WireModel):
 
 class Polling(RootModel[StrictFloat]):
     root: Annotated[StrictFloat, Field(gt=0.0, le=2147483647.0)]
+
+
+class PromptLocatorQuery(PromptLocatorQueryValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    value: Annotated[StrictStr, Field(pattern="\\S")]
+    prefix: Optional[LocatorChain] = None
 
 
 class ProxyConfig(RootModel[Union[BrowserbaseProxyConfig, ExternalProxyConfig]]):

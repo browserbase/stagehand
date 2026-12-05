@@ -1,3 +1,4 @@
+export { PromptLocator } from "@browserbasehq/stagehand-browser-api/promptLocator";
 export {
   BrowserContext,
   type ClearCookieOptions,

@@ -43,6 +43,7 @@ import {
   LocatorCentroidResultSchema,
   LocatorCountResultSchema,
   LocatorParamsSchema,
+  LocatorHoverParamsSchema,
   LocatorFillParamsSchema,
   LocatorFillResultSchema,
   LocatorHighlightParamsSchema,
@@ -440,7 +441,7 @@ export const StagehandMethods = {
   },
   locatorHover: {
     name: "locator.hover",
-    params: LocatorParamsSchema,
+    params: LocatorHoverParamsSchema,
     result: LocatorHoverResultSchema,
   },
   locatorCount: {

@@ -7,7 +7,6 @@ import type {
 import type { Protocol } from "devtools-protocol";
 import { ApcFrameSnapshot } from "./annotatedPageContent/documents.js";
 import {
-  isApcLocatorOperation,
   queryAnnotatedPageContentCandidates,
   type ApcLocatorOperation,
 } from "./annotatedPageContent/query.js";
@@ -43,11 +42,6 @@ export class PromptTargetResolver {
 
   async resolve(request: PromptTargetRequest, progress: Progress): Promise<PromptTargetResult> {
     progress.throwIfStopped();
-    if (typeof request.prompt !== "string" || !request.prompt.trim())
-      throw new Error("Prompt must be a nonempty string");
-    if (!isApcLocatorOperation(request.operation))
-      throw new Error("Unsupported prompt action operation");
-
     return progress.run("resolving prompt target", async () => {
       const frames = new ApcFrameSnapshot(this.page, progress);
       if (frames.getSession(this.root.frameId) !== this.root.session)

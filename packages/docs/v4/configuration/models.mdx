@@ -1692,6 +1692,10 @@ defer func() { err = errors.Join(err, client.Close(ctx)) }()
 
 Configure `decisionModel: { choose }` in TypeScript or `decision_model={"choose": callback}`
 in Python to answer questions with one of the supplied choices.
+[Prompt locators](/v4/reference/prompt-locator) use this callback to select the element
+for an action. Call `page.getByPrompt()` or `locator.getByPrompt()` in TypeScript,
+or `get_by_prompt()` in Python, then invoke an action such as `click()` or `fill()`.
+Creating the locator does not call the model; invoking the action does.
 
 ### Request and result
 
@@ -1747,6 +1751,10 @@ const stagehand = await Stagehand.create({
     },
   },
 });
+
+const page = await browser.context.activePage();
+if (!page) throw new Error("No active page");
+await page.getByPrompt("save billing settings").click();
 ```
 
 `choose` may return a result directly or a promise. Its `DecisionContext` supplies
@@ -1766,6 +1774,11 @@ stagehand = await Stagehand.create(
     browser=browser,
     decision_model={"choose": choose},
 )
+
+page = await browser.context.active_page()
+if page is None:
+    raise RuntimeError("No active page")
+await page.get_by_prompt("save billing settings").click()
 ```
 
 `choose` may return a result directly or an awaitable. Its `DecisionContext` supplies
@@ -1791,8 +1804,8 @@ but its late result cannot resume the abandoned operation.
 
 Throw or raise provider, network, and malformed-response errors. Do not turn them into
 refusal or a “none of these” answer. Stagehand validates returned IDs and result shapes,
-and does not automatically retry inference or switch providers. An internal decision
-request without configured callback support fails with a missing-configuration error.
+and does not automatically retry inference or switch providers. A prompt action that needs a decision
+without configured callback support fails with a missing-configuration error.
 
 Stagehand does not impose a fixed provider choice limit or split oversized questions
 into a tournament. If your provider cannot accept the supplied choices, raise a clear
