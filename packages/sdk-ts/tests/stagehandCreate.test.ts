@@ -10,6 +10,7 @@ import {
   Stagehand,
   StagehandCreateOptionsSchema,
   type StagehandBrowser,
+  type ClientDecisionModel,
 } from "../src/index.js";
 import { createBrowserFactoriesForTest } from "../src/browser/factories.js";
 import { CDPConnectionClosedError, type CDPClient } from "../src/cdpClient.js";
@@ -451,6 +452,75 @@ describe("Stagehand.create", () => {
     await browser.close();
   });
 
+  it.each([false, true])(
+    "owns decision registration through initialization (failure=%s)",
+    async (fail) => {
+      const cdp = new FakeCDPClient();
+      const choose = vi.fn<ClientDecisionModel["choose"]>(() => ({
+        status: "answered",
+        id: "none",
+      }));
+      cdp.beforeInit = () =>
+        cdp.emit({
+          jsonrpc: "2.0",
+          id: 99,
+          method: "decision.choose",
+          params: {
+            input: "Save",
+            instructions: "Choose one",
+            choices: [{ id: "none", description: "None of these" }],
+          },
+        });
+      if (fail) cdp.initError = new Error("initialization failed");
+      const { localBrowser } = createBrowserFactoriesForTest({
+        connectCdp: async () => cdp as unknown as CDPClient,
+      });
+      const browser = await localBrowser.connect({ cdpUrl: cdp.webSocketDebuggerUrl });
+      const create = Stagehand.create({ browser, decisionModel: { choose } });
+      if (fail) await expect(create).rejects.toThrow("initialization failed");
+      else await (await create).close();
+      expect(choose).toHaveBeenCalledOnce();
+      expect(choose.mock.calls[0]![1].remainingMs()).toBe(Infinity);
+      expect(cdp.requests).toContainEqual({
+        jsonrpc: "2.0",
+        id: 99,
+        result: { status: "answered", id: "none" },
+      });
+      expect(cdp.requestsFor("stagehand.init")[0]).toMatchObject({
+        params: { decision_model: { source: "client" } },
+      });
+      cdp.beforeInit = undefined;
+      cdp.initError = undefined;
+      const next = await Stagehand.create({ browser });
+      await cdp.emit({
+        jsonrpc: "2.0",
+        id: 100,
+        method: "decision.choose",
+        params: {
+          input: "Save",
+          instructions: "Choose one",
+          choices: [{ id: "none", description: "None" }],
+        },
+      });
+      expect(choose).toHaveBeenCalledOnce();
+      expect(cdp.requests).toContainEqual(
+        expect.objectContaining({ id: 100, error: expect.objectContaining({ code: -32601 }) }),
+      );
+      await next.close();
+      await browser.close();
+    },
+  );
+
+  it.each([
+    { source: "client" },
+    { choose: "invalid" },
+    { choose: () => ({ status: "refused" }), apiKey: "secret" },
+  ])("rejects invalid decision configuration: %j", (decisionModel) => {
+    expect(StagehandCreateOptionsSchema.shape.decisionModel.safeParse(decisionModel).success).toBe(
+      false,
+    );
+  });
+
   it("registers a client LLM handler and sends its serializable model reference", async () => {
     const cdp = new FakeCDPClient();
     const generate = vi.fn(async (_params: LLMGenerateParams): Promise<LLMGenerateResult> => ({
@@ -463,10 +533,14 @@ describe("Stagehand.create", () => {
     });
     const browser = await localBrowser.connect({ cdpUrl: cdp.webSocketDebuggerUrl });
 
-    const stagehand = await Stagehand.create({ browser, model: { generate } });
+    const stagehand = await Stagehand.create({
+      browser,
+      model: { generate },
+      decisionModel: { choose: () => ({ status: "refused" }) },
+    });
 
     expect(cdp.requestsFor("stagehand.init")[0]).toMatchObject({
-      params: { model: { source: "client" } },
+      params: { model: { source: "client" }, decision_model: { source: "client" } },
     });
     await cdp.emit({
       jsonrpc: "2.0",

@@ -31,6 +31,10 @@ from ._generated.models import (
     CacheTokenSavings,
     Caret,
     Cookie,
+    DecisionAnsweredResult,
+    DecisionChoice,
+    DecisionRefusedResult,
+    DecisionUsage,
     DomainPolicy,
     LLMImageContent,
     LLMMessageGenerateParams,
@@ -69,10 +73,17 @@ from .client_models import (
 from .client_types import (
     BrowserbaseClientOptions,
     CacheOptions,
+    ClientDecisionModel,
     LLMGenerateCallback,
     LLMGenerateInput,
     LLMGenerateOutput,
     StagehandClientLoggingConfig,
+)
+from .decision import (
+    DecisionChooseCallback,
+    DecisionChooseInput,
+    DecisionChooseOutput,
+    DecisionContext,
 )
 from .extension_assets import get_extension_archive
 from .file_upload import FileInput, FilePayload
@@ -123,6 +134,15 @@ __all__ = [
     "DomainPolicy",
     "DomainPolicyInput",
     "DefaultExtract",
+    "ClientDecisionModel",
+    "DecisionChoice",
+    "DecisionAnsweredResult",
+    "DecisionRefusedResult",
+    "DecisionUsage",
+    "DecisionChooseInput",
+    "DecisionChooseOutput",
+    "DecisionChooseCallback",
+    "DecisionContext",
     "ExternalProxyConfig",
     "ExtractResult",
     "FileInput",

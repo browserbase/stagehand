@@ -12,6 +12,11 @@ from pydantic import BaseModel, RootModel, StrictInt, ValidationError
 from typing_extensions import override
 
 from stagehand import (
+    DecisionAnsweredResult,
+    DecisionChooseInput,
+    DecisionChooseOutput,
+    DecisionContext,
+    DecisionRefusedResult,
     DefaultExtract,
     ExtractResult,
     LLMGenerateInput,
@@ -33,6 +38,8 @@ from stagehand._generated.models import (
     CacheStatus,
     CallbackBatchParams,
     ClientModelReference,
+    DecisionChooseParams,
+    DecisionChooseResult,
     LLMGenerateParams,
     LLMGenerateResult,
     LLMRole,
@@ -62,7 +69,7 @@ from stagehand.browser import (
     local_browser,
 )
 from stagehand.cdp_client import CDPClient, CDPConnectionClosedError
-from stagehand.rpc_client import RPCClient, RPCError, _JSONRPCError
+from stagehand.rpc_client import RPCClient, RPCError, RPCRequestContext, _JSONRPCError
 
 from ._support import RecordingRPCClient
 
@@ -342,6 +349,7 @@ async def test_create_builds_client_browserbase_wire_params(
         api_key="caller-key",
         api_url="https://api.stagehand.dev.browserbase.com",
         model=generate,
+        decision_model={"choose": lambda *_: DecisionRefusedResult(status="refused")},
         logging={"level": "debug"},
     )
 
@@ -357,6 +365,8 @@ async def test_create_builds_client_browserbase_wire_params(
     assert "api_key" not in params.model_fields_set
     assert "api_url" not in params.model_fields_set
     assert params.browser == metadata
+    assert "decision.choose" in recording.requests
+    assert params.model_dump(exclude_unset=True)["decision_model"] == {"source": "client"}
     assert "llm.generate" in recording.requests
     assert "browserbase.request" in recording.requests
     assert "browserbase.cancel" in recording.notifications
@@ -896,6 +906,82 @@ async def test_stagehand_prints_logs_and_calls_structured_callback(
 
     assert capsys.readouterr().err == '[stagehand] INFO Page opened {"pageId":"page-1"}\n'
     assert received == [info]
+
+
+@pytest.mark.parametrize("outcome", ["answered", "refused", "unknown", "error"])
+async def test_client_decision_configuration_and_answers(
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: str,
+) -> None:
+    recording = _recording()
+    _install_rpc_client(monkeypatch, recording)
+    browser, _ = _browser_handle()
+
+    def choose(request: DecisionChooseInput, context: DecisionContext) -> DecisionChooseOutput:
+        assert request.input == "save billing settings"
+        assert request.instructions == "Choose the matching option"
+        assert request.choices[0].id == "none"
+        assert not hasattr(request, "timeout_ms")
+        assert context.request_id == 42
+        assert 0 < context.remaining_ms() <= 1500
+        if outcome == "error":
+            raise RuntimeError("provider unavailable")
+        if outcome == "refused":
+            return DecisionRefusedResult(status="refused")
+        return DecisionAnsweredResult(
+            status="answered",
+            id="unknown" if outcome == "unknown" else "none",
+            diagnostics={"providerRequestID": "preserved"},
+        )
+
+    stagehand = await Stagehand.create(browser=browser, decision_model={"choose": choose})
+    params = cast(StagehandInitParams, recording.calls[0][1])
+    assert params.model_dump(exclude_unset=True)["decision_model"] == {"source": "client"}
+    assert "model" not in params.model_fields_set
+    handler = cast(
+        Callable[[DecisionChooseParams, RPCRequestContext], Awaitable[DecisionChooseResult]],
+        recording.requests["decision.choose"][2],
+    )
+    request = DecisionChooseParams.model_validate({
+        "input": "save billing settings",
+        "instructions": "Choose the matching option",
+        "choices": [{"id": "none", "description": "None of these"}],
+        "timeout_ms": 1500,
+    })
+    try:
+        if outcome in {"error", "unknown"}:
+            with pytest.raises(
+                (RuntimeError, ValueError), match="provider unavailable|Answered ID must belong"
+            ):
+                await handler(request, RPCRequestContext(request_id=42))
+        else:
+            result = await handler(request, RPCRequestContext(request_id=42))
+            assert result.root.status == outcome
+            if isinstance(result.root, DecisionAnsweredResult):
+                assert result.root.id == "none"
+                assert result.root.model_dump(mode="json")["diagnostics"] == {
+                    "providerRequestID": "preserved"
+                }
+    finally:
+        await stagehand.close()
+    assert recording.requests == {}
+
+
+async def test_failed_initialization_removes_decision_handler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recording = _recording({
+        "stagehand.init": RPCError(_JSONRPCError(code=-32603, message="init failed"))
+    })
+    _install_rpc_client(monkeypatch, recording)
+    browser, _ = _browser_handle()
+
+    async def choose(_: DecisionChooseInput, __: DecisionContext) -> DecisionChooseOutput:
+        return DecisionRefusedResult(status="refused")
+
+    with pytest.raises(RPCError, match="init failed"):
+        await Stagehand.create(browser=browser, decision_model={"choose": choose})
+    assert recording.requests == {}
 
 
 @pytest.mark.asyncio

@@ -83,6 +83,7 @@ def _normalized_type(annotation: object) -> object:
         ("BrowserbaseConnectOptions", "BrowserbaseConnectOptions"),
         ("CacheOptions", "CacheOptions"),
         ("ClientLLM", "ClientLLM"),
+        ("ClientDecisionModel", "ClientDecisionModel"),
         ("LocalBrowserConnectOptions", "LocalBrowserConnectOptions"),
         ("LocalBrowserLaunchOptions", "LocalBrowserLaunchOptions"),
         ("LocalProxyConfig", "LocalProxyConfig"),
@@ -203,3 +204,12 @@ def test_local_connect_model_preserves_valid_header_values(value: str) -> None:
     model = client_models.LocalBrowserConnectOptions(cdp_url="https://gateway", headers=headers)
     assert model.headers == {"X-Api-Key": value}
     assert headers == {"X-Api-Key": value}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [{"source": "client"}, {"choose": "invalid"}, {"choose": lambda *_: None, "api_key": "secret"}],
+)
+def test_invalid_decision_configuration_is_rejected(value: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        StagehandClientCreateConfig.model_validate({"decision_model": value})
