@@ -241,7 +241,7 @@ class ContextClearCookiesParams(TypedDict):
 
 class DecisionChoice(TypedDict):
     id: str
-    description: str
+    description: NotRequired[str]
 
 
 class DecisionChooseParams(TypedDict):

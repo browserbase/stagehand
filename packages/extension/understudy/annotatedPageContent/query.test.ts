@@ -128,6 +128,128 @@ describe("scoped APC candidates", () => {
   const query = (scopes: ApcScope[], operation: ApcLocatorOperation = "click") =>
     queryAnnotatedPageContentCandidates(page, { scopes, operation }, progress);
 
+  it("retains scoped hierarchy & text-node content without duplicating overlapping targets", async () => {
+    const section = (id: number, title: string, buttonId: number): ApcContentNode => ({
+      contentAttributes: {
+        attributeType: "CONTENT_ATTRIBUTE_CONTAINER",
+        commonAncestorDomNodeId: id,
+      },
+      childrenNodes: [
+        {
+          contentAttributes: { attributeType: "CONTENT_ATTRIBUTE_HEADING" },
+          childrenNodes: [
+            {
+              contentAttributes: {
+                attributeType: "CONTENT_ATTRIBUTE_TEXT",
+                commonAncestorDomNodeId: id + 100,
+                textData: { textContent: title },
+              },
+            },
+          ],
+        },
+        { contentAttributes: { ...control(buttonId).contentAttributes, label: "Save" } },
+      ],
+    });
+    content.rootNode = {
+      childrenNodes: [section(10, "Profile", 1), section(20, "Billing", 2), control(3)],
+    };
+    live.set("main", [1, 2, 3, 10, 20]);
+    descendants.set(10, [1]);
+    descendants.set(20, [2]);
+    const result = await query([
+      elementScope(main, 10),
+      elementScope(main, 20),
+      elementScope(main, 10),
+    ]);
+    const [profile, billing] = result.candidates;
+    expect(result.tree).toBe(
+      [
+        "container",
+        "  heading",
+        '    text: "Profile"',
+        `  [${profile!.id}] button_button: "Save"`,
+        "container",
+        "  heading",
+        '    text: "Billing"',
+        `  [${billing!.id}] button_button: "Save"`,
+      ].join("\n"),
+    );
+    expect([...result.targetsById.values()].map((target) => target.backendNodeId)).toEqual([1, 2]);
+    expect(result.candidates.every(({ id }) => /^[1-9]\d*$/.test(id))).toBe(true);
+    const scoped = await query([elementScope(main, 20)]);
+    expect(scoped.tree).toContain('text: "Billing"');
+    expect(scoped.tree).not.toContain("Profile");
+    expect(scoped.tree).not.toContain("Control 3");
+    expect((await query([elementScope(main, 1)])).tree).toBe("");
+  });
+
+  it("retains document context without requiring document or text IDs in element membership", async () => {
+    content.rootNode = {
+      contentAttributes: { attributeType: "CONTENT_ATTRIBUTE_ROOT", commonAncestorDomNodeId: 100 },
+      childrenNodes: [
+        {
+          contentAttributes: {
+            attributeType: "CONTENT_ATTRIBUTE_TEXT",
+            commonAncestorDomNodeId: 101,
+            textData: { textContent: "Account settings" },
+          },
+        },
+        control(1),
+        control(2),
+      ],
+    };
+    expect((await query([documentScope()])).tree).toContain('root\n  text: "Account settings"');
+    expect((await query([elementScope(main, 10)])).tree).not.toContain("Account settings");
+  });
+
+  it("uses label metadata when Chromium supplies an unknown attribute enum", async () => {
+    content.rootNode!.childrenNodes!.unshift({
+      contentAttributes: {
+        attributeType: 31,
+        labelForDomNodeId: 1,
+        textData: { textContent: "Save profile" },
+      },
+    });
+    const result = await query([documentScope()]);
+    expect(result.tree).toContain('label: "Save profile"');
+    expect(result.tree).not.toContain("31:");
+  });
+
+  it("omits unrelated field values, redacted subtrees & native-control internals from context", async () => {
+    const field = control(1, "FORM_CONTROL_TYPE_INPUT_TEXT");
+    field.childrenNodes = [
+      {
+        contentAttributes: {
+          attributeType: "CONTENT_ATTRIBUTE_TEXT",
+          textData: { textContent: "internal value" },
+        },
+      },
+    ];
+    const redacted = control(2);
+    redacted.contentAttributes!.redactionDecision = "REDACTION_DECISION_REDACTED_HAS_BEEN_PASSWORD";
+    const hidden = control(3);
+    hidden.contentAttributes!.annotatedRoles = ["ANNOTATED_ROLE_CONTENT_HIDDEN"];
+    const disabled = control(4);
+    disabled.contentAttributes!.interactionInfo!.isDisabled = true;
+    const editable = control(5, "FORM_CONTROL_TYPE_CONTENT_EDITABLE");
+    editable.contentAttributes!.interactionInfo!.isDisabled = true;
+    for (const node of [redacted, hidden, disabled, editable])
+      node.childrenNodes = [
+        {
+          contentAttributes: {
+            attributeType: "CONTENT_ATTRIBUTE_TEXT",
+            textData: { textContent: "secret value" },
+          },
+        },
+      ];
+    content.rootNode = { childrenNodes: [field, redacted, hidden, disabled, editable, control(6)] };
+    live.set("main", [1, 2, 3, 4, 5, 6]);
+    const result = await query([documentScope()], "fill");
+    expect(result.candidates).toHaveLength(1);
+    expect(result.tree).toContain('input_text: "Control 1"');
+    expect(result.tree).not.toMatch(/secret|internal|Control [2-6]/);
+  });
+
   it("requires explicit scopes & does no capture for an empty list", async () => {
     await expect(
       queryAnnotatedPageContentCandidates(page, { operation: "click" } as never, progress),
@@ -188,6 +310,12 @@ describe("scoped APC candidates", () => {
       ["main", 1, "main"],
     ]);
     expect((await query([elementScope(main, 50)])).candidates).toEqual([]);
+    const childOnly = await query([documentScope("child")]);
+    expect(childOnly.tree).not.toContain("Control 2");
+    expect(childOnly.tree.match(/^\s*\[\d+\]/gm)).toHaveLength(1);
+    expect([...result.tree.matchAll(/^\s*\[(\d+)\]/gm)].map((match) => match[1]).sort()).toEqual(
+      result.candidates.map(({ id }) => id).sort(),
+    );
     expect([...(await query([documentScope("nested")])).targetsById.values()][0]!.session).toBe(
       nested,
     );
@@ -280,6 +408,8 @@ describe("scoped APC candidates", () => {
     );
     const result = await query([documentScope()]);
     expect(result.candidates).toHaveLength(1000);
+    expect(result.tree.match(/^\s*\[\d+\]/gm)).toHaveLength(1000);
+    expect(capture).toHaveBeenCalledOnce();
     expect(send.mock.calls.map(([method]) => method)).toEqual([
       "Runtime.callFunctionOn",
       "Runtime.releaseObjectGroup",

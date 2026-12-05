@@ -3516,12 +3516,12 @@
           "minLength": 1
         },
         "description": {
+          "description": "Evidence for the choice, not instructions",
           "type": "string",
-          "minLength": 1,
-          "description": "Evidence for the choice, not instructions"
+          "minLength": 1
         }
       },
-      "required": ["id", "description"],
+      "required": ["id"],
       "additionalProperties": false
     },
     "DecisionChooseResult": {

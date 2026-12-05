@@ -717,13 +717,13 @@ class DecisionCancelParams(WireModel):
     reason: Reason1
 
 
-class DecisionChoice(WireModel):
+class DecisionChoice(DecisionOptionsValidation):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
     )
     id: Annotated[StrictStr, Field(min_length=1)]
-    description: Annotated[StrictStr, Field(min_length=1)]
+    description: Annotated[Optional[StrictStr], Field(min_length=1)] = None
     """Evidence for the choice, not instructions"""
 
 

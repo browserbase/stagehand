@@ -79,7 +79,11 @@ class ManualCDPTransport implements CDPTransport {
   }
 }
 
-describe("decision RPC registration", () => {
+describe.each([
+  { name: "described", choices: decisionFixture.params.choices },
+  ...decisionFixture.choiceSets,
+])("decision RPC registration with $name choices", ({ choices }) => {
+  const request = z.record(z.string(), z.json()).parse({ ...decisionFixture.params, choices });
   it.each(["Billing_Save-1", "None_Match-3", "injected"])(
     "validates choice %s against the original request",
     async (id) => {
@@ -91,7 +95,7 @@ describe("decision RPC registration", () => {
         expect(context.requestId).toBe(42);
         expect(params.input).toBe(decisionFixture.params.input);
         expect(params.instructions).toBe(decisionFixture.params.instructions);
-        expect(params.choices).toEqual(decisionFixture.params.choices);
+        expect(params.choices).toEqual(choices);
         params.choices[0]!.id = "injected";
         return { status: "answered", id, diagnostics: { providerRequestID: "preserved" } };
       });
@@ -100,7 +104,7 @@ describe("decision RPC registration", () => {
           jsonrpc: "2.0",
           id: 42,
           method: "decision.choose",
-          params: decisionFixture.params,
+          params: request,
         });
         if (id === "injected") expect(transport.sent[0]).toHaveProperty("error");
         else
@@ -128,7 +132,7 @@ describe("decision RPC registration", () => {
           jsonrpc: "2.0",
           id: 43,
           method: "decision.choose",
-          params: decisionFixture.params,
+          params: request,
         });
         expect(transport.sent[1]).toMatchObject({
           id: 43,

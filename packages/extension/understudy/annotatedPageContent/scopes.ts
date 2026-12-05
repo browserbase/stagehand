@@ -12,7 +12,7 @@ type ResolvedApcScope = { frameId: string; rootNodeId?: number };
 export type ApcScopeMembership = {
   liveNodeIdsByFrame: ReadonlyMap<string, ReadonlySet<number>>;
   /** Matches in the caller's scope order. */
-  scopes: readonly { frameId: string; nodeIds: ReadonlySet<number> }[];
+  scopes: readonly { frameId: string; rootNodeId?: number; nodeIds: ReadonlySet<number> }[];
 };
 
 export async function resolveApcScopes(
@@ -60,7 +60,8 @@ export async function readApcScopeMembership(
   });
 
   const liveNodeIdsByFrame = new Map<string, ReadonlySet<number>>();
-  const matchesByScope: { frameId: string; nodeIds: ReadonlySet<number> }[] = [];
+  const matchesByScope: { frameId: string; rootNodeId?: number; nodeIds: ReadonlySet<number> }[] =
+    [];
   for (const [frameId, group] of scopesByFrame) {
     const membership = await readFrameScopeMembership(
       frames.getSession(frameId),
@@ -70,8 +71,8 @@ export async function readApcScopeMembership(
       () => frames.assertUnchanged(),
     );
     liveNodeIdsByFrame.set(frameId, membership.liveNodeIds);
-    group.forEach(({ originalIndex }, groupIndex) => {
-      matchesByScope[originalIndex] = { frameId, nodeIds: membership.nodeIdsByScope[groupIndex]! };
+    group.forEach(({ originalIndex, scope }, groupIndex) => {
+      matchesByScope[originalIndex] = { ...scope, nodeIds: membership.nodeIdsByScope[groupIndex]! };
     });
   }
   return { liveNodeIdsByFrame, scopes: matchesByScope };
