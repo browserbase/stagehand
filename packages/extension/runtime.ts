@@ -1,5 +1,6 @@
 import {
-  chooseWithClientDecision,
+  decideWithClientDecision,
+  DecisionModelConfigurationError,
   DecisionModelNotConfiguredError,
   type ClientDecisionRequest,
 } from "./clients/decisionClient.js";
@@ -37,8 +38,10 @@ import type {
   CookieFilter,
   CookieParam,
   DomainPolicy,
-  DecisionChooseParams,
-  DecisionChooseResult,
+  ClientDecisionModelReference,
+  DecisionQuestion,
+  DecisionRequestParams,
+  DecisionRequestResult,
   LLMGenerateParams,
   LLMGenerateResult,
   LoadState,
@@ -320,7 +323,7 @@ export type StagehandBrowserSessionFactory = (
 export type StagehandRuntimeAdapters = {
   browserSessionFactory?: StagehandBrowserSessionFactory;
   emitLog?: StagehandLogEmitter;
-  clientDecisionChoose?: ClientDecisionRequest;
+  clientDecisionRequest?: ClientDecisionRequest;
   clientLLMGenerate?: (params: LLMGenerateParams) => Promise<LLMGenerateResult>;
   clientBrowserbaseRequest?: ClientBrowserbaseRequest;
   emitPageCDPEvent?: (notification: PageCDPEventNotification) => void;
@@ -352,7 +355,7 @@ export function createStagehandRuntime(
     {
       browserSessionFactory: adapters.browserSessionFactory ?? defaultBrowserSessionFactory,
       emitLog: adapters.emitLog ?? discardLog,
-      clientDecisionChoose: adapters.clientDecisionChoose ?? unavailableClientDecision,
+      clientDecisionRequest: adapters.clientDecisionRequest ?? unavailableClientDecision,
       clientLLMGenerate: adapters.clientLLMGenerate ?? unavailableClientLLM,
       clientBrowserbaseRequest: adapters.clientBrowserbaseRequest ?? unavailableClientBrowserbase,
       emitPageCDPEvent: adapters.emitPageCDPEvent ?? discardPageCDPEvent,
@@ -544,23 +547,54 @@ export class StagehandRuntime {
     return await browserSession.runWithTelemetryContext(scope, logger, run);
   }
 
-  async chooseDecision(
-    input: Omit<DecisionChooseParams, "timeoutMs">,
+  async decide(
+    input: Omit<DecisionRequestParams, "timeoutMs">,
     progress: Progress,
     signal?: AbortSignal,
-  ): Promise<DecisionChooseResult> {
-    const state = this.state.getState();
-    if (state.status !== "initialized" || !state.initParams.decisionModel) {
-      throw new DecisionModelNotConfiguredError();
+  ): Promise<DecisionRequestResult> {
+    const { limits } = this.requireDecisionCapabilities(input.questions);
+    for (const [id, question] of Object.entries(input.questions)) {
+      if (
+        question.type === "choice" &&
+        limits?.maxChoices !== undefined &&
+        Object.keys(question.criteria).length > limits.maxChoices
+      ) {
+        throw new DecisionModelConfigurationError(
+          `Decision question "${id}" has ${Object.keys(question.criteria).length} choices, exceeding the configured decision model maxChoices limit of ${limits.maxChoices}`,
+        );
+      }
     }
-    return chooseWithClientDecision(
-      this.adapters.clientDecisionChoose,
+    return decideWithClientDecision(
+      this.adapters.clientDecisionRequest,
       input,
       progress,
       signal
         ? AbortSignal.any([this.decisionController.signal, signal])
         : this.decisionController.signal,
     );
+  }
+
+  private requireDecisionCapabilities(
+    questions: Readonly<Record<string, Pick<DecisionQuestion, "type">>>,
+  ): ClientDecisionModelReference {
+    const state = this.state.getState();
+    if (state.status !== "initialized" || !state.initParams.decisionModel) {
+      throw new DecisionModelNotConfiguredError();
+    }
+    const { supports, limits } = state.initParams.decisionModel;
+    if (limits?.maxQuestions !== undefined && Object.keys(questions).length > limits.maxQuestions) {
+      throw new DecisionModelConfigurationError(
+        `Decision request has ${Object.keys(questions).length} questions, exceeding the configured decision model maxQuestions limit of ${limits.maxQuestions}`,
+      );
+    }
+    for (const [id, question] of Object.entries(questions)) {
+      if (!supports.includes(question.type)) {
+        throw new DecisionModelConfigurationError(
+          `Decision question "${id}" requires type "${question.type}", which is not in the configured decision model supports list: ${supports.join(", ")}`,
+        );
+      }
+    }
+    return state.initParams.decisionModel;
   }
 
   async generateLlm(input: LLMGenerateParams): Promise<LLMGenerateResult> {
@@ -1139,11 +1173,17 @@ export class StagehandRuntime {
         params = getStagehandMethod(name)!.params.parse(params) as typeof params;
         const operation = promptActionOperations[name as keyof typeof promptActionOperations];
         if (!operation) throw new Error("Prompt locators only support terminal actions");
+        // These requirements are known before scope resolution or page capture.
+        // Candidate counts are checked against maxChoices when the request is ready.
+        this.requireDecisionCapabilities({
+          target: { type: "choice" },
+          match: { type: "boolean" },
+        });
         const locator = await resolvePromptLocator(
           this.resolveUnderstudyPage(params.pageId),
           params,
           operation,
-          (input, context) => this.chooseDecision(input, context),
+          (input, context) => this.decide(input, context),
           progress,
         );
         progress.throwIfStopped();

@@ -126,12 +126,12 @@ describe("TypeScript and Python SDK operations remain in sync", () => {
     }
   });
 
-  it("references every registered protocol operation in each client", async () => {
+  it("references every active protocol operation in each client", async () => {
     const registry = await stagehandMethodNames();
     await assertOperationCoverage(registry, { typescript: typescriptSource, python: pythonSource });
   });
 
-  it("routes every protocol operation to exactly one receiving endpoint", async () => {
+  it("routes every active protocol operation to exactly one receiving endpoint", async () => {
     const registry = await stagehandMethodNames();
     const [extensionInbound, typescriptInbound] = await Promise.all([
       extensionRouterOperations(),
@@ -149,7 +149,7 @@ describe("TypeScript and Python SDK operations remain in sync", () => {
     ).toEqual([]);
     expect(
       handledOperations,
-      "Every StagehandMethods operation must have exactly one receiving endpoint",
+      "Every active StagehandMethods operation must have exactly one receiving endpoint",
     ).toStrictEqual(registeredOperations);
 
     for (const [language, source] of [
@@ -454,7 +454,7 @@ describe("active SDK operation coverage regressions", () => {
         const check = assertOperationCoverage(new Map([["fresh", "page.fresh"]]), sources);
         if (missing !== "none")
           await expect(check).rejects.toThrow(
-            `${missing} must reference every StagehandMethods operation`,
+            `${missing} must reference every active StagehandMethods operation`,
           );
         else await expect(check).resolves.toBeUndefined();
       } finally {
@@ -468,11 +468,11 @@ async function assertOperationCoverage(
   registry: ReadonlyMap<string, string>,
   sources: Record<SdkLanguage, URL>,
 ): Promise<void> {
-  const registeredOperations = [...registry.values()].sort();
   for (const language of ["typescript", "python"] as const) {
+    const registeredOperations = [...registry.values()].sort();
     expect(
       await protocolOperations(language, sources[language], registry),
-      `${language} must reference every StagehandMethods operation`,
+      `${language} must reference every active StagehandMethods operation`,
     ).toStrictEqual(registeredOperations);
   }
 }

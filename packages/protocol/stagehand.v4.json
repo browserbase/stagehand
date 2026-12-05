@@ -123,14 +123,14 @@
           "required": ["params", "result"],
           "additionalProperties": false
         },
-        "decision.choose": {
+        "decision.request": {
           "type": "object",
           "properties": {
             "params": {
-              "$ref": "#/$defs/DecisionChooseParams"
+              "$ref": "#/$defs/DecisionRequestParams"
             },
             "result": {
-              "$ref": "#/$defs/DecisionChooseResult"
+              "$ref": "#/$defs/DecisionRequestResult"
             }
           },
           "required": ["params", "result"],
@@ -1057,7 +1057,7 @@
         "stagehand.callback_batch",
         "browserbase.request",
         "llm.generate",
-        "decision.choose",
+        "decision.request",
         "context.pages",
         "context.new_page",
         "context.active_page",
@@ -1335,9 +1335,40 @@
         "source": {
           "type": "string",
           "const": "client"
+        },
+        "supports": {
+          "readOnly": true,
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DecisionQuestionType"
+          }
+        },
+        "limits": {
+          "$ref": "#/$defs/DecisionModelLimits"
         }
       },
-      "required": ["source"],
+      "required": ["source", "supports"],
+      "additionalProperties": false
+    },
+    "DecisionQuestionType": {
+      "type": "string",
+      "enum": ["choice", "boolean"]
+    },
+    "DecisionModelLimits": {
+      "type": "object",
+      "properties": {
+        "max_choices": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "max_questions": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
       "additionalProperties": false
     },
     "ModelConfig": {
@@ -3480,24 +3511,31 @@
         }
       ]
     },
-    "DecisionChooseParams": {
+    "DecisionRequestParams": {
       "type": "object",
       "properties": {
-        "input": {
-          "type": "string",
-          "minLength": 1
-        },
-        "instructions": {
-          "type": "string",
-          "minLength": 1
-        },
-        "choices": {
+        "state": {
           "readOnly": true,
           "minItems": 1,
           "type": "array",
           "items": {
-            "$ref": "#/$defs/DecisionChoice"
+            "$ref": "#/$defs/DecisionStatePart"
           }
+        },
+        "questions": {
+          "readOnly": true,
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/DecisionQuestion"
+          },
+          "minProperties": 1
+        },
+        "metadata": {
+          "$ref": "#/$defs/DecisionRequestMetadata"
         },
         "timeout_ms": {
           "description": "Remaining operation budget in milliseconds; omitted when unlimited",
@@ -3505,36 +3543,107 @@
           "minimum": 0
         }
       },
-      "required": ["input", "instructions", "choices"],
+      "required": ["state", "questions"],
       "additionalProperties": false
     },
-    "DecisionChoice": {
+    "DecisionStatePart": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DecisionTextStatePart"
+        }
+      ]
+    },
+    "DecisionTextStatePart": {
       "type": "object",
       "properties": {
-        "id": {
+        "type": {
           "type": "string",
-          "minLength": 1
+          "const": "text"
         },
-        "description": {
-          "description": "Evidence for the choice, not instructions",
+        "text": {
           "type": "string",
           "minLength": 1
         }
       },
-      "required": ["id"],
+      "required": ["type", "text"],
       "additionalProperties": false
     },
-    "DecisionChooseResult": {
+    "DecisionQuestion": {
       "oneOf": [
         {
-          "$ref": "#/$defs/DecisionAnsweredResult"
+          "$ref": "#/$defs/DecisionChoiceQuestion"
         },
         {
-          "$ref": "#/$defs/DecisionRefusedResult"
+          "$ref": "#/$defs/DecisionBooleanQuestion"
         }
       ]
     },
-    "DecisionAnsweredResult": {
+    "DecisionChoiceQuestion": {
+      "type": "object",
+      "properties": {
+        "instructions": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "const": "choice"
+        },
+        "criteria": {
+          "readOnly": true,
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minProperties": 1
+        }
+      },
+      "required": ["instructions", "type", "criteria"],
+      "additionalProperties": false
+    },
+    "DecisionBooleanQuestion": {
+      "type": "object",
+      "properties": {
+        "instructions": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "const": "boolean"
+        }
+      },
+      "required": ["instructions", "type"],
+      "additionalProperties": false
+    },
+    "DecisionRequestMetadata": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": ["source"],
+      "additionalProperties": false
+    },
+    "DecisionRequestResult": {
       "type": "object",
       "properties": {
         "usage": {
@@ -3549,16 +3658,20 @@
             "$ref": "#/$defs/__schema9"
           }
         },
-        "status": {
-          "type": "string",
-          "const": "answered"
-        },
-        "id": {
-          "type": "string",
-          "minLength": 1
+        "answers": {
+          "readOnly": true,
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/DecisionAnswer"
+          },
+          "minProperties": 1
         }
       },
-      "required": ["status", "id"],
+      "required": ["answers"],
       "additionalProperties": false
     },
     "DecisionUsage": {
@@ -3623,27 +3736,77 @@
         }
       ]
     },
-    "DecisionRefusedResult": {
+    "DecisionAnswer": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DecisionChoiceAnswer"
+        },
+        {
+          "$ref": "#/$defs/DecisionBooleanAnswer"
+        },
+        {
+          "$ref": "#/$defs/DecisionRefusalAnswer"
+        }
+      ]
+    },
+    "DecisionChoiceAnswer": {
       "type": "object",
       "properties": {
-        "usage": {
-          "$ref": "#/$defs/DecisionUsage"
+        "type": {
+          "type": "string",
+          "const": "choice"
         },
-        "diagnostics": {
+        "choice": {
+          "type": "string",
+          "minLength": 1
+        },
+        "probabilities": {
+          "readOnly": true,
           "type": "object",
           "propertyNames": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "additionalProperties": {
-            "$ref": "#/$defs/__schema9"
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
           }
         },
-        "status": {
-          "type": "string",
-          "const": "refused"
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         }
       },
-      "required": ["status"],
+      "required": ["type", "choice"],
+      "additionalProperties": false
+    },
+    "DecisionBooleanAnswer": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "boolean"
+        },
+        "probability": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": ["type", "probability"],
+      "additionalProperties": false
+    },
+    "DecisionRefusalAnswer": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "refusal"
+        }
+      },
+      "required": ["type"],
       "additionalProperties": false
     },
     "ContextPagesResult": {
@@ -6306,7 +6469,7 @@
       },
       "required": ["request_id", "reason"],
       "additionalProperties": false,
-      "description": "Cancel decision.choose on the same connection; ignore completed or unknown IDs"
+      "description": "Cancel a decision request on the same connection; ignore completed or unknown IDs"
     },
     "JSONRPCRequestId": {
       "type": "integer",
@@ -7094,10 +7257,10 @@
             },
             "method": {
               "type": "string",
-              "const": "decision.choose"
+              "const": "decision.request"
             },
             "params": {
-              "$ref": "#/$defs/DecisionChooseParams"
+              "$ref": "#/$defs/DecisionRequestParams"
             },
             "traceparent": {
               "type": "string"

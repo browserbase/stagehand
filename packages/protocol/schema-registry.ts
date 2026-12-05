@@ -14,8 +14,8 @@ import {
   CallbackBatchParamsSchema,
   CallbackBatchResultSchema,
   DecisionCancelParamsSchema,
-  DecisionChooseParamsSchema,
-  DecisionChooseResultSchema,
+  DecisionRequestParamsSchema,
+  DecisionRequestResultSchema,
   ContextActivePageResultSchema,
   ContextAddCookiesParamsSchema,
   ContextAddInitScriptParamsSchema,
@@ -191,11 +191,12 @@ export const StagehandMethods = {
     },
     resultWire: { opaqueKeys: ["structuredContent"] },
   },
-  decisionChoose: {
-    name: "decision.choose",
-    params: DecisionChooseParamsSchema,
-    result: DecisionChooseResultSchema,
-    resultWire: { opaqueKeys: ["diagnostics"] },
+  decisionRequest: {
+    name: "decision.request",
+    params: DecisionRequestParamsSchema,
+    result: DecisionRequestResultSchema,
+    paramsWire: { preserveMapKeys: ["questions"], opaqueKeys: ["criteria"] },
+    resultWire: { preserveMapKeys: ["answers"], opaqueKeys: ["probabilities", "diagnostics"] },
   },
   contextPages: {
     name: "context.pages",

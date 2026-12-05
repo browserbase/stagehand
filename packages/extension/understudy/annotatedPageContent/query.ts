@@ -17,7 +17,7 @@ import {
 } from "./scopes.js";
 import { ApcFrameSnapshot, mapApcDocumentsToFrames } from "./documents.js";
 
-const operationActions = {
+export const operationActions = {
   click: "click",
   sendClickEvent: "click",
   fill: "fill",

@@ -142,10 +142,6 @@ class CallbackBatchOptions(TypedDict):
 CerebrasModelName: TypeAlias = str
 
 
-class ClientDecisionModelReference(TypedDict):
-    source: Literal["client"]
-
-
 class ClientModelReference(TypedDict):
     source: Literal["client"]
 
@@ -239,15 +235,70 @@ class ContextClearCookiesParams(TypedDict):
     options: NotRequired[ClearCookieOptions]
 
 
-class DecisionChoice(TypedDict):
-    id: str
-    description: NotRequired[str]
+class DecisionBooleanAnswer(TypedDict):
+    type: Literal["boolean"]
+    probability: float
 
 
-class DecisionChooseParams(TypedDict):
-    input: str
+class DecisionBooleanQuestion(TypedDict):
     instructions: str
-    choices: list[DecisionChoice]
+    type: Literal["boolean"]
+
+
+class DecisionChoiceAnswer(TypedDict):
+    type: Literal["choice"]
+    choice: str
+    probabilities: NotRequired[dict[str, float]]
+    confidence: NotRequired[float]
+
+
+class DecisionChoiceQuestion(TypedDict):
+    instructions: str
+    type: Literal["choice"]
+    criteria: dict[str, str | None]
+
+
+class DecisionModelLimits(TypedDict):
+    max_choices: NotRequired[int]
+    max_questions: NotRequired[int]
+
+
+DecisionQuestion: TypeAlias = DecisionChoiceQuestion | DecisionBooleanQuestion
+
+
+DecisionQuestionType: TypeAlias = Literal["choice", "boolean"]
+
+
+class ClientDecisionModelReference(TypedDict):
+    source: Literal["client"]
+    supports: list[DecisionQuestionType]
+    limits: NotRequired[DecisionModelLimits]
+
+
+class DecisionRefusalAnswer(TypedDict):
+    type: Literal["refusal"]
+
+
+DecisionAnswer: TypeAlias = DecisionChoiceAnswer | DecisionBooleanAnswer | DecisionRefusalAnswer
+
+
+class DecisionRequestMetadata(TypedDict):
+    source: str
+    operation: NotRequired[str]
+
+
+class DecisionTextStatePart(TypedDict):
+    type: Literal["text"]
+    text: str
+
+
+DecisionStatePart: TypeAlias = DecisionTextStatePart
+
+
+class DecisionRequestParams(TypedDict):
+    state: list[DecisionStatePart]
+    questions: dict[str, DecisionQuestion]
+    metadata: NotRequired[DecisionRequestMetadata]
     timeout_ms: NotRequired[float]
 
 
@@ -344,20 +395,10 @@ FieldSchema8: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema8"],
 FieldSchema9: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema9"], dict[str, "FieldSchema9"]]]
 
 
-class DecisionAnsweredResult(TypedDict):
+class DecisionRequestResult(TypedDict):
     usage: NotRequired[DecisionUsage]
     diagnostics: NotRequired[dict[str, FieldSchema9]]
-    status: Literal["answered"]
-    id: str
-
-
-class DecisionRefusedResult(TypedDict):
-    usage: NotRequired[DecisionUsage]
-    diagnostics: NotRequired[dict[str, FieldSchema9]]
-    status: Literal["refused"]
-
-
-DecisionChooseResult: TypeAlias = DecisionAnsweredResult | DecisionRefusedResult
+    answers: dict[str, DecisionAnswer]
 
 
 GoogleModelName: TypeAlias = str

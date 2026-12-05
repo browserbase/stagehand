@@ -8,13 +8,22 @@ import type {
 import type {
   ActionSchema,
   ClientDecisionModelReferenceSchema,
-  DecisionChoiceSchema,
-  DecisionChooseParamsSchema,
-  DecisionChooseResultSchema,
+  DecisionQuestionTypeSchema,
+  DecisionModelLimitsSchema,
+  DecisionTextStatePartSchema,
+  DecisionStatePartSchema,
+  DecisionChoiceQuestionSchema,
+  DecisionBooleanQuestionSchema,
+  DecisionQuestionSchema,
+  DecisionRequestMetadataSchema,
+  DecisionRequestParamsSchema,
+  DecisionChoiceAnswerSchema,
+  DecisionBooleanAnswerSchema,
+  DecisionRefusalAnswerSchema,
+  DecisionAnswerSchema,
+  DecisionRequestResultSchema,
   DecisionCancelParamsSchema,
   DecisionUsageSchema,
-  DecisionAnsweredResultSchema,
-  DecisionRefusedResultSchema,
   BrowserbaseCancelParamsSchema,
   BrowserbaseHttpResponseSchema,
   BrowserbaseRequestParamsSchema,
@@ -349,14 +358,23 @@ export type LLMUsage = z.infer<typeof LLMUsageSchema>;
 export type LLMGenerateParams = z.infer<typeof LLMGenerateParamsSchema>;
 export type LLMGenerateResult = z.infer<typeof LLMGenerateResultSchema>;
 export type ClientModelReference = z.infer<typeof ClientModelReferenceSchema>;
+export type DecisionQuestionType = z.infer<typeof DecisionQuestionTypeSchema>;
+export type DecisionModelLimits = z.infer<typeof DecisionModelLimitsSchema>;
 export type ClientDecisionModelReference = z.infer<typeof ClientDecisionModelReferenceSchema>;
-export type DecisionChoice = z.infer<typeof DecisionChoiceSchema>;
-export type DecisionChooseParams = z.infer<typeof DecisionChooseParamsSchema>;
-export type DecisionChooseResult = z.infer<typeof DecisionChooseResultSchema>;
+export type DecisionTextStatePart = z.infer<typeof DecisionTextStatePartSchema>;
+export type DecisionStatePart = z.infer<typeof DecisionStatePartSchema>;
+export type DecisionChoiceQuestion = z.infer<typeof DecisionChoiceQuestionSchema>;
+export type DecisionBooleanQuestion = z.infer<typeof DecisionBooleanQuestionSchema>;
+export type DecisionQuestion = z.infer<typeof DecisionQuestionSchema>;
+export type DecisionRequestMetadata = z.infer<typeof DecisionRequestMetadataSchema>;
+export type DecisionRequestParams = z.infer<typeof DecisionRequestParamsSchema>;
+export type DecisionChoiceAnswer = z.infer<typeof DecisionChoiceAnswerSchema>;
+export type DecisionBooleanAnswer = z.infer<typeof DecisionBooleanAnswerSchema>;
+export type DecisionRefusalAnswer = z.infer<typeof DecisionRefusalAnswerSchema>;
+export type DecisionAnswer = z.infer<typeof DecisionAnswerSchema>;
+export type DecisionRequestResult = z.infer<typeof DecisionRequestResultSchema>;
 export type DecisionCancelParams = z.infer<typeof DecisionCancelParamsSchema>;
 export type DecisionUsage = z.infer<typeof DecisionUsageSchema>;
-export type DecisionAnsweredResult = z.infer<typeof DecisionAnsweredResultSchema>;
-export type DecisionRefusedResult = z.infer<typeof DecisionRefusedResultSchema>;
 export type Action = z.infer<typeof ActionSchema>;
 export type ActOptions = z.infer<typeof ActOptionsSchema>;
 export type ActResultData = z.infer<typeof ActResultDataSchema>;
