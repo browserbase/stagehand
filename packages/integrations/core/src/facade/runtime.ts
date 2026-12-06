@@ -2712,12 +2712,20 @@ export async function createPlaywrightCompatRuntime(
       execute: async (plan, operation, extra = {}) => {
         const run = async (steps: QueryStep[]): Promise<QueryResult> => {
           const query = { plan: steps, operation, ...extra };
+          // Steps asking the same role query share one native query.
           const queries: NativeRoleQuery[] = [];
+          const queryIndex = new Map<string, number>();
           const indexRoleSteps = (current: QueryStep[]): QueryStep[] =>
             current.map((step) => {
               if (step.kind === "role") {
-                queries.push(nativeRoleQuery(step));
-                return { ...step, native: queries.length - 1 };
+                const nativeQuery = nativeRoleQuery(step);
+                const key = JSON.stringify(nativeQuery);
+                let native = queryIndex.get(key);
+                if (native === undefined) {
+                  native = queries.push(nativeQuery) - 1;
+                  queryIndex.set(key, native);
+                }
+                return { ...step, native };
               }
               if (step.kind !== "filter") return step;
               return {
@@ -2742,10 +2750,16 @@ export async function createPlaywrightCompatRuntime(
                 );
               } catch (error) {
                 // A navigation can replace the document while roles are
-                // matched; match again in the new one.
-                const message = error instanceof Error ? error.message : String(error);
-                if (attempt >= 3 || !/execution context/iu.test(message)) throw error;
-                record("misses", "getByRole.native:contextDestroyed");
+                // resolved; resolve them again in the new one. A failure while
+                // the page function runs is not retried: it may have acted.
+                const failure = error as { name?: unknown; phase?: unknown } | null;
+                if (
+                  attempt >= 3 ||
+                  failure?.name !== "RoleMatchEvaluationError" ||
+                  failure.phase !== "resolve"
+                )
+                  throw error;
+                record("misses", "getByRole.native:resolveRetry");
               }
             }
           };

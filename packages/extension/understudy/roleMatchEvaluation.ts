@@ -45,6 +45,7 @@ export async function evaluateWithRoleMatches<Result>(
   progress: Progress,
 ): Promise<Result> {
   const objectGroup = `stagehand-role-match-${crypto.randomUUID()}`;
+  let phase: "resolve" | "invoke" = "resolve";
   let invalidated = false;
   const destroyed = ({ executionContextId }: { executionContextId: number }) => {
     if (executionContextId === contextId) invalidated = true;
@@ -147,6 +148,7 @@ export async function evaluateWithRoleMatches<Result>(
       nodes.flatMap((node) => positions.get(node.backendDOMNodeId!) ?? []),
     );
     const pool = "objectId" in target ? "this" : "handles.slice(rootCount)";
+    phase = "invoke";
     const response = await send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
       ...target,
       functionDeclaration: `function(indices, rootCount, ...handles) {
@@ -160,13 +162,16 @@ export async function evaluateWithRoleMatches<Result>(
       awaitPromise: true,
       returnByValue: true,
     });
-    throwException(response.exceptionDetails);
+    throwException(response.exceptionDetails, phase);
     return response.result.value as Result;
   } catch (error) {
     progress.throwIfStopped();
     const message = error instanceof Error ? error.message : "";
     if (invalidated || /execution context was destroyed|cannot find context/iu.test(message)) {
-      throw new RoleMatchEvaluationError("the execution context was destroyed", { cause: error });
+      throw new RoleMatchEvaluationError("the execution context was destroyed", {
+        cause: error,
+        phase,
+      });
     }
     throw error;
   } finally {
@@ -200,8 +205,11 @@ async function queryRole(
   });
 }
 
-function throwException(details?: Protocol.Runtime.ExceptionDetails): void {
+function throwException(
+  details?: Protocol.Runtime.ExceptionDetails,
+  phase: "resolve" | "invoke" = "resolve",
+): void {
   if (details) {
-    throw new RoleMatchEvaluationError(details.exception?.description ?? details.text);
+    throw new RoleMatchEvaluationError(details.exception?.description ?? details.text, { phase });
   }
 }

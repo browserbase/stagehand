@@ -1668,10 +1668,11 @@ export class Page {
   async evaluateWithRoleMatches(
     queries: RoleMatchQuery[],
     functionSource: string,
+    timeoutMs = 0,
   ): Promise<unknown> {
     await this.mainSession.send("Runtime.enable").catch(() => {});
     const contextId = await this.mainWorldExecutionContextId();
-    return runWithProgress({ name: "evaluateWithRoleMatches", timeout: 0 }, (progress) =>
+    return runWithProgress({ name: "evaluateWithRoleMatches", timeout: timeoutMs }, (progress) =>
       evaluateWithRoleMatches(this.mainSession, contextId, functionSource, queries, progress),
     );
   }

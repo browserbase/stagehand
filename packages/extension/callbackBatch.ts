@@ -109,6 +109,7 @@ export function createCallbackBatchController(router: RPCRouter) {
     }
 
     const controller = new AbortController();
+    const deadline = Date.now() + options.timeout;
     const timeoutId = setTimeout(() => {
       controller.abort(new Error(`Stagehand callback batch timed out after ${options.timeout}ms`));
     }, options.timeout);
@@ -145,10 +146,13 @@ export function createCallbackBatchController(router: RPCRouter) {
         },
         evaluateWithRoleMatches: async (pageId, queries, functionSource) => {
           if (controller.signal.aborted) throw controller.signal.reason;
+          // Bounded by the batch's own deadline, so a stalled CDP call ends
+          // with the batch and releases its handles.
           const result = await router.runtime.evaluateWithRoleMatches(
             pageId,
             queries,
             functionSource,
+            Math.max(1, deadline - Date.now()),
           );
           if (controller.signal.aborted) throw controller.signal.reason;
           return result;

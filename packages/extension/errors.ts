@@ -28,10 +28,18 @@ export class ShadowRootEvaluationError extends Error {
   }
 }
 
+/**
+ * `phase` says whether role matching failed while resolving matches, before
+ * the page function ran ("resolve"), or while calling it ("invoke"). Only a
+ * resolve failure is safe to retry: the page function may already have acted.
+ */
 export class RoleMatchEvaluationError extends Error {
-  constructor(detail: string, options?: ErrorOptions) {
+  readonly phase: "resolve" | "invoke";
+
+  constructor(detail: string, options: ErrorOptions & { phase?: "resolve" | "invoke" } = {}) {
     super(`Role matching failed: ${detail}`, options);
     this.name = "RoleMatchEvaluationError";
+    this.phase = options.phase ?? "resolve";
   }
 }
 

@@ -137,7 +137,32 @@ describe("main-world evaluation with native role matches", () => {
     );
     await expect(result).rejects.toBeInstanceOf(RoleMatchEvaluationError);
     await expect(result).rejects.toThrow(/execution context was destroyed/u);
+    await expect(result).rejects.toMatchObject({ phase: "resolve" });
     expect(cdp.listeners()).toBe(0);
+    expect(callsOf(cdp).at(-1)?.[0]).toBe("Runtime.releaseObjectGroup");
+  });
+
+  it("marks a context destroyed while the page function runs as an invoke failure", async () => {
+    progress = new Progress("role match", 0);
+    const cdp = session([axNode(9, "Save")]);
+    cdp.send.mockImplementation(async (method: string, params?: Params) => {
+      if (method === "Runtime.callFunctionOn") {
+        cdp.emit("Runtime.executionContextDestroyed", { executionContextId: 3 });
+        throw new Error("Execution context was destroyed.");
+      }
+      return cdp.respond(method, params);
+    });
+    const result = evaluateWithRoleMatches(
+      cdp as never,
+      3,
+      "() => 1",
+      [{ role: "button" }],
+      progress,
+    );
+    await expect(result).rejects.toMatchObject({
+      name: "RoleMatchEvaluationError",
+      phase: "invoke",
+    });
     expect(callsOf(cdp).at(-1)?.[0]).toBe("Runtime.releaseObjectGroup");
   });
 
@@ -152,6 +177,7 @@ describe("main-world evaluation with native role matches", () => {
     const result = evaluateWithRoleMatches(cdp as never, 3, "() => 1", [], progress);
     await expect(result).rejects.toBeInstanceOf(RoleMatchEvaluationError);
     await expect(result).rejects.toThrow("Role matching failed: Error: boom");
+    await expect(result).rejects.toMatchObject({ phase: "invoke" });
     expect(callsOf(cdp).at(-1)?.[0]).toBe("Runtime.releaseObjectGroup");
   });
 });

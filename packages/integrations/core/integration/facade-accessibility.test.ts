@@ -963,7 +963,7 @@ describe("facade getByRole with native role matching", () => {
     }
   });
 
-  it("matches again when a navigation destroys the execution context mid-call", async () => {
+  it("resolves again when a navigation destroys the execution context mid-resolution", async () => {
     const page = await browser.newPage();
     const cdp = await page.context().newCDPSession(page);
     try {
@@ -983,10 +983,46 @@ describe("facade getByRole with native role matching", () => {
       };
       const { facade, runtime } = await nativeFacadeFor(page, cdp, session);
       assert.deepEqual(await idsOf(facade.getByRole("button", { name: "New" })), ["new"]);
-      assert.equal(runtime.telemetry().misses["getByRole.native:contextDestroyed"], 1);
+      assert.equal(runtime.telemetry().misses["getByRole.native:resolveRetry"], 1);
     } finally {
       await cdp.detach();
       await page.close();
+    }
+  });
+
+  it("runs a page function that navigates exactly once", async () => {
+    const hits: string[] = [];
+    const server = createServer((request, response) => {
+      hits.push(request.url ?? "");
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end(request.url === "/" ? "<button>Go</button>" : "<p>Acted</p>");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as { port: number };
+    const page = await browser.newPage();
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await page.goto(`http://127.0.0.1:${port}/`);
+      const { facade, runtime } = await nativeFacadeFor(page, cdp);
+      const acting = facade.getByRole("button", { name: "Go" }) as unknown as Locator;
+      await assert.rejects(
+        acting.evaluate(() => {
+          location.href = "/acted";
+          return new Promise(() => {});
+        }),
+        /execution context was destroyed/u,
+      );
+      await page.waitForURL("**/acted");
+      assert.deepEqual(
+        hits.filter((url) => url === "/acted"),
+        ["/acted"],
+      );
+      assert.equal(runtime.telemetry().misses["getByRole.native:resolveRetry"], undefined);
+    } finally {
+      await cdp.detach();
+      await page.close();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 

@@ -162,7 +162,11 @@ export type UnderstudyRuntimePage = {
   keyPress(key: string, options?: PageKeyPressParams["options"]): Promise<void>;
   evaluate(expression: string): Promise<unknown>;
   evaluateWithShadowRoots?(functionSource: string): Promise<unknown>;
-  evaluateWithRoleMatches?(queries: RoleMatchQuery[], functionSource: string): Promise<unknown>;
+  evaluateWithRoleMatches?(
+    queries: RoleMatchQuery[],
+    functionSource: string,
+    timeoutMs?: number,
+  ): Promise<unknown>;
   addInitScript(source: string): Promise<void>;
   setExtraHTTPHeaders(headers: PageSetExtraHTTPHeadersParams["headers"]): Promise<void>;
   setViewportSize(
@@ -742,11 +746,12 @@ export class StagehandRuntime {
     pageId: string,
     queries: RoleMatchQuery[],
     functionSource: string,
+    timeoutMs?: number,
   ): Promise<unknown> {
     const page = this.resolvePage(pageId);
     this.logger.debug("page.evaluateWithRoleMatches", { pageId, queries: queries.length });
     if (!page.evaluateWithRoleMatches) throw new Error("Role matching is unavailable");
-    return page.evaluateWithRoleMatches(queries, functionSource);
+    return page.evaluateWithRoleMatches(queries, functionSource, timeoutMs);
   }
 
   async pageEvaluate(params: PageEvaluateParams): Promise<PageEvaluateResult> {
