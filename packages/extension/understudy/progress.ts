@@ -119,6 +119,12 @@ export class Progress {
     }
   }
 
+  /** Stops the operation now, with `reason`, as its deadline would. */
+  abort(reason: unknown): void {
+    this.dispose();
+    this.controller.abort(reason);
+  }
+
   dispose(): void {
     clearTimeout(this.timer);
     this.timer = undefined;

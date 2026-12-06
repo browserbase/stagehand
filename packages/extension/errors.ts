@@ -36,10 +36,10 @@ export class ShadowRootEvaluationError extends Error {
 export class RoleMatchEvaluationError extends Error {
   readonly phase: "resolve" | "invoke";
 
-  constructor(detail: string, options: ErrorOptions & { phase?: "resolve" | "invoke" } = {}) {
+  constructor(detail: string, options: ErrorOptions & { phase: "resolve" | "invoke" }) {
     super(`Role matching failed: ${detail}`, options);
     this.name = "RoleMatchEvaluationError";
-    this.phase = options.phase ?? "resolve";
+    this.phase = options.phase;
   }
 }
 

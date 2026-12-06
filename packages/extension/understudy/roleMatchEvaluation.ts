@@ -47,12 +47,21 @@ export async function evaluateWithRoleMatches<Result>(
   const objectGroup = `stagehand-role-match-${crypto.randomUUID()}`;
   let phase: "resolve" | "invoke" = "resolve";
   let invalidated = false;
-  const destroyed = ({ executionContextId }: { executionContextId: number }) => {
-    if (executionContextId === contextId) invalidated = true;
-  };
-  const cleared = () => {
+  // Chrome may never answer queryAXTree for a document that navigated away,
+  // so a context lost while resolving stops the call instead of waiting for
+  // its deadline.
+  const invalidate = () => {
     invalidated = true;
+    if (phase === "resolve") {
+      progress.abort(
+        new RoleMatchEvaluationError("the execution context was destroyed", { phase: "resolve" }),
+      );
+    }
   };
+  const destroyed = ({ executionContextId }: { executionContextId: number }) => {
+    if (executionContextId === contextId) invalidate();
+  };
+  const cleared = invalidate;
   const check = () => {
     progress.throwIfStopped();
     if (invalidated) throw new Error("Role query execution context was destroyed");
@@ -76,7 +85,10 @@ export async function evaluateWithRoleMatches<Result>(
         backendNodeId,
         objectGroup,
       });
-      if (!object.objectId) throw new RoleMatchEvaluationError("Missing closed shadow root handle");
+      if (!object.objectId)
+        throw new RoleMatchEvaluationError("Missing closed shadow root handle", {
+          phase: "resolve",
+        });
       roots.push({ objectId: object.objectId });
     }
 
@@ -127,7 +139,7 @@ export async function evaluateWithRoleMatches<Result>(
           },
         },
       );
-      throwException(captured.exceptionDetails);
+      throwException(captured.exceptionDetails, "resolve");
       const serialized = captured.result.deepSerializedValue;
       if (
         !captured.result.objectId ||
@@ -136,6 +148,7 @@ export async function evaluateWithRoleMatches<Result>(
       )
         throw new RoleMatchEvaluationError(
           "Role matching requires Chromium deep serialization with backend node IDs",
+          { phase: "resolve" },
         );
       serialized.value.forEach((entry: Protocol.Runtime.DeepSerializedValue, index: number) => {
         const id = entry.type === "node" ? entry.value?.backendNodeId : undefined;
@@ -149,25 +162,34 @@ export async function evaluateWithRoleMatches<Result>(
     );
     const pool = "objectId" in target ? "this" : "handles.slice(rootCount)";
     phase = "invoke";
-    const response = await send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
-      ...target,
-      functionDeclaration: `function(indices, rootCount, ...handles) {
+    // No context check after this call: a function that completed has acted,
+    // so its result stands even if the context goes away right after.
+    const response = await progress.run("Runtime.callFunctionOn", () =>
+      session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
+        ...target,
+        functionDeclaration: `function(indices, rootCount, ...handles) {
         const pool = ${pool};
         return (${functionSource})(
           handles.slice(0, rootCount),
           indices.map((list) => list.map((index) => pool[index])),
         );
       }`,
-      arguments: [{ value: indices }, { value: roots.length }, ...roots, ...elements],
-      awaitPromise: true,
-      returnByValue: true,
-    });
+        arguments: [{ value: indices }, { value: roots.length }, ...roots, ...elements],
+        awaitPromise: true,
+        returnByValue: true,
+      }),
+    );
     throwException(response.exceptionDetails, phase);
     return response.result.value as Result;
   } catch (error) {
-    progress.throwIfStopped();
+    if (!invalidated) progress.throwIfStopped();
     const message = error instanceof Error ? error.message : "";
-    if (invalidated || /execution context was destroyed|cannot find context/iu.test(message)) {
+    if (
+      invalidated ||
+      /execution context was destroyed|cannot find context|inspected target navigated or closed/iu.test(
+        message,
+      )
+    ) {
       throw new RoleMatchEvaluationError("the execution context was destroyed", {
         cause: error,
         phase,
@@ -206,8 +228,8 @@ async function queryRole(
 }
 
 function throwException(
-  details?: Protocol.Runtime.ExceptionDetails,
-  phase: "resolve" | "invoke" = "resolve",
+  details: Protocol.Runtime.ExceptionDetails | undefined,
+  phase: "resolve" | "invoke",
 ): void {
   if (details) {
     throw new RoleMatchEvaluationError(details.exception?.description ?? details.text, { phase });

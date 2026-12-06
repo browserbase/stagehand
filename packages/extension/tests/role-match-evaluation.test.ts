@@ -142,6 +142,30 @@ describe("main-world evaluation with native role matches", () => {
     expect(callsOf(cdp).at(-1)?.[0]).toBe("Runtime.releaseObjectGroup");
   });
 
+  it("stops waiting for an accessibility query that the lost context never answers", async () => {
+    progress = new Progress("role match", 0);
+    const cdp = session([axNode(9, "Save")]);
+    cdp.send.mockImplementation(async (method: string, params?: Params) => {
+      if (method === "Accessibility.queryAXTree") {
+        cdp.emit("Runtime.executionContextDestroyed", { executionContextId: 3 });
+        return new Promise(() => {});
+      }
+      return cdp.respond(method, params);
+    });
+    const result = evaluateWithRoleMatches(
+      cdp as never,
+      3,
+      "() => 1",
+      [{ role: "button" }],
+      progress,
+    );
+    await expect(result).rejects.toMatchObject({
+      name: "RoleMatchEvaluationError",
+      phase: "resolve",
+    });
+    expect(cdp.listeners()).toBe(0);
+  });
+
   it("marks a context destroyed while the page function runs as an invoke failure", async () => {
     progress = new Progress("role match", 0);
     const cdp = session([axNode(9, "Save")]);
@@ -164,6 +188,20 @@ describe("main-world evaluation with native role matches", () => {
       phase: "invoke",
     });
     expect(callsOf(cdp).at(-1)?.[0]).toBe("Runtime.releaseObjectGroup");
+  });
+
+  it("keeps the result of a page function when the context goes away right after", async () => {
+    progress = new Progress("role match", 0);
+    const cdp = session([axNode(9, "Save")]);
+    cdp.send.mockImplementation(async (method: string, params?: Params) => {
+      const response = await cdp.respond(method, params);
+      if (method === "Runtime.callFunctionOn")
+        cdp.emit("Runtime.executionContextDestroyed", { executionContextId: 3 });
+      return response;
+    });
+    await expect(
+      evaluateWithRoleMatches(cdp as never, 3, "() => 1", [{ role: "button" }], progress),
+    ).resolves.toBe("done");
   });
 
   it("reports an exception in the page function with a typed error", async () => {

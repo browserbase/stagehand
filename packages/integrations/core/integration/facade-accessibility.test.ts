@@ -1108,6 +1108,94 @@ describe("facade getByRole with native role matching", () => {
     }
   });
 
+  it("in a Stagehand session, runs an acting function once and resolves again after reloads", async () => {
+    const hits: string[] = [];
+    const server = createServer((request, response) => {
+      hits.push(request.url ?? "");
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      if (request.url === "/reloading") {
+        // Reloads every 60 ms, so role resolution often loses its context.
+        response.end(
+          "<button>Stay</button><script>setTimeout(() => location.reload(), 60)</script>",
+        );
+        return;
+      }
+      response.end(request.url === "/" ? "<button>Go</button>" : "<p>Acted</p>");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    let stagehandBrowser: StagehandBrowser | undefined;
+    let stagehand: Stagehand | undefined;
+    const reports: StagehandFacadeRunReport[] = [];
+    try {
+      stagehandBrowser = await localBrowser.launch({ headless: true });
+      stagehand = await Stagehand.create({
+        browser: stagehandBrowser,
+        model: { generate: vi.fn() },
+        logging: { level: "off" },
+      });
+      const tools = new StagehandFacadeTools(stagehand, {
+        onRunReport: (report) => reports.push(report),
+      });
+      await tools.run(`await page.goto("${origin}/");`);
+      await assert.rejects(
+        tools.run(`
+          await page.getByRole("button", { name: "Go" }).evaluate(() => {
+            location.href = "/acted";
+            return new Promise(() => {});
+          });
+        `),
+        /Role matching failed: the execution context was destroyed/u,
+      );
+      assert.deepEqual(
+        hits.filter((url) => url === "/acted"),
+        ["/acted"],
+      );
+      assert.equal(reports.at(-1)!.telemetry.misses["getByRole.native:resolveRetry"], undefined);
+
+      // Role resolution that loses the context is resolved again, and never
+      // waits for the batch deadline. A loss while the count itself runs is
+      // reported, not retried, as for any page function.
+      await tools.run(`await page.goto("${origin}/reloading");`);
+      const startedAt = Date.now();
+      const outcomes = (await tools.run(`
+        const outcomes = [];
+        for (let i = 0; i < 40; i++) {
+          try {
+            outcomes.push(await page.getByRole("button", { name: "Stay" }).count());
+          } catch (error) {
+            outcomes.push(error.message);
+          }
+        }
+        return outcomes;
+      `)) as Array<number | string>;
+      assert.ok(Date.now() - startedAt < 15_000, `took ${Date.now() - startedAt} ms`);
+      for (const outcome of outcomes) {
+        if (outcome !== 1)
+          assert.match(
+            String(outcome),
+            /^Role matching failed: the execution context was destroyed$/u,
+          );
+      }
+      assert.ok(outcomes.includes(1), JSON.stringify(outcomes));
+      assert.ok(
+        (reports.at(-1)!.telemetry.misses["getByRole.native:resolveRetry"] ?? 0) > 0,
+        JSON.stringify(reports.at(-1)!.telemetry.misses),
+      );
+    } finally {
+      try {
+        await stagehand?.close();
+      } finally {
+        try {
+          await stagehandBrowser?.close();
+        } finally {
+          server.closeAllConnections();
+          await new Promise<void>((resolve) => server.close(() => resolve()));
+        }
+      }
+    }
+  }, 60_000);
+
   it("runs through a Stagehand session, in the page, closed shadow roots and frames", async () => {
     let port = 0;
     const server = createServer((request, response) => {
