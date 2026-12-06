@@ -103,16 +103,56 @@ describe("facade frame locator composition", () => {
     expect(snapshot).not.toHaveBeenCalled();
   });
 
-  it.each(["checked", "disabled", "selected", "expanded", "pressed", "includeHidden", "level"])(
-    "does not silently discard the %s role filter",
+  it("does not silently discard the includeHidden role filter", async () => {
+    const { page, locator } = await setup();
+    expect(() =>
+      page.frameLocator("#checkout").getByRole("checkbox", { includeHidden: true }),
+    ).toThrow("the includeHidden filter cannot be resolved");
+    expect(locator).not.toHaveBeenCalled();
+  });
+
+  it.each(["checked", "disabled", "selected", "expanded", "pressed", "level"])(
+    "does not silently discard the %s role filter without native role matching",
     async (name) => {
-      const { page, locator } = await setup();
-      expect(() =>
+      const { page, snapshot } = await setup();
+      await expect(
         page
           .frameLocator("#checkout")
-          .getByRole("checkbox", { [name]: name === "level" ? 2 : false }),
-      ).toThrow(`the ${name} filter cannot be resolved`);
-      expect(locator).not.toHaveBeenCalled();
+          .getByRole("checkbox", { [name]: name === "level" ? 2 : false })
+          .count(),
+      ).rejects.toThrow("state filters cannot be resolved from the frame accessibility snapshot");
+      expect(snapshot).not.toHaveBeenCalled();
     },
   );
+
+  it("resolves frame role queries with the SDK's native getByRole", async () => {
+    const { page, locator } = await setup();
+    const getByRole = vi.fn(() => ({ count: async () => 2 }));
+    locator.mockImplementation(
+      (selector: string) =>
+        ({
+          count: async () => 1,
+          click: async () => undefined,
+          fill: async () => undefined,
+          getByRole,
+          selector,
+        }) as never,
+    );
+    const outer = page.frameLocator("#outer").frameLocator("#checkout");
+    await expect(
+      outer.getByRole("checkbox", { name: "Agree", exact: true, checked: true }).count(),
+    ).resolves.toBe(2);
+    expect(locator).toHaveBeenCalledExactlyOnceWith("#outer >> #checkout");
+    expect(getByRole).toHaveBeenCalledExactlyOnceWith("checkbox", {
+      name: "Agree",
+      exact: true,
+      checked: true,
+    });
+    // A regular-expression name is not part of the SDK's getByRole, so it
+    // keeps the snapshot path.
+    await expect(
+      page.frameLocator("#checkout").getByRole("button", { name: /pay/iu }).count(),
+    ).resolves.toBe(0);
+    expect(getByRole).toHaveBeenCalledOnce();
+  });
 });

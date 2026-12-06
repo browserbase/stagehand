@@ -27,6 +27,7 @@ import type { StagehandCommandClient } from "@browserbasehq/stagehand-browser-ap
 import { Page } from "@browserbasehq/stagehand-browser-api/page";
 import { browserPlatform } from "@browserbasehq/stagehand-browser-api/platform";
 import type { HandlerContext, RPCRouter } from "./rpcRouter.js";
+import type { RoleMatchQuery } from "./understudy/roleMatchEvaluation.js";
 
 export type CallbackBatchFunction = (batch: CallbackStagehand, input: unknown) => unknown;
 
@@ -78,6 +79,11 @@ class InProcessCommandClient implements StagehandCommandClient {
 export type CallbackStagehand = {
   page: Page;
   evaluateWithShadowRoots(pageId: string, functionSource: string): Promise<unknown>;
+  evaluateWithRoleMatches(
+    pageId: string,
+    queries: RoleMatchQuery[],
+    functionSource: string,
+  ): Promise<unknown>;
   context: ExperimentalBatchBrowserContext;
   act(instruction: string | Action, options?: StagehandClientActOptions): Promise<unknown>;
   observe(instruction?: string, options?: StagehandClientObserveOptions): Promise<unknown>;
@@ -134,6 +140,16 @@ export function createCallbackBatchController(router: RPCRouter) {
         evaluateWithShadowRoots: async (pageId, functionSource) => {
           if (controller.signal.aborted) throw controller.signal.reason;
           const result = await router.runtime.evaluateWithShadowRoots(pageId, functionSource);
+          if (controller.signal.aborted) throw controller.signal.reason;
+          return result;
+        },
+        evaluateWithRoleMatches: async (pageId, queries, functionSource) => {
+          if (controller.signal.aborted) throw controller.signal.reason;
+          const result = await router.runtime.evaluateWithRoleMatches(
+            pageId,
+            queries,
+            functionSource,
+          );
           if (controller.signal.aborted) throw controller.signal.reason;
           return result;
         },

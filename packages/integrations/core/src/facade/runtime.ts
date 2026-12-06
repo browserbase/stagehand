@@ -18,6 +18,8 @@ type QueryStep =
       pressed?: boolean;
       includeHidden?: boolean;
       level?: number;
+      // Index into the native role matches the plan is evaluated with.
+      native?: number;
     }
   | {
       kind: "filter";
@@ -64,6 +66,7 @@ type RawLocator = {
   textContent(options?: LocatorTimeoutOptions): Promise<string>;
   scrollTo(percent: number, options?: LocatorTimeoutOptions): Promise<void>;
   centroid(options?: LocatorTimeoutOptions): Promise<{ x: number; y: number }>;
+  getByRole?(role: string, options?: Record<string, unknown>): RawLocator;
 };
 
 type CompatSelectOption =
@@ -130,10 +133,34 @@ type RawContext = {
   };
 };
 
+// A role query as the server's native role matching takes it: Chrome's
+// accessibility tree answers role, name and state (see queryNativeRoles).
+type NativeRoleQuery = {
+  role: string;
+  name?: string | { source: string; flags: string };
+  exact?: boolean;
+  checked?: boolean;
+  disabled?: boolean;
+  selected?: boolean;
+  expanded?: boolean;
+  pressed?: boolean;
+  level?: number;
+};
+
 type BatchStagehandRuntime = {
   page: RawPage;
   context: RawContext;
   evaluateWithShadowRoots?<Result>(pageId: string, functionSource: string): Promise<Result>;
+  /**
+   * Calls `function(shadowRoots, roleMatches)` in the page, where
+   * roleMatches[i] holds the elements Chrome exposes for queries[i]. Servers
+   * from before native role matching do not provide it.
+   */
+  evaluateWithRoleMatches?<Result>(
+    pageId: string,
+    queries: NativeRoleQuery[],
+    functionSource: string,
+  ): Promise<Result>;
 };
 
 export type PlaywrightCompatTelemetry = {
@@ -245,6 +272,21 @@ export async function createPlaywrightCompatRuntime(
           ((step.has && planHasRoleStep(step.has)) ||
             (step.hasNot && planHasRoleStep(step.hasNot)))),
     );
+
+  const nativeRoleQuery = (step: RoleStep): NativeRoleQuery => ({
+    role: step.role,
+    ...(step.name === undefined
+      ? {}
+      : step.name.kind === "regexp"
+        ? { name: { source: step.name.source, flags: step.name.flags } }
+        : { name: step.name.value, exact: step.name.exact }),
+    ...(step.checked === undefined ? {} : { checked: step.checked }),
+    ...(step.disabled === undefined ? {} : { disabled: step.disabled }),
+    ...(step.selected === undefined ? {} : { selected: step.selected }),
+    ...(step.expanded === undefined ? {} : { expanded: step.expanded }),
+    ...(step.pressed === undefined ? {} : { pressed: step.pressed }),
+    ...(step.level === undefined ? {} : { level: step.level }),
+  });
 
   const resolveRoleStepWithTree = (
     step: RoleStep,
@@ -366,6 +408,7 @@ export async function createPlaywrightCompatRuntime(
       strict?: boolean;
     },
     closedRoots: ShadowRoot[] = [],
+    roleMatches: Element[][] = [],
   ): Promise<QueryResult> {
     type QueryRoot = Document | Element | ShadowRoot;
 
@@ -692,6 +735,25 @@ export async function createPlaywrightCompatRuntime(
     };
     const descendants = (roots: QueryRoot[]): Element[] =>
       dedupe(roots.flatMap((root) => queryCssDeep(root, "*")));
+    // Hidden as Chrome's accessibility tree sees it: display:none or
+    // visibility:hidden, or aria-hidden on the element or a flat-tree ancestor
+    // other than body and the root element.
+    const hiddenFromAccessibility = (element: Element): boolean => {
+      if (getComputedStyle(element).visibility === "hidden") return true;
+      for (let node: Element | null = element; node;) {
+        if (getComputedStyle(node).display === "none") return true;
+        if (
+          node !== node.ownerDocument.body &&
+          node !== node.ownerDocument.documentElement &&
+          node.getAttribute("aria-hidden")?.trim().toLowerCase() === "true"
+        )
+          return true;
+        const parent: Node | null = node.assignedSlot ?? node.parentNode;
+        node =
+          parent instanceof ShadowRoot ? parent.host : parent instanceof Element ? parent : null;
+      }
+      return false;
+    };
 
     const resolve = (steps: QueryStep[], initialRoots: QueryRoot[] = [document]): Element[] => {
       let current: Element[] = [];
@@ -714,7 +776,15 @@ export async function createPlaywrightCompatRuntime(
             ),
           );
         } else if (step.kind === "role") {
+          const exposed =
+            step.native === undefined ? undefined : new Set(roleMatches[step.native] ?? []);
           current = descendants(roots).filter((element) => {
+            if (exposed) {
+              if (exposed.has(element)) return true;
+              // Chrome computes no role for an element it hides, so
+              // includeHidden matches hidden elements with the table below.
+              if (!step.includeHidden || !hiddenFromAccessibility(element)) return false;
+            }
             if (implicitRole(element) !== step.role) return false;
             if (!step.includeHidden && !visible(element)) return false;
             if (step.name && !matches(accessibleName(element), step.name)) return false;
@@ -954,7 +1024,7 @@ export async function createPlaywrightCompatRuntime(
 
   const buildQueryEvaluationExpression = (
     query: Parameters<typeof executeQueryInPage>[0],
-    shadowRootsExpression?: string,
+    argumentsExpression?: string,
   ): string => {
     const functionSource = JSON.stringify(Function.prototype.toString.call(executeQueryInPage));
     const querySource = JSON.stringify(query);
@@ -965,7 +1035,7 @@ export async function createPlaywrightCompatRuntime(
       }
       try {
         const execute = (0, eval)("(" + ${functionSource} + ")");
-        return await execute(${querySource}${shadowRootsExpression ? `, ${shadowRootsExpression}` : ""});
+        return await execute(${querySource}${argumentsExpression ? `, ${argumentsExpression}` : ""});
       } catch (error) {
         return {
           count: 0,
@@ -1700,7 +1770,14 @@ export async function createPlaywrightCompatRuntime(
     | { kind: "text"; matcher: JsonMatcher }
     | { kind: "attribute"; name: string; matcher: JsonMatcher }
     | { kind: "label"; matcher: JsonMatcher }
-    | { kind: "role"; role: string; name?: JsonMatcher };
+    | {
+        kind: "role";
+        role: string;
+        name?: JsonMatcher;
+        states?: Record<string, boolean | number>;
+      };
+
+  const ROLE_STATES = ["checked", "disabled", "selected", "expanded", "pressed", "level"];
 
   const LABEL_ROLES = new Set([
     "textbox",
@@ -1827,27 +1904,26 @@ export async function createPlaywrightCompatRuntime(
 
     getByRole(role: string, options: Record<string, unknown> = {}): CompatFrameScopedLocator {
       record("calls", "frameLocator.getByRole");
-      const unsupportedState = [
-        "checked",
-        "disabled",
-        "selected",
-        "expanded",
-        "pressed",
-        "includeHidden",
-        "level",
-      ].find((name) => options[name] !== undefined);
-      if (unsupportedState) {
+      if (options.includeHidden !== undefined) {
         return frameUnsupported(
           "getByRole",
-          `the ${unsupportedState} filter cannot be resolved from the frame accessibility snapshot`,
+          "the includeHidden filter cannot be resolved inside a frame",
         );
       }
+      const states = Object.fromEntries(
+        ROLE_STATES.flatMap((name) =>
+          typeof options[name] === "boolean" || typeof options[name] === "number"
+            ? [[name, options[name] as boolean | number]]
+            : [],
+        ),
+      );
       return this.scoped({
         kind: "role",
         role,
         ...(options.name === undefined
           ? {}
           : { name: matcher(options.name, options.exact === true) }),
+        ...(Object.keys(states).length > 0 ? { states } : {}),
       });
     }
 
@@ -2069,15 +2145,46 @@ export async function createPlaywrightCompatRuntime(
       return { xpaths, names };
     }
 
+    // A role query inside the frame through the SDK's own getByRole, which
+    // matches with Chrome's accessibility tree like the page-level steps.
+    // Regular-expression names and pages without it use the snapshot.
+    private nativeRoleLocator(): RawLocator | null {
+      const [query] = this.queries;
+      if (this.queries.length !== 1 || query?.kind !== "role" || query.name?.kind === "regexp")
+        return null;
+      if (this.state.rawPage.pageId === undefined) return null;
+      const frame = this.state.rawPage.locator(this.hops.join(" >> "));
+      if (typeof frame.getByRole !== "function") return null;
+      record("calls", "frameLocator.getByRole.native");
+      return frame.getByRole(query.role, {
+        ...(query.name ? { name: query.name.value, exact: query.name.exact } : {}),
+        ...query.states,
+      });
+    }
+
     private async resolve(options?: LocatorTimeoutOptions): Promise<FrameResolution> {
       const tail = this.selectorTail();
-      if (tail !== null) {
-        const raw = this.state.rawPage.locator([...this.hops, tail].join(" >> "));
-        const count = await raw.count(options);
-        if (this.nthIndex === undefined) return { raw, count, candidates: [] };
+      const direct =
+        tail !== null
+          ? this.state.rawPage.locator([...this.hops, tail].join(" >> "))
+          : this.nativeRoleLocator();
+      if (direct) {
+        const count = await direct.count(options);
+        if (this.nthIndex === undefined) return { raw: direct, count, candidates: [] };
         const index = this.nthIndex < 0 ? count + this.nthIndex : this.nthIndex;
         const within = index >= 0 && index < count;
-        return { raw: within ? raw.nth(index) : raw, count: within ? 1 : 0, candidates: [] };
+        return {
+          raw: within ? direct.nth(index) : direct,
+          count: within ? 1 : 0,
+          candidates: [],
+        };
+      }
+      const stateful = this.queries.find((query) => query.kind === "role" && query.states);
+      if (stateful) {
+        return frameUnsupported(
+          "getByRole",
+          "state filters cannot be resolved from the frame accessibility snapshot",
+        );
       }
       const { xpaths, names } = await this.resolveThroughAccessibilityTree();
       if (xpaths.length > 0) record("calls", "frameLocator.accessibilityTree");
@@ -2589,8 +2696,32 @@ export async function createPlaywrightCompatRuntime(
       execute: async (plan, operation, extra = {}) => {
         const run = async (steps: QueryStep[]): Promise<QueryResult> => {
           const query = { plan: steps, operation, ...extra };
-          const result =
-            stagehand.evaluateWithShadowRoots && page.pageId
+          const queries: NativeRoleQuery[] = [];
+          const indexRoleSteps = (current: QueryStep[]): QueryStep[] =>
+            current.map((step) => {
+              if (step.kind === "role") {
+                queries.push(nativeRoleQuery(step));
+                return { ...step, native: queries.length - 1 };
+              }
+              if (step.kind !== "filter") return step;
+              return {
+                ...step,
+                ...(step.has ? { has: indexRoleSteps(step.has) } : {}),
+                ...(step.hasNot ? { hasNot: indexRoleSteps(step.hasNot) } : {}),
+              };
+            });
+          const nativeQuery =
+            stagehand.evaluateWithRoleMatches && page.pageId && planHasRoleStep(steps)
+              ? { ...query, plan: indexRoleSteps(steps) }
+              : undefined;
+          if (nativeQuery) record("calls", "locator.getByRole.native");
+          const result = nativeQuery
+            ? await stagehand.evaluateWithRoleMatches!<QueryResult>(
+                page.pageId!,
+                queries,
+                `function(shadowRoots, roleMatches) { return ${buildQueryEvaluationExpression(nativeQuery, "shadowRoots, roleMatches")}; }`,
+              )
+            : stagehand.evaluateWithShadowRoots && page.pageId
               ? await stagehand.evaluateWithShadowRoots<QueryResult>(
                   page.pageId,
                   `function(shadowRoots) { return ${buildQueryEvaluationExpression(query, "shadowRoots")}; }`,
@@ -2614,6 +2745,9 @@ export async function createPlaywrightCompatRuntime(
           accessibilityFallbacks.set(cacheKey, { at: Date.now(), plan: resolved });
           return resolved;
         };
+        // Native matching already answers from Chrome's tree, so the snapshot
+        // fallback below is only for servers without it.
+        if (stagehand.evaluateWithRoleMatches && page.pageId) return run(plan);
         const hasRoleFilter = plan.some(
           (step) =>
             step.kind === "filter" &&
