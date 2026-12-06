@@ -17,7 +17,7 @@ interface TestFrame {
   getByRole(role: string, options?: Record<string, unknown>): TestLocator;
 }
 
-async function setup() {
+async function setup(extra: Record<string, unknown> = {}) {
   const clicks = vi.fn();
   const fills = vi.fn();
   const snapshot = vi.fn();
@@ -32,6 +32,7 @@ async function setup() {
     evaluate: async () => ({ width: 1280, height: 720 }),
     locator,
     snapshot,
+    ...extra,
   };
   const runtime = await createPlaywrightCompatRuntime({
     page: rawPage,
@@ -114,19 +115,18 @@ describe("facade frame locator composition", () => {
   it.each(["checked", "disabled", "selected", "expanded", "pressed", "level"])(
     "does not silently discard the %s role filter without native role matching",
     async (name) => {
-      const { page, snapshot } = await setup();
-      await expect(
+      const { page, locator } = await setup();
+      expect(() =>
         page
           .frameLocator("#checkout")
-          .getByRole("checkbox", { [name]: name === "level" ? 2 : false })
-          .count(),
-      ).rejects.toThrow("state filters cannot be resolved from the frame accessibility snapshot");
-      expect(snapshot).not.toHaveBeenCalled();
+          .getByRole("checkbox", { [name]: name === "level" ? 2 : false }),
+      ).toThrow(`the ${name} filter cannot be resolved from the frame accessibility snapshot`);
+      expect(locator).not.toHaveBeenCalled();
     },
   );
 
   it("resolves frame role queries with the SDK's native getByRole", async () => {
-    const { page, locator } = await setup();
+    const { page, locator } = await setup({ getByRole: vi.fn() });
     const getByRole = vi.fn(() => ({ count: async () => 2 }));
     locator.mockImplementation(
       (selector: string) =>
@@ -149,10 +149,13 @@ describe("facade frame locator composition", () => {
       checked: true,
     });
     // A regular-expression name is not part of the SDK's getByRole, so it
-    // keeps the snapshot path.
+    // keeps the snapshot path, where state filters are rejected up front.
     await expect(
       page.frameLocator("#checkout").getByRole("button", { name: /pay/iu }).count(),
     ).resolves.toBe(0);
     expect(getByRole).toHaveBeenCalledOnce();
+    expect(() =>
+      page.frameLocator("#checkout").getByRole("checkbox", { name: /pay/iu, checked: true }),
+    ).toThrow("the checked filter cannot be resolved from the frame accessibility snapshot");
   });
 });

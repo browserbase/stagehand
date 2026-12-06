@@ -28,6 +28,13 @@ export class ShadowRootEvaluationError extends Error {
   }
 }
 
+export class RoleMatchEvaluationError extends Error {
+  constructor(detail: string, options?: ErrorOptions) {
+    super(`Role matching failed: ${detail}`, options);
+    this.name = "RoleMatchEvaluationError";
+  }
+}
+
 export class ShadowRootEvaluationUnavailableError extends Error {
   constructor() {
     super("Shadow-root evaluation is unavailable");

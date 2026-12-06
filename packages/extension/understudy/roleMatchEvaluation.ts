@@ -1,4 +1,5 @@
 import type { Protocol } from "devtools-protocol";
+import { RoleMatchEvaluationError } from "../errors.js";
 import type { CDPSessionLike } from "./cdp.js";
 import type { Progress } from "./progress.js";
 import { queryNativeRoles, type NativeRoleQuery } from "./roleQuery.js";
@@ -7,6 +8,11 @@ import { closedShadowRootIds } from "./shadowRootEvaluation.js";
 export type RoleMatchQuery = Omit<NativeRoleQuery, "name"> & {
   name?: string | { source: string; flags: string };
 };
+
+// Up to this many matched elements are resolved by id, a few at a time; more
+// are joined through one capture of the document's elements.
+export const MAX_RESOLVED_ROLE_MATCHES = 64;
+const RESOLVE_CONCURRENCY = 8;
 
 const collectElements = `function(...closedRoots) {
   const closed = new Map(closedRoots.map((root) => [root.host, root]));
@@ -26,9 +32,10 @@ const collectElements = `function(...closedRoots) {
  * Calls `functionSource(closedShadowRoots, roleMatches)` in the document's
  * main world, where `roleMatches[i]` holds the document's elements (open and
  * closed shadow roots included) that Chrome's accessibility tree exposes for
- * `queries[i]`, as queryNativeRoles() matches them. The document's elements
- * are captured once and joined to the accessibility matches by backend node
- * id, so the cost does not grow with a lookup per element.
+ * `queries[i]`, as queryNativeRoles() matches them. Up to
+ * MAX_RESOLVED_ROLE_MATCHES matches are resolved by backend node id; more are
+ * joined by backend node id to one deep-serialized capture of the document's
+ * elements, as the SDK's chain resolver does for role queries.
  */
 export async function evaluateWithRoleMatches<Result>(
   session: CDPSessionLike,
@@ -38,83 +45,163 @@ export async function evaluateWithRoleMatches<Result>(
   progress: Progress,
 ): Promise<Result> {
   const objectGroup = `stagehand-role-match-${crypto.randomUUID()}`;
-  const send = <T>(method: string, params: object): Promise<T> =>
-    progress.run(method, () => session.send<T>(method, params));
+  let invalidated = false;
+  const destroyed = ({ executionContextId }: { executionContextId: number }) => {
+    if (executionContextId === contextId) invalidated = true;
+  };
+  const cleared = () => {
+    invalidated = true;
+  };
+  const check = () => {
+    progress.throwIfStopped();
+    if (invalidated) throw new Error("Role query execution context was destroyed");
+  };
+  const send = async <T>(method: string, params: object): Promise<T> => {
+    const response = await progress.run(method, () => session.send<T>(method, params));
+    check();
+    return response;
+  };
+  session.on("Runtime.executionContextDestroyed", destroyed);
+  session.on("Runtime.executionContextsCleared", cleared);
   try {
+    const [closedIds, matches] = await Promise.all([
+      closedShadowRootIds(session),
+      Promise.all(queries.map((query) => queryRole(session, contextId, query, progress))),
+    ]);
+    check();
     const roots: Array<{ objectId: string }> = [];
-    for (const backendNodeId of await closedShadowRootIds(session)) {
+    for (const backendNodeId of closedIds) {
       const { object } = await send<Protocol.DOM.ResolveNodeResponse>("DOM.resolveNode", {
         backendNodeId,
         objectGroup,
       });
-      if (!object.objectId) throw new Error("Missing closed shadow root handle");
+      if (!object.objectId) throw new RoleMatchEvaluationError("Missing closed shadow root handle");
       roots.push({ objectId: object.objectId });
     }
-    const captured = await send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
-      executionContextId: contextId,
-      functionDeclaration: collectElements,
-      arguments: roots,
-      objectGroup,
-      serializationOptions: {
-        serialization: "deep",
-        maxDepth: 2,
-        additionalParameters: { maxNodeDepth: 0 },
-      },
-    });
-    throwException(captured.exceptionDetails);
-    const serialized = captured.result.deepSerializedValue;
-    if (
-      !captured.result.objectId ||
-      serialized?.type !== "array" ||
-      !Array.isArray(serialized.value)
-    )
-      throw new Error("Role matching requires Chromium deep serialization with backend node IDs");
-    const candidates = new Map<number, number>();
-    serialized.value.forEach((entry: Protocol.Runtime.DeepSerializedValue, index: number) => {
-      const id = entry.type === "node" ? entry.value?.backendNodeId : undefined;
-      if (Number.isSafeInteger(id)) candidates.set(id, index);
-    });
 
-    const matches = await Promise.all(
-      queries.map(async ({ name, ...query }) => {
-        const nodes = await queryNativeRoles(
-          session,
-          contextId,
-          typeof name === "string" ? { ...query, name } : query,
-          progress,
+    const ids = [...new Set(matches.flat().map((node) => node.backendDOMNodeId!))];
+    const positions = new Map<number, number>();
+    const elements: Array<{ objectId: string }> = [];
+    let target: { objectId: string } | { executionContextId: number };
+    if (ids.length <= MAX_RESOLVED_ROLE_MATCHES) {
+      for (let start = 0; start < ids.length; start += RESOLVE_CONCURRENCY) {
+        const batch = ids.slice(start, start + RESOLVE_CONCURRENCY);
+        const resolved = await Promise.all(
+          batch.map((backendNodeId) =>
+            send<Protocol.DOM.ResolveNodeResponse>("DOM.resolveNode", {
+              backendNodeId,
+              executionContextId: contextId,
+              objectGroup,
+            }).then(
+              ({ object }) => object.objectId,
+              (error: unknown) => {
+                check();
+                // A node removed since the accessibility query matches nothing.
+                if (/no node/iu.test(error instanceof Error ? error.message : "")) return undefined;
+                throw error;
+              },
+            ),
+          ),
         );
-        if (name === undefined || typeof name === "string") return nodes;
-        const pattern = new RegExp(name.source, name.flags);
-        return nodes.filter((node) => {
-          pattern.lastIndex = 0;
-          return pattern.test(
-            String(node.name?.value ?? "")
-              .replace(/\s+/gu, " ")
-              .trim(),
-          );
+        batch.forEach((id, index) => {
+          const objectId = resolved[index];
+          if (!objectId) return;
+          positions.set(id, elements.length);
+          elements.push({ objectId });
         });
-      }),
-    );
-    const indices = matches.map((nodes) =>
-      nodes.flatMap((node) => candidates.get(node.backendDOMNodeId!) ?? []),
-    );
+      }
+      target = { executionContextId: contextId };
+    } else {
+      const captured = await send<Protocol.Runtime.CallFunctionOnResponse>(
+        "Runtime.callFunctionOn",
+        {
+          executionContextId: contextId,
+          functionDeclaration: collectElements,
+          arguments: roots,
+          objectGroup,
+          serializationOptions: {
+            serialization: "deep",
+            maxDepth: 2,
+            additionalParameters: { maxNodeDepth: 0 },
+          },
+        },
+      );
+      throwException(captured.exceptionDetails);
+      const serialized = captured.result.deepSerializedValue;
+      if (
+        !captured.result.objectId ||
+        serialized?.type !== "array" ||
+        !Array.isArray(serialized.value)
+      )
+        throw new RoleMatchEvaluationError(
+          "Role matching requires Chromium deep serialization with backend node IDs",
+        );
+      serialized.value.forEach((entry: Protocol.Runtime.DeepSerializedValue, index: number) => {
+        const id = entry.type === "node" ? entry.value?.backendNodeId : undefined;
+        if (Number.isSafeInteger(id)) positions.set(id, index);
+      });
+      target = { objectId: captured.result.objectId };
+    }
 
+    const indices = matches.map((nodes) =>
+      nodes.flatMap((node) => positions.get(node.backendDOMNodeId!) ?? []),
+    );
+    const pool = "objectId" in target ? "this" : "handles.slice(rootCount)";
     const response = await send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
-      objectId: captured.result.objectId,
-      functionDeclaration: `function(indices, ...roots) {
-          return (${functionSource})(roots, indices.map((list) => list.map((index) => this[index])));
-        }`,
-      arguments: [{ value: indices }, ...roots],
+      ...target,
+      functionDeclaration: `function(indices, rootCount, ...handles) {
+        const pool = ${pool};
+        return (${functionSource})(
+          handles.slice(0, rootCount),
+          indices.map((list) => list.map((index) => pool[index])),
+        );
+      }`,
+      arguments: [{ value: indices }, { value: roots.length }, ...roots, ...elements],
       awaitPromise: true,
       returnByValue: true,
     });
     throwException(response.exceptionDetails);
     return response.result.value as Result;
+  } catch (error) {
+    progress.throwIfStopped();
+    const message = error instanceof Error ? error.message : "";
+    if (invalidated || /execution context was destroyed|cannot find context/iu.test(message)) {
+      throw new RoleMatchEvaluationError("the execution context was destroyed", { cause: error });
+    }
+    throw error;
   } finally {
+    session.off("Runtime.executionContextDestroyed", destroyed);
+    session.off("Runtime.executionContextsCleared", cleared);
     await progress.cleanup(() => session.send("Runtime.releaseObjectGroup", { objectGroup }));
   }
 }
 
+async function queryRole(
+  session: CDPSessionLike,
+  contextId: Protocol.Runtime.ExecutionContextId,
+  { name, ...query }: RoleMatchQuery,
+  progress: Progress,
+): Promise<Protocol.Accessibility.AXNode[]> {
+  const nodes = await queryNativeRoles(
+    session,
+    contextId,
+    typeof name === "string" ? { ...query, name } : query,
+    progress,
+  );
+  if (name === undefined || typeof name === "string") return nodes;
+  const pattern = new RegExp(name.source, name.flags);
+  return nodes.filter((node) => {
+    pattern.lastIndex = 0;
+    return pattern.test(
+      String(node.name?.value ?? "")
+        .replace(/\s+/gu, " ")
+        .trim(),
+    );
+  });
+}
+
 function throwException(details?: Protocol.Runtime.ExceptionDetails): void {
-  if (details) throw new Error(details.exception?.description ?? details.text);
+  if (details) {
+    throw new RoleMatchEvaluationError(details.exception?.description ?? details.text);
+  }
 }

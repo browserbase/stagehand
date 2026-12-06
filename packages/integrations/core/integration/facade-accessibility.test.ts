@@ -57,7 +57,12 @@ type NativeFacade = {
 
 // A facade with the server's native role matching, run over a CDP session in
 // the page's main world.
-const nativeFacadeFor = async (page: Page, cdp: CDPSession): Promise<NativeFacade> => {
+const nativeFacadeFor = async (
+  page: Page,
+  cdp: CDPSession,
+  // The CDP session the role matching uses, to interpose on its commands.
+  session: unknown = cdp,
+): Promise<NativeFacade> => {
   const contexts = new Map<number, string>();
   cdp.on("Runtime.executionContextCreated", ({ context }) => {
     if (context.auxData?.isDefault) contexts.set(context.id, String(context.auxData.frameId));
@@ -84,7 +89,7 @@ const nativeFacadeFor = async (page: Page, cdp: CDPSession): Promise<NativeFacad
       const contextId = [...contexts].filter(([, frameId]) => frameId === mainFrameId).pop()?.[0];
       const progress = new Progress("role match", 0);
       try {
-        return await evaluateWithRoleMatches(cdp, contextId, source, queries, progress);
+        return await evaluateWithRoleMatches(session, contextId, source, queries, progress);
       } finally {
         progress.dispose();
       }
@@ -952,6 +957,33 @@ describe("facade getByRole with native role matching", () => {
       const inPage = await inPageFacadeFor(page);
       assert.deepEqual(await idsOf(inPage.getByRole("button")), ["close", "ghost"]);
       assert.deepEqual(await idsOf(inPage.getByRole("button", { name: "Close" })), []);
+    } finally {
+      await cdp.detach();
+      await page.close();
+    }
+  });
+
+  it("matches again when a navigation destroys the execution context mid-call", async () => {
+    const page = await browser.newPage();
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await page.setContent('<button id="old">Old</button>');
+      let navigations = 0;
+      // The first accessibility query navigates the page first, as a click
+      // that submits a form would while the next locator resolves.
+      const session = {
+        on: cdp.on.bind(cdp),
+        off: cdp.off.bind(cdp),
+        send: async (method: string, params?: object) => {
+          if (method === "Accessibility.queryAXTree" && navigations++ === 0) {
+            await page.goto('data:text/html,<button id="new">New</button>');
+          }
+          return cdp.send(method as never, params as never);
+        },
+      };
+      const { facade, runtime } = await nativeFacadeFor(page, cdp, session);
+      assert.deepEqual(await idsOf(facade.getByRole("button", { name: "New" })), ["new"]);
+      assert.equal(runtime.telemetry().misses["getByRole.native:contextDestroyed"], 1);
     } finally {
       await cdp.detach();
       await page.close();

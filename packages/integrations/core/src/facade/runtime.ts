@@ -98,6 +98,7 @@ type RawPage = {
   title(): Promise<string>;
   close(): Promise<void>;
   locator(selector: string): RawLocator;
+  getByRole?(role: string, options?: Record<string, unknown>): RawLocator;
   type(text: string, options?: { delay?: number }): Promise<void>;
   keyPress(key: string, options?: { delay?: number }): Promise<void>;
   click(x: number, y: number, options?: Record<string, unknown>): Promise<void>;
@@ -1779,6 +1780,11 @@ export async function createPlaywrightCompatRuntime(
 
   const ROLE_STATES = ["checked", "disabled", "selected", "expanded", "pressed", "level"];
 
+  // Stagehand pages with the SDK's getByRole() resolve frame role queries
+  // natively; other pages use the frame accessibility snapshot.
+  const hasNativeFrameRoles = (state: PageState): boolean =>
+    state.rawPage.pageId !== undefined && typeof state.rawPage.getByRole === "function";
+
   const LABEL_ROLES = new Set([
     "textbox",
     "searchbox",
@@ -1917,6 +1923,16 @@ export async function createPlaywrightCompatRuntime(
             : [],
         ),
       );
+      const [unsupportedState] = Object.keys(states);
+      if (
+        unsupportedState &&
+        (!hasNativeFrameRoles(this.state) || options.name instanceof RegExp)
+      ) {
+        return frameUnsupported(
+          "getByRole",
+          `the ${unsupportedState} filter cannot be resolved from the frame accessibility snapshot`,
+        );
+      }
       return this.scoped({
         kind: "role",
         role,
@@ -2152,7 +2168,7 @@ export async function createPlaywrightCompatRuntime(
       const [query] = this.queries;
       if (this.queries.length !== 1 || query?.kind !== "role" || query.name?.kind === "regexp")
         return null;
-      if (this.state.rawPage.pageId === undefined) return null;
+      if (!hasNativeFrameRoles(this.state)) return null;
       const frame = this.state.rawPage.locator(this.hops.join(" >> "));
       if (typeof frame.getByRole !== "function") return null;
       record("calls", "frameLocator.getByRole.native");
@@ -2715,12 +2731,26 @@ export async function createPlaywrightCompatRuntime(
               ? { ...query, plan: indexRoleSteps(steps) }
               : undefined;
           if (nativeQuery) record("calls", "locator.getByRole.native");
+          const evaluateNative = async (): Promise<QueryResult> => {
+            const source = `function(shadowRoots, roleMatches) { return ${buildQueryEvaluationExpression(nativeQuery!, "shadowRoots, roleMatches")}; }`;
+            for (let attempt = 1; ; attempt += 1) {
+              try {
+                return await stagehand.evaluateWithRoleMatches!<QueryResult>(
+                  page.pageId!,
+                  queries,
+                  source,
+                );
+              } catch (error) {
+                // A navigation can replace the document while roles are
+                // matched; match again in the new one.
+                const message = error instanceof Error ? error.message : String(error);
+                if (attempt >= 3 || !/execution context/iu.test(message)) throw error;
+                record("misses", "getByRole.native:contextDestroyed");
+              }
+            }
+          };
           const result = nativeQuery
-            ? await stagehand.evaluateWithRoleMatches!<QueryResult>(
-                page.pageId!,
-                queries,
-                `function(shadowRoots, roleMatches) { return ${buildQueryEvaluationExpression(nativeQuery, "shadowRoots, roleMatches")}; }`,
-              )
+            ? await evaluateNative()
             : stagehand.evaluateWithShadowRoots && page.pageId
               ? await stagehand.evaluateWithShadowRoots<QueryResult>(
                   page.pageId,
@@ -2747,7 +2777,8 @@ export async function createPlaywrightCompatRuntime(
         };
         // Native matching already answers from Chrome's tree, so the snapshot
         // fallback below is only for servers without it.
-        if (stagehand.evaluateWithRoleMatches && page.pageId) return run(plan);
+        if (stagehand.evaluateWithRoleMatches && page.pageId && planHasRoleStep(plan))
+          return run(plan);
         const hasRoleFilter = plan.some(
           (step) =>
             step.kind === "filter" &&
