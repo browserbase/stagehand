@@ -15,6 +15,9 @@ import { StagehandFacadeTools, type StagehandFacadeRunReport } from "../src/faca
 // (evaluateWithRoleMatches over a CDP session), as a Stagehand server does;
 // the last tests run the facade on a real Stagehand session, and cover the
 // in-page and snapshot path that servers without native matching still take.
+// The Stagehand-session tests use the extension built into
+// packages/sdk-ts/dist/extension, so run `pnpm build` first after changing
+// packages/extension.
 
 const { evaluateWithRoleMatches } = await import(
   new URL("../../../extension/understudy/roleMatchEvaluation.ts", import.meta.url).href
@@ -1157,18 +1160,27 @@ describe("facade getByRole with native role matching", () => {
       // waits for the batch deadline. A loss while the count itself runs is
       // reported, not retried, as for any page function.
       await tools.run(`await page.goto("${origin}/reloading");`);
+      // Batches of queries until one has succeeded and one resolution was
+      // retried, within a time cap, so a slow machine only takes longer.
       const startedAt = Date.now();
-      const outcomes = (await tools.run(`
-        const outcomes = [];
-        for (let i = 0; i < 40; i++) {
-          try {
-            outcomes.push(await page.getByRole("button", { name: "Stay" }).count());
-          } catch (error) {
-            outcomes.push(error.message);
-          }
-        }
-        return outcomes;
-      `)) as Array<number | string>;
+      const outcomes: Array<number | string> = [];
+      let retries = 0;
+      while (Date.now() - startedAt < 12_000 && !(retries > 0 && outcomes.includes(1))) {
+        outcomes.push(
+          ...((await tools.run(`
+            const outcomes = [];
+            for (let i = 0; i < 10; i++) {
+              try {
+                outcomes.push(await page.getByRole("button", { name: "Stay" }).count());
+              } catch (error) {
+                outcomes.push(error.message);
+              }
+            }
+            return outcomes;
+          `)) as Array<number | string>),
+        );
+        retries += reports.at(-1)!.telemetry.misses["getByRole.native:resolveRetry"] ?? 0;
+      }
       assert.ok(Date.now() - startedAt < 15_000, `took ${Date.now() - startedAt} ms`);
       for (const outcome of outcomes) {
         if (outcome !== 1)
@@ -1178,10 +1190,7 @@ describe("facade getByRole with native role matching", () => {
           );
       }
       assert.ok(outcomes.includes(1), JSON.stringify(outcomes));
-      assert.ok(
-        (reports.at(-1)!.telemetry.misses["getByRole.native:resolveRetry"] ?? 0) > 0,
-        JSON.stringify(reports.at(-1)!.telemetry.misses),
-      );
+      assert.ok(retries > 0, `no resolution was retried in ${outcomes.length} queries`);
     } finally {
       try {
         await stagehand?.close();

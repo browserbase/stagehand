@@ -1,5 +1,5 @@
 import type { Protocol } from "devtools-protocol";
-import { RoleMatchEvaluationError } from "../errors.js";
+import { RoleMatchEvaluationError, TimeoutError } from "../errors.js";
 import type { CDPSessionLike } from "./cdp.js";
 import type { Progress } from "./progress.js";
 import { queryNativeRoles, type NativeRoleQuery } from "./roleQuery.js";
@@ -36,6 +36,10 @@ const collectElements = `function(...closedRoots) {
  * MAX_RESOLVED_ROLE_MATCHES matches are resolved by backend node id; more are
  * joined by backend node id to one deep-serialized capture of the document's
  * elements, as the SDK's chain resolver does for role queries.
+ *
+ * `progress` must be owned by this call: losing the context while resolving
+ * aborts it, which would stop the caller's whole operation if it were shared.
+ * A deadline wins over a lost context and surfaces as its TimeoutError.
  */
 export async function evaluateWithRoleMatches<Result>(
   session: CDPSessionLike,
@@ -182,7 +186,12 @@ export async function evaluateWithRoleMatches<Result>(
     throwException(response.exceptionDetails, phase);
     return response.result.value as Result;
   } catch (error) {
-    if (!invalidated) progress.throwIfStopped();
+    try {
+      progress.throwIfStopped();
+    } catch (stopped) {
+      // A deadline is reported as such, never as a lost context to retry.
+      if (stopped instanceof TimeoutError || !invalidated) throw stopped;
+    }
     const message = error instanceof Error ? error.message : "";
     if (
       invalidated ||

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { RoleMatchEvaluationError } from "../errors.js";
+import { RoleMatchEvaluationError, TimeoutError } from "../errors.js";
 import { Progress } from "../understudy/progress.js";
 import {
   evaluateWithRoleMatches,
@@ -163,6 +163,27 @@ describe("main-world evaluation with native role matches", () => {
       name: "RoleMatchEvaluationError",
       phase: "resolve",
     });
+    expect(cdp.listeners()).toBe(0);
+  });
+
+  it("reports a deadline that passes before the context is lost as a timeout", async () => {
+    progress = new Progress("role match", 20);
+    const cdp = session([axNode(9, "Save")]);
+    cdp.send.mockImplementation(async (method: string, params?: Params) => {
+      if (method === "Accessibility.queryAXTree") return new Promise(() => {});
+      // The context is lost while the timed-out query releases its handles.
+      if (method === "Runtime.releaseObjectGroup")
+        cdp.emit("Runtime.executionContextDestroyed", { executionContextId: 3 });
+      return cdp.respond(method, params);
+    });
+    const result = evaluateWithRoleMatches(
+      cdp as never,
+      3,
+      "() => 1",
+      [{ role: "button" }],
+      progress,
+    );
+    await expect(result).rejects.toBeInstanceOf(TimeoutError);
     expect(cdp.listeners()).toBe(0);
   });
 
