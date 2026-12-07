@@ -595,12 +595,15 @@ export function createDecisionRequestResultSchema(
           }
           const scores = Object.values(probabilities);
           const total = scores.reduce((sum, probability) => sum + probability, 0);
+          // Rounding each value to two decimals can move the sum by 0.005 per criterion.
+          const tolerance = Math.max(0.01, 0.005 * scores.length);
           // Allow floating-point addition error at the inclusive rounding boundary.
-          if (Math.abs(total - 1) > 0.01 + Number.EPSILON * scores.length) {
+          if (Math.abs(total - 1) > tolerance + Number.EPSILON * scores.length) {
             context.addIssue({
               code: "custom",
               path: ["answers", id, "probabilities"],
-              message: "Choice probabilities must sum to 1 within a tolerance of 0.01",
+              message:
+                "Choice probabilities must sum to 1 within a tolerance of 0.005 per criterion (at least 0.01)",
             });
           }
           if (

@@ -191,5 +191,45 @@
       "firstName": 0.98
     },
     "error": "sum to 1"
+  },
+  {
+    "name": "six rounded sixths",
+    "criteria": ["a", "b", "c", "d", "e", "f"],
+    "choice": "a",
+    "probabilities": {
+      "a": 0.17,
+      "b": 0.17,
+      "c": 0.17,
+      "d": 0.17,
+      "e": 0.17,
+      "f": 0.17
+    }
+  },
+  {
+    "name": "six criteria rounded down",
+    "criteria": ["a", "b", "c", "d", "e", "f"],
+    "choice": "a",
+    "probabilities": {
+      "a": 0.17,
+      "b": 0.16,
+      "c": 0.16,
+      "d": 0.16,
+      "e": 0.16,
+      "f": 0.16
+    }
+  },
+  {
+    "name": "six criteria beyond the scaled tolerance",
+    "criteria": ["a", "b", "c", "d", "e", "f"],
+    "choice": "a",
+    "probabilities": {
+      "a": 0.2,
+      "b": 0.17,
+      "c": 0.17,
+      "d": 0.17,
+      "e": 0.17,
+      "f": 0.17
+    },
+    "error": "sum to 1"
   }
 ]
