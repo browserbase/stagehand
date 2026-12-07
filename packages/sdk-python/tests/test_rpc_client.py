@@ -1299,6 +1299,8 @@ async def test_decision_expiry_and_provider_self_cancellation_return_errors(
         response = await asyncio.wait_for(transport.outgoing.get(), 1)
         error = cast(JSON, response["error"])
         assert error["data"] == {"name": "TimeoutError" if timeout == 0 else "RuntimeError"}
+        if timeout == 0:
+            assert error["message"] == "Decision timed out after its 0ms budget"
         assert called is (timeout is None)
     finally:
         remove()

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import math
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 
@@ -26,6 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 class _PendingDecision:
     task: asyncio.Task[DecisionRequestResult]
     stopped: asyncio.Future[None]
+    remaining_timeout_ms: float | None = None
     error: Exception | None = None
 
     def cancel(self, error: Exception) -> None:
@@ -34,6 +36,13 @@ class _PendingDecision:
             if not self.stopped.done():
                 self.stopped.set_result(None)
             self.task.cancel()
+
+
+def _timed_out(remaining_timeout_ms: float | None) -> TimeoutError:
+    # Names the budget the request arrived with: what remained of the action's timeout.
+    if remaining_timeout_ms is None:
+        return TimeoutError("Decision timed out")
+    return TimeoutError(f"Decision timed out after its {math.ceil(remaining_timeout_ms)}ms budget")
 
 
 def _observe_result(task: asyncio.Task[DecisionRequestResult]) -> None:
@@ -74,11 +83,11 @@ def register_decision_handler(
         )
         callback_context = DecisionContext(context.request_id, deadline, loop.time)
         if callback_context.remaining_ms() == 0:
-            raise TimeoutError("Decision timed out")
+            raise _timed_out(params.remaining_timeout_ms)
 
         async def invoke() -> DecisionRequestResult:
             if callback_context.remaining_ms() == 0:
-                raise TimeoutError("Decision timed out")
+                raise _timed_out(params.remaining_timeout_ms)
             result = decide(
                 DecisionRequest(
                     tuple(part.root for part in params.state),
@@ -100,20 +109,22 @@ def register_decision_handler(
                 )
             return DecisionRequestResult.model_validate(dict(returned))
 
-        request = _PendingDecision(asyncio.create_task(invoke()), loop.create_future())
+        request = _PendingDecision(
+            asyncio.create_task(invoke()), loop.create_future(), params.remaining_timeout_ms
+        )
         request.task.add_done_callback(_observe_result)
         pending[context.request_id] = request
         timer = (
             None
             if params.remaining_timeout_ms is None
-            else loop.call_at(deadline, request.cancel, TimeoutError("Decision timed out"))
+            else loop.call_at(deadline, request.cancel, _timed_out(params.remaining_timeout_ms))
         )
         try:
             await asyncio.wait((request.task, request.stopped), return_when=asyncio.FIRST_COMPLETED)
             if request.error is not None:
                 raise request.error
             if callback_context.remaining_ms() == 0:
-                raise TimeoutError("Decision timed out")
+                raise _timed_out(params.remaining_timeout_ms)
             if request.task.cancelled():
                 raise RuntimeError("Decision callback was cancelled")
             validated = request.task.result()
@@ -170,7 +181,7 @@ def register_decision_handler(
         request = pending.get(params.request_id.root)
         if request is not None:
             request.cancel(
-                TimeoutError("Decision timed out")
+                _timed_out(request.remaining_timeout_ms)
                 if params.reason.value == "timeout"
                 else RuntimeError("Decision cancelled")
             )

@@ -277,7 +277,10 @@ describe("decision callback lifecycle", () => {
     expect(transport.sent).toEqual([
       expect.objectContaining({
         id: 0,
-        error: expect.objectContaining({ data: { name: "TimeoutError" } }),
+        error: expect.objectContaining({
+          message: "Decision timed out after its 50ms budget",
+          data: { name: "TimeoutError" },
+        }),
       }),
     ]);
     if (late === "resolve")
@@ -326,7 +329,11 @@ describe("decision callback lifecycle", () => {
       expect(transport.sent).toHaveLength(2);
       expect(transport.sent[0]).toMatchObject({
         id: 0,
-        error: { data: { name: reason === "timeout" ? "TimeoutError" : "AbortError" } },
+        error: {
+          // These requests arrived without a budget, so the message cannot name one.
+          message: reason === "timeout" ? "Decision timed out" : "Decision cancelled",
+          data: { name: reason === "timeout" ? "TimeoutError" : "AbortError" },
+        },
       });
       expect(transport.sent[1]).toMatchObject({
         id: 1,
@@ -371,7 +378,9 @@ describe("decision callback lifecycle", () => {
     registerDecisionHandler(expired.client, choose);
     await expired.send(1);
     expect(choose).not.toHaveBeenCalled();
-    expect(expired.transport.sent[0]).toMatchObject({ error: { data: { name: "TimeoutError" } } });
+    expect(expired.transport.sent[0]).toMatchObject({
+      error: { message: "Decision timed out after its 0ms budget", data: { name: "TimeoutError" } },
+    });
     expired.client.close();
     const long = setup(2_147_483_648);
     const started = Promise.withResolvers<void>();
