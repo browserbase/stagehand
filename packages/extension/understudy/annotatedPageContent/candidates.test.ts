@@ -56,7 +56,7 @@ describe("APC candidate preparation", () => {
     ).toEqual(["input_password"]);
   });
 
-  it("assigns deterministic operation-local IDs & keeps iframe hosts in their parent document", () => {
+  it("keeps iframe hosts in their parent document & gives each child document its own identity", () => {
     const main = button("Main");
     const child = button("Child");
     const nested = button("Nested");
@@ -82,8 +82,6 @@ describe("APC candidate preparation", () => {
     const result = prepareAnnotatedPageContent(content, progress);
     const buttons = result.nodes.filter((node) => node.actions.includes("click"));
     expect(buttons.map((node) => node.source)).toEqual([main, child, nested]);
-    expect(new Set(buttons.map((node) => node.id)).size).toBe(3);
-    expect(result.nodes.every((node) => /^[1-9]\d*$/.test(node.id))).toBe(true);
     expect(buttons.map((node) => node.document.id)).toEqual([
       "document-1",
       "document-2",
@@ -92,9 +90,6 @@ describe("APC candidate preparation", () => {
     expect(result.documents[1]!.owner!.source).toBe(iframe);
     expect(result.documents[1]!.owner!.document).toBe(result.documents[0]);
     expect(result.documents[2]!.data).toBeUndefined();
-    expect(result.nodes.map((node) => node.id)).toEqual(
-      prepareAnnotatedPageContent(content, progress).nodes.map((node) => node.id),
-    );
   });
 
   it("combines descendant text & associated labels without mixing frame-local node IDs", () => {

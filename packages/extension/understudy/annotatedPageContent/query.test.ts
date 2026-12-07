@@ -370,6 +370,37 @@ describe("scoped APC candidates", () => {
     expect(result.tree).not.toMatch(/SYSTEM|nested/);
   });
 
+  it("numbers only the targets, in page order, whatever the scope order", async () => {
+    content.rootNode = {
+      childrenNodes: [
+        {
+          contentAttributes: {
+            attributeType: "CONTENT_ATTRIBUTE_TEXT",
+            textData: { textContent: "a" },
+          },
+        },
+        control(1),
+        { childrenNodes: [control(2), { childrenNodes: [control(3)] }] },
+      ],
+    };
+    const result = await query([elementScope(main, 10), documentScope()]);
+    expect([...result.targetsById].map(([id, target]) => [id, target.backendNodeId])).toEqual([
+      ["2", 2],
+      ["3", 3],
+      ["1", 1],
+    ]);
+    expect(result.candidates.map(({ id }) => id)).toEqual(["2", "3", "1"]);
+    expect(
+      [...result.tree.matchAll(/^\s*\[(\d+)\] button_button: "Control (\d)"/gm)].map(
+        ([, id, control]) => [id, control],
+      ),
+    ).toEqual([
+      ["1", "1"],
+      ["2", "2"],
+      ["3", "3"],
+    ]);
+  });
+
   it("requires explicit scopes & does no capture for an empty list", async () => {
     await expect(
       queryAnnotatedPageContentCandidates(page, { operation: "click" } as never, progress),

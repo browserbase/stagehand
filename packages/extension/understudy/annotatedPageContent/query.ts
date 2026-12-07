@@ -59,7 +59,7 @@ export async function queryAnnotatedPageContentCandidates(
 
   const action = operationActions[options.operation];
   const eligibleNodes = prepared.nodes.filter((node) => node.actions.includes(action));
-  const result = buildCandidateResult(
+  const { idsByNode, ...result } = buildCandidateResult(
     eligibleNodes,
     frameIdsByDocument,
     membership,
@@ -73,7 +73,7 @@ export async function queryAnnotatedPageContentCandidates(
       prepared.nodes,
       frameIdsByDocument,
       membership,
-      result.targetsById,
+      idsByNode,
       progress,
     ),
   };
@@ -85,7 +85,7 @@ function buildCandidateResult(
   membership: ApcScopeMembership,
   frames: ApcFrameSnapshot,
   progress: Progress,
-): Omit<ApcCandidateResult, "tree"> {
+): Omit<ApcCandidateResult, "tree"> & { idsByNode: ReadonlyMap<PreparedApcNode, string> } {
   const resolvedCandidates: { node: PreparedApcNode; target: ElementChainTarget }[] = [];
   for (const node of eligibleNodes) {
     progress.throwIfStopped();
@@ -106,8 +106,7 @@ function buildCandidateResult(
     });
   }
 
-  const candidates: { id: string; description: string }[] = [];
-  const targetsById = new Map<string, ElementChainTarget>();
+  const included: typeof resolvedCandidates = [];
   const includedTargets = new Set<string>();
   for (const scope of membership.scopes) {
     for (const { node, target } of resolvedCandidates) {
@@ -116,9 +115,20 @@ function buildCandidateResult(
       const identity = `${target.frameId}:${target.backendNodeId}`;
       if (includedTargets.has(identity)) continue;
       includedTargets.add(identity);
-      candidates.push({ id: node.id, description: node.description });
-      targetsById.set(node.id, target);
+      included.push({ node, target });
     }
   }
-  return { candidates, targetsById };
+  // Number only the targets, in page order, so the IDs in the tree read 1, 2, 3 from the top.
+  const chosen = new Set(included.map(({ node }) => node));
+  const idsByNode = new Map<PreparedApcNode, string>();
+  for (const { node } of resolvedCandidates)
+    if (chosen.has(node)) idsByNode.set(node, String(idsByNode.size + 1));
+  return {
+    candidates: included.map(({ node }) => ({
+      id: idsByNode.get(node)!,
+      description: node.description,
+    })),
+    targetsById: new Map(included.map(({ node, target }) => [idsByNode.get(node)!, target])),
+    idsByNode,
+  };
 }

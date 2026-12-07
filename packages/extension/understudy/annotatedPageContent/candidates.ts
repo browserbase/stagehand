@@ -21,7 +21,6 @@ export type PreparedApcDocument = {
 };
 
 export type PreparedApcNode = {
-  id: string;
   source: ApcContentNode;
   document: PreparedApcDocument;
   parent?: PreparedApcNode;
@@ -82,7 +81,6 @@ export function prepareAnnotatedPageContent(
       continue;
     const index = nodes.length;
     const node: PreparedApcNode = {
-      id: String(index + 1),
       source: item.source,
       document: item.document,
       parent: item.parent === undefined ? undefined : nodes[item.parent],
