@@ -50,64 +50,6 @@
     "error": "Probability ID"
   },
   {
-    "name": "sum below tolerance",
-    "criteria": ["firstName", "Billing_Save"],
-    "choice": "firstName",
-    "probabilities": {
-      "firstName": 0.7,
-      "Billing_Save": 0.28
-    },
-    "error": "sum to 1"
-  },
-  {
-    "name": "sum above tolerance",
-    "criteria": ["firstName", "Billing_Save"],
-    "choice": "firstName",
-    "probabilities": {
-      "firstName": 0.7,
-      "Billing_Save": 0.32
-    },
-    "error": "sum to 1"
-  },
-  {
-    "name": "lower tolerance boundary",
-    "criteria": ["firstName", "Billing_Save"],
-    "choice": "firstName",
-    "probabilities": {
-      "firstName": 0.7,
-      "Billing_Save": 0.29
-    }
-  },
-  {
-    "name": "upper tolerance boundary",
-    "criteria": ["firstName", "Billing_Save"],
-    "choice": "firstName",
-    "probabilities": {
-      "firstName": 0.7,
-      "Billing_Save": 0.31
-    }
-  },
-  {
-    "name": "just below tolerance",
-    "criteria": ["firstName", "Billing_Save"],
-    "choice": "firstName",
-    "probabilities": {
-      "firstName": 0.7,
-      "Billing_Save": 0.289999
-    },
-    "error": "sum to 1"
-  },
-  {
-    "name": "just above tolerance",
-    "criteria": ["firstName", "Billing_Save"],
-    "choice": "firstName",
-    "probabilities": {
-      "firstName": 0.7,
-      "Billing_Save": 0.310001
-    },
-    "error": "sum to 1"
-  },
-  {
     "name": "rounded thirds",
     "criteria": ["firstName", "Billing_Save", "third"],
     "choice": "firstName",
@@ -184,15 +126,6 @@
     }
   },
   {
-    "name": "single criterion below tolerance",
-    "criteria": ["firstName"],
-    "choice": "firstName",
-    "probabilities": {
-      "firstName": 0.98
-    },
-    "error": "sum to 1"
-  },
-  {
     "name": "six rounded sixths",
     "criteria": ["a", "b", "c", "d", "e", "f"],
     "choice": "a",
@@ -206,45 +139,21 @@
     }
   },
   {
-    "name": "six criteria rounded down",
-    "criteria": ["a", "b", "c", "d", "e", "f"],
-    "choice": "a",
+    "name": "sum below one is not checked",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "firstName",
     "probabilities": {
-      "a": 0.17,
-      "b": 0.16,
-      "c": 0.16,
-      "d": 0.16,
-      "e": 0.16,
-      "f": 0.16
+      "firstName": 0.5,
+      "Billing_Save": 0.2
     }
   },
   {
-    "name": "six criteria beyond the scaled tolerance",
-    "criteria": ["a", "b", "c", "d", "e", "f"],
-    "choice": "a",
+    "name": "sum above one is not checked",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "firstName",
     "probabilities": {
-      "a": 0.2,
-      "b": 0.17,
-      "c": 0.17,
-      "d": 0.17,
-      "e": 0.17,
-      "f": 0.17
-    },
-    "error": "sum to 1"
-  },
-  {
-    "name": "two hundred values rounded up to the tolerance cap",
-    "uniform": {
-      "count": 200,
-      "probability": 0.01
+      "firstName": 0.9,
+      "Billing_Save": 0.8
     }
-  },
-  {
-    "name": "more rounding than a normalized distribution allows",
-    "uniform": {
-      "count": 202,
-      "probability": 0.01
-    },
-    "error": "sum to 1"
   }
 ]

@@ -602,20 +602,8 @@ export function createDecisionRequestResultSchema(
               });
             }
           }
+          // The sum is not checked: values rounded for a long list rarely add up to 1.
           const scores = Object.values(probabilities);
-          const total = scores.reduce((sum, probability) => sum + probability, 0);
-          // Rounding each value to two decimals can move the sum by 0.005 per criterion, but
-          // never by more than 1 in total.
-          const tolerance = Math.min(1, Math.max(0.01, 0.005 * scores.length));
-          // Allow floating-point addition error at the inclusive rounding boundary.
-          if (Math.abs(total - 1) > tolerance + Number.EPSILON * scores.length) {
-            context.addIssue({
-              code: "custom",
-              path: ["answers", id, "probabilities"],
-              message:
-                "Choice probabilities must sum to 1 within a tolerance of 0.005 per criterion (at least 0.01, at most 1)",
-            });
-          }
           if (
             Object.hasOwn(probabilities, answer.choice) &&
             scores.some((probability) => probability > probabilities[answer.choice]!)

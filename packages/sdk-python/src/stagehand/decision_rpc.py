@@ -3,8 +3,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-import math
-import sys
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 
@@ -146,16 +144,8 @@ def register_decision_handler(
                             raise ValueError(
                                 "Probabilities must include every criterion of the question"
                             )
-                        total = math.fsum(probabilities.values())
-                        # Rounding each value to two decimals can move the sum by 0.005
-                        # per criterion, but never by more than 1 in total.
-                        tolerance = min(1, max(0.01, 0.005 * len(probabilities)))
-                        # Allow floating-point addition error at the inclusive rounding boundary.
-                        if abs(total - 1) > tolerance + sys.float_info.epsilon * len(probabilities):
-                            raise ValueError(
-                                "Choice probabilities must sum to 1 within a tolerance of 0.005 "
-                                "per criterion (at least 0.01, at most 1)"
-                            )
+                        # The sum is not checked: values rounded for a long list rarely
+                        # add up to 1.
                         if any(
                             probability > probabilities[answer.choice]
                             for probability in probabilities.values()

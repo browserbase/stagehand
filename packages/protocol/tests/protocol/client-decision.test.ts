@@ -165,19 +165,7 @@ describe("client decision protocol", () => {
     expect(createDecisionRequestResultSchema(params).parse(result)).toEqual(result);
   });
 
-  it.each(
-    // A `uniform` case stands for that many criteria sharing one probability.
-    probabilityCases.map((testCase) => {
-      if (!("uniform" in testCase) || !testCase.uniform) return testCase;
-      const criteria = Array.from({ length: testCase.uniform.count }, (_, index) => `c${index}`);
-      return {
-        ...testCase,
-        criteria,
-        choice: criteria[0]!,
-        probabilities: Object.fromEntries(criteria.map((id) => [id, testCase.uniform.probability])),
-      };
-    }),
-  )("validates choice distributions: $name", (testCase) => {
+  it.each(probabilityCases)("validates choice distributions: $name", (testCase) => {
     const params = DecisionRequestParamsSchema.parse({
       state: [{ type: "text", text: "Page" }],
       questions: {
