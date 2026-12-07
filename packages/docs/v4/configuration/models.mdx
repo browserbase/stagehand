@@ -1197,6 +1197,272 @@ defer func() { err = errors.Join(err, client.Close(ctx)) }()
 </Step>
 </Steps>
 </Accordion>
+<Accordion title="Inference.net (OpenAI-compatible)">
+
+Use [Inference.net](https://inference.net) open-weight models (such as `deepseek-v4.1-flash-1017` or `moonshotai/kimi-k3.1-pro`) by pointing the OpenAI SDK at `https://api.inference.net/v1` inside a custom generate callback.
+
+<Steps>
+<Step title="Install dependencies">
+Install the OpenAI SDK for your language.
+
+<Tabs>
+<Tab title="TypeScript">
+```bash
+pnpm add openai
+# npm install openai
+# yarn add openai
+# bun add openai
+```
+</Tab>
+
+<Tab title="Python">
+```bash
+pip install openai
+```
+</Tab>
+
+<Tab title="Go">
+```bash
+go get github.com/openai/openai-go
+```
+</Tab>
+</Tabs>
+</Step>
+
+<Step title="Write the generate callback">
+
+<Tabs>
+<Tab title="TypeScript">
+```typescript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  apiKey: process.env.INFERENCE_API_KEY,
+  baseURL: "https://api.inference.net/v1",
+});
+
+type LLMContentBlock =
+  | { type: "text"; text: string }
+  | { type: "image"; data: string; mimeType: string };
+
+type LLMGenerateParams = {
+  messages: Array<{
+    role: "user" | "assistant";
+    content: LLMContentBlock | LLMContentBlock[];
+  }>;
+  systemPrompt?: string;
+  temperature?: number;
+  responseFormat?:
+    | { type: "text" }
+    | { type: "json_schema"; name: string; schema: unknown };
+};
+
+function chatContent(content: LLMContentBlock | LLMContentBlock[]) {
+  const blocks = Array.isArray(content) ? content : [content];
+  return blocks.map((block) =>
+    block.type === "text"
+      ? { type: "text" as const, text: block.text }
+      : {
+          type: "image_url" as const,
+          image_url: { url: `data:${block.mimeType};base64,${block.data}` },
+        },
+  );
+}
+
+async function generateWithInferenceNet(params: LLMGenerateParams) {
+  if (params.responseFormat?.type !== "json_schema") {
+    throw new TypeError("Stagehand only issues structured generations");
+  }
+
+  const messages: OpenAI.ChatCompletionMessageParam[] = [
+    ...(params.systemPrompt
+      ? [{ role: "system" as const, content: params.systemPrompt }]
+      : []),
+    ...params.messages.map((message) => ({
+      role: message.role,
+      content:
+        message.role === "assistant"
+          ? (Array.isArray(message.content) ? message.content : [message.content])
+              .filter((b): b is { type: "text"; text: string } => b.type === "text")
+              .map((b) => b.text)
+              .join("\n")
+          : chatContent(message.content),
+    })),
+  ];
+
+  const response = await client.chat.completions.create({
+    model: "deepseek-v4.1-flash-1017",
+    messages,
+    temperature: params.temperature,
+    response_format: {
+      type: "json_schema",
+      json_schema: {
+        name: params.responseFormat.name,
+        schema: params.responseFormat.schema as Record<string, unknown>,
+        strict: true,
+      },
+    },
+  });
+
+  const text = response.choices[0]?.message?.content ?? "{}";
+  return {
+    role: "assistant",
+    content: { type: "text", text },
+    outputFormat: "json_schema",
+    structuredContent: JSON.parse(text),
+  };
+}
+```
+</Tab>
+
+<Tab title="Python">
+```python
+import json
+import os
+
+from openai import AsyncOpenAI
+
+from stagehand import LLMStructuredGenerateResult
+
+client = AsyncOpenAI(
+    api_key=os.environ["INFERENCE_API_KEY"],
+    base_url="https://api.inference.net/v1",
+)
+
+def chat_part(block):
+    if block.root.type == "text":
+        return {"type": "text", "text": block.root.text}
+    return {
+        "type": "image_url",
+        "image_url": {"url": f"data:{block.root.mime_type};base64,{block.root.data}"},
+    }
+
+def chat_content(message):
+    blocks = message.content if isinstance(message.content, list) else [message.content]
+    if message.role.value == "assistant":
+        return "\n".join(b.root.text for b in blocks if b.root.type == "text")
+    return [chat_part(block) for block in blocks]
+
+async def generate_with_inference_net(params):
+    response_format = params.response_format
+    messages = []
+    if params.system_prompt:
+        messages.append({"role": "system", "content": params.system_prompt})
+    for message in params.messages:
+        messages.append({"role": message.role.value, "content": chat_content(message)})
+
+    response = await client.chat.completions.create(
+        model="deepseek-v4.1-flash-1017",
+        messages=messages,
+        temperature=params.temperature,
+        response_format={
+            "type": "json_schema",
+            "json_schema": {
+                "name": response_format.name,
+                "schema": response_format.schema_.model_dump(),
+                "strict": True,
+            },
+        },
+    )
+
+    text = response.choices[0].message.content or "{}"
+    return LLMStructuredGenerateResult.model_validate({
+        "role": "assistant",
+        "content": {"type": "text", "text": text},
+        "output_format": "json_schema",
+        "structured_content": json.loads(text),
+    })
+```
+</Tab>
+
+<Tab title="Go">
+```go
+// Configure openai.NewClient with:
+//   option.WithAPIKey(os.Getenv("INFERENCE_API_KEY")),
+//   option.WithBaseURL("https://api.inference.net/v1"),
+func generateWithInferenceNet(
+	ctx context.Context,
+	params stagehand.LLMGenerateParams,
+) (stagehand.LLMGenerateResult, error) {
+	request, ok := params.AsStructured()
+	if !ok {
+		return stagehand.LLMGenerateResult{}, errors.New("Stagehand only issues structured generations")
+	}
+
+	text, err := callInferenceNet(ctx, callInferenceNetInput{
+		Model:        "deepseek-v4.1-flash-1017",
+		SystemPrompt: request.SystemPrompt,
+		Messages:     request.Messages,
+		Temperature:  request.Temperature,
+		SchemaName:   request.ResponseFormat.Name,
+		Schema:       request.ResponseFormat.Schema,
+	})
+	if err != nil {
+		return stagehand.LLMGenerateResult{}, err
+	}
+
+	return stagehand.StructuredGenerateResult(stagehand.LLMStructuredGenerateResult{
+		Role:              stagehand.LLMRoleAssistant,
+		Content:           stagehand.LLMMessageContent{stagehand.TextContentBlock(stagehand.LLMTextContent{Text: text})},
+		StructuredContent: json.RawMessage(text),
+	}), nil
+}
+```
+</Tab>
+</Tabs>
+
+</Step>
+
+<Step title="Pass the callback to Stagehand">
+
+<Tabs>
+<Tab title="TypeScript">
+```typescript
+const stagehand = await Stagehand.create({
+  browser: await browserbase.launch({ apiKey: process.env.BROWSERBASE_API_KEY }),
+  model: { generate: generateWithInferenceNet },
+});
+```
+</Tab>
+
+<Tab title="Python">
+```python
+browser = await browserbase.launch(api_key=os.environ["BROWSERBASE_API_KEY"])
+
+stagehand = await Stagehand.create(
+    browser=browser,
+    model=generate_with_inference_net,
+)
+```
+</Tab>
+
+<Tab title="Go">
+```go
+apiKey := os.Getenv("BROWSERBASE_API_KEY")
+
+browser, err := stagehand.LaunchBrowserbase(ctx, stagehand.BrowserbaseLaunchOptions{
+	APIKey: apiKey,
+})
+if err != nil {
+	return err
+}
+
+client, err := stagehand.Create(ctx, stagehand.CreateOptions{
+	Browser:  browser,
+	Generate: generateWithInferenceNet,
+})
+if err != nil {
+	return err
+}
+defer func() { err = errors.Join(err, client.Close(ctx)) }()
+```
+</Tab>
+</Tabs>
+
+See the [Inference.net documentation](https://inference.net/docs) for available model IDs and API keys.
+</Step>
+</Steps>
+</Accordion>
 <Accordion title="All providers">
 
 The pattern is the same for every provider: implement one function, wire it in, done. Your callback never crosses the wire; Stagehand records only that the model lives on the client and calls back to you over the same connection.
