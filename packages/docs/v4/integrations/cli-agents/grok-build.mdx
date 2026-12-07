@@ -1,33 +1,24 @@
 ---
 title: "Grok Build (Cursor)"
-description: "Give a Grok Build agent persistent Stagehand browser tools over MCP/stdio."
+description: "Give Grok Build browser access with the Browse plugin or the Stagehand MCP server."
 ---
 
-<Note>
-**Using Grok Build interactively?** Install the `browse` CLI and skill instead of cloning this repository:
+Install and sign in to the [unified Grok Build CLI](https://docs.grok.com/build/whats-new). Run `grok --version` and check that the version starts with `2.`.
+
+## Browse plugin
+
+Install the `browse` CLI and the Browserbase plugin. The plugin teaches Grok Build how to use `browse`:
 
 ```bash
 npm install -g browse
-npx skills add browserbase/stagehand --skill browse
+grok plugin install browserbase/browse-plugin --trust
 ```
 
-The CLI gives your agent a local browser with no API keys required. You can also install the [Browserbase plugin](https://cursor.com/marketplace/browserbase) in the Agents Window or run `grok plugin install browserbase/browse-plugin --trust` in the terminal.
-</Note>
+Start a new `grok` session and ask it to open `https://example.com` with `browse` in a local browser. Local browsing requires Node.js 22.18 or newer and Chrome or Chromium. You can also find the [Browserbase plugin](https://cursor.com/marketplace/browserbase) in the Agents Window.
 
-The Grok Build integration connects the [Grok Build TypeScript SDK](https://docs.grok.com/build/agents-window/sdk/typescript) to the Stagehand facade over MCP/stdio. The SDK is published as `@cursor/sdk` and uses `CURSOR_API_KEY`. One server process owns the browser, so page state survives across `run`, `snapshot`, and `screenshot` calls.
+## Connect the Grok Build terminal
 
-<Note>
-Stagehand ships this example from the repository.
-</Note>
-
-## Prerequisites
-
-- Node.js 24 or newer
-- pnpm 11.11.0
-- A Grok Build user or service-account API key
-- A current Google Chrome installation for local browser mode
-
-## Quickstart
+Connect Grok Build directly to the Stagehand MCP server to use `run`, `snapshot`, and `screenshot`. The server keeps the browser session open across tool calls. You need Node.js 24 or newer, pnpm 11.11.0, and Google Chrome for local browser mode.
 
 <Steps>
   <Step title="Clone and build Stagehand">
@@ -35,69 +26,33 @@ Stagehand ships this example from the repository.
 git clone https://github.com/browserbase/stagehand.git
 cd stagehand
 pnpm install --frozen-lockfile
-pnpm exec turbo run build \
-  --filter @browserbasehq/stagehand-integrations-cursor
+pnpm exec turbo run build --filter @browserbasehq/stagehand-integrations
 ```
   </Step>
-  <Step title="Configure the Grok Build agent">
-Create a user API key in the Grok Build dashboard or a service-account key in your team settings, then export it:
+  <Step title="Start Grok Build">
+The [project-scoped `.grok/config.toml`](https://docs.grok.com/build/features/mcp-servers#project-scope) points to the Stagehand MCP server. Start Grok Build from the integration directory:
 
 ```bash
-export CURSOR_API_KEY="your-grok-build-api-key"
-```
-
-Stagehand sets `composer-2.5` as the default for this example. Set `CURSOR_STAGEHAND_MODEL` to another model ID available to your Grok Build account when needed.
-  </Step>
-  <Step title="Choose the browser">
-The example defaults to Browserbase when `BROWSERBASE_API_KEY` is set, otherwise it uses local Chrome:
-
-```bash
-export STAGEHAND_BROWSER="browserbase"
-export BROWSERBASE_API_KEY="your-browserbase-api-key"
-```
-  </Step>
-  <Step title="Run a browser task">
-```bash
-pnpm --dir packages/integrations/cursor start -- \
-  "Open https://example.com, snapshot it, and report the heading."
-```
-  </Step>
-</Steps>
-
-## Configuration
-
-| Variable | Purpose |
-| --- | --- |
-| `CURSOR_API_KEY` | Grok Build user or service-account key. The example does not forward it to the MCP child. |
-| `CURSOR_STAGEHAND_MODEL` | Optional Grok Build model ID. Defaults to `composer-2.5`. |
-| `STAGEHAND_BROWSER` | Select `local` or `browserbase`. Defaults to Browserbase when `BROWSERBASE_API_KEY` is set, otherwise local. |
-| `BROWSERBASE_API_KEY` | Required for Browserbase. |
-| `BROWSERBASE_PROJECT_ID` | Optional Browserbase project ID. |
-| `STAGEHAND_MODEL_NAME` | Optional model for Stagehand AI methods called inside `run`. |
-| `STAGEHAND_MODEL_API_KEY` | Required with `STAGEHAND_MODEL_NAME`. |
-
-## Keep the browser session alive
-
-The example uses one MCP process for the full SDK run. It disables ambient SDK settings and enables only the SDK's `mcp` capability. The agent loop runs locally and Grok Build hosts model inference.
-
-The MCP child receives Stagehand and Browserbase configuration plus the process values needed to launch Node. The Grok Build API key stays in the SDK process. A termination signal cancels the run before the adapter disposes of the agent and removes the temporary workspace.
-
-## Connect the Grok Build terminal
-
-Build the integration as shown above. Its project-scoped `.grok/config.toml` points to the facade server relative to the example directory. Start `grok` there:
-
-```bash
-cd packages/integrations/cursor
+cd packages/integrations/grok-build
 grok mcp list
 grok
 ```
 
-Sign in with your Grok Build account and trust the project when prompted. Open `/mcps` in the terminal to check that the Stagehand server is available. The facade defaults to local Chrome and selects Browserbase when `BROWSERBASE_API_KEY` is set. Set `STAGEHAND_BROWSER` explicitly to choose either backend.
+Trust the project when prompted, then open `/mcps` to check that the Stagehand server is available.
+  </Step>
+  <Step title="Try a browser task">
+```text
+Use Stagehand to open https://example.com, take a snapshot and a screenshot, and report the page title.
+```
+
+The server defaults to local Chrome and selects Browserbase when `BROWSERBASE_API_KEY` is set. Set `STAGEHAND_BROWSER` to `local` or `browserbase` to choose a backend explicitly. Export browser settings before starting Grok Build.
+  </Step>
+</Steps>
 
 <Warning>
 `run` executes model-authored JavaScript in the browser. Use Browserbase for untrusted tasks and review the [integration security boundary](/v4/integrations/cli-agents/overview#security-boundary).
 </Warning>
 
-<Card title="Grok Build integration source" icon="github" href="https://github.com/browserbase/stagehand/tree/main/packages/integrations/cursor">
-  Read the isolated agent setup, MCP mount, lifecycle handling, and unit tests.
+<Card title="Grok Build integration source" icon="github" href="https://github.com/browserbase/stagehand/tree/main/packages/integrations/grok-build">
+  View the project MCP configuration and browser tool instructions.
 </Card>

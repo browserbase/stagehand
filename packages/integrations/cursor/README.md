@@ -61,19 +61,6 @@ The MCP child receives only non-empty `STAGEHAND_*` and `BROWSERBASE_*` variable
 key and unrelated host secrets remain in the agent process. `SIGINT` and `SIGTERM` cancel the
 active SDK run before the agent, MCP process, and temporary workspace are cleaned up.
 
-## Connect the Grok Build terminal
-
-Build this package as shown above, then start the [unified Grok Build CLI](https://docs.grok.com/build/overview)
-in this directory. Its project-local `.grok/config.toml` points to the same facade server.
-
-```bash
-cd packages/integrations/cursor
-grok mcp list
-grok
-```
-
-Sign in and trust the project when prompted. Open `/mcps` to check the Stagehand server. Choose local Chrome or Browserbase using the same browser variables listed above.
-
 ## Security model
 
 The `run` tool executes model-authored JavaScript inside the Stagehand browser extension's service

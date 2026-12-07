@@ -1,6 +1,3 @@
-[mcp]
-max_output_bytes = 2000000
-
 [mcp_servers.stagehand]
 command = "node"
 args = ["../core/dist/facade/stdio-server.mjs"]
