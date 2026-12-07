@@ -3,6 +3,7 @@ packages:
   - packages/shared/*
   - packages/integrations/*
   - packages/integrations/eve/harness
+  - packages/integrations/grok-build/harness
   - packages/examples/cookbooks/*/typescript
 
 # Only explicit workspace: dependencies should resolve to local packages.

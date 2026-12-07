@@ -1,5 +1,5 @@
 {
-  "name": "@browserbasehq/stagehand-integrations-cursor",
+  "name": "@browserbasehq/stagehand-integrations-grok-build-harness",
   "version": "4.0.7",
   "private": true,
   "description": "Grok Build TypeScript SDK adapter for Stagehand evals",
@@ -15,7 +15,7 @@
   },
   "scripts": {
     "build": "tsdown",
-    "test": "pnpm -w exec turbo run build --filter @browserbasehq/stagehand-integrations-cursor && vitest run",
+    "test": "pnpm -w exec turbo run build --filter @browserbasehq/stagehand-integrations-grok-build-harness && vitest run",
     "test:unit": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
