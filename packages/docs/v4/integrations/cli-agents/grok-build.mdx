@@ -1,24 +1,26 @@
 ---
 title: "Grok Build (Cursor)"
-description: "Give Grok Build browser access with the Browse plugin or the Stagehand MCP server."
+description: "Give a Grok Build agent persistent Stagehand browser tools over MCP/stdio."
 ---
 
 Install and sign in to the [unified Grok Build CLI](https://docs.grok.com/build/whats-new). Run `grok --version` and check that the version starts with `2.`.
 
-## Browse plugin
-
-Install the `browse` CLI and the Browserbase plugin. The plugin teaches Grok Build how to use `browse`:
+<Note>
+**Using Grok Build interactively?** Add browser access with the `browse` CLI and Browserbase plugin:
 
 ```bash
 npm install -g browse
 grok plugin install browserbase/browse-plugin --trust
 ```
 
-Start a new `grok` session and ask it to open `https://example.com` with `browse` in a local browser. Local browsing requires Node.js 22.18 or newer and Chrome or Chromium. You can also find the [Browserbase plugin](https://cursor.com/marketplace/browserbase) in the Agents Window.
+Start a new `grok` session and ask it to open `https://example.com` with `browse` in a local browser. Local browsing works without a Browserbase API key. It requires Node.js 22.18 or newer and Chrome or Chromium. You can also find the [Browserbase plugin](https://cursor.com/marketplace/browserbase) in the Agents Window.
+</Note>
+
+Follow the MCP setup below when you want Grok Build to call Stagehand's `run`, `snapshot`, and `screenshot` tools directly. One server process keeps the browser session open across tool calls.
 
 ## Connect the Grok Build terminal
 
-Connect Grok Build directly to the Stagehand MCP server to use `run`, `snapshot`, and `screenshot`. The server keeps the browser session open across tool calls. You need Node.js 24 or newer, pnpm 11.11.0, and Google Chrome for local browser mode.
+You need Node.js 24 or newer, pnpm 11.11.0, and Google Chrome for local browser mode.
 
 <Steps>
   <Step title="Clone and build Stagehand">
