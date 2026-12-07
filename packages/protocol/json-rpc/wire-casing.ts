@@ -2,6 +2,10 @@ import camelcaseKeys from "camelcase-keys";
 import snakecaseKeys from "snakecase-keys";
 import { z } from "zod/v4";
 
+// Wire keys are ASCII protocol identifiers, so case them the same way in every locale.
+// Without this, a Turkish or Azerbaijani host turns `pageId` into `page_ıd`.
+const snakecaseParsingOptions = { locale: false } as const;
+
 const defaultOpaqueKeys = new Set([
   "headers",
   "variables",
@@ -50,6 +54,7 @@ export function encodeWireValue(value: unknown, options: WireCasingOptions = {})
     isCaseable(value)
       ? snakecaseKeys(value, {
           deep: true,
+          parsingOptions: snakecaseParsingOptions,
           shouldRecurse: (key) => !opaqueKeys.has(String(key)),
         })
       : value,
@@ -93,14 +98,20 @@ export function toWireJsonSchema(
 
 function toWirePropertyName(key: string): string {
   if (key.startsWith("$") || key.startsWith("_")) return key;
-  return Object.keys(snakecaseKeys({ [key]: null }, { deep: false }))[0] ?? key;
+  return (
+    Object.keys(
+      snakecaseKeys({ [key]: null }, { deep: false, parsingOptions: snakecaseParsingOptions }),
+    )[0] ?? key
+  );
 }
 
 function findOpaquePaths(value: unknown, options: WireCasingOptions = {}): string[] {
   const paths: string[] = [];
   const opaqueKeys = new Set(
     Object.keys(
-      snakecaseKeys(Object.fromEntries([...resolveOpaqueKeys(options)].map((key) => [key, null]))),
+      snakecaseKeys(Object.fromEntries([...resolveOpaqueKeys(options)].map((key) => [key, null])), {
+        parsingOptions: snakecaseParsingOptions,
+      }),
     ),
   );
 
@@ -143,6 +154,7 @@ function preserveApiAcronyms(
         Object.fromEntries(
           [...defaultOpaqueKeys, ...additionalOpaqueKeys].map((key) => [key, null]),
         ),
+        { parsingOptions: snakecaseParsingOptions },
       ),
     ),
   );
