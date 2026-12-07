@@ -215,7 +215,10 @@ export async function createPlaywrightCompatRuntime(
       const line = rawLine.match(/^\s*\[([^\]]+)\]\s+(.*)$/u);
       if (!line) continue;
       let rest = line[2] ?? "";
-      rest = rest.replace(/(?:\s\[(?:selected|checked|format: [^\]]*)\])+$/u, "");
+      rest = rest.replace(
+        /(?:\s\[(?:selected|checked|paused|playing|muted|format: [^\]]*)\])+$/u,
+        "",
+      );
       // Trailing ` = "value"` or ` = 3` rendered by formatValue.
       rest = rest.replace(/ = (?:"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)$/u, "");
       const separator = rest.indexOf(": ");
