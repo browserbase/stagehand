@@ -1767,7 +1767,19 @@ setting them to null. Criterion descriptions may be null. In Python, use snake_c
 protocol fields such as `input_tokens`. IDs used as map keys and keys inside
 `diagnostics` are preserved unchanged in both languages.
 
-Python callbacks return a `DecisionResult` model. For the request above:
+`usage` (`DecisionUsage` in Python) accepts these token counts. Each is a non-negative
+integer; report only the ones your provider measures.
+
+| TypeScript | Python |
+| --- | --- |
+| `inputTokens` | `input_tokens` |
+| `outputTokens` | `output_tokens` |
+| `totalTokens` | `total_tokens` |
+| `reasoningTokens` | `reasoning_tokens` |
+| `cachedInputTokens` | `cached_input_tokens` |
+
+Python callbacks return a `DecisionResult` model, or a plain dict with the same fields.
+For the request above:
 
 ```python
 from stagehand import DecisionResult
@@ -1828,6 +1840,10 @@ const stagehand = await Stagehand.create({
 ```
 
 `context` provides `requestId`, `signal`, and `remainingMs()`.
+
+`decisionModel` can also be an instance of your own class. Stagehand calls `decide` on that
+object, so the method can use `this` and the instance can hold other fields, such as a
+provider client.
 
 </Tab>
 <Tab title="Python">
@@ -1902,6 +1918,8 @@ question type or exceeded limit fails with a configuration error. Prompt locator
 - The model call shares the action's timeout. Use the context's remaining time
   (in milliseconds) for your provider timeout; it is infinite when no deadline is set.
 - Raise provider errors. Stagehand validates every answer and does not retry failed inference.
+  An invalid result fails the action with one message that lists each problem.
+- A result that arrives after the deadline, or after the action was cancelled, is ignored.
 - Declare the provider limits you can express with `limits`. If another provider
   constraint prevents answering, raise an error rather than dropping criteria or truncating evidence.
 - Handle each request independently; callback invocation counts are not part of the contract.
