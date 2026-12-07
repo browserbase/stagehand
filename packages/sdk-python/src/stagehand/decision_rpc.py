@@ -148,13 +148,13 @@ def register_decision_handler(
                             )
                         total = math.fsum(probabilities.values())
                         # Rounding each value to two decimals can move the sum by 0.005
-                        # per criterion.
-                        tolerance = max(0.01, 0.005 * len(probabilities))
+                        # per criterion, but never by more than 1 in total.
+                        tolerance = min(1, max(0.01, 0.005 * len(probabilities)))
                         # Allow floating-point addition error at the inclusive rounding boundary.
                         if abs(total - 1) > tolerance + sys.float_info.epsilon * len(probabilities):
                             raise ValueError(
                                 "Choice probabilities must sum to 1 within a tolerance of 0.005 "
-                                "per criterion (at least 0.01)"
+                                "per criterion (at least 0.01, at most 1)"
                             )
                         if any(
                             probability > probabilities[answer.choice]

@@ -231,5 +231,20 @@
       "f": 0.17
     },
     "error": "sum to 1"
+  },
+  {
+    "name": "two hundred values rounded up to the tolerance cap",
+    "uniform": {
+      "count": 200,
+      "probability": 0.01
+    }
+  },
+  {
+    "name": "more rounding than a normalized distribution allows",
+    "uniform": {
+      "count": 202,
+      "probability": 0.01
+    },
+    "error": "sum to 1"
   }
 ]

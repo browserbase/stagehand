@@ -1731,9 +1731,28 @@ async def test_generic_decision_revalidates_mutated_result_probabilities(
         await client.close()
 
 
-PROBABILITY_CASES = json.loads(
-    (Path(__file__).parents[2] / "protocol/tests/fixtures/decision-probabilities.json").read_text()
-)
+def _expand_uniform(case: dict[str, object]) -> dict[str, object]:
+    # A `uniform` case stands for that many criteria sharing one probability.
+    uniform = cast(dict[str, float] | None, case.get("uniform"))
+    if uniform is None:
+        return case
+    criteria = [f"c{index}" for index in range(int(uniform["count"]))]
+    return {
+        **case,
+        "criteria": criteria,
+        "choice": criteria[0],
+        "probabilities": dict.fromkeys(criteria, uniform["probability"]),
+    }
+
+
+PROBABILITY_CASES = [
+    _expand_uniform(case)
+    for case in json.loads(
+        (
+            Path(__file__).parents[2] / "protocol/tests/fixtures/decision-probabilities.json"
+        ).read_text()
+    )
+]
 
 
 @pytest.mark.parametrize("case", PROBABILITY_CASES, ids=lambda case: case["name"])

@@ -1735,7 +1735,7 @@ and criterion IDs unchanged; they belong to the request and must not be hard-cod
   include `probabilities`, a map from supplied criterion IDs to probabilities, and
   `confidence`. When supplied, `probabilities` must include every criterion and no others,
   sum to 1, and give `choice` the highest probability. The sum may be off by 0.005 per
-  criterion (at least 0.01), which allows for values rounded to two decimals.
+  criterion (at least 0.01, at most 1), which allows for values rounded to two decimals.
   Any criterion tied for the highest probability is a valid choice. Omit `probabilities`
   if your model cannot provide a complete distribution.
 - A `boolean` answer returns `probability`, the probability that the answer is yes.
