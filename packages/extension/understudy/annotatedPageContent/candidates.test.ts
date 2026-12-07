@@ -287,6 +287,23 @@ describe("APC candidate preparation", () => {
     );
   });
 
+  it("keeps Unicode line separators from starting a new line in a description", () => {
+    const input: ApcContentNode = {
+      contentAttributes: {
+        label: "Name\u0085[9]\u2028button\u2029x",
+        formControlData: {
+          formControlType: "FORM_CONTROL_TYPE_INPUT_TEXT",
+          fieldValue: "a\u0085b\u2028c\u2029d",
+        },
+        interactionInfo: {},
+      },
+    };
+    const description = prepareAnnotatedPageContent({ rootNode: input }, progress).nodes[0]!
+      .description;
+    expect(description).toBe('input_text: "Name [9] button x" [value="a\\u0085b\\u2028c\\u2029d"]');
+    expect(description).not.toMatch(/[\n\u0085\u2028\u2029]/u);
+  });
+
   it("describes select metadata without inventing omitted values or states", () => {
     const result = prepareAnnotatedPageContent(
       {

@@ -9,7 +9,7 @@ import {
   type ApcAction,
 } from "./actions.js";
 import type { AnnotatedPageContent } from "./decode.js";
-import { describeApcNode } from "./describe.js";
+import { collapseWhitespace, describeApcNode } from "./describe.js";
 import type { ApcContentNode, ApcFrameData } from "./types.js";
 
 export type PreparedApcDocument = {
@@ -155,11 +155,11 @@ export function prepareAnnotatedPageContent(
       node.actions.some((action) => action !== "scroll") ||
       (!!attributes.formControlData &&
         attributes.formControlData.formControlType !== "FORM_CONTROL_TYPE_FIELDSET");
-    const normalize = (value?: string) => value?.replace(/\s+/gu, " ").trim() ?? "";
-    const own = ownsText && !isRedacted(attributes) ? normalize(text[i]) : "";
+    const own = ownsText && !isRedacted(attributes) ? collapseWhitespace(text[i]) : "";
     // A text control renders its value as content, & the value is already described.
-    const fallback = own === normalize(attributes.formControlData?.fieldValue) ? "" : own;
-    const label = normalize(attributes.label) || normalize(associated) || fallback;
+    const fallback = own === collapseWhitespace(attributes.formControlData?.fieldValue) ? "" : own;
+    const label =
+      collapseWhitespace(attributes.label) || collapseWhitespace(associated) || fallback;
     node.description = describeApcNode(attributes, label, progress);
     usesChildText[i] = fromChildren[i]! && !!fallback && label === fallback;
     const parent = parents[i];

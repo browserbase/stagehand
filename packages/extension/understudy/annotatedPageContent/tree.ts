@@ -1,7 +1,7 @@
 import type { Progress } from "../progress.js";
 import type { PreparedApcDocument, PreparedApcNode } from "./candidates.js";
 import { isHiddenFromView } from "./actions.js";
-import { describeApcNode } from "./describe.js";
+import { collapseWhitespace, describeApcNode } from "./describe.js";
 import type { ApcScopeMembership } from "./scopes.js";
 
 /** Only resolved action targets receive IDs; other nodes provide scoped page context. */
@@ -77,7 +77,7 @@ export function formatApcCandidateTree(
       attributes.imageData?.imageCaption;
     const description = selectable
       ? node.description
-      : describeApcNode(attributes, text?.replace(/\s+/gu, " ").trim(), progress);
+      : describeApcNode(attributes, collapseWhitespace(text), progress);
     const lines = linesByFrame.get(frameId) ?? [];
     const prefix = "  ".repeat(depth);
     description.split("\n").forEach((line, index) => {
