@@ -640,6 +640,20 @@ export function createDecisionRequestResultSchema(
   });
 }
 
+/** Reports every problem in one short message, where a raw ZodError would print a JSON dump. */
+export function parseDecisionRequestResult(
+  schema: ReturnType<typeof createDecisionRequestResultSchema>,
+  result: unknown,
+): z.output<typeof DecisionRequestResultSchema> {
+  const parsed = schema.safeParse(result);
+  if (parsed.success) return parsed.data;
+  throw new Error(
+    `Invalid decision result: ${parsed.error.issues
+      .map((issue) => (issue.path.length ? `${issue.path.join(".")}: ` : "") + issue.message)
+      .join("; ")}`,
+  );
+}
+
 export const VariablePrimitiveSchema = z
   .union([z.string(), z.number(), z.boolean()])
   .meta({ id: "VariablePrimitive" });

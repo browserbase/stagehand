@@ -222,7 +222,10 @@ describe("decision callback lifecycle", () => {
       expect(transport.sent[0]).toMatchObject({
         id: 42,
         error: {
-          message: expect.stringContaining("Probability ID must belong"),
+          // One readable line, not a serialized list of validation issues.
+          message: expect.stringMatching(
+            /^Invalid decision result: answers\.target\.probabilities\.unknown: Probability ID must belong[^\n{[]*$/,
+          ),
         },
       });
     } finally {

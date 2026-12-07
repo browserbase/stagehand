@@ -2,7 +2,10 @@ import {
   StagehandMethods,
   StagehandNotifications,
 } from "@browserbasehq/stagehand-protocol/schema-registry";
-import { createDecisionRequestResultSchema } from "@browserbasehq/stagehand-protocol/schemas";
+import {
+  createDecisionRequestResultSchema,
+  parseDecisionRequestResult,
+} from "@browserbasehq/stagehand-protocol/schemas";
 import type {
   DecisionCancelParams,
   DecisionRequestParams,
@@ -63,7 +66,7 @@ export function registerDecisionHandler(client: RPCClient, decide: DecisionCallb
         });
         const result = await Promise.race([work, stopped]);
         check();
-        return resultSchema.parse(result);
+        return parseDecisionRequestResult(resultSchema, result);
       } catch (error) {
         check();
         throw error;

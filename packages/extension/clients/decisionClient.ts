@@ -7,6 +7,7 @@ import type { Progress } from "../understudy/progress.js";
 import {
   createDecisionRequestResultSchema,
   DecisionRequestParamsSchema,
+  parseDecisionRequestResult,
 } from "@browserbasehq/stagehand-protocol/schemas";
 import type {
   DecisionRequestParams,
@@ -77,7 +78,7 @@ export async function decideWithClientDecision(
       const result = await Promise.race([work, stopped]);
       progress.throwIfStopped();
       combined.throwIfAborted();
-      return resultSchema.parse(result);
+      return parseDecisionRequestResult(resultSchema, result);
     } catch (error) {
       progress.throwIfStopped();
       combined.throwIfAborted();
