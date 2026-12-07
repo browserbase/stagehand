@@ -321,6 +321,42 @@ describe("scoped APC candidates", () => {
     );
   });
 
+  it("leaves out a frame that appeared after the snapshot, along with its nested frames", async () => {
+    const tree = page.getFullFrameTree();
+    vi.spyOn(page, "getFullFrameTree").mockReturnValue({
+      ...tree,
+      childFrames: [
+        ...tree.childFrames!,
+        { frame: { id: "late" }, childFrames: [{ frame: { id: "late-nested" } }] },
+      ],
+    } as ReturnType<Page["getFullFrameTree"]>);
+    const original = send.getMockImplementation() as (
+      method: string,
+      params: Record<string, any>,
+    ) => Promise<unknown>;
+    send.mockImplementation(async (method: string, params: Record<string, any>) =>
+      method === "DOM.getFrameOwner" && params.frameId === "late"
+        ? { backendNodeId: 70 }
+        : original(method, params),
+    );
+    content.rootNode!.childrenNodes!.push({
+      contentAttributes: { commonAncestorDomNodeId: 70, iframeData: {} },
+      childrenNodes: [
+        control(1),
+        {
+          contentAttributes: { commonAncestorDomNodeId: 71, iframeData: {} },
+          childrenNodes: [control(1)],
+        },
+      ],
+    });
+    const result = await query([documentScope()]);
+    expect([...result.targetsById.values()].map((target) => target.frameId)).toEqual([
+      "main",
+      "main",
+      "main",
+    ]);
+  });
+
   it("supports child documents sharing the main CDP session", async () => {
     vi.spyOn(page, "getSessionForFrame").mockReturnValue(main);
     content.rootNode!.childrenNodes!.push({

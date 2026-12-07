@@ -88,7 +88,8 @@ export async function mapApcDocumentsToFrames(
     )
       continue;
     const childFrameId = await frames.findChildFrame(parentFrameId, iframeNodeId);
-    if (childFrameId) frameIdsByDocument.set(document, childFrameId);
+    if (childFrameId && frames.hasFrame(childFrameId))
+      frameIdsByDocument.set(document, childFrameId);
   }
   return frameIdsByDocument;
 }
