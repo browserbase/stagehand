@@ -409,7 +409,7 @@ export class StagehandRuntime {
     params: { cdpUrl: string },
     bootstrapLogger?: StagehandLogger,
   ): Promise<void> {
-    this.decisionController.abort(new Error("Browser connection replaced"));
+    this.cancelDecisions("Browser connection replaced");
     const { cdpUrl } = params;
     const generation = ++this.browserConnectionGeneration;
     if (this.browserSession && !this.pendingBrowserSessionCleanup.has(this.browserSession)) {
@@ -435,7 +435,7 @@ export class StagehandRuntime {
   }
 
   async disconnectBrowser(): Promise<void> {
-    this.decisionController.abort(new Error("Browser disconnected"));
+    this.cancelDecisions("Browser disconnected");
     this.browserConnectionGeneration += 1;
     if (this.browserSession && !this.pendingBrowserSessionCleanup.has(this.browserSession)) {
       this.pendingBrowserSessionCleanup.set(this.browserSession, undefined);
@@ -518,7 +518,6 @@ export class StagehandRuntime {
           },
         );
         await this.tracing.configure(params.telemetry, params.clientInfo);
-        this.decisionController = new AbortController();
         this.state.setState(
           StagehandRuntimeStateSchema.parse({
             status: "initialized",
@@ -595,6 +594,13 @@ export class StagehandRuntime {
       }
     }
     return state.initParams.decisionModel;
+  }
+
+  /** Stops pending decisions; later requests start from a fresh signal. */
+  private cancelDecisions(reason: string): void {
+    const controller = this.decisionController;
+    this.decisionController = new AbortController();
+    controller.abort(new Error(reason));
   }
 
   async generateLlm(input: LLMGenerateParams): Promise<LLMGenerateResult> {
@@ -1193,7 +1199,7 @@ export class StagehandRuntime {
   }
 
   async close(): Promise<void> {
-    this.decisionController.abort(new Error("Stagehand closed"));
+    this.cancelDecisions("Stagehand closed");
     await this.enqueueLifecycle(async () => {
       this.clearStagehandInstance();
       await this.disconnectBrowser();
@@ -1205,7 +1211,7 @@ export class StagehandRuntime {
     if (this.stagehandInstanceDisposal) return await this.stagehandInstanceDisposal;
 
     this.stagehandInstanceClosing = true;
-    this.decisionController.abort(new Error("Stagehand instance disposed"));
+    this.cancelDecisions("Stagehand instance disposed");
     const disposal = this.enqueueLifecycle(async () => {
       this.disposeAllPageEventSubscriptions();
       await this.waitForStagehandInstanceRequests();
@@ -1239,7 +1245,7 @@ export class StagehandRuntime {
   }
 
   private clearStagehandInstance(): void {
-    this.decisionController.abort(new Error("Stagehand instance cleared"));
+    this.cancelDecisions("Stagehand instance cleared");
     this.disposeAllPageEventSubscriptions();
     this.pagesById.clear();
     this.responseHandles.clear();

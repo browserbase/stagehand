@@ -573,6 +573,21 @@ describe("client decision requests", () => {
     },
   );
 
+  it.each(["replaced", "reconnected"])(
+    "accepts decisions again after the browser connection is %s",
+    async (change) => {
+      const result: DecisionRequestResult = { answers: { target: { type: "refusal" } } };
+      const bridge = await connect({ decide: () => result });
+      try {
+        if (change === "reconnected") await bridge.runtime.disconnectBrowser();
+        await bridge.runtime.replaceBrowserConnection({ cdpUrl: "ws://browser.example" });
+        await expect(bridge.decide()).resolves.toEqual(result);
+      } finally {
+        await bridge.close();
+      }
+    },
+  );
+
   it("rejects an already cancelled call without dispatch & omits unlimited wire deadlines", async () => {
     const decide = vi.fn<ClientDecisionModel["decide"]>(() => ({
       answers: { target: { type: "refusal" } },
