@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TypeAlias
 
+from ._generated import input_types as _inputs
 from ._generated.models import (
     DecisionBooleanQuestion,
     DecisionChoiceQuestion,
@@ -37,7 +38,9 @@ class DecisionContext:
 
 
 DecisionResult = DecisionRequestResult
+# A callback may return the model or the same fields as a plain dict.
+DecisionResultInput: TypeAlias = DecisionResult | _inputs.DecisionRequestResult
 DecisionCallback = Callable[
     [DecisionRequest, DecisionContext],
-    DecisionResult | Awaitable[DecisionResult],
+    DecisionResultInput | Awaitable[DecisionResultInput],
 ]

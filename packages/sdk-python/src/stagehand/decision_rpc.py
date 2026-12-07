@@ -4,8 +4,10 @@ import asyncio
 import inspect
 import math
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+
+from pydantic import BaseModel
 
 from ._generated.models import (
     DecisionCancelParams,
@@ -85,11 +87,15 @@ def register_decision_handler(
                 ),
                 callback_context,
             )
-            if inspect.isawaitable(result):
-                result = await result
-            return DecisionRequestResult.model_validate(
-                result.model_dump(mode="json", exclude_unset=True)
-            )
+            returned: object = await result if inspect.isawaitable(result) else result
+            if isinstance(returned, BaseModel):
+                returned = returned.model_dump(mode="json", exclude_unset=True)
+            if not isinstance(returned, Mapping):
+                raise TypeError(
+                    "Decision callback must return a DecisionResult or a dict of its fields, "
+                    f"not {type(returned).__name__}"
+                )
+            return DecisionRequestResult.model_validate(dict(returned))
 
         request = _PendingDecision(asyncio.create_task(invoke()), loop.create_future())
         request.task.add_done_callback(_observe_result)

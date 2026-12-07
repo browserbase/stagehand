@@ -17,7 +17,7 @@ from typing_extensions import override
 
 from stagehand import rpc_client
 from stagehand._generated import models
-from stagehand.decision import DecisionContext, DecisionRequest, DecisionResult
+from stagehand.decision import DecisionCallback, DecisionContext, DecisionRequest, DecisionResult
 from stagehand.decision_rpc import register_decision_cancellation, register_decision_handler
 from stagehand.file_upload import FilePayload, normalize_file_input
 from stagehand.rpc_client import RPCClient, RPCError
@@ -1492,6 +1492,48 @@ async def test_generic_decision_validates_answers_against_each_original_question
         })
         response = await asyncio.wait_for(transport.outgoing.get(), 1)
         assert message in cast(str, cast(JSON, response["error"])["message"])
+    finally:
+        remove()
+        await client.close()
+
+
+async def test_generic_decision_accepts_a_plain_dict_result() -> None:
+    transport = QueueTransport()
+    client = RPCClient(transport)
+    wire_result = GENERIC_DECISION_FIXTURE["results"][0]
+    remove = register_decision_handler(client, lambda *_: wire_result)
+    try:
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "decision.request",
+            "params": GENERIC_DECISION_FIXTURE["params"],
+        })
+        response = await asyncio.wait_for(transport.outgoing.get(), 1)
+        assert response == {"jsonrpc": "2.0", "id": 1, "result": wire_result}
+    finally:
+        remove()
+        await client.close()
+
+
+@pytest.mark.parametrize(("returned", "name"), [(None, "NoneType"), ("answer", "str")])
+async def test_generic_decision_names_an_unusable_callback_result(
+    returned: object, name: str
+) -> None:
+    transport = QueueTransport()
+    client = RPCClient(transport)
+    remove = register_decision_handler(client, cast(DecisionCallback, lambda *_: returned))
+    try:
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "decision.request",
+            "params": GENERIC_DECISION_FIXTURE["params"],
+        })
+        response = await asyncio.wait_for(transport.outgoing.get(), 1)
+        assert (
+            f"Decision callback must return a DecisionResult or a dict of its fields, not {name}"
+        ) in cast(str, cast(JSON, response["error"])["message"])
     finally:
         remove()
         await client.close()
