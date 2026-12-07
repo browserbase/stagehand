@@ -564,6 +564,15 @@ describe("client decision requests", () => {
         await rejected;
         expect(context.signal.aborted).toBe(true);
         expect(bridge.rpc.pending.size).toBe(0);
+        expect(
+          bridge.workerMessages.filter(
+            (message) => "method" in message && message.method === "decision.cancel",
+          ),
+        ).toEqual([
+          expect.objectContaining({
+            params: { request_id: context.requestId, reason: "cancelled" },
+          }),
+        ]);
         late.reject(new Error("late provider error"));
         await Promise.resolve();
       } finally {
