@@ -51,10 +51,51 @@ The server defaults to local Chrome and selects Browserbase when `BROWSERBASE_AP
   </Step>
 </Steps>
 
+## Run the Agent SDK example
+
+The example uses the [Grok Build Agent SDK](https://docs.grok.com/build/agents-window/agent-sdk)
+to run a local agent with Stagehand's `run`, `snapshot`, and `screenshot` tools.
+One MCP server owns the browser for the run, so page state persists across tool calls.
+
+<Steps>
+  <Step title="Build Stagehand">
+Use Node.js 24 or newer and pnpm 11.11.0. From the root of the Stagehand repository:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm exec turbo run build --filter @browserbasehq/stagehand-integrations
+```
+  </Step>
+  <Step title="Sign in to the Agent SDK">
+```bash
+pnpm --dir packages/integrations/grok-build exec agent-sdk login
+```
+
+You can also set `CURSOR_API_KEY` to a Grok Build API key. The Agent SDK defaults to
+`grok-4.7`. Set `GROK_BUILD_STAGEHAND_MODEL` to use a different model available to your account.
+  </Step>
+  <Step title="Run a browser task">
+Use the same browser settings as the [terminal setup](#connect-the-grok-build-terminal).
+With local Chrome, run:
+
+```bash
+pnpm --dir packages/integrations/grok-build exec agent-sdk validate
+STAGEHAND_BROWSER=local pnpm --dir packages/integrations/grok-build start --message \
+  "Open https://example.com, take a snapshot and screenshot, and report the page title."
+```
+
+Run `pnpm --dir packages/integrations/grok-build dev` to open the local playground.
+  </Step>
+</Steps>
+
+The agent runs locally in a temporary workspace and connects directly to Stagehand over
+MCP/stdio. Grok Build hosts model inference. The launcher keeps Grok Build credentials
+out of the browser session.
+
 <Warning>
 `run` executes model-authored JavaScript in the browser. Use Browserbase for untrusted tasks and review the [integration security boundary](/v4/integrations/cli-agents/overview#security-boundary).
 </Warning>
 
 <Card title="Grok Build integration source" icon="github" href="https://github.com/browserbase/stagehand/tree/main/packages/integrations/grok-build">
-  View the project MCP configuration and browser tool instructions.
+  Read the Agent SDK example and terminal MCP configuration.
 </Card>
