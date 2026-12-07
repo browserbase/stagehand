@@ -104,6 +104,10 @@ describe("Page WebMCP tool discovery", () => {
                 type: "object",
                 properties: { searchQuery: { type: "string" } },
               },
+              outputSchema: {
+                type: "object",
+                properties: { resultCount: { type: "number" } },
+              },
               annotations: {
                 readOnly: true,
                 untrustedContent: true,
@@ -139,6 +143,10 @@ describe("Page WebMCP tool discovery", () => {
         inputSchema: {
           type: "object",
           properties: { searchQuery: { type: "string" } },
+        },
+        outputSchema: {
+          type: "object",
+          properties: { resultCount: { type: "number" } },
         },
         annotations: {
           readOnly: true,

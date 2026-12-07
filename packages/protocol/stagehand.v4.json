@@ -4804,6 +4804,15 @@
             "$ref": "#/$defs/WebMCPJsonValue"
           }
         },
+        "output_schema": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/WebMCPJsonValue"
+          }
+        },
         "annotations": {
           "$ref": "#/$defs/WebMCPAnnotation"
         },

@@ -22,6 +22,12 @@ describe("WebMCP protocol data", () => {
             searchQuery: { type: "string" },
           },
         },
+        outputSchema: {
+          type: "object",
+          properties: {
+            resultCount: { type: "number" },
+          },
+        },
         annotations: {
           readOnly: true,
           untrustedContent: true,
@@ -39,6 +45,12 @@ describe("WebMCP protocol data", () => {
         type: "object",
         properties: {
           searchQuery: { type: "string" },
+        },
+      },
+      outputSchema: {
+        type: "object",
+        properties: {
+          resultCount: { type: "number" },
         },
       },
       annotations: {

@@ -161,6 +161,9 @@ function webMCPTool(tool: CDPWebMCPTool<Protocol.WebMCP.Tool>): WebMCPToolDescri
     ...(tool.inputSchema === undefined
       ? {}
       : { inputSchema: tool.inputSchema as Record<string, unknown> }),
+    ...(tool.outputSchema === undefined
+      ? {}
+      : { outputSchema: tool.outputSchema as Record<string, unknown> }),
     ...(tool.annotations === undefined ? {} : { annotations: webMCPAnnotation(tool.annotations) }),
     frameId: tool.frameId,
     ...(tool.backendNodeId === undefined ? {} : { backendNodeId: tool.backendNodeId }),

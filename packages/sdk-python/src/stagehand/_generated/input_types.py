@@ -1477,6 +1477,7 @@ class WebMCPToolDescriptor(TypedDict):
     name: str
     description: str
     input_schema: NotRequired[dict[str, WebMCPJsonValue]]
+    output_schema: NotRequired[dict[str, WebMCPJsonValue]]
     annotations: NotRequired[WebMCPAnnotation]
     frame_id: str
     backend_node_id: NotRequired[int]
