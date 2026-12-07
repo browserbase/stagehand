@@ -521,6 +521,7 @@ export class Locator {
         const valueToType = typeof result?.value === "string" ? result.value : value;
 
         let prepared = false;
+        let prepareError: unknown;
         // A target that can no longer be resolved must fail here, not fall through to the keyboard.
         const { objectId: prepObjectId } = await this.resolveNode(progress);
         try {
@@ -545,6 +546,7 @@ export class Locator {
         } catch (error) {
           progress?.throwIfStopped();
           if (progress && isCdpClosedError(error)) throw error;
+          prepareError = error;
         }
 
         if (!prepared && valueToType.length > 0) {
@@ -553,6 +555,8 @@ export class Locator {
         }
 
         if (valueToType.length === 0) {
+          // Clearing sends a bare key press, so it needs the target to have been focused.
+          if (prepareError !== undefined) throw prepareError;
           await runLocatorStep(progress, "dispatching keyboard events", () =>
             session.send<never>("Input.dispatchKeyEvent", {
               type: "keyDown",

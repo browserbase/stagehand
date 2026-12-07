@@ -517,6 +517,21 @@ describe("locator action deadlines", () => {
     },
   );
 
+  it("does not clear with a bare key press when preparing the target failed", async () => {
+    const { locator, send } = createFillLocator();
+    const respond = send.getMockImplementation()!;
+    send.mockImplementation(async (method, params) => {
+      if (
+        (params as { functionDeclaration?: string })?.functionDeclaration ===
+        prepareElementForTyping.toString()
+      )
+        throw new Error("preparation failed");
+      return respond(method, params);
+    });
+    await expect(locator.fill("", createProgress())).rejects.toThrow("preparation failed");
+    expect(send.mock.calls.some(([method]) => method.startsWith("Input."))).toBe(false);
+  });
+
   it.each(["hello", ""])(
     "fills prepared input with %j & releases each handle once",
     async (value) => {
