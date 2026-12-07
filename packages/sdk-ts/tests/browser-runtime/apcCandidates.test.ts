@@ -370,6 +370,7 @@ describe("scoped APC candidates in Chrome", () => {
     expect(await ids(click)).toEqual(["city", "fast", "country", "apply", "help"]);
     expect(click.tree).toMatch(/\[\d+\] anchor: "Help"$/m);
     expect(click.tree).not.toContain("/child");
+    expect(click.tree.match(/Help/g)).toHaveLength(1);
     expect(await ids(await query([documentScope()], "fill"))).toEqual(["city"]);
     const selects = await query([documentScope()], "selectOption");
     expect(await ids(selects)).toEqual(["country"]);

@@ -30,6 +30,8 @@ export type PreparedApcNode = {
   ownsContent: boolean;
   actions: readonly ApcAction[];
   description: string;
+  /** The ancestor whose description already contains this node's text. */
+  labelSource?: PreparedApcNode;
 };
 
 export type PreparedApcContent = {
@@ -115,27 +117,31 @@ export function prepareAnnotatedPageContent(
 
   const text: string[] = [];
   const childText: string[][] = nodes.map(() => []);
+  // Whether a node's text came from its children, & whether it passed that text to its parent.
+  const fromChildren: boolean[] = [];
+  const contributed: boolean[] = [];
   for (let i = nodes.length - 1; i >= 0; i--) {
     progress.throwIfStopped();
     const node = nodes[i]!;
     const attributes = node.source.contentAttributes;
-    text[i] =
+    const ownText =
       attributes?.label ||
       attributes?.textData?.textContent ||
       attributes?.svgRootData?.innerText ||
-      attributes?.imageData?.imageCaption ||
-      childText[i]!.reverse().join(" ");
+      attributes?.imageData?.imageCaption;
+    text[i] = ownText || childText[i]!.reverse().join(" ");
+    fromChildren[i] = !ownText;
     const parent = parents[i];
-    if (
+    contributed[i] =
       parent !== undefined &&
       nodes[parent]!.document === node.document &&
       node.actions.length === 0 &&
       !textBoundaries.has(attributes?.attributeType ?? "") &&
       !(attributes && (isDisabled(attributes) || isPointerBlocked(attributes))) &&
-      text[i]
-    )
-      childText[parent]!.push(text[i]!);
+      !!text[i];
+    if (contributed[i]) childText[parent!]!.push(text[i]!);
   }
+  const usesChildText: boolean[] = [];
   for (let i = 0; i < nodes.length; i++) {
     progress.throwIfStopped();
     const node = nodes[i]!;
@@ -157,6 +163,14 @@ export function prepareAnnotatedPageContent(
     const fallback = own === normalize(attributes.formControlData?.fieldValue) ? "" : own;
     const label = normalize(attributes.label) || normalize(associated) || fallback;
     node.description = describeApcNode(attributes, label, progress);
+    usesChildText[i] = fromChildren[i]! && !!fallback && label === fallback;
+    const parent = parents[i];
+    if (parent !== undefined && contributed[i])
+      node.labelSource = usesChildText[parent]
+        ? nodes[parent]
+        : fromChildren[parent]
+          ? nodes[parent]!.labelSource
+          : undefined;
   }
   progress.throwIfStopped();
   return { nodes, documents };

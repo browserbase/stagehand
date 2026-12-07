@@ -309,6 +309,39 @@ describe("scoped APC candidates", () => {
     expect(fill.tree).toContain("draft secret");
   });
 
+  it("does not print text again under a target whose description already contains it", async () => {
+    const text = (textContent: string): ApcContentNode => ({
+      contentAttributes: { attributeType: "CONTENT_ATTRIBUTE_TEXT", textData: { textContent } },
+    });
+    const link: ApcContentNode = {
+      contentAttributes: {
+        commonAncestorDomNodeId: 1,
+        attributeType: "CONTENT_ATTRIBUTE_ANCHOR",
+        anchorData: { url: "https://example.test/pricing" },
+        interactionInfo: { clickabilityReasons: ["CLICKABILITY_REASON_CURSOR_POINTER"] },
+      },
+      childrenNodes: [text("Pricing"), { childrenNodes: [text("plans")] }],
+    };
+    const labelled: ApcContentNode = {
+      contentAttributes: {
+        commonAncestorDomNodeId: 2,
+        label: "Open menu",
+        interactionInfo: { clickabilityReasons: ["CLICKABILITY_REASON_CLICK_HANDLER"] },
+      },
+      childrenNodes: [text("Menu items")],
+    };
+    content.rootNode = { childrenNodes: [text("Navigation"), link, labelled] };
+    live.set("main", [1, 2]);
+    const click = await query([documentScope()]);
+    expect(click.tree).toMatch(/\[\d+\] anchor: "Pricing plans"$/m);
+    expect(click.tree.match(/Pricing/g)).toHaveLength(1);
+    expect(click.tree.match(/plans/g)).toHaveLength(1);
+    expect(click.tree).toContain('text: "Navigation"');
+    // A label that did not come from the element's text leaves that text as context.
+    expect(click.tree).toMatch(/\[\d+\] unknown: "Open menu"$/m);
+    expect(click.tree).toContain('text: "Menu items"');
+  });
+
   it("requires explicit scopes & does no capture for an empty list", async () => {
     await expect(
       queryAnnotatedPageContentCandidates(page, { operation: "click" } as never, progress),

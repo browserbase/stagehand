@@ -59,7 +59,9 @@ export function formatApcCandidateTree(
     if (omitted) omittedControls.add(node);
     const depth = parent ? (depths.get(parent) ?? 0) : 0;
     depths.set(node, depth);
-    if (!included || node.internal || omitted) continue;
+    // A selectable ancestor's description already carries this text.
+    const repeated = node.labelSource !== undefined && targetsById.has(node.labelSource.id);
+    if (!included || node.internal || omitted || repeated) continue;
 
     const text =
       attributes.label ||
