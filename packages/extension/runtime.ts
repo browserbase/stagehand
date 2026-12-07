@@ -432,6 +432,7 @@ export class StagehandRuntime {
     }
     this.browserSession = session;
     this.browserSessionCdpUrl = cdpUrl;
+    this.decisionController = new AbortController();
   }
 
   async disconnectBrowser(): Promise<void> {
@@ -518,6 +519,7 @@ export class StagehandRuntime {
           },
         );
         await this.tracing.configure(params.telemetry, params.clientInfo);
+        this.decisionController = new AbortController();
         this.state.setState(
           StagehandRuntimeStateSchema.parse({
             status: "initialized",
@@ -596,11 +598,12 @@ export class StagehandRuntime {
     return state.initParams.decisionModel;
   }
 
-  /** Stops pending decisions; later requests start from a fresh signal. */
+  /**
+   * Stops pending decisions. The signal stays aborted, so a request still in flight cannot
+   * start one; only initializing or connecting a browser makes decisions valid again.
+   */
   private cancelDecisions(reason: string): void {
-    const controller = this.decisionController;
-    this.decisionController = new AbortController();
-    controller.abort(new Error(reason));
+    this.decisionController.abort(new Error(reason));
   }
 
   async generateLlm(input: LLMGenerateParams): Promise<LLMGenerateResult> {

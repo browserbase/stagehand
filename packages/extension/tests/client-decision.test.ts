@@ -597,6 +597,31 @@ describe("client decision requests", () => {
     },
   );
 
+  it.each(["dispose", "close"])(
+    "does not start a decision for a request still in flight during %s",
+    async (stop) => {
+      const decide = vi.fn<ClientDecisionModel["decide"]>(() => ({
+        answers: { target: { type: "refusal" } },
+      }));
+      const bridge = await connect({ decide });
+      // A request that began before shutdown, such as one still capturing the page.
+      const release = bridge.runtime.acquireStagehandInstanceRequest();
+      const stopping =
+        stop === "dispose" ? bridge.runtime.disposeStagehandInstance() : bridge.runtime.close();
+      try {
+        // Closing also clears the instance at once, so the request finds no decision model.
+        await expect(bridge.decide()).rejects.toThrow(
+          stop === "dispose" ? "Stagehand instance disposed" : "decision model was not configured",
+        );
+        expect(decide).not.toHaveBeenCalled();
+      } finally {
+        release();
+        await stopping;
+        await bridge.close();
+      }
+    },
+  );
+
   it("rejects an already cancelled call without dispatch & omits unlimited wire deadlines", async () => {
     const decide = vi.fn<ClientDecisionModel["decide"]>(() => ({
       answers: { target: { type: "refusal" } },
