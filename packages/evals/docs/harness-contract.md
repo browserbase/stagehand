@@ -55,9 +55,6 @@ Direct-provider estimates use the dated checked-in price map and include
 `cost_source: computed` and `cost_pricing` (date, matched model, source).
 These are list-price estimates, not invoice reconciliation or current-price claims.
 
-Runs started with `--harness grok_build` use the
-[Grok Build TypeScript SDK](https://docs.grok.com/build/agents-window/sdk/typescript)
-(`@cursor/sdk`) and default to `grok-build/grok-4.7`. The `harnessImplementation`
-field records the adapter and SDK versions. Historical `cursor` and `cursor_sdk`
-records keep their original IDs and usage conventions. Missing implementation
-metadata indicates unknown provenance.
+Grok Build runs use `@cursor/sdk` through `--harness grok_build` and record
+adapter and SDK versions. Historical `cursor` and `cursor_sdk` records remain
+readable. Records without implementation metadata have unknown provenance.
