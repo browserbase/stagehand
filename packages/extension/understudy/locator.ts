@@ -514,8 +514,9 @@ export class Locator {
         const valueToType = typeof result?.value === "string" ? result.value : value;
 
         let prepared = false;
+        // A target that can no longer be resolved must fail here, not fall through to the keyboard.
+        const { objectId: prepObjectId } = await this.resolveNode(progress);
         try {
-          const { objectId: prepObjectId } = await this.resolveNode(progress);
           try {
             const prepRes = await runLocatorStep(progress, "preparing text input", () =>
               session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
