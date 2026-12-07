@@ -34,8 +34,6 @@ export type ApcCandidateResult = {
   tree: string;
   candidates: readonly { id: string; description: string }[];
   targetsById: ReadonlyMap<string, ElementChainTarget>;
-  /** Eligible capture nodes with missing identities or unresolved documents; scope may be unknown. */
-  unresolvedCount: number;
 };
 
 export async function queryAnnotatedPageContentCandidates(
@@ -48,8 +46,7 @@ export async function queryAnnotatedPageContentCandidates(
     throw new Error("APC candidates require an explicit scope list");
   if (typeof options.operation !== "string" || !Object.hasOwn(operationActions, options.operation))
     throw new Error("Unsupported APC action operation");
-  if (!options.scopes.length)
-    return { tree: "", candidates: [], targetsById: new Map(), unresolvedCount: 0 };
+  if (!options.scopes.length) return { tree: "", candidates: [], targetsById: new Map() };
 
   const frames = new ApcFrameSnapshot(page, progress);
   const content = await page.captureAnnotatedPageContent(progress);
@@ -90,7 +87,6 @@ function buildCandidateResult(
   progress: Progress,
 ): Omit<ApcCandidateResult, "tree"> {
   const resolvedCandidates: { node: PreparedApcNode; target: ElementChainTarget }[] = [];
-  let unresolvedCount = 0;
   for (const node of eligibleNodes) {
     progress.throwIfStopped();
     const frameId = frameIdsByDocument.get(node.document);
@@ -101,17 +97,9 @@ function buildCandidateResult(
       backendNodeId === undefined ||
       !Number.isSafeInteger(backendNodeId) ||
       backendNodeId <= 0
-    ) {
-      unresolvedCount++;
+    )
       continue;
-    }
-
-    const liveNodeIds = membership.liveNodeIdsByFrame.get(frameId);
-    if (!liveNodeIds) continue;
-    if (!liveNodeIds.has(backendNodeId)) {
-      unresolvedCount++;
-      continue;
-    }
+    if (!membership.liveNodeIdsByFrame.get(frameId)?.has(backendNodeId)) continue;
     resolvedCandidates.push({
       node,
       target: { frameId, session: frames.getSession(frameId), backendNodeId },
@@ -132,5 +120,5 @@ function buildCandidateResult(
       targetsById.set(node.id, target);
     }
   }
-  return { candidates, targetsById, unresolvedCount };
+  return { candidates, targetsById };
 }

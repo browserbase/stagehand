@@ -386,7 +386,6 @@ describe("client decision requests", () => {
         candidates: [{ id: "7", description: "Save button" }],
         targetsById: new Map([["7", { frameId: "main", session, backendNodeId: 42 }]]),
         tree: 'region: "Settings"\n  [7] button: "Save"',
-        unresolvedCount: 0,
       });
       const action = vi.spyOn(Locator.prototype, "click").mockResolvedValue();
       const run = async () => {

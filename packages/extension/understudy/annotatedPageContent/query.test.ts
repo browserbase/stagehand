@@ -333,7 +333,7 @@ describe("scoped APC candidates", () => {
     ]);
   });
 
-  it("counts absent, detached & unmapped identities without falling back to an ancestor", async () => {
+  it("skips absent, detached & unmapped identities without falling back to an ancestor", async () => {
     const missing = control(0);
     delete missing.contentAttributes!.commonAncestorDomNodeId;
     content.rootNode!.childrenNodes!.push(missing, control(99), {
@@ -341,7 +341,6 @@ describe("scoped APC candidates", () => {
       childrenNodes: [control(1)],
     });
     const result = await query([documentScope()]);
-    expect(result.unresolvedCount).toBe(3);
     expect(result.candidates).toHaveLength(3);
   });
 

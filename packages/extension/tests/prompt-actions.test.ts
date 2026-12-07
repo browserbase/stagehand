@@ -68,7 +68,6 @@ function setup(
     candidates: [{ id: "save", description: "Save button" }],
     targetsById: new Map([["save", { frameId: "main", session, backendNodeId: 42 }]]),
     tree: 'region: "Settings"\n  [save] button: "Save"',
-    unresolvedCount: 0,
   });
   const choose = vi.spyOn(runtime, "decide").mockResolvedValue({
     answers: {
@@ -214,7 +213,6 @@ describe("terminal prompt action dispatch", () => {
         tree: "",
         candidates: [],
         targetsById: new Map(),
-        unresolvedCount: 0,
       });
       for (const prompt of [
         { value: "save" },
@@ -322,7 +320,6 @@ describe("terminal prompt action dispatch", () => {
       tree: "",
       candidates: [],
       targetsById: new Map(),
-      unresolvedCount: 0,
     });
     await expect(dispatch()).rejects.toMatchObject({ name: "PromptLocatorNoMatchError" });
     expect(choose).not.toHaveBeenCalled();

@@ -77,7 +77,6 @@ describe("prompt target resolution", () => {
         ["second", { frameId: "main", session: main, backendNodeId: 2 }],
       ]),
       tree: 'region: "Profile"\n  [first] button: "Save"\nregion: "Billing"\n  [second] button: "Save"',
-      unresolvedCount: 0,
     };
     query = vi
       .spyOn(apc, "queryAnnotatedPageContentCandidates")

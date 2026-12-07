@@ -225,7 +225,6 @@ describe("scoped APC candidates in Chrome", () => {
     const result = await query([elementScope(b), elementScope(a), elementScope(inner)]);
     expect(capture).toHaveBeenCalledOnce();
     expect(await ids(result)).toEqual(["third", "first", "second"]);
-    expect(result.unresolvedCount).toBe(0);
     expect(new Set(result.candidates.map((candidate) => candidate.id)).size).toBe(3);
     const profile = result.tree.indexOf("Profile settings");
     const billing = result.tree.indexOf("Billing settings");
@@ -268,7 +267,6 @@ describe("scoped APC candidates in Chrome", () => {
       expect((await ids(result)).sort()).toEqual(
         [`${mode}-button`, `${mode}-nested`, `${mode}-slotted`].sort(),
       );
-      expect(result.unresolvedCount).toBe(0);
       expect(result.tree).not.toContain("Outside");
       expect(result.tree).toContain("Shadow action");
       expect(result.tree).toContain("Nested action");
@@ -403,7 +401,6 @@ describe("scoped APC candidates in Chrome", () => {
     const result = await query([documentScope()]);
     expect(spy).toHaveBeenCalledOnce();
     expect(await ids(result)).toEqual(["renamed", "third", "outside"]);
-    expect(result.unresolvedCount).toBe(1);
     expect(
       result.candidates.some((candidate) => candidate.description.includes("Replacement")),
     ).toBe(false);
