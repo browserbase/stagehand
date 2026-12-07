@@ -2,6 +2,7 @@ import type { Progress } from "../progress.js";
 import {
   classifyActions,
   isDisabled,
+  isHiddenFromView,
   isLeafControl,
   isPointerBlocked,
   ownsContent,
@@ -135,7 +136,10 @@ export function prepareAnnotatedPageContent(
       nodes[parent]!.document === node.document &&
       node.actions.length === 0 &&
       !textBoundaries.has(attributes?.attributeType ?? "") &&
-      !(attributes && (isDisabled(attributes) || isPointerBlocked(attributes))) &&
+      !(
+        attributes &&
+        (isDisabled(attributes) || isPointerBlocked(attributes) || isHiddenFromView(attributes))
+      ) &&
       !!text[i];
     if (contributed[i]) childText[parent!]!.push(text[i]!);
   }
