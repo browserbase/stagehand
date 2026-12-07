@@ -7,16 +7,21 @@ function toSpaced(commandId: string): string {
   return commandId.replaceAll(":", " ");
 }
 
-function hasArgumentAfterCommand(commandId: string): boolean {
+function argumentsAfterCommand(commandId: string): string[] {
   // oclif gives `tab list all` and `tab:list:all` the same id. Match whole
-  // input tokens, leaving at least one token after the command.
+  // input tokens, then return the tokens oclif folded in after the command.
+  const argv = process.argv.slice(2);
   let remaining = commandId;
-  for (const token of process.argv.slice(2, -1)) {
-    if (token === remaining) return true;
-    if (!remaining.startsWith(`${token}:`)) return false;
+  for (const [index, token] of argv.entries()) {
+    if (token === remaining) {
+      const rest = argv.slice(index + 1);
+      const firstFlag = rest.findIndex((arg) => arg.startsWith("-"));
+      return firstFlag === -1 ? rest : rest.slice(0, firstFlag);
+    }
+    if (!remaining.startsWith(`${token}:`)) return [];
     remaining = remaining.slice(token.length + 1);
   }
-  return false;
+  return [];
 }
 
 const hook: Hook.CommandNotFound = async function ({ config, id }) {
@@ -37,13 +42,10 @@ const hook: Hook.CommandNotFound = async function ({ config, id }) {
 
     const displayAttempted = toSpaced(attempted || (id.split(":")[0] ?? id));
     const command = suggestion === attempted ? config.findCommand(attempted) : undefined;
-    if (
-      command &&
-      Object.keys(command.args).length === 0 &&
-      id.startsWith(`${attempted}:`) &&
-      hasArgumentAfterCommand(attempted)
-    ) {
-      message = `Unexpected argument: ${id.slice(attempted.length + 1)}`;
+    const extras =
+      command && Object.keys(command.args).length === 0 ? argumentsAfterCommand(attempted) : [];
+    if (extras.length > 0) {
+      message = `Unexpected argument${extras.length > 1 ? "s" : ""}: ${extras.join(", ")}`;
       process.stderr.write(
         `"${config.bin} ${displayAttempted}" takes no positional arguments. Run ${config.bin} ${displayAttempted} --help for usage.\n`,
       );

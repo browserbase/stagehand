@@ -57,6 +57,13 @@ describe("command_not_found hook (built CLI)", () => {
     expect(result.stderr).not.toContain("is not a browse command");
   });
 
+  it("lists every stray argument after a command that takes none", async () => {
+    const result = await runCli(["screenshot", "a", "b"]);
+
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("Unexpected arguments: a, b");
+  });
+
   it.each([{ argv: ["tab:list:all"] }, { argv: ["tab", "list:all"] }])(
     "preserves the unknown command error for $argv",
     async ({ argv }) => {
