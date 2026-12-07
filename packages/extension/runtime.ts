@@ -547,7 +547,7 @@ export class StagehandRuntime {
   }
 
   async decide(
-    input: Omit<DecisionRequestParams, "timeoutMs">,
+    input: Omit<DecisionRequestParams, "remainingTimeoutMs">,
     progress: Progress,
     signal?: AbortSignal,
   ): Promise<DecisionRequestResult> {

@@ -10,7 +10,7 @@ import type {
 } from "@browserbasehq/stagehand-protocol/types";
 import type { RPCClient } from "./rpcClient.js";
 
-export type DecisionRequest = Omit<DecisionRequestParams, "timeoutMs">;
+export type DecisionRequest = Omit<DecisionRequestParams, "remainingTimeoutMs">;
 export type DecisionResult = DecisionRequestResult;
 export type DecisionContext = {
   readonly requestId: number;
@@ -30,8 +30,9 @@ export function registerDecisionHandler(client: RPCClient, decide: DecisionCallb
     async (params, context) => {
       if (pending.has(context.requestId)) throw new Error("Decision request ID is already in use");
       const resultSchema = createDecisionRequestResultSchema(params);
-      const { timeoutMs, ...input } = params;
-      const deadline = timeoutMs === undefined ? Infinity : performance.now() + timeoutMs;
+      const { remainingTimeoutMs, ...input } = params;
+      const deadline =
+        remainingTimeoutMs === undefined ? Infinity : performance.now() + remainingTimeoutMs;
       const remainingMs = () => Math.max(0, deadline - performance.now());
       const controller = new AbortController();
       const signal = AbortSignal.any([context.signal, controller.signal]);

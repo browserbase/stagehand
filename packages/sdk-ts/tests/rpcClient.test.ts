@@ -45,7 +45,7 @@ const decisionFixture = {
         criteria: wireFixture.params.questions["Target_ID-1"]!.criteria,
       },
     },
-    timeout_ms: wireFixture.params.timeout_ms,
+    remaining_timeout_ms: wireFixture.params.remaining_timeout_ms,
   },
 };
 
@@ -236,7 +236,7 @@ describe("decision callback lifecycle", () => {
   function setup(timeoutMs?: number) {
     const transport = new ManualCDPTransport();
     const client = new RPCClient(transport);
-    const { timeout_ms: _timeout, ...params } = decisionFixture.params;
+    const { remaining_timeout_ms: _timeout, ...params } = decisionFixture.params;
     const send = (id: number) =>
       transport.receive({
         jsonrpc: "2.0",
@@ -244,7 +244,7 @@ describe("decision callback lifecycle", () => {
         method: "decision.request",
         params: z.record(z.string(), z.json()).parse({
           ...params,
-          ...(timeoutMs === undefined ? {} : { timeout_ms: timeoutMs }),
+          ...(timeoutMs === undefined ? {} : { remaining_timeout_ms: timeoutMs }),
         }),
       });
     const cancel = (id: number, reason: "cancelled" | "timeout" = "cancelled") =>

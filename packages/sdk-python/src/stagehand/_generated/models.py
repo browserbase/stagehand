@@ -811,8 +811,8 @@ class DecisionRequestParams(DecisionOptionsValidation):
         Field(frozen=True, min_length=1),
     ]
     metadata: Optional[DecisionRequestMetadata] = None
-    timeout_ms: Annotated[Optional[StrictFloat], Field(ge=0.0)] = None
-    """Remaining operation budget in milliseconds; omitted when unlimited"""
+    remaining_timeout_ms: Annotated[Optional[StrictFloat], Field(ge=0.0)] = None
+    """Remaining caller budget in milliseconds. Omission means there is no deadline; 0 means the budget is already spent"""
 
 
 class DecisionRequestResult(DecisionOptionsValidation):

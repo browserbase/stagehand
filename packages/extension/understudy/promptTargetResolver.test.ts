@@ -19,7 +19,9 @@ import type { Page } from "./page.js";
 import { Progress } from "./progress.js";
 import { PromptTargetResolver, type PromptDecision } from "./promptTargetResolver.js";
 
-function choiceQuestion(request: Omit<DecisionRequestParams, "timeoutMs">): DecisionChoiceQuestion {
+function choiceQuestion(
+  request: Omit<DecisionRequestParams, "remainingTimeoutMs">,
+): DecisionChoiceQuestion {
   const question = request.questions.target!;
   if (question.type !== "choice") throw new Error("Expected choice question");
   return question;
@@ -480,7 +482,7 @@ describe("prompt target resolution", () => {
     await resolver.resolve({ ...request, prefix }, progress);
     expect(query.mock.calls[0]![2]).toBe(progress);
     expect(choose.mock.calls[0]![1]).toBe(progress);
-    expect(send.mock.calls[0]![0].timeoutMs).toBe(50);
+    expect(send.mock.calls[0]![0].remainingTimeoutMs).toBe(50);
     expect(progress.remainingMs()).toBe(50);
   });
 

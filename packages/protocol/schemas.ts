@@ -489,8 +489,9 @@ export const DecisionRequestParamsSchema = z
     state: z.array(DecisionStatePartSchema).min(1).readonly(),
     questions: decisionMap(DecisionQuestionSchema),
     metadata: DecisionRequestMetadataSchema.optional(),
-    timeoutMs: z.number().nonnegative().optional().meta({
-      description: "Remaining operation budget in milliseconds; omitted when unlimited",
+    remainingTimeoutMs: z.number().nonnegative().optional().meta({
+      description:
+        "Remaining caller budget in milliseconds. Omission means there is no deadline; 0 means the budget is already spent",
     }),
   })
   .meta({ id: "DecisionRequestParams" });

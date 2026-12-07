@@ -43,7 +43,7 @@ const fixture = {
         criteria: wireFixture.params.questions["Target_ID-1"]!.criteria,
       },
     },
-    timeout_ms: wireFixture.params.timeout_ms,
+    remaining_timeout_ms: wireFixture.params.remaining_timeout_ms,
   },
   results: wireFixture.results.map((result) => ({
     ...result,
@@ -162,7 +162,7 @@ describe("client decision requests", () => {
           state: input().state,
           questions: input().questions,
         });
-        expect(request).not.toHaveProperty("timeoutMs");
+        expect(request).not.toHaveProperty("remainingTimeoutMs");
         expect(context.requestId).toEqual(expect.any(Number));
         expect(context.signal.aborted).toBe(false);
         expect(context.remainingMs()).toBeGreaterThan(0);
@@ -209,7 +209,7 @@ describe("client decision requests", () => {
         },
       });
       await expect(bridge.decide(undefined, undefined, params)).resolves.toEqual(result);
-      const { timeoutMs: _, ...expected } = params;
+      const { remainingTimeoutMs: _, ...expected } = params;
       expect(decide.mock.calls[0]![0]).toEqual(expected);
       expect(
         bridge.workerMessages.find(
@@ -515,7 +515,7 @@ describe("client decision requests", () => {
       const request = bridge.workerMessages.find(
         (message) => "method" in message && message.method === "decision.request",
       );
-      expect(request).toMatchObject({ params: { timeout_ms: 60 } });
+      expect(request).toMatchObject({ params: { remaining_timeout_ms: 60 } });
       await vi.advanceTimersByTimeAsync(60);
       await rejected;
       expect(context.signal.aborted).toBe(true);
@@ -608,7 +608,7 @@ describe("client decision requests", () => {
       const request = bridge.workerMessages.find(
         (message) => "method" in message && message.method === "decision.request",
       );
-      expect(request).not.toHaveProperty("params.timeout_ms");
+      expect(request).not.toHaveProperty("params.remaining_timeout_ms");
     } finally {
       progress.dispose();
       await bridge.close();

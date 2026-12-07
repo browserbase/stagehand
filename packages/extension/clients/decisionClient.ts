@@ -49,7 +49,7 @@ export class DecisionModelConfigurationError extends Error {
 
 export async function decideWithClientDecision(
   request: ClientDecisionRequest,
-  input: Omit<DecisionRequestParams, "timeoutMs">,
+  input: Omit<DecisionRequestParams, "remainingTimeoutMs">,
   progress: Progress,
   signal?: AbortSignal,
 ): Promise<DecisionRequestResult> {
@@ -68,9 +68,9 @@ export async function decideWithClientDecision(
         progress.throwIfStopped();
         combined.throwIfAborted();
         const remaining = progress.remainingMs();
-        const { timeoutMs: _, ...task } = params;
+        const { remainingTimeoutMs: _, ...task } = params;
         return request(
-          { ...task, ...(remaining === Infinity ? {} : { timeoutMs: remaining }) },
+          { ...task, ...(remaining === Infinity ? {} : { remainingTimeoutMs: remaining }) },
           combined,
         );
       });

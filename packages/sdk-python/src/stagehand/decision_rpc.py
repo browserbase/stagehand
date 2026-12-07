@@ -70,7 +70,9 @@ def register_decision_handler(
         }
         loop = asyncio.get_running_loop()
         deadline = (
-            float("inf") if params.timeout_ms is None else loop.time() + params.timeout_ms / 1000
+            float("inf")
+            if params.remaining_timeout_ms is None
+            else loop.time() + params.remaining_timeout_ms / 1000
         )
         callback_context = DecisionContext(context.request_id, deadline, loop.time)
         if callback_context.remaining_ms() == 0:
@@ -105,7 +107,7 @@ def register_decision_handler(
         pending[context.request_id] = request
         timer = (
             None
-            if params.timeout_ms is None
+            if params.remaining_timeout_ms is None
             else loop.call_at(deadline, request.cancel, TimeoutError("Decision timed out"))
         )
         try:

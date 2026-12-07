@@ -1041,7 +1041,7 @@ async def test_decision_registration_validates_original_choices_and_unregisters(
                 ),
             }
         },
-        "timeout_ms": params["timeout_ms"],
+        "remaining_timeout_ms": params["remaining_timeout_ms"],
     }
     transport = QueueTransport()
     client = RPCClient(transport)
@@ -1059,7 +1059,7 @@ async def test_decision_registration_validates_original_choices_and_unregisters(
         assert isinstance(question, models.DecisionChoiceQuestion)
         assert question.instructions == fixture["params"]["questions"]["target"]["instructions"]
         assert question.criteria == fixture["params"]["questions"]["target"]["criteria"]
-        assert 0 < context.remaining_ms() <= fixture["params"]["timeout_ms"]
+        assert 0 < context.remaining_ms() <= fixture["params"]["remaining_timeout_ms"]
         question.criteria["injected"] = None
         return DecisionResult.model_validate({
             "answers": {"target": {"type": "choice", "choice": answered_id}},
@@ -1157,7 +1157,7 @@ async def test_decision_stops_without_waiting_for_uncooperative_provider(
         },
     }
     if stop == "deadline":
-        params["timeout_ms"] = 20
+        params["remaining_timeout_ms"] = 20
     await transport.incoming.put({
         "jsonrpc": "2.0",
         "id": 0,
@@ -1288,7 +1288,7 @@ async def test_decision_expiry_and_provider_self_cancellation_return_errors(
         },
     }
     if timeout is not None:
-        params["timeout_ms"] = timeout
+        params["remaining_timeout_ms"] = timeout
     try:
         await transport.incoming.put({
             "jsonrpc": "2.0",
@@ -1373,7 +1373,7 @@ async def test_generic_decision_round_trips_mixed_questions_and_answers(
 
     def decide(request: DecisionRequest, context: DecisionContext) -> DecisionResult:
         assert context.request_id == 42
-        assert not hasattr(request, "timeout_ms")
+        assert not hasattr(request, "remaining_timeout_ms")
         assert isinstance(request.state[0], models.DecisionTextStatePart)
         assert request.state[0].type == "text"
         assert isinstance(request.questions["Target_ID-1"], models.DecisionChoiceQuestion)
@@ -1516,7 +1516,7 @@ async def test_decision_deadline_is_readable_from_a_worker_thread() -> None:
         })
         response = await asyncio.wait_for(transport.outgoing.get(), 1)
         assert "result" in response
-        assert 0 < remaining[0] <= GENERIC_DECISION_FIXTURE["params"]["timeout_ms"]
+        assert 0 < remaining[0] <= GENERIC_DECISION_FIXTURE["params"]["remaining_timeout_ms"]
     finally:
         remove()
         await client.close()

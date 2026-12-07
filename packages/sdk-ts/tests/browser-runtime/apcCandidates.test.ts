@@ -204,7 +204,7 @@ describe("scoped APC candidates in Chrome", () => {
   }
 
   function choiceQuestion(
-    request: Omit<DecisionRequestParams, "timeoutMs">,
+    request: Omit<DecisionRequestParams, "remainingTimeoutMs">,
   ): DecisionChoiceQuestion {
     const question = request.questions.target!;
     if (question.type !== "choice") throw new Error("Expected choice question");

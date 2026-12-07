@@ -116,7 +116,7 @@ class PromptLocatorQueryValidation(WireModel):
 class DecisionOptionsValidation(WireModel):
     @field_validator(
         "description",
-        "timeout_ms",
+        "remaining_timeout_ms",
         "usage",
         "diagnostics",
         "input_tokens",

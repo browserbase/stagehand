@@ -3547,8 +3547,8 @@
         "metadata": {
           "$ref": "#/$defs/DecisionRequestMetadata"
         },
-        "timeout_ms": {
-          "description": "Remaining operation budget in milliseconds; omitted when unlimited",
+        "remaining_timeout_ms": {
+          "description": "Remaining caller budget in milliseconds. Omission means there is no deadline; 0 means the budget is already spent",
           "type": "number",
           "minimum": 0
         }

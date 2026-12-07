@@ -28,7 +28,7 @@
       "source": "getByPrompt",
       "operation": "click"
     },
-    "timeout_ms": 1500
+    "remaining_timeout_ms": 1500
   },
   "results": [
     {

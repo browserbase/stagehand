@@ -299,7 +299,7 @@ class DecisionRequestParams(TypedDict):
     state: list[DecisionStatePart]
     questions: dict[str, DecisionQuestion]
     metadata: NotRequired[DecisionRequestMetadata]
-    timeout_ms: NotRequired[float]
+    remaining_timeout_ms: NotRequired[float]
 
 
 class DecisionUsage(TypedDict):
