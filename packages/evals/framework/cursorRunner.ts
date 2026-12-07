@@ -79,12 +79,12 @@ export async function runCursorAgent({
     browserSessionLoss: toolAdapter?.browserSessionLoss,
   };
   const maxToolSteps = resolveStepBudget({
-    harnessEnvKey: "EVAL_CURSOR_MAX_STEPS",
+    harnessEnvKey: "EVAL_GROK_BUILD_MAX_STEPS",
     dataset: plan.dataset,
     harnessDefault: 50,
   });
   return runExternalHarnessTask({
-    harness: "cursor",
+    harness: "grok_build",
     plan,
     model,
     logger,
@@ -94,7 +94,7 @@ export async function runCursorAgent({
     toolAdapter: adapterLike,
     verifier,
     resultContract: readResultContract("marker"),
-    fallbackErrorMessage: "Cursor SDK did not report success",
+    fallbackErrorMessage: "Grok Build SDK did not report success",
     stepBudget: maxToolSteps,
     stepBudgetUnit: "tool_calls",
     parseResult: parseCursorResult,
@@ -130,10 +130,10 @@ export async function runCursorAgent({
         },
         costUsd: result.costUsd,
         metrics: {
-          cursor_input_tokens: metricValue(result.tokenUsage.inputTokens),
-          cursor_output_tokens: metricValue(result.tokenUsage.outputTokens),
-          cursor_total_tokens: metricValue(result.tokenUsage.totalTokens),
-          cursor_tool_steps: metricValue(
+          grok_build_input_tokens: metricValue(result.tokenUsage.inputTokens),
+          grok_build_output_tokens: metricValue(result.tokenUsage.outputTokens),
+          grok_build_total_tokens: metricValue(result.tokenUsage.totalTokens),
+          grok_build_tool_steps: metricValue(
             result.events.filter((event) => extractCursorToolCall(event)?.subtype === "completed")
               .length,
           ),

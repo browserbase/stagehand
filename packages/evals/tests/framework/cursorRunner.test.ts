@@ -9,9 +9,10 @@ import type { ExternalHarnessTaskPlan } from "../../framework/externalHarnessPla
 import { listBenchHarnesses } from "../../framework/benchHarness.js";
 import { EvalLogger } from "../../logger.js";
 
-describe("Cursor SDK under the public cursor harness", () => {
-  it("has one public cursor implementation while historical SDK records stay decodable", () => {
-    expect(listBenchHarnesses()).toContain("cursor");
+describe("Grok Build SDK harness", () => {
+  it("registers one Grok Build harness", () => {
+    expect(listBenchHarnesses()).toContain("grok_build");
+    expect(listBenchHarnesses()).not.toContain("cursor");
     expect(listBenchHarnesses()).not.toContain("cursor_sdk");
   });
   it("continues to parse historical marked and bare results", () => {
@@ -68,7 +69,7 @@ describe("Cursor SDK under the public cursor harness", () => {
 
     const result = await runCursorAgent({
       plan,
-      model: "grok-4.6" as AvailableModel,
+      model: "grok-build/grok-4.6" as AvailableModel,
       toolAdapter,
       logger: new EvalLogger(false),
       createAgent,
@@ -76,6 +77,7 @@ describe("Cursor SDK under the public cursor harness", () => {
 
     expect(createAgent.mock.calls[0][0].mcpServers).toBe(mcpServers);
     expect(createAgent.mock.calls[0][0]).toMatchObject({
+      model: { id: "grok-4.6" },
       tools: ["mcp"],
       local: { cwd: toolAdapter.cwd, settingSources: [] },
     });
@@ -91,6 +93,6 @@ describe("Cursor SDK under the public cursor harness", () => {
       harnessStatus: "completed",
       finalAnswer: "Example",
     });
-    expect(result.metrics).toMatchObject({ cursor_tool_steps: { count: 1, value: 1 } });
+    expect(result.metrics).toMatchObject({ grok_build_tool_steps: { count: 1, value: 1 } });
   });
 });

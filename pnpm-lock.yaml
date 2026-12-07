@@ -269,8 +269,8 @@ catalogs:
       specifier: 0.6.7
       version: 0.6.7
     '@cursor/sdk':
-      specifier: 1.0.36
-      version: 1.0.36
+      specifier: 1.5.5
+      version: 1.5.5
     '@earendil-works/pi-coding-agent':
       specifier: 1.5.0
       version: 1.5.0
@@ -1105,7 +1105,10 @@ importers:
         version: link:../core
       '@cursor/sdk':
         specifier: 'catalog:'
-        version: 1.0.36
+        version: 1.5.5(zod@4.6.6)
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.6
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -2197,9 +2200,6 @@ packages:
     resolution: {integrity: sha512-D2t2DCkC2hSS4KQscJw0GwhgqfcEZKHUKNLtDGQTp7gssmLqHZ2ap2n6tq/TjKBNBoVotN9YFgw4vHF5zrGZWw==}
     engines: {node: '>=22.18.0'}
 
-  '@bufbuild/protobuf@1.10.0':
-    resolution: {integrity: sha512-QDdVFLoN93Zjg36NoQPZfsVH9tZew7wKDKyV5qRdj8ntT4wQCOradQjRaTdwMhWUYsgKsvCINKKm87FdEk96Ag==}
-
   '@bufbuild/protobuf@2.15.0':
     resolution: {integrity: sha512-DAheWUkVr/SJTWCc+lg9dhY0eN4SaWlf4+bG1KzHeXbnqt0AfB/NX0Z+VunGlM1ki1B4zVvye27MpKh/svySUA==}
 
@@ -2292,32 +2292,9 @@ packages:
     resolution: {integrity: sha512-ooWCrlZP11i8GImSjTHYHLkvFDP48nS4+204nGb1RiX/WXYHmJA2III9/e2DWVabCESdW7hBAEzHRqUn9OUVvQ==}
     engines: {node: '>=0.1.90'}
 
-  '@connectrpc/connect-web@1.7.0':
-    resolution: {integrity: sha512-qyP0YOnUPRWwCc/VfsoydMJvkb7EyUPr2q9sHgBuJzbADjiqck1gKH5V5ZPzPhTLBvmz5UvG+wiZ5sMRQHU1MQ==}
-    peerDependencies:
-      '@bufbuild/protobuf': ^1.10.0
-      '@connectrpc/connect': 1.7.0
-
-  '@connectrpc/connect@1.7.0':
-    resolution: {integrity: sha512-iNKdJRi69YP3mq6AePRT8F/HrxWCewrhxnLMNm0vpqXAR8biwzRtO6Hjx80C6UvtKJ5sFmffQT7I4Baecz389w==}
-    peerDependencies:
-      '@bufbuild/protobuf': ^1.10.0
-
-  '@cursor/sdk-darwin-arm64@1.0.36':
-    resolution: {integrity: sha512-FSnhsTMfVJWzdrQt1ekc+J4Gz5hsCQSXPuVAXP/GxeP+2rsD1D4eRAC5c1xDsk2G5uQbJjXjk9x7ASLCdzj6AA==}
-    cpu: [arm64]
-    os: [darwin]
-    hasBin: true
-
   '@cursor/sdk-darwin-arm64@1.5.5':
     resolution: {integrity: sha512-orJJ1j6mvCMylOijWil0TeRarGacPHriBzlmw7wXqtYiCA6T/oAfnF2m1OLuwDVP8oDRgDcZj+NwlgstFmVXdw==}
     cpu: [arm64]
-    os: [darwin]
-    hasBin: true
-
-  '@cursor/sdk-darwin-x64@1.0.36':
-    resolution: {integrity: sha512-zvxDtioR9MJbU+CT7he4qHSyv7mezuaWocfsROt0dc1TNCKU9AS6nCsI0MJzWgdJ7zU7mPHOfwYGXUVc4m/AKg==}
-    cpu: [x64]
     os: [darwin]
     hasBin: true
 
@@ -2327,21 +2304,9 @@ packages:
     os: [darwin]
     hasBin: true
 
-  '@cursor/sdk-linux-arm64@1.0.36':
-    resolution: {integrity: sha512-WKIkKx2WtlAlpCIE0sB3P9nk9+2Zf1NjU8Z7p7bE3oA7u555JAEvlVvUcbIUU444g0pz8cL/r3Uh53txFfmzLQ==}
-    cpu: [arm64]
-    os: [linux]
-    hasBin: true
-
   '@cursor/sdk-linux-arm64@1.5.5':
     resolution: {integrity: sha512-3AK6jO1p2fYWr11zKs/gwHF/BlQ4tRt5lFFFCXJCUl5TtqjpE7PuDMx1WPYnvUYZKHZ74ELhMJr/yv+qWbUetw==}
     cpu: [arm64]
-    os: [linux]
-    hasBin: true
-
-  '@cursor/sdk-linux-x64@1.0.36':
-    resolution: {integrity: sha512-gP2tkJmphlprMp1gAjIiw817aQ1gbOZTcGfDdtnHtf6WNwOeG8ZyAHbpOnPrYK6KDl+xbH1Ygs7m6LSIbfC3XA==}
-    cpu: [x64]
     os: [linux]
     hasBin: true
 
@@ -2351,21 +2316,11 @@ packages:
     os: [linux]
     hasBin: true
 
-  '@cursor/sdk-win32-x64@1.0.36':
-    resolution: {integrity: sha512-dG5w+jbHwwfr18eSWG9W4MMfbvzhlY8BFFrWyymYFf8hUZEoReOxJgRuuVBXpkeQrGT4PH1QKpKsggGwfpXilw==}
-    cpu: [x64]
-    os: [win32]
-    hasBin: true
-
   '@cursor/sdk-win32-x64@1.5.5':
     resolution: {integrity: sha512-XyyDjB48Pq5Y78Albq7uNSL43uUI+7AYY141wsnYsVT67p1YZvJmJvErQq9MCEGQDtSMPCbIDVf1uqTzYo2TeQ==}
     cpu: [x64]
     os: [win32]
     hasBin: true
-
-  '@cursor/sdk@1.0.36':
-    resolution: {integrity: sha512-1Fpd644iTGNEoH5nEp5oYVlWgxSObL0VZfTZcCXhOB5MSJLc34vIvP6yx1udqSnpN+Rbpejvmxd9yoyjxhFVuw==}
-    engines: {node: '>=22.13'}
 
   '@cursor/sdk@1.5.5':
     resolution: {integrity: sha512-V2lMLr9RJYcOoes94o7w00b52fO8EZJVJDs4vb22nNjizQVt1Dgj93qMdYLUy2ING4Ls5UAtTUWkxREhssjvJA==}
@@ -11093,8 +11048,6 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
-  '@bufbuild/protobuf@1.10.0': {}
-
   '@bufbuild/protobuf@2.15.0': {}
 
   '@bufbuild/protoc-gen-es@2.15.0(@bufbuild/protobuf@2.15.0)':
@@ -11288,58 +11241,20 @@ snapshots:
   '@colors/colors@1.5.0':
     optional: true
 
-  '@connectrpc/connect-web@1.7.0(@bufbuild/protobuf@1.10.0)(@connectrpc/connect@1.7.0(@bufbuild/protobuf@1.10.0))':
-    dependencies:
-      '@bufbuild/protobuf': 1.10.0
-      '@connectrpc/connect': 1.7.0(@bufbuild/protobuf@1.10.0)
-
-  '@connectrpc/connect@1.7.0(@bufbuild/protobuf@1.10.0)':
-    dependencies:
-      '@bufbuild/protobuf': 1.10.0
-
-  '@cursor/sdk-darwin-arm64@1.0.36':
-    optional: true
-
   '@cursor/sdk-darwin-arm64@1.5.5':
-    optional: true
-
-  '@cursor/sdk-darwin-x64@1.0.36':
     optional: true
 
   '@cursor/sdk-darwin-x64@1.5.5':
     optional: true
 
-  '@cursor/sdk-linux-arm64@1.0.36':
-    optional: true
-
   '@cursor/sdk-linux-arm64@1.5.5':
-    optional: true
-
-  '@cursor/sdk-linux-x64@1.0.36':
     optional: true
 
   '@cursor/sdk-linux-x64@1.5.5':
     optional: true
 
-  '@cursor/sdk-win32-x64@1.0.36':
-    optional: true
-
   '@cursor/sdk-win32-x64@1.5.5':
     optional: true
-
-  '@cursor/sdk@1.0.36':
-    dependencies:
-      '@bufbuild/protobuf': 1.10.0
-      '@connectrpc/connect': 1.7.0(@bufbuild/protobuf@1.10.0)
-      '@connectrpc/connect-web': 1.7.0(@bufbuild/protobuf@1.10.0)(@connectrpc/connect@1.7.0(@bufbuild/protobuf@1.10.0))
-      '@statsig/js-client': 3.31.0
-      zod: 3.25.76
-    optionalDependencies:
-      '@cursor/sdk-darwin-arm64': 1.0.36
-      '@cursor/sdk-darwin-x64': 1.0.36
-      '@cursor/sdk-linux-arm64': 1.0.36
-      '@cursor/sdk-linux-x64': 1.0.36
-      '@cursor/sdk-win32-x64': 1.0.36
 
   '@cursor/sdk@1.5.5(zod@4.6.6)':
     dependencies:

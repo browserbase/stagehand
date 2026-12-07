@@ -65,7 +65,7 @@ describe("cursor tool adapter helpers", () => {
   });
 
   it("declares supported surfaces and resolves them through the shared helper", () => {
-    const harness = { harness: "cursor", supportedToolSurfaces: CURSOR_TOOL_SURFACES };
+    const harness = { harness: "grok_build", supportedToolSurfaces: CURSOR_TOOL_SURFACES };
     expect(CURSOR_TOOL_SURFACES).toEqual([
       "stagehand_facade",
       "stagehand_facade_legacy",

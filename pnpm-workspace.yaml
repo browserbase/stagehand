@@ -20,7 +20,7 @@ catalog:
   "@changesets/config": 3.1.4
   "@changesets/read": 0.6.7
   "@anthropic-ai/sdk": 0.93.0
-  "@cursor/sdk": 1.0.36
+  "@cursor/sdk": 1.5.5
   "@grok/agent-sdk": 0.7.8
   "@modelcontextprotocol/sdk": 1.32.2
   "@ast-grep/lang-python": 0.0.6
@@ -115,12 +115,6 @@ minimumReleaseAgeExclude:
   - "@mintlify/scraping@4.0.947"
   - "@mintlify/validation@0.1.823"
   - mint@4.2.788
-  - "@cursor/sdk-darwin-arm64@1.0.36"
-  - "@cursor/sdk-darwin-x64@1.0.36"
-  - "@cursor/sdk-linux-arm64@1.0.36"
-  - "@cursor/sdk-linux-x64@1.0.36"
-  - "@cursor/sdk-win32-x64@1.0.36"
-  - "@cursor/sdk@1.0.36"
   - eve@1.0.0
   - "@oxfmt/binding-android-arm-eabi@0.76.0"
   - "@oxfmt/binding-android-arm64@0.76.0"
