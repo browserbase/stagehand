@@ -70,8 +70,9 @@ export function prepareAnnotatedPageContent(
     progress.throwIfStopped();
     const item = pending.pop()!;
     const attributes = item.source.contentAttributes;
+    const redacted = isRedacted(attributes);
     if (
-      isRedacted(attributes) ||
+      (redacted && !isLeafControl(attributes)) ||
       attributes?.iframeData?.redactedFrameMetadata ||
       attributes?.annotatedRoles?.includes("ANNOTATED_ROLE_CONTENT_HIDDEN")
     )
@@ -104,7 +105,8 @@ export function prepareAnnotatedPageContent(
       documents.push(childDocument);
     }
     const internal = item.internal || isLeafControl(attributes);
-    const children = item.source.childrenNodes ?? [];
+    // A redacted control's descendants render its value.
+    const children = redacted ? [] : (item.source.childrenNodes ?? []);
     for (let i = children.length - 1; i >= 0; i--)
       pending.push({ source: children[i]!, document: childDocument, parent: index, internal });
   }
@@ -148,7 +150,7 @@ export function prepareAnnotatedPageContent(
       (!!attributes.formControlData &&
         attributes.formControlData.formControlType !== "FORM_CONTROL_TYPE_FIELDSET");
     const normalize = (value?: string) => value?.replace(/\s+/gu, " ").trim() ?? "";
-    const own = ownsText ? normalize(text[i]) : "";
+    const own = ownsText && !isRedacted(attributes) ? normalize(text[i]) : "";
     // A text control renders its value as content, & the value is already described.
     const fallback = own === normalize(attributes.formControlData?.fieldValue) ? "" : own;
     const label = normalize(attributes.label) || normalize(associated) || fallback;

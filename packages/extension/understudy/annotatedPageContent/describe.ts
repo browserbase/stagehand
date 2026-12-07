@@ -1,5 +1,5 @@
 import type { Progress } from "../progress.js";
-import { isDisabled } from "./actions.js";
+import { isDisabled, isRedacted } from "./actions.js";
 import type { ApcAttributes } from "./types.js";
 
 export function describeApcNode(
@@ -24,7 +24,7 @@ export function describeApcNode(
     if (value !== undefined) details.push(`${key}=${JSON.stringify(value)}`);
   };
   add("name", control?.fieldName);
-  add("value", control?.fieldValue);
+  if (!isRedacted(attributes)) add("value", control?.fieldValue);
   add("placeholder", control?.placeholder);
   if (
     control?.isChecked !== undefined &&

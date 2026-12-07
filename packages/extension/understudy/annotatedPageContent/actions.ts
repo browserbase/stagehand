@@ -116,7 +116,8 @@ export function classifyActions(attributes?: ApcAttributes): ApcAction[] {
   if (
     !attributes ||
     isDisabled(attributes) ||
-    isRedacted(attributes) ||
+    // A redacted control is still a target; only its value is withheld.
+    (isRedacted(attributes) && !isLeafControl(attributes)) ||
     attributes.annotatedRoles?.includes("ANNOTATED_ROLE_CONTENT_HIDDEN") ||
     attributes.iframeData?.redactedFrameMetadata
   )

@@ -43,14 +43,17 @@ describe("APC candidate preparation", () => {
     const actionable = result.nodes.filter((node) => node.actions.length);
     expect(actionable.map(({ description }) => description)).toEqual([
       'input_email [name="email"]',
+      "input_password",
     ]);
     expect(actionable[0]!.source).toBe(content.rootNode!.childrenNodes![1]);
     expect(
       result.documents.map((document) => document.data?.documentIdentifier?.serializedToken),
     ).toEqual(["main-document", "child-document"]);
     expect(
-      result.nodes.some((node) => node.source.contentAttributes?.redactionDecision !== undefined),
-    ).toBe(false);
+      result.nodes
+        .filter((node) => node.source.contentAttributes?.redactionDecision !== undefined)
+        .map(({ description }) => description),
+    ).toEqual(["input_password"]);
   });
 
   it("assigns deterministic operation-local IDs & keeps iframe hosts in their parent document", () => {
@@ -248,6 +251,45 @@ describe("APC candidate preparation", () => {
       'input_text [value="typed value"]',
     );
     expect(result.nodes.find((node) => node.source === link)!.description).toBe('anchor: "Docs"');
+  });
+
+  it("keeps a redacted control as a target without its value or rendered content", () => {
+    const password: ApcContentNode = {
+      contentAttributes: {
+        commonAncestorDomNodeId: 9,
+        redactionDecision: "REDACTION_DECISION_REDACTED_HAS_BEEN_PASSWORD",
+        formControlData: {
+          formControlType: "FORM_CONTROL_TYPE_INPUT_PASSWORD",
+          fieldName: "pw",
+          fieldValue: "hunter2",
+        },
+        interactionInfo: {},
+      },
+      childrenNodes: [text("hunter2")],
+    };
+    const note: ApcContentNode = {
+      contentAttributes: { redactionDecision: "REDACTION_DECISION_REDACTED_HAS_BEEN_PASSWORD" },
+      childrenNodes: [text("hunter2")],
+    };
+    const result = prepareAnnotatedPageContent(
+      {
+        rootNode: {
+          childrenNodes: [
+            { contentAttributes: { labelForDomNodeId: 9 }, childrenNodes: [text("Password")] },
+            password,
+            note,
+          ],
+        },
+      },
+      progress,
+    );
+    const target = result.nodes.find((node) => node.source === password)!;
+    expect(target.actions).toEqual(["click", "fill", "type"]);
+    expect(target.description).toBe('input_password: "Password" [name="pw"]');
+    expect(result.nodes.some((node) => node.source === note)).toBe(false);
+    expect(JSON.stringify(result.nodes.map(({ description }) => description))).not.toContain(
+      "hunter2",
+    );
   });
 
   it("describes select metadata without inventing omitted values or states", () => {

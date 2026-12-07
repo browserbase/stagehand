@@ -318,10 +318,20 @@ describe("scoped APC candidates in Chrome", () => {
     await page.goto(new URL("/controls", fixture.url).href);
     const controls = elementScope(await target("#controls"));
     const fill = await query([controls], "fill");
-    expect(await ids(fill)).toEqual(["email"]);
+    // Filled password fields stay targets; only their values are withheld.
+    expect(await ids(fill)).toEqual(["email", "password", "revealed"]);
+    expect(fill.tree).toMatch(/\[\d+\] input_password: "Password" \[name="password"\]$/m);
     const click = await query([controls]);
     // A readonly input can be clicked, but not filled.
-    expect(await ids(click)).toEqual(["email", "readonly", "single", "multiple", "upload"]);
+    expect(await ids(click)).toEqual([
+      "email",
+      "readonly",
+      "password",
+      "revealed",
+      "single",
+      "multiple",
+      "upload",
+    ]);
     expect(JSON.stringify([fill.candidates, click.candidates])).not.toContain("secret-");
     expect(fill.tree + click.tree).not.toContain("secret-");
     expect(fill.tree).not.toMatch(/Fixed|Basic|Pro|Closed|Blue/);
@@ -776,7 +786,7 @@ describe("scoped APC candidates in Chrome", () => {
       const choose = chooseFirst();
       const result = await resolvePrompt(choose, { prefix: css("#controls"), operation: "fill" });
       expect(selected(result)).toEqual(await target("#email"));
-      expect(Object.keys(choiceQuestion(choose.mock.calls[0]![0]).criteria)).toHaveLength(1);
+      expect(Object.keys(choiceQuestion(choose.mock.calls[0]![0]).criteria)).toHaveLength(3);
       expect(choose.mock.calls[0]![0].questions.target!.instructions).toContain("fill action");
       expect(JSON.stringify(choose.mock.calls[0]![0])).not.toContain("secret-");
     });

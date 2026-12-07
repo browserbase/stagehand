@@ -396,14 +396,14 @@ describe("scoped APC candidates", () => {
     },
   );
 
-  it("keeps disabled, redacted & native-control internal nodes out of choices", async () => {
+  it("keeps disabled & native-control internal nodes out of choices, but not redacted controls", async () => {
     content.rootNode!.childrenNodes![0]!.contentAttributes!.interactionInfo!.isDisabled = true;
     content.rootNode!.childrenNodes![1]!.contentAttributes!.redactionDecision =
       "REDACTION_DECISION_REDACTED_HAS_BEEN_PASSWORD";
     content.rootNode!.childrenNodes![2]!.childrenNodes = [control(4)];
     live.get("main")!.push(4);
     const result = await query([documentScope()], "sendClickEvent");
-    expect([...result.targetsById.values()].map((target) => target.backendNodeId)).toEqual([3]);
+    expect([...result.targetsById.values()].map((target) => target.backendNodeId)).toEqual([2, 3]);
   });
 
   it("filters hover & scrolling candidates separately", async () => {

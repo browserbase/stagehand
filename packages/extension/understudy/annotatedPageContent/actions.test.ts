@@ -115,14 +115,20 @@ describe("APC action facts", () => {
     ).toEqual([]);
   });
 
-  it("fails closed on redaction metadata, including unknown future decisions", () => {
+  it("keeps redacted controls as targets & drops other redacted content, including unknown decisions", () => {
     for (const redactionDecision of [
       "REDACTION_DECISION_REDACTED_HAS_BEEN_PASSWORD",
       99,
     ] as const) {
       const attributes = { ...control("FORM_CONTROL_TYPE_INPUT_PASSWORD"), redactionDecision };
       expect(isRedacted(attributes)).toBe(true);
-      expect(classifyActions(attributes)).toEqual([]);
+      expect(classifyActions(attributes)).toEqual(["click", "fill", "type"]);
+      expect(
+        classifyActions({
+          redactionDecision,
+          interactionInfo: { clickabilityReasons: ["CLICKABILITY_REASON_CLICK_HANDLER"] },
+        }),
+      ).toEqual([]);
     }
     expect(
       isRedacted({
