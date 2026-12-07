@@ -55,19 +55,9 @@ Direct-provider estimates use the dated checked-in price map and include
 `cost_source: computed` and `cost_pricing` (date, matched model, source).
 These are list-price estimates, not invoice reconciliation or current-price claims.
 
-## Grok Build
-
-Set `CURSOR_API_KEY` to a Grok Build API key and run the `grok_build` harness.
-The runner embeds the [Grok Build TypeScript SDK](https://docs.grok.com/build/agents-window/evals)
-(`@cursor/sdk`) and defaults to `grok-build/grok-4.7`.
-
-```bash
-evals run b:webvoyager -l 1 -t 1 -e local --harness grok_build
-```
-
-Set `EVAL_GROK_BUILD_MODELS` to change the model list or
-`EVAL_GROK_BUILD_MAX_STEPS` to limit completed tool calls.
-
-SDK runs record the adapter and SDK versions in `harnessImplementation`.
-Historical records keep their original harness IDs and usage conventions.
-Records without implementation metadata leave the implementation unspecified.
+Runs started with `--harness grok_build` use the
+[Grok Build TypeScript SDK](https://docs.grok.com/build/agents-window/sdk/typescript)
+(`@cursor/sdk`) and default to `grok-build/grok-4.7`. The `harnessImplementation`
+field records the adapter and SDK versions. Historical `cursor` and `cursor_sdk`
+records keep their original IDs and usage conventions. Missing implementation
+metadata indicates unknown provenance.
