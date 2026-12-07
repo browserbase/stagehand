@@ -2,7 +2,9 @@ import type { PromptLocatorDescriptor } from "@browserbasehq/stagehand-protocol/
 import type { Protocol } from "devtools-protocol";
 import type { ApcLocatorOperation } from "./annotatedPageContent/query.js";
 import { ApcFrameSnapshot } from "./annotatedPageContent/documents.js";
+import { isCdpClosedError } from "./cdp.js";
 import { TargetLocator } from "./chainLocator.js";
+import { executionContexts } from "./executionContextRegistry.js";
 import type { ElementChainTarget } from "./elementChainResolver.js";
 import { Frame } from "./frame.js";
 import type { Page } from "./page.js";
@@ -61,12 +63,14 @@ export async function resolvePromptLocator(
 
 export class PromptTargetLocator extends TargetLocator {
   private readonly frames: ApcFrameSnapshot;
+  private readonly targetBackendNodeId: Protocol.DOM.BackendNodeId;
 
   constructor(page: Page, target: ElementChainTarget, progress: Progress) {
     super(
       new Frame(target.session, target.frameId, page.pageId, page.browserIsRemote, page.logger),
       target.backendNodeId,
     );
+    this.targetBackendNodeId = target.backendNodeId;
     this.frames = new ApcFrameSnapshot(page, progress);
     if (this.frames.getSession(target.frameId) !== target.session)
       throw new Error("Prompt target frame is no longer available");
@@ -76,16 +80,9 @@ export class PromptTargetLocator extends TargetLocator {
     this.frames.assertUnchanged();
     const node = await super.resolveNode(progress);
     try {
-      const response = await runLocatorStep(progress, "checking prompt target attachment", () =>
-        this.frame.session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
-          objectId: node.objectId,
-          functionDeclaration:
-            "function() { return this.isConnected && this.ownerDocument === document; }",
-          returnByValue: true,
-        }),
-      );
+      const attached = await this.isAttachedToFrameDocument(progress);
       this.frames.assertUnchanged();
-      if (response.exceptionDetails || response.result.value !== true)
+      if (!attached)
         throw new Error("Selected prompt target is no longer attached to its document");
       return node;
     } catch (error) {
@@ -94,6 +91,55 @@ export class PromptTargetLocator extends TargetLocator {
       if (progress) await progress.cleanup(release);
       else await release().catch(() => {});
       throw error;
+    }
+  }
+
+  /**
+   * Chrome resolves a node in the document that owns it now, where `document` is always its
+   * owner. The selected frame's own world still sees that frame's document, so check there.
+   */
+  private async isAttachedToFrameDocument(progress?: Progress): Promise<boolean> {
+    const session = this.frame.session;
+    const release = (objectId?: string) =>
+      objectId ? session.send("Runtime.releaseObject", { objectId }) : Promise.resolve();
+    let objectId: string | undefined;
+    try {
+      const executionContextId = await executionContexts.waitForMainWorld(
+        session,
+        this.frame.frameId,
+        undefined,
+        progress,
+      );
+      const resolved = await runLocatorStep(
+        progress,
+        "checking prompt target attachment",
+        () =>
+          session.send<Protocol.DOM.ResolveNodeResponse>("DOM.resolveNode", {
+            backendNodeId: this.targetBackendNodeId,
+            executionContextId,
+          }),
+        (response) => release(response.object.objectId),
+      );
+      objectId = resolved.object.objectId;
+      if (!objectId) return false;
+      const response = await runLocatorStep(progress, "checking prompt target attachment", () =>
+        session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
+          objectId,
+          functionDeclaration:
+            "function() { return this.isConnected && this.ownerDocument === document; }",
+          returnByValue: true,
+        }),
+      );
+      return !response.exceptionDetails && response.result.value === true;
+    } catch (error) {
+      progress?.throwIfStopped();
+      if (isCdpClosedError(error)) throw error;
+      // The frame's world cannot reach a node that now belongs to another origin's document.
+      return false;
+    } finally {
+      const cleanup = () => release(objectId);
+      if (progress) await progress.cleanup(cleanup);
+      else await cleanup().catch(() => {});
     }
   }
 }

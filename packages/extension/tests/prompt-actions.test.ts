@@ -13,6 +13,7 @@ import { createStagehandRuntime } from "../runtime.js";
 import { RPCRouter } from "../rpcRouter.js";
 import * as apc from "../understudy/annotatedPageContent/query.js";
 import type { CDPSessionLike } from "../understudy/cdp.js";
+import { executionContexts } from "../understudy/executionContextRegistry.js";
 import { Frame } from "../understudy/frame.js";
 import { FrameChainResolver } from "../understudy/frameChainResolver.js";
 import { Locator } from "../understudy/locator.js";
@@ -37,7 +38,11 @@ function setup(
     },
   });
   const send = vi.fn(async (method: string, params?: Record<string, unknown>): Promise<unknown> => {
-    if (method === "DOM.resolveNode") return { object: { objectId: "selected-node" } };
+    // The attachment check resolves the same node again, in the selected frame's own world.
+    if (method === "DOM.resolveNode")
+      return {
+        object: { objectId: params?.executionContextId === 7 ? "frame-view" : "selected-node" },
+      };
     if (method === "Runtime.callFunctionOn") {
       return {
         result: {
@@ -64,6 +69,7 @@ function setup(
     registry: { frames: new Map([["main", { lastSeen: { loaderId: "loader" } }]]) },
   } as unknown as Page;
   vi.spyOn(runtime, "resolveUnderstudyPage").mockReturnValue(page);
+  vi.spyOn(executionContexts, "waitForMainWorld").mockResolvedValue(7);
   const query = vi.spyOn(apc, "queryAnnotatedPageContentCandidates").mockResolvedValue({
     candidates: [{ id: "save", description: "Save button" }],
     targetsById: new Map([["save", { frameId: "main", session, backendNodeId: 42 }]]),
@@ -423,15 +429,16 @@ describe("terminal prompt action dispatch", () => {
 
   it("refuses to dispatch an event to a detached node & releases its handle", async () => {
     const { dispatch, send } = setup();
-    send.mockImplementation(async (method) =>
+    send.mockImplementation(async (method, params) =>
       method === "DOM.resolveNode"
-        ? { object: { objectId: "detached" } }
+        ? { object: { objectId: params?.executionContextId === 7 ? "frame-view" : "detached" } }
         : { result: { value: false } },
     );
     await expect(dispatch("locator.send_click_event")).rejects.toThrow("no longer attached");
-    expect(send.mock.calls.filter(([method]) => method === "Runtime.callFunctionOn")).toHaveLength(
-      1,
-    );
+    expect(send.mock.calls.filter(([method]) => method === "Runtime.callFunctionOn")).toEqual([
+      ["Runtime.callFunctionOn", expect.objectContaining({ objectId: "frame-view" })],
+    ]);
+    expect(send).toHaveBeenCalledWith("Runtime.releaseObject", { objectId: "frame-view" });
     expect(send).toHaveBeenCalledWith("Runtime.releaseObject", { objectId: "detached" });
     expect(send.mock.calls.some(([method]) => method === "DOM.scrollIntoViewIfNeeded")).toBe(false);
   });
@@ -446,6 +453,20 @@ describe("terminal prompt action dispatch", () => {
           !params?.functionDeclaration?.toString().includes("isConnected"),
       ),
     ).toHaveLength(1);
+    expect(send).toHaveBeenCalledWith("Runtime.releaseObject", { objectId: "selected-node" });
+    expect(send).toHaveBeenCalledWith("Runtime.releaseObject", { objectId: "frame-view" });
+  });
+
+  it("treats a node the selected frame can no longer reach as detached", async () => {
+    const { dispatch, send } = setup();
+    const respond = send.getMockImplementation()!;
+    send.mockImplementation(async (method, params) => {
+      if (method === "DOM.resolveNode" && params?.executionContextId === 7)
+        throw new Error("Node belongs to another origin");
+      return respond(method, params);
+    });
+    await expect(dispatch("locator.send_click_event")).rejects.toThrow("no longer attached");
+    expect(send.mock.calls.some(([method]) => method === "Runtime.callFunctionOn")).toBe(false);
     expect(send).toHaveBeenCalledWith("Runtime.releaseObject", { objectId: "selected-node" });
   });
 
@@ -528,8 +549,11 @@ describe("prompt action budget", () => {
   it("releases the selected handle when its attachment check times out", async () => {
     const { sdkPage, send } = setup();
     const check = Promise.withResolvers<unknown>();
-    send.mockImplementation(async (method) => {
-      if (method === "DOM.resolveNode") return { object: { objectId: "selected-node" } };
+    send.mockImplementation(async (method, params) => {
+      if (method === "DOM.resolveNode")
+        return {
+          object: { objectId: params?.executionContextId === 7 ? "frame-view" : "selected-node" },
+        };
       if (method === "Runtime.callFunctionOn") return check.promise;
       return {};
     });
@@ -539,6 +563,7 @@ describe("prompt action budget", () => {
     await vi.advanceTimersByTimeAsync(100);
     await stopped;
     expect(send).toHaveBeenCalledWith("Runtime.releaseObject", { objectId: "selected-node" });
+    expect(send).toHaveBeenCalledWith("Runtime.releaseObject", { objectId: "frame-view" });
     check.resolve({ result: { value: true } });
     await vi.advanceTimersByTimeAsync(0);
     expect(send.mock.calls.some(([method]) => method === "DOM.scrollIntoViewIfNeeded")).toBe(false);

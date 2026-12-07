@@ -565,6 +565,30 @@ describe("scoped APC candidates in Chrome", () => {
       expect(capture).toHaveBeenCalledOnce();
     });
 
+    it("fails on a selection that was moved into another document while still connected", async () => {
+      const { sdkPage, choose } = publicPage();
+      choose.mockImplementation(async (input) => {
+        const moved = await page.evaluate(() => {
+          const button = document.getElementById("first")!;
+          const frame = document.body.appendChild(document.createElement("iframe"));
+          frame.contentDocument!.body.append(button);
+          return [button.isConnected, button.ownerDocument === document];
+        });
+        expect(moved).toEqual([true, false]);
+        return {
+          answers: {
+            target: { type: "choice", choice: Object.keys(choiceQuestion(input).criteria)[0]! },
+            match: { type: "boolean", probability: 1 },
+          },
+        };
+      });
+      await expect(
+        sdkPage.locator("#a").getByPrompt("save").click({ timeout: 10_000 }),
+      ).rejects.toThrow("no longer attached");
+      expect(await page.evaluate(() => document.body.dataset.clicked)).toBeUndefined();
+      expect(choose).toHaveBeenCalledOnce();
+    });
+
     it.each(["open", "closed"] as const)(
       "dispatches to a target inside a %s shadow root",
       async (mode) => {
