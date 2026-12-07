@@ -55,6 +55,12 @@ export const editablePage = `<!doctype html><title>Editable content</title>
   <label>Folder<select id="folder"><option value="in">Inbox</option>
     <option value="sent">Sent</option></select></label>`;
 
+export const modalPage = `<!doctype html><title>Modal</title>
+  <label>Background<input id="background" name="background"></label>
+  <label>Background plan<select id="background-plan"><option>Free</option></select></label>
+  <dialog id="dialog"><label>Code<input id="in-dialog" name="code"></label></dialog>
+  <script>document.getElementById('dialog').showModal();</script>`;
+
 export const childPage = `<!doctype html><title>Child candidate</title>
   <button id="child-button" onclick="document.body.dataset.clicked='yes'">Child action</button>`;
 

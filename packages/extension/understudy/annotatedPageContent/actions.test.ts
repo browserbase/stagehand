@@ -57,13 +57,13 @@ describe("APC action facts", () => {
   });
 
   it.each([
-    ["FORM_CONTROL_TYPE_INPUT_TEXT", ["fill", "type"]],
-    ["FORM_CONTROL_TYPE_INPUT_DATE", ["fill"]],
+    ["FORM_CONTROL_TYPE_INPUT_TEXT", []],
+    ["FORM_CONTROL_TYPE_INPUT_DATE", []],
     ["FORM_CONTROL_TYPE_SELECT_ONE", ["select"]],
     ["FORM_CONTROL_TYPE_INPUT_FILE", ["upload"]],
     ["FORM_CONTROL_TYPE_INPUT_CHECKBOX", []],
     ["FORM_CONTROL_TYPE_BUTTON_BUTTON", []],
-  ] as const)("keeps only pointer-free actions for an unreachable %s", (type, actions) => {
+  ] as const)("keeps only selecting & uploading for an unreachable %s", (type, actions) => {
     const unreachable: ApcAttributes["interactionInfo"][] = [
       undefined,
       { interactionDisabledReasons: ["INTERACTION_DISABLED_REASON_VISUALLY_UNREACHABLE"] },

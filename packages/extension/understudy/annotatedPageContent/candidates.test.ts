@@ -43,7 +43,6 @@ describe("APC candidate preparation", () => {
     const actionable = result.nodes.filter((node) => node.actions.length);
     expect(actionable.map(({ description }) => description)).toEqual([
       'input_email [name="email"]',
-      "input_password",
     ]);
     expect(actionable[0]!.source).toBe(content.rootNode!.childrenNodes![1]);
     expect(

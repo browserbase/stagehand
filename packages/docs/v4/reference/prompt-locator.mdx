@@ -20,10 +20,10 @@ at least two questions before resolving the scope or capturing the page. The cal
 invoked even when only one eligible candidate exists. With valid configuration and no
 eligible candidates, the action fails without calling the model.
 
-An element is eligible when it supports the action. A form control hidden behind a styled
-replacement, such as an off-screen file input, select, or text field, is still eligible for
-`fill`, `type`, `selectOption` / `select_option`, and `setInputFiles` / `set_input_files`,
-but not for `click` or `hover`. A readonly input can be clicked but not filled. A password
+An element is eligible when it supports the action. A file input or select hidden behind a
+styled replacement is still eligible for `setInputFiles` / `set_input_files` and
+`selectOption` / `select_option`. Other controls a pointer cannot reach are not eligible,
+including a visually hidden checkbox or radio and its styled label. A readonly input can be clicked but not filled. A password
 field that already holds a value stays eligible.
 
 The model receives a scoped page tree, the requested action, & your element description.

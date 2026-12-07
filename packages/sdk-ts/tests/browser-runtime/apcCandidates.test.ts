@@ -47,6 +47,7 @@ import {
   childPage,
   editablePage,
   fieldsetPage,
+  modalPage,
   shadowPage,
   styledControlsPage,
 } from "./fixtures/apcCandidates.js";
@@ -69,6 +70,7 @@ describe("scoped APC candidates in Chrome", () => {
       "/fieldset": fieldsetPage,
       "/editable": editablePage,
       "/styled": styledControlsPage,
+      "/modal": modalPage,
       "/child": childPage,
       "/shadows": shadowPage,
       "/nested": () =>
@@ -394,12 +396,20 @@ describe("scoped APC candidates in Chrome", () => {
     expect(fill.tree).not.toContain("LOCKED-SECRET");
   });
 
-  it("keeps pointer-free actions for controls a pointer cannot reach", async () => {
+  it("does not offer text fields behind an open modal for filling or typing", async () => {
+    await page.goto(new URL("/modal", fixture.url).href);
+    const scope = [documentScope()];
+    for (const operation of ["fill", "type", "click"] as const)
+      expect(await ids(await query(scope, operation))).toEqual(["in-dialog"]);
+  });
+
+  it("keeps selecting & uploading for controls a pointer cannot reach", async () => {
     await page.goto(new URL("/styled", fixture.url).href);
     const scope = [documentScope()];
     // Clicking needs a reachable position; readonly inputs are reachable & often open a picker.
     expect(await ids(await query(scope))).toEqual(["readonly-picker"]);
-    expect(await ids(await query(scope, "fill"))).toEqual(["off-text", "no-pointer"]);
+    // An unreachable text field looks the same as one behind a modal, so it is not offered.
+    expect((await query(scope, "fill")).candidates).toEqual([]);
     expect(await ids(await query(scope, "selectOption"))).toEqual(["off-select"]);
     const uploads = await query(scope, "setInputFiles");
     expect(await ids(uploads)).toEqual(["off-file"]);

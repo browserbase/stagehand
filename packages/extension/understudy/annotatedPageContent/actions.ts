@@ -149,7 +149,8 @@ export function classifyActions(attributes?: ApcAttributes): ApcAction[] {
     return [];
   const info = attributes.interactionInfo;
   const control = attributes.formControlData;
-  // Form controls stay usable without a pointer: filling, selecting & uploading go through the DOM.
+  // A file input or select hidden behind a styled control is still set through the DOM. Text
+  // fields are not: the same signals mark one behind an open modal, where typing lands elsewhere.
   const pointer = !!info && !isPointerBlocked(attributes);
   if (!pointer && !control) return [];
   const type = control?.formControlType;
@@ -168,7 +169,7 @@ export function classifyActions(attributes?: ApcAttributes): ApcAction[] {
       reasons.some((reason) => clickReasons.has(reason)))
   )
     actions.push("click");
-  if (control?.isReadonly !== true) {
+  if (pointer && control?.isReadonly !== true) {
     if (text || (type !== undefined && valueControls.has(type))) actions.push("fill");
     if (text) actions.push("type");
   }
