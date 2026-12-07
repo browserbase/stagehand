@@ -47,6 +47,7 @@ import {
   childPage,
   fieldsetPage,
   shadowPage,
+  styledControlsPage,
 } from "./fixtures/apcCandidates.js";
 
 describe("scoped APC candidates in Chrome", () => {
@@ -65,6 +66,7 @@ describe("scoped APC candidates in Chrome", () => {
       "/": candidatePage,
       "/controls": controlsPage,
       "/fieldset": fieldsetPage,
+      "/styled": styledControlsPage,
       "/child": childPage,
       "/shadows": shadowPage,
       "/nested": () =>
@@ -318,8 +320,8 @@ describe("scoped APC candidates in Chrome", () => {
     const fill = await query([controls], "fill");
     expect(await ids(fill)).toEqual(["email"]);
     const click = await query([controls]);
-    // Chrome's capture marks readonly inputs as disabled too.
-    expect(await ids(click)).toEqual(["email", "single", "multiple", "upload"]);
+    // A readonly input can be clicked, but not filled.
+    expect(await ids(click)).toEqual(["email", "readonly", "single", "multiple", "upload"]);
     expect(JSON.stringify([fill.candidates, click.candidates])).not.toContain("secret-");
     expect(fill.tree + click.tree).not.toContain("secret-");
     expect(fill.tree).not.toMatch(/Fixed|Basic|Pro|Closed|Blue/);
@@ -362,6 +364,19 @@ describe("scoped APC candidates in Chrome", () => {
     expect(selects.tree).toContain("Shipping");
     expect(selects.tree).toMatch(/\[\d+\] select_one: "Country"/);
     expect(selects.tree).toContain('option: "Canada" [value="ca"');
+  });
+
+  it("keeps pointer-free actions for controls a pointer cannot reach", async () => {
+    await page.goto(new URL("/styled", fixture.url).href);
+    const scope = [documentScope()];
+    // Clicking needs a reachable position; readonly inputs are reachable & often open a picker.
+    expect(await ids(await query(scope))).toEqual(["readonly-picker"]);
+    expect(await ids(await query(scope, "fill"))).toEqual(["off-text", "no-pointer"]);
+    expect(await ids(await query(scope, "selectOption"))).toEqual(["off-select"]);
+    const uploads = await query(scope, "setInputFiles");
+    expect(await ids(uploads)).toEqual(["off-file"]);
+    expect(uploads.tree).toMatch(/\[\d+\] input_file: "Resume" \[name=""\]$/m);
+    expect(uploads.tree).not.toContain("disabled");
   });
 
   it("offers captured file controls while leaving omitted hidden inputs undiscovered", async () => {

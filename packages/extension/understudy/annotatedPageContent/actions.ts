@@ -76,23 +76,45 @@ export function isRedacted(attributes?: ApcAttributes): boolean {
   );
 }
 
+type DisabledReason = NonNullable<
+  NonNullable<ApcAttributes["interactionInfo"]>["interactionDisabledReasons"]
+>[number];
+
+function hasDisabledReason(attributes: ApcAttributes, ...reasons: DisabledReason[]): boolean {
+  return (attributes.interactionInfo?.interactionDisabledReasons ?? []).some((reason) =>
+    reasons.includes(reason),
+  );
+}
+
 export function isDisabled(attributes: ApcAttributes): boolean {
-  return (
-    attributes.interactionInfo?.isDisabled === true ||
-    (attributes.interactionInfo?.interactionDisabledReasons ?? []).some(
-      (reason) =>
-        reason === "INTERACTION_DISABLED_REASON_DISABLED" ||
-        reason === "INTERACTION_DISABLED_REASON_ARIA_DISABLED" ||
-        reason === "INTERACTION_DISABLED_REASON_POINTER_EVENTS_NONE" ||
-        reason === "INTERACTION_DISABLED_REASON_VISUALLY_UNREACHABLE",
+  if (
+    hasDisabledReason(
+      attributes,
+      "INTERACTION_DISABLED_REASON_DISABLED",
+      "INTERACTION_DISABLED_REASON_ARIA_DISABLED",
     )
+  )
+    return true;
+  // Chrome reports a readonly control as disabled, with no reason.
+  return (
+    attributes.interactionInfo?.isDisabled === true &&
+    attributes.formControlData?.isReadonly !== true
+  );
+}
+
+/** Present but out of a pointer's reach, such as a real input hidden behind a styled one. */
+export function isPointerBlocked(attributes: ApcAttributes): boolean {
+  return hasDisabledReason(
+    attributes,
+    "INTERACTION_DISABLED_REASON_POINTER_EVENTS_NONE",
+    "INTERACTION_DISABLED_REASON_VISUALLY_UNREACHABLE",
   );
 }
 
 /** Capture signals only; these do not verify a live target or its scope. */
 export function classifyActions(attributes?: ApcAttributes): ApcAction[] {
   if (
-    !attributes?.interactionInfo ||
+    !attributes ||
     isDisabled(attributes) ||
     isRedacted(attributes) ||
     attributes.annotatedRoles?.includes("ANNOTATED_ROLE_CONTENT_HIDDEN") ||
@@ -101,8 +123,11 @@ export function classifyActions(attributes?: ApcAttributes): ApcAction[] {
     return [];
   const info = attributes.interactionInfo;
   const control = attributes.formControlData;
+  // Form controls stay usable without a pointer: filling, selecting & uploading go through the DOM.
+  const pointer = !!info && !isPointerBlocked(attributes);
+  if (!pointer && !control) return [];
   const type = control?.formControlType;
-  const reasons = info.clickabilityReasons ?? [];
+  const reasons = info?.clickabilityReasons ?? [];
   const editable = reasons.includes("CLICKABILITY_REASON_EDITABLE");
   const text =
     type !== undefined && type !== "FORM_CONTROL_TYPE_UNSPECIFIED"
@@ -110,10 +135,11 @@ export function classifyActions(attributes?: ApcAttributes): ApcAction[] {
       : editable;
   const actions: ApcAction[] = [];
   if (
-    (type !== undefined && nativeClickControls.has(type)) ||
-    (attributes.attributeType === "CONTENT_ATTRIBUTE_ANCHOR" && !!attributes.anchorData?.url) ||
-    editable ||
-    reasons.some((reason) => clickReasons.has(reason))
+    pointer &&
+    ((type !== undefined && nativeClickControls.has(type)) ||
+      (attributes.attributeType === "CONTENT_ATTRIBUTE_ANCHOR" && !!attributes.anchorData?.url) ||
+      editable ||
+      reasons.some((reason) => clickReasons.has(reason)))
   )
     actions.push("click");
   if (control?.isReadonly !== true) {
@@ -123,6 +149,7 @@ export function classifyActions(attributes?: ApcAttributes): ApcAction[] {
   if (type === "FORM_CONTROL_TYPE_SELECT_ONE" || type === "FORM_CONTROL_TYPE_SELECT_MULTIPLE")
     actions.push("select");
   if (type === "FORM_CONTROL_TYPE_INPUT_FILE") actions.push("upload");
+  if (!pointer) return actions;
   if (
     reasons.some(
       (reason) =>
@@ -133,7 +160,7 @@ export function classifyActions(attributes?: ApcAttributes): ApcAction[] {
     )
   )
     actions.push("hover");
-  if (info.scrollerInfo?.userScrollableHorizontal || info.scrollerInfo?.userScrollableVertical)
+  if (info?.scrollerInfo?.userScrollableHorizontal || info?.scrollerInfo?.userScrollableVertical)
     actions.push("scroll");
   return actions;
 }

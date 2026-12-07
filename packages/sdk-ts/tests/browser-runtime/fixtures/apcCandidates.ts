@@ -34,6 +34,19 @@ export const fieldsetPage = `<!doctype html><title>Fieldset candidates</title>
     <a id="help" href="/child">Help</a>
   </fieldset></form>`;
 
+export const styledControlsPage = `<!doctype html><title>Styled controls</title>
+  <form id="styled">
+    <label>Newsletter<input id="off-check" type="checkbox" style="position:absolute;left:-9999px"></label>
+    <label>Resume<input id="off-file" type="file" style="position:absolute;left:-9999px"></label>
+    <label>Size<select id="off-select" style="position:absolute;left:-9999px">
+      <option value="s">Small</option><option value="l">Large</option></select></label>
+    <label>Nickname<input id="off-text" style="position:absolute;left:-9999px"></label>
+    <label>Locked<input id="no-pointer" style="pointer-events:none"></label>
+    <button id="no-pointer-button" type="button" style="pointer-events:none">Unreachable</button>
+    <label>Date<input id="readonly-picker" readonly value="2026-01-01"></label>
+    <label>Off<input id="disabled" disabled></label>
+  </form>`;
+
 export const childPage = `<!doctype html><title>Child candidate</title>
   <button id="child-button" onclick="document.body.dataset.clicked='yes'">Child action</button>`;
 

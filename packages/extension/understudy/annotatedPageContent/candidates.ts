@@ -3,6 +3,7 @@ import {
   classifyActions,
   isDisabled,
   isLeafControl,
+  isPointerBlocked,
   isRedacted,
   type ApcAction,
 } from "./actions.js";
@@ -126,7 +127,7 @@ export function prepareAnnotatedPageContent(
       nodes[parent]!.document === node.document &&
       node.actions.length === 0 &&
       !textBoundaries.has(attributes?.attributeType ?? "") &&
-      !(attributes && isDisabled(attributes)) &&
+      !(attributes && (isDisabled(attributes) || isPointerBlocked(attributes))) &&
       text[i]
     )
       childText[parent]!.push(text[i]!);
