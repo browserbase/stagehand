@@ -24,6 +24,16 @@ export const controlsPage = `<!doctype html><title>Candidate controls</title>
     <div style="height:500px">Scrollable content</div></div></div>
   <script>document.getElementById('revealed').type='text';</script>`;
 
+export const fieldsetPage = `<!doctype html><title>Fieldset candidates</title>
+  <form id="checkout"><fieldset id="shipping"><legend>Shipping</legend>
+    <label>City<input id="city" name="city"></label>
+    <label><input id="fast" type="radio" name="speed" value="fast">Fast</label>
+    <label>Country<select id="country" name="country"><option value="us">US</option>
+      <option value="ca">Canada</option></select></label>
+    <button id="apply" type="button">Apply</button>
+    <a id="help" href="/child">Help</a>
+  </fieldset></form>`;
+
 export const childPage = `<!doctype html><title>Child candidate</title>
   <button id="child-button" onclick="document.body.dataset.clicked='yes'">Child action</button>`;
 

@@ -41,7 +41,13 @@ import {
 } from "../../../extension/understudy/promptTargetResolver.js";
 import { launchLocalBrowser } from "../../src/browser/localBrowser.js";
 import { startFixtureServer, type FixtureServer } from "../integration/_support.js";
-import { candidatePage, controlsPage, childPage, shadowPage } from "./fixtures/apcCandidates.js";
+import {
+  candidatePage,
+  controlsPage,
+  childPage,
+  fieldsetPage,
+  shadowPage,
+} from "./fixtures/apcCandidates.js";
 
 describe("scoped APC candidates in Chrome", () => {
   let chrome: Awaited<ReturnType<typeof launchLocalBrowser>> | undefined;
@@ -58,6 +64,7 @@ describe("scoped APC candidates in Chrome", () => {
     fixture = await startFixtureServer({
       "/": candidatePage,
       "/controls": controlsPage,
+      "/fieldset": fieldsetPage,
       "/child": childPage,
       "/shadows": shadowPage,
       "/nested": () =>
@@ -343,6 +350,18 @@ describe("scoped APC candidates in Chrome", () => {
         "function() { this.scrollTop=100; return this.scrollTop; }",
       ),
     ).toBeGreaterThan(0);
+  });
+
+  it("offers controls inside a fieldset & keeps their labels as context", async () => {
+    await page.goto(new URL("/fieldset", fixture.url).href);
+    const click = await query([documentScope()]);
+    expect(await ids(click)).toEqual(["city", "fast", "country", "apply", "help"]);
+    expect(await ids(await query([documentScope()], "fill"))).toEqual(["city"]);
+    const selects = await query([documentScope()], "selectOption");
+    expect(await ids(selects)).toEqual(["country"]);
+    expect(selects.tree).toContain("Shipping");
+    expect(selects.tree).toMatch(/\[\d+\] select_one: "Country"/);
+    expect(selects.tree).toContain('option: "Canada" [value="ca"');
   });
 
   it("offers captured file controls while leaving omitted hidden inputs undiscovered", async () => {

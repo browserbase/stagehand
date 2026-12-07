@@ -54,7 +54,9 @@ export function formatApcCandidateTree(
 
     const selectable = targetsById.has(node.id);
     const control =
-      !!attributes.formControlData || attributes.attributeType === "CONTENT_ATTRIBUTE_ANCHOR";
+      (!!attributes.formControlData &&
+        attributes.formControlData.formControlType !== "FORM_CONTROL_TYPE_FIELDSET") ||
+      attributes.attributeType === "CONTENT_ATTRIBUTE_ANCHOR";
     // Excluded controls can have descendants containing their entered values.
     const omitted =
       !selectable && (control || (parent !== undefined && omittedControls.has(parent)));

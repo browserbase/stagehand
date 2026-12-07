@@ -57,6 +57,17 @@ const clickReasons = new Set<ClickReason>([
   "CLICKABILITY_REASON_ARIA_SELECTABLE",
 ]);
 
+/** A control whose descendants are its own rendering, not separate page content. */
+export function isLeafControl(attributes?: ApcAttributes): boolean {
+  const type = attributes?.formControlData?.formControlType;
+  return (
+    type !== undefined &&
+    type !== "FORM_CONTROL_TYPE_UNSPECIFIED" &&
+    type !== "FORM_CONTROL_TYPE_CONTENT_EDITABLE" &&
+    type !== "FORM_CONTROL_TYPE_FIELDSET"
+  );
+}
+
 export function isRedacted(attributes?: ApcAttributes): boolean {
   // oxlint-disable-next-line typescript/no-deprecated -- Older captures store redaction on the form control.
   return [attributes?.redactionDecision, attributes?.formControlData?.redactionDecision].some(

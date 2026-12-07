@@ -1,5 +1,11 @@
 import type { Progress } from "../progress.js";
-import { classifyActions, isDisabled, isRedacted, type ApcAction } from "./actions.js";
+import {
+  classifyActions,
+  isDisabled,
+  isLeafControl,
+  isRedacted,
+  type ApcAction,
+} from "./actions.js";
 import type { AnnotatedPageContent } from "./decode.js";
 import { describeApcNode } from "./describe.js";
 import type { ApcContentNode, ApcFrameData } from "./types.js";
@@ -96,12 +102,7 @@ export function prepareAnnotatedPageContent(
       };
       documents.push(childDocument);
     }
-    const type = attributes?.formControlData?.formControlType;
-    const internal =
-      item.internal ||
-      (type !== undefined &&
-        type !== "FORM_CONTROL_TYPE_UNSPECIFIED" &&
-        type !== "FORM_CONTROL_TYPE_CONTENT_EDITABLE");
+    const internal = item.internal || isLeafControl(attributes);
     const children = item.source.childrenNodes ?? [];
     for (let i = children.length - 1; i >= 0; i--)
       pending.push({ source: children[i]!, document: childDocument, parent: index, internal });
@@ -142,7 +143,9 @@ export function prepareAnnotatedPageContent(
       .join(" ");
     // Scroll containers must not inherit an entire document as their label.
     const ownsText =
-      node.actions.some((action) => action !== "scroll") || !!attributes.formControlData;
+      node.actions.some((action) => action !== "scroll") ||
+      (!!attributes.formControlData &&
+        attributes.formControlData.formControlType !== "FORM_CONTROL_TYPE_FIELDSET");
     const label = (attributes.label || associated || (ownsText ? text[i] : ""))
       ?.replace(/\s+/gu, " ")
       .trim();

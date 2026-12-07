@@ -185,6 +185,42 @@ describe("APC candidate preparation", () => {
     expect(result.nodes[0]!.description).toBe(`${expected}: "Save"`);
   });
 
+  it("keeps controls inside a fieldset actionable & leaves their labels out of its description", () => {
+    const input: ApcContentNode = {
+      contentAttributes: {
+        commonAncestorDomNodeId: 7,
+        attributeType: "CONTENT_ATTRIBUTE_FORM_CONTROL",
+        formControlData: { formControlType: "FORM_CONTROL_TYPE_INPUT_TEXT", fieldName: "city" },
+        interactionInfo: {},
+      },
+    };
+    const apply = button("Apply", 8);
+    const fieldset: ApcContentNode = {
+      contentAttributes: {
+        commonAncestorDomNodeId: 6,
+        attributeType: "CONTENT_ATTRIBUTE_FORM_CONTROL",
+        formControlData: { formControlType: "FORM_CONTROL_TYPE_FIELDSET" },
+        interactionInfo: {},
+      },
+      childrenNodes: [
+        text("Shipping"),
+        { contentAttributes: { labelForDomNodeId: 7 }, childrenNodes: [text("City"), input] },
+        apply,
+      ],
+    };
+    const result = prepareAnnotatedPageContent(
+      { rootNode: { childrenNodes: [fieldset] } },
+      progress,
+    );
+    const find = (source: ApcContentNode) => result.nodes.find((node) => node.source === source)!;
+    expect(find(input).internal).toBe(false);
+    expect(find(input).actions).toEqual(["click", "fill", "type"]);
+    expect(find(input).description).toBe('input_text: "City" [name="city"]');
+    expect(find(apply).actions).toEqual(["click"]);
+    expect(find(fieldset).actions).toEqual([]);
+    expect(find(fieldset).description).toBe("fieldset");
+  });
+
   it("describes select metadata without inventing omitted values or states", () => {
     const result = prepareAnnotatedPageContent(
       {
