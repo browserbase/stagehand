@@ -1918,8 +1918,9 @@ question type or exceeded limit fails with a configuration error. Prompt locator
 - The model call shares the action's timeout. Use the context's remaining time
   (in milliseconds) for your provider timeout; it is infinite when no deadline is set.
 - Raise provider errors. Stagehand validates every answer and does not retry failed inference.
-  An invalid result fails the action with one message that lists each problem.
-- A result that arrives after the deadline, or after the action was cancelled, is ignored.
+  An invalid result fails the action. TypeScript reports every problem in one message;
+  Python reports the first one it finds.
+- Stagehand ignores results that arrive after the deadline or after cancellation.
 - Declare the provider limits you can express with `limits`. If another provider
   constraint prevents answering, raise an error rather than dropping criteria or truncating evidence.
 - Handle each request independently; callback invocation counts are not part of the contract.

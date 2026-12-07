@@ -21,8 +21,8 @@ invoked even when only one eligible candidate exists. With valid configuration a
 eligible candidates, the action fails without calling the model.
 
 An element is eligible when it supports the action. A form control hidden behind a styled
-replacement, such as an off-screen file input, select or text field, is still eligible for
-`fill`, `type`, `selectOption` / `select_option` and `setInputFiles` / `set_input_files`,
+replacement, such as an off-screen file input, select, or text field, is still eligible for
+`fill`, `type`, `selectOption` / `select_option`, and `setInputFiles` / `set_input_files`,
 but not for `click` or `hover`. A readonly input can be clicked but not filled. A password
 field that already holds a value stays eligible.
 
