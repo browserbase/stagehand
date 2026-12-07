@@ -43,7 +43,7 @@ export const styledControlsPage = `<!doctype html><title>Styled controls</title>
     <label>Nickname<input id="off-text" style="position:absolute;left:-9999px"></label>
     <label>Locked<input id="no-pointer" style="pointer-events:none"></label>
     <button id="no-pointer-button" type="button" style="pointer-events:none">Unreachable</button>
-    <label>Date<input id="readonly-picker" readonly value="2026-01-01"></label>
+    <label>Date<input id="readonly-picker" type="date" readonly value="2026-01-01"></label>
     <label>Off<input id="disabled" disabled></label>
   </form>`;
 
