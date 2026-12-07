@@ -29,20 +29,24 @@ export class ApcFrameSnapshot {
     return this.originalFrames.has(frameId);
   }
 
-  getSession(frameId: string): CDPSessionLike {
-    this.progress.throwIfStopped();
+  /** Whether the frame still has the session & document it had when the snapshot was taken. */
+  isUnchanged(frameId: string): boolean {
     const original = this.originalFrames.get(frameId);
     const current = this.page.registry.frames.get(frameId);
-    if (
-      !original ||
-      !current ||
-      this.page.getSessionForFrame(frameId) !== original.session ||
-      current.lastSeen?.loaderId !== original.loaderId
-    ) {
+    return (
+      !!original &&
+      !!current &&
+      this.page.getSessionForFrame(frameId) === original.session &&
+      current.lastSeen?.loaderId === original.loaderId
+    );
+  }
+
+  getSession(frameId: string): CDPSessionLike {
+    this.progress.throwIfStopped();
+    if (!this.isUnchanged(frameId))
       throw new Error(`APC frame changed during candidate preparation: ${frameId}`);
-    }
     this.usedFrameIds.add(frameId);
-    return original.session;
+    return this.originalFrames.get(frameId)!.session;
   }
 
   assertUnchanged(): void {

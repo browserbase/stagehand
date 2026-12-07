@@ -971,7 +971,9 @@ describe("scoped APC candidates in Chrome", () => {
           },
         };
       });
-      await expect(resolvePrompt(choose)).rejects.toThrow("APC frame changed");
+      await expect(resolvePrompt(choose)).rejects.toThrow(
+        "Selected prompt target's frame changed during the decision",
+      );
       expect(capture).toHaveBeenCalledOnce();
       expect(choose).toHaveBeenCalledOnce();
     });

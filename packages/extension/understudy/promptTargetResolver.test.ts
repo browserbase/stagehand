@@ -227,7 +227,7 @@ describe("prompt target resolution", () => {
   it.each([
     { choice: "second", match: 1, outcome: "selected" },
     { choice: "framed", match: 0, outcome: "no_match" },
-    { choice: "framed", match: 1, outcome: "APC frame changed" },
+    { choice: "framed", match: 1, outcome: "frame changed during the decision" },
   ])(
     "checks only the chosen frame after a candidate frame reloads: $choice, match $match",
     async ({ choice, match, outcome }) => {
@@ -246,7 +246,10 @@ describe("prompt target resolution", () => {
         };
       });
       const result = resolver.resolve(request, progress);
-      if (outcome === "APC frame changed") await expect(result).rejects.toThrow(outcome);
+      if (outcome === "frame changed during the decision")
+        await expect(result).rejects.toThrow(
+          "Selected prompt target's frame changed during the decision",
+        );
       else expect(await result).toMatchObject({ status: outcome });
     },
   );
@@ -454,7 +457,9 @@ describe("prompt target resolution", () => {
           },
         };
       });
-      await expect(resolver.resolve(request, progress)).rejects.toThrow("APC frame changed");
+      await expect(resolver.resolve(request, progress)).rejects.toThrow(
+        "Selected prompt target's frame changed during the decision",
+      );
       expect(query).toHaveBeenCalledTimes(1);
       expect(choose).toHaveBeenCalledTimes(1);
     },

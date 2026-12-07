@@ -123,8 +123,8 @@ export class PromptTargetResolver {
       const target = originalTargets.get(targetAnswer.choice);
       if (!target) throw new Error("Decision did not select an original prompt candidate");
       // Other candidate frames may have reloaded while the model decided; only this one matters.
-      if (frames.getSession(target.frameId) !== target.session)
-        throw new Error("Prompt candidate target is no longer available");
+      if (!frames.isUnchanged(target.frameId))
+        throw new Error("Selected prompt target's frame changed during the decision");
       return { status: "selected", target, decision };
     });
   }
