@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { JSONRPCMessage } from "@browserbasehq/stagehand-protocol/json-rpc/types";
 import type {
@@ -602,6 +603,27 @@ describe("Stagehand.create", () => {
       false,
     );
   });
+
+  it.each(["another realm", "no prototype"])(
+    "checks unknown options on a plain object from %s",
+    (kind) => {
+      const fields = { decide: () => ({ answers: {} }), suports: ["choice"] };
+      const model: object =
+        kind === "another realm"
+          ? Object.assign(runInNewContext("({})") as object, fields)
+          : Object.assign(Object.create(null) as object, fields);
+      expect(Object.getPrototypeOf(model)).not.toBe(Object.prototype);
+      expect(StagehandCreateOptionsSchema.shape.decisionModel.safeParse(model).success).toBe(false);
+      const { suports: _, ...valid } = fields;
+      expect(
+        StagehandCreateOptionsSchema.shape.decisionModel.safeParse(
+          kind === "another realm"
+            ? Object.assign(runInNewContext("({})") as object, valid)
+            : Object.assign(Object.create(null) as object, valid),
+        ).success,
+      ).toBe(true);
+    },
+  );
 
   it("registers a client LLM handler and sends its serializable model reference", async () => {
     const cdp = new FakeCDPClient();

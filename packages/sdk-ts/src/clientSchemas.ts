@@ -299,7 +299,10 @@ function callDecideOnOwner(value: unknown): unknown {
     typeof decide === "function"
       ? (...args: unknown[]) => Reflect.apply(decide, value, args)
       : decide;
-  if (Object.getPrototypeOf(value) === Object.prototype) return { ...model, decide: bound };
+  // A plain object's prototype has no parent of its own, whichever realm created it.
+  const prototype: unknown = Object.getPrototypeOf(value);
+  if (prototype === null || Object.getPrototypeOf(prototype) === null)
+    return { ...model, decide: bound };
   return Object.fromEntries(
     Object.entries({ supports: model.supports, limits: model.limits, decide: bound }).filter(
       ([, field]) => field !== undefined,
