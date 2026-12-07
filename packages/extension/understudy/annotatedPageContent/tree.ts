@@ -53,13 +53,9 @@ export function formatApcCandidateTree(
     inScope.set(node, included);
 
     const selectable = targetsById.has(node.id);
-    const control =
-      (!!attributes.formControlData &&
-        attributes.formControlData.formControlType !== "FORM_CONTROL_TYPE_FIELDSET") ||
-      attributes.attributeType === "CONTENT_ATTRIBUTE_ANCHOR";
     // Excluded controls can have descendants containing their entered values.
     const omitted =
-      !selectable && (control || (parent !== undefined && omittedControls.has(parent)));
+      !selectable && (node.ownsContent || (parent !== undefined && omittedControls.has(parent)));
     if (omitted) omittedControls.add(node);
     const depth = parent ? (depths.get(parent) ?? 0) : 0;
     depths.set(node, depth);

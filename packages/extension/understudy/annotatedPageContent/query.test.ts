@@ -250,6 +250,65 @@ describe("scoped APC candidates", () => {
     expect(result.tree).not.toMatch(/secret|internal|Control [2-6]/);
   });
 
+  it("leaves editable content out of another target's context, as Chrome reports it", async () => {
+    const draft = (disabled: boolean): ApcContentNode => ({
+      contentAttributes: {
+        commonAncestorDomNodeId: disabled ? 8 : 7,
+        attributeType: "CONTENT_ATTRIBUTE_CONTAINER",
+        interactionInfo: {
+          clickabilityReasons: ["CLICKABILITY_REASON_EDITABLE"],
+          ...(disabled
+            ? { interactionDisabledReasons: ["INTERACTION_DISABLED_REASON_ARIA_DISABLED"] }
+            : {}),
+        },
+      },
+      childrenNodes: [
+        {
+          contentAttributes: {
+            attributeType: "CONTENT_ATTRIBUTE_TEXT",
+            textData: { textContent: "draft secret" },
+          },
+        },
+        {
+          contentAttributes: {
+            attributeType: "CONTENT_ATTRIBUTE_CONTAINER",
+            interactionInfo: { clickabilityReasons: ["CLICKABILITY_REASON_EDITABLE"] },
+          },
+          childrenNodes: [
+            {
+              contentAttributes: {
+                attributeType: "CONTENT_ATTRIBUTE_TEXT",
+                textData: { textContent: "bold secret" },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const heading: ApcContentNode = {
+      contentAttributes: {
+        attributeType: "CONTENT_ATTRIBUTE_TEXT",
+        textData: { textContent: "Plan settings" },
+      },
+    };
+    content.rootNode = {
+      childrenNodes: [
+        heading,
+        draft(false),
+        draft(true),
+        control(1, "FORM_CONTROL_TYPE_SELECT_ONE"),
+      ],
+    };
+    live.set("main", [1, 7, 8]);
+    const select = await query([documentScope()], "selectOption");
+    expect(select.candidates).toHaveLength(1);
+    expect(select.tree).toContain("Plan settings");
+    expect(select.tree).not.toContain("secret");
+    const fill = await query([documentScope()], "fill");
+    expect([...fill.targetsById.values()].map((target) => target.backendNodeId)).toEqual([7]);
+    expect(fill.tree).toContain("draft secret");
+  });
+
   it("requires explicit scopes & does no capture for an empty list", async () => {
     await expect(
       queryAnnotatedPageContentCandidates(page, { operation: "click" } as never, progress),

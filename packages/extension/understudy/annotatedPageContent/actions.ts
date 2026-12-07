@@ -68,6 +68,20 @@ export function isLeafControl(attributes?: ApcAttributes): boolean {
   );
 }
 
+/**
+ * Its text is its own label or what a user entered, not description of the page around it.
+ * Chrome reports a contenteditable element as an editable container, not as a form control.
+ */
+export function ownsContent(attributes?: ApcAttributes): boolean {
+  return (
+    (!!attributes?.formControlData &&
+      attributes.formControlData.formControlType !== "FORM_CONTROL_TYPE_FIELDSET") ||
+    attributes?.attributeType === "CONTENT_ATTRIBUTE_ANCHOR" ||
+    attributes?.interactionInfo?.clickabilityReasons?.includes("CLICKABILITY_REASON_EDITABLE") ===
+      true
+  );
+}
+
 export function isRedacted(attributes?: ApcAttributes): boolean {
   // oxlint-disable-next-line typescript/no-deprecated -- Older captures store redaction on the form control.
   return [attributes?.redactionDecision, attributes?.formControlData?.redactionDecision].some(

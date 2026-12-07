@@ -47,6 +47,13 @@ export const styledControlsPage = `<!doctype html><title>Styled controls</title>
     <label>Off<input id="disabled" disabled></label>
   </form>`;
 
+export const editablePage = `<!doctype html><title>Editable content</title>
+  <h2>Compose</h2>
+  <div id="draft" contenteditable="true">DRAFT-SECRET email <b>bold</b> body</div>
+  <div id="locked" contenteditable="true" aria-disabled="true">LOCKED-SECRET draft</div>
+  <label>Folder<select id="folder"><option value="in">Inbox</option>
+    <option value="sent">Sent</option></select></label>`;
+
 export const childPage = `<!doctype html><title>Child candidate</title>
   <button id="child-button" onclick="document.body.dataset.clicked='yes'">Child action</button>`;
 

@@ -4,6 +4,7 @@ import {
   isDisabled,
   isLeafControl,
   isPointerBlocked,
+  ownsContent,
   isRedacted,
   type ApcAction,
 } from "./actions.js";
@@ -25,6 +26,8 @@ export type PreparedApcNode = {
   document: PreparedApcDocument;
   parent?: PreparedApcNode;
   internal: boolean;
+  /** Left out of another target's context, along with its descendants. */
+  ownsContent: boolean;
   actions: readonly ApcAction[];
   description: string;
 };
@@ -82,6 +85,7 @@ export function prepareAnnotatedPageContent(
       document: item.document,
       parent: item.parent === undefined ? undefined : nodes[item.parent],
       internal: item.internal,
+      ownsContent: ownsContent(attributes),
       actions: item.internal ? [] : classifyActions(attributes),
       description: "",
     };
