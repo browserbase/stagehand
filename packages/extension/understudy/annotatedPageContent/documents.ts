@@ -6,7 +6,6 @@ import type { PreparedApcDocument } from "./candidates.js";
 
 type FrameState = { session: CDPSessionLike; loaderId?: string };
 
-/** Node identities from the capture must not survive a navigation or session change. */
 export class ApcFrameSnapshot {
   private readonly originalFrames = new Map<string, FrameState>();
   private readonly usedFrameIds = new Set<string>();

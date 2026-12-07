@@ -30,7 +30,6 @@ export type PreparedApcNode = {
 };
 
 export type PreparedApcContent = {
-  /** Includes context nodes with no actions; none are verified executable choices yet. */
   nodes: readonly PreparedApcNode[];
   documents: readonly PreparedApcDocument[];
 };
@@ -45,7 +44,6 @@ const textBoundaries = new Set<string | number>([
   "CONTENT_ATTRIBUTE_UNORDERED_LIST",
 ]);
 
-/** Prepare one capture without recapturing, resolving live nodes, or applying caller scopes. */
 export function prepareAnnotatedPageContent(
   content: AnnotatedPageContent,
   progress: Progress,

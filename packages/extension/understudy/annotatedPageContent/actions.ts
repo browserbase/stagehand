@@ -111,7 +111,6 @@ export function isPointerBlocked(attributes: ApcAttributes): boolean {
   );
 }
 
-/** Capture signals only; these do not verify a live target or its scope. */
 export function classifyActions(attributes?: ApcAttributes): ApcAction[] {
   if (
     !attributes ||

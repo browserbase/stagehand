@@ -395,7 +395,6 @@ describe("scoped APC candidates in Chrome", () => {
     expect(
       (await query([elementScope(await target("#hidden-uploads"))], "setInputFiles")).candidates,
     ).toEqual([]);
-    // Hidden inputs remain usable by deterministic locators even when APC omits them.
     for (const id of ["hidden-upload", "display-none-upload"]) {
       await page.locator(`#${id}`).setInputFiles({
         name: "test.txt",
