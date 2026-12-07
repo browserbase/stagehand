@@ -597,6 +597,49 @@ describe("client decision requests", () => {
     },
   );
 
+  it("does not start a decision for a prompt action that began before a reconnect", async () => {
+    const decide = vi.fn<ClientDecisionModel["decide"]>(() => ({
+      answers: {
+        target: { type: "choice", choice: "7" },
+        match: { type: "boolean", probability: 1 },
+      },
+    }));
+    const bridge = await connect({ decide });
+    try {
+      const session = { id: "main-session" } as CDPSessionLike;
+      const page = {
+        pageId: "p",
+        browserIsRemote: false,
+        logger: bridge.runtime.logger,
+        mainFrameId: () => "main",
+        mainFrame: () => new Frame(session, "main", "p", false, bridge.runtime.logger),
+        getSessionForFrame: () => session,
+        registry: { frames: new Map([["main", { lastSeen: { loaderId: "loader" } }]]) },
+      } as unknown as Page;
+      vi.spyOn(bridge.runtime, "contextActivePage").mockResolvedValue({ pageId: "p" });
+      vi.spyOn(bridge.runtime, "resolveUnderstudyPage").mockReturnValue(page);
+      vi.spyOn(apc, "queryAnnotatedPageContentCandidates").mockImplementation(async () => {
+        // The connection is replaced while this action is still capturing the page.
+        await bridge.runtime.replaceBrowserConnection({ cdpUrl: "ws://browser.example" });
+        return {
+          candidates: [{ id: "7", description: "Save button" }],
+          targetsById: new Map([["7", { frameId: "main", session, backendNodeId: 42 }]]),
+          tree: '[7] button: "Save"',
+        };
+      });
+      const action = vi.spyOn(Locator.prototype, "click").mockResolvedValue();
+      const publicPage = await bridge.stagehand.browser.context.activePage();
+      await expect(publicPage!.getByPrompt("save").click({ timeout: 1000 })).rejects.toThrow(
+        "Browser connection replaced",
+      );
+      expect(decide).not.toHaveBeenCalled();
+      expect(action).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+      await bridge.close();
+    }
+  });
+
   it.each(["dispose", "close"])(
     "does not start a decision for a request still in flight during %s",
     async (stop) => {

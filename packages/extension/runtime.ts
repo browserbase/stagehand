@@ -1188,11 +1188,13 @@ export class StagehandRuntime {
           target: { type: "choice" },
           match: { type: "boolean" },
         });
+        // Bound to the signal this action started with, so a later reconnect cannot revive it.
+        const started = this.decisionController.signal;
         const locator = await resolvePromptLocator(
           this.resolveUnderstudyPage(params.pageId),
           params,
           operation,
-          (input, context) => this.decide(input, context),
+          (input, context) => this.decide(input, context, started),
           progress,
         );
         progress.throwIfStopped();
