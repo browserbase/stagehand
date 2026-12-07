@@ -287,6 +287,34 @@ export const ClientDecisionModelSchema = z
   })
   .meta({ id: "ClientDecisionModel" });
 
+/**
+ * Calls `decide` on the caller's own object. A class instance keeps its `this` & may hold other
+ * fields, such as a provider client; an object literal is still checked for unknown options.
+ */
+function callDecideOnOwner(value: unknown): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  const model = value as Record<string, unknown>;
+  const decide = model.decide;
+  const bound =
+    typeof decide === "function"
+      ? (...args: unknown[]) => Reflect.apply(decide, value, args)
+      : decide;
+  if (Object.getPrototypeOf(value) === Object.prototype) return { ...model, decide: bound };
+  return Object.fromEntries(
+    Object.entries({ supports: model.supports, limits: model.limits, decide: bound }).filter(
+      ([, field]) => field !== undefined,
+    ),
+  );
+}
+
+const BoundClientDecisionModelSchema = z.preprocess(
+  callDecideOnOwner,
+  ClientDecisionModelSchema,
+) as unknown as z.ZodType<
+  z.output<typeof ClientDecisionModelSchema>,
+  z.input<typeof ClientDecisionModelSchema>
+>;
+
 export const StagehandClientLogLevelSchema = z
   .union([StagehandLogLevelSchema, z.literal("off")])
   .meta({ id: "StagehandClientLogLevel" });
@@ -340,7 +368,7 @@ export const StagehandClientCreateConfigSchema = z
           "Stagehand API base URL override for managed services such as Model Gateway and server-side caching",
       }),
     model: z.union([ModelConfigSchema, ClientLLMSchema]).optional(),
-    decisionModel: ClientDecisionModelSchema.optional(),
+    decisionModel: BoundClientDecisionModelSchema.optional(),
     logging: StagehandClientLoggingConfigSchema.default({
       level: "info",
       format: "pretty",
