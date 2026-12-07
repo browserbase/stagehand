@@ -49,6 +49,11 @@ export class Locator {
     this.nthIndex = normalized < 0 ? -1 : normalized;
   }
 
+  /** How this locator is named in error messages. */
+  protected get description(): string {
+    return this.selector;
+  }
+
   public getFrame(): Frame {
     return this.frame;
   }
@@ -176,7 +181,7 @@ export class Locator {
           objectId,
         }),
       );
-      if (!box.model) throw new Error(`Element not visible (no box model): ${this.selector}`);
+      if (!box.model) throw new Error(`Element not visible (no box model): ${this.description}`);
       const { cx, cy } = this.centerFromBoxContent(box.model.content);
       return { x: Math.round(cx), y: Math.round(cy) };
     } finally {
@@ -313,7 +318,7 @@ export class Locator {
           objectId,
         }),
       );
-      if (!box.model) throw new Error(`Element not visible (no box model): ${this.selector}`);
+      if (!box.model) throw new Error(`Element not visible (no box model): ${this.description}`);
       const { cx, cy } = this.centerFromBoxContent(box.model.content);
 
       await runLocatorStep(progress, "dispatching mouse events", () =>
@@ -353,7 +358,7 @@ export class Locator {
           objectId,
         }),
       );
-      if (!box.model) throw new Error(`Element not visible (no box model): ${this.selector}`);
+      if (!box.model) throw new Error(`Element not visible (no box model): ${this.description}`);
       const { cx, cy } = this.centerFromBoxContent(box.model.content);
 
       const dispatches: Array<Promise<unknown>> = [];
@@ -495,7 +500,9 @@ export class Locator {
           res.exceptionDetails.exception?.description ??
           res.exceptionDetails.text ??
           "Unknown exception during locator().fill()";
-        throw new Error(`Error Filling Element with selector: ${this.selector} Reason: ${message}`);
+        throw new Error(
+          `Error Filling Element with selector: ${this.description} Reason: ${message}`,
+        );
       }
 
       const result = res.result.value as

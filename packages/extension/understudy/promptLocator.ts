@@ -58,14 +58,19 @@ export async function resolvePromptLocator(
   progress.throwIfStopped();
   if (result.status === "no_match") throw new PromptLocatorNoMatchError(result);
   if (result.status === "refused") throw new PromptLocatorRefusedError();
-  return new PromptTargetLocator(page, result.target, progress);
+  return new PromptTargetLocator(page, result.target, progress, request.prompt.value);
 }
 
 export class PromptTargetLocator extends TargetLocator {
   private readonly frames: ApcFrameSnapshot;
   private readonly targetBackendNodeId: Protocol.DOM.BackendNodeId;
 
-  constructor(page: Page, target: ElementChainTarget, progress: Progress) {
+  constructor(
+    page: Page,
+    target: ElementChainTarget,
+    progress: Progress,
+    private readonly prompt: string,
+  ) {
     super(
       new Frame(target.session, target.frameId, page.pageId, page.browserIsRemote, page.logger),
       target.backendNodeId,
@@ -74,6 +79,10 @@ export class PromptTargetLocator extends TargetLocator {
     this.frames = new ApcFrameSnapshot(page, progress);
     if (this.frames.getSession(target.frameId) !== target.session)
       throw new Error("Prompt target frame is no longer available");
+  }
+
+  protected override get description(): string {
+    return `prompt ${JSON.stringify(this.prompt)}`;
   }
 
   override async resolveNode(progress?: Progress) {

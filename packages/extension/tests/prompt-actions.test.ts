@@ -470,6 +470,13 @@ describe("terminal prompt action dispatch", () => {
     expect(send).toHaveBeenCalledWith("Runtime.releaseObject", { objectId: "selected-node" });
   });
 
+  it("names the prompt, not a placeholder selector, when the target cannot be acted on", async () => {
+    const { sdkPage } = setup();
+    await expect(sdkPage.getByPrompt("save settings").hover()).rejects.toThrow(
+      'Element not visible (no box model): prompt "save settings"',
+    );
+  });
+
   it("does not repeat selection or replay a failing action", async () => {
     const { sdkPage, choose, query } = setup();
     const error = new Error("action failed after dispatch");

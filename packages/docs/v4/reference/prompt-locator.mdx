@@ -8,7 +8,8 @@ or `get_by_prompt()` in Python. Configure a [decision callback](/v4/configuratio
 on your Stagehand instance before using it. The callback selects the element; your code
 chooses the action and supplies its arguments.
 
-Construction is lazy. Each action prepares eligible candidates in the scope & asks your
+Construction is lazy, apart from checking the prompt itself: a blank or non-string prompt
+throws as soon as you call `getByPrompt()` / `get_by_prompt()`. Each action prepares eligible candidates in the scope & asks your
 callback which candidate to select and whether any candidate matches. With no prefix,
 the scope is the current document. A deterministic prefix considers every matched
 container; a matched iframe scopes the prompt to its child
