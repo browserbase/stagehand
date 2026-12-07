@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TypeAlias
@@ -31,10 +30,12 @@ class DecisionContext:
 
     request_id: int
     _deadline: float
+    # The event loop's clock, kept so a provider call moved to a worker thread can still read it.
+    _clock: Callable[[], float]
 
     def remaining_ms(self) -> float:
         """Remaining milliseconds, or infinity when there is no deadline."""
-        return max(0.0, (self._deadline - asyncio.get_running_loop().time()) * 1000)
+        return max(0.0, (self._deadline - self._clock()) * 1000)
 
 
 DecisionResult = DecisionRequestResult

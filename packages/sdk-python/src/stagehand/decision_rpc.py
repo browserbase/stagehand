@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 import math
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 
 from pydantic import BaseModel
@@ -19,6 +20,8 @@ from ._generated.models import (
 )
 from .decision import DecisionCallback, DecisionContext, DecisionRequest
 from .rpc_client import RPCClient, RPCRequestContext
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass
@@ -69,7 +72,7 @@ def register_decision_handler(
         deadline = (
             float("inf") if params.timeout_ms is None else loop.time() + params.timeout_ms / 1000
         )
-        callback_context = DecisionContext(context.request_id, deadline)
+        callback_context = DecisionContext(context.request_id, deadline, loop.time)
         if callback_context.remaining_ms() == 0:
             raise TimeoutError("Decision timed out")
 
@@ -210,6 +213,16 @@ def register_decision_handler(
 
 def register_decision_cancellation(
     client: RPCClient,
-    cancel: Callable[[DecisionCancelParams], None],
+    cancel: Callable[[DecisionCancelParams], None | Awaitable[None]],
 ) -> Callable[[], None]:
-    return client.on_notification("decision.cancel", DecisionCancelParams, cancel)
+    async def contained(params: DecisionCancelParams) -> None:
+        try:
+            result = cancel(params)
+            if inspect.isawaitable(result):
+                await result
+        except Exception:
+            # Raising here would close the whole connection. A failed cancellation only affects
+            # its own request, which its deadline still stops.
+            _LOGGER.exception("Decision cancellation listener failed")
+
+    return client.on_notification("decision.cancel", DecisionCancelParams, contained)

@@ -1497,6 +1497,74 @@ async def test_generic_decision_validates_answers_against_each_original_question
         await client.close()
 
 
+async def test_decision_deadline_is_readable_from_a_worker_thread() -> None:
+    transport = QueueTransport()
+    client = RPCClient(transport)
+    remaining: list[float] = []
+
+    async def decide(request: DecisionRequest, context: DecisionContext) -> DecisionResult:
+        remaining.append(await asyncio.to_thread(context.remaining_ms))
+        return DecisionResult.model_validate(GENERIC_DECISION_FIXTURE["results"][0])
+
+    remove = register_decision_handler(client, decide)
+    try:
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "decision.request",
+            "params": GENERIC_DECISION_FIXTURE["params"],
+        })
+        response = await asyncio.wait_for(transport.outgoing.get(), 1)
+        assert "result" in response
+        assert 0 < remaining[0] <= GENERIC_DECISION_FIXTURE["params"]["timeout_ms"]
+    finally:
+        remove()
+        await client.close()
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+async def test_failing_decision_cancellation_listener_keeps_the_connection_open(
+    asynchronous: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    transport = QueueTransport()
+    client = RPCClient(transport)
+    called = asyncio.Event()
+
+    def cancel(params: models.DecisionCancelParams) -> None:
+        called.set()
+        raise RuntimeError("listener failed")
+
+    async def async_cancel(params: models.DecisionCancelParams) -> None:
+        cancel(params)
+
+    remove_cancellation = register_decision_cancellation(
+        client, async_cancel if asynchronous else cancel
+    )
+    remove = register_decision_handler(
+        client, lambda *_: DecisionResult.model_validate(GENERIC_DECISION_FIXTURE["results"][0])
+    )
+    try:
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "method": "decision.cancel",
+            "params": {"request_id": 7, "reason": "cancelled"},
+        })
+        await asyncio.wait_for(called.wait(), 1)
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "decision.request",
+            "params": GENERIC_DECISION_FIXTURE["params"],
+        })
+        response = await asyncio.wait_for(transport.outgoing.get(), 1)
+        assert "result" in response
+        assert "Decision cancellation listener failed" in caplog.text
+    finally:
+        remove()
+        remove_cancellation()
+        await client.close()
+
+
 async def test_generic_decision_accepts_a_plain_dict_result() -> None:
     transport = QueueTransport()
     client = RPCClient(transport)
