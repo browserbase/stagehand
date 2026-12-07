@@ -221,6 +221,35 @@ describe("APC candidate preparation", () => {
     expect(find(fieldset).description).toBe("fieldset");
   });
 
+  it("does not repeat a control's value as its label or include link URLs", () => {
+    const input: ApcContentNode = {
+      contentAttributes: {
+        formControlData: {
+          formControlType: "FORM_CONTROL_TYPE_INPUT_TEXT",
+          fieldValue: "typed value",
+        },
+        interactionInfo: {},
+      },
+      childrenNodes: [{ childrenNodes: [text(" typed  value ")] }],
+    };
+    const link: ApcContentNode = {
+      contentAttributes: {
+        attributeType: "CONTENT_ATTRIBUTE_ANCHOR",
+        anchorData: { url: "https://example.test/docs?token=secret" },
+        interactionInfo: { clickabilityReasons: ["CLICKABILITY_REASON_CURSOR_POINTER"] },
+      },
+      childrenNodes: [text("Docs")],
+    };
+    const result = prepareAnnotatedPageContent(
+      { rootNode: { childrenNodes: [input, link] } },
+      progress,
+    );
+    expect(result.nodes.find((node) => node.source === input)!.description).toBe(
+      'input_text [value="typed value"]',
+    );
+    expect(result.nodes.find((node) => node.source === link)!.description).toBe('anchor: "Docs"');
+  });
+
   it("describes select metadata without inventing omitted values or states", () => {
     const result = prepareAnnotatedPageContent(
       {

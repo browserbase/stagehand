@@ -146,9 +146,11 @@ export function prepareAnnotatedPageContent(
       node.actions.some((action) => action !== "scroll") ||
       (!!attributes.formControlData &&
         attributes.formControlData.formControlType !== "FORM_CONTROL_TYPE_FIELDSET");
-    const label = (attributes.label || associated || (ownsText ? text[i] : ""))
-      ?.replace(/\s+/gu, " ")
-      .trim();
+    const normalize = (value?: string) => value?.replace(/\s+/gu, " ").trim() ?? "";
+    const own = ownsText ? normalize(text[i]) : "";
+    // A text control renders its value as content, & the value is already described.
+    const fallback = own === normalize(attributes.formControlData?.fieldValue) ? "" : own;
+    const label = normalize(attributes.label) || normalize(associated) || fallback;
     node.description = describeApcNode(attributes, label, progress);
   }
   progress.throwIfStopped();

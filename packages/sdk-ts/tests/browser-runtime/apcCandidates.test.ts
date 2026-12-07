@@ -354,6 +354,8 @@ describe("scoped APC candidates in Chrome", () => {
     await page.goto(new URL("/fieldset", fixture.url).href);
     const click = await query([documentScope()]);
     expect(await ids(click)).toEqual(["city", "fast", "country", "apply", "help"]);
+    expect(click.tree).toMatch(/\[\d+\] anchor: "Help"$/m);
+    expect(click.tree).not.toContain("/child");
     expect(await ids(await query([documentScope()], "fill"))).toEqual(["city"]);
     const selects = await query([documentScope()], "selectOption");
     expect(await ids(selects)).toEqual(["country"]);

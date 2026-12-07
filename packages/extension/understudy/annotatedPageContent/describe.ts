@@ -26,7 +26,6 @@ export function describeApcNode(
   add("name", control?.fieldName);
   add("value", control?.fieldValue);
   add("placeholder", control?.placeholder);
-  add("url", attributes.anchorData?.url);
   if (
     control?.isChecked !== undefined &&
     (control.formControlType === "FORM_CONTROL_TYPE_INPUT_CHECKBOX" ||
