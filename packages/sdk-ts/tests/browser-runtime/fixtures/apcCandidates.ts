@@ -51,6 +51,7 @@ export const editablePage = `<!doctype html><title>Editable content</title>
   <h2>Compose</h2>
   <div id="draft" contenteditable="true">DRAFT-SECRET email <b>bold</b> body</div>
   <div id="locked" contenteditable="true" aria-disabled="true">LOCKED-SECRET draft</div>
+  <span aria-hidden="true">ARIA-HIDDEN-NOTE</span><span>VISIBLE-NOTE</span>
   <label>Folder<select id="folder"><option value="in">Inbox</option>
     <option value="sent">Sent</option></select></label>`;
 

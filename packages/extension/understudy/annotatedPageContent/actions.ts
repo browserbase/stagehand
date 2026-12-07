@@ -116,6 +116,18 @@ export function isDisabled(attributes: ApcAttributes): boolean {
   );
 }
 
+/** Marked by the page or by Chrome as something a user does not see. */
+export function isHiddenFromView(attributes?: ApcAttributes): boolean {
+  return (
+    !!attributes &&
+    hasDisabledReason(
+      attributes,
+      "INTERACTION_DISABLED_REASON_ARIA_HIDDEN",
+      "INTERACTION_DISABLED_REASON_VISUALLY_UNREACHABLE",
+    )
+  );
+}
+
 /** Present but out of a pointer's reach, such as a real input hidden behind a styled one. */
 export function isPointerBlocked(attributes: ApcAttributes): boolean {
   return hasDisabledReason(

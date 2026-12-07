@@ -379,13 +379,15 @@ describe("scoped APC candidates in Chrome", () => {
     expect(selects.tree).toContain('option: "Canada" [value="ca"');
   });
 
-  it("leaves contenteditable text out of another target's context", async () => {
+  it("leaves contenteditable & aria-hidden text out of another target's context", async () => {
     await page.goto(new URL("/editable", fixture.url).href);
     const selects = await query([documentScope()], "selectOption");
     expect(await ids(selects)).toEqual(["folder"]);
     expect(selects.tree).toContain("Compose");
     expect(selects.tree).not.toContain("SECRET");
     expect(selects.tree).not.toContain("bold");
+    expect(selects.tree).toContain("VISIBLE-NOTE");
+    expect(selects.tree).not.toContain("ARIA-HIDDEN-NOTE");
     const fill = await query([documentScope()], "fill");
     expect((await ids(fill))[0]).toBe("draft");
     expect(fill.tree).toContain("DRAFT-SECRET");

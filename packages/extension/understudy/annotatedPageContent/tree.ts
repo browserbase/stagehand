@@ -1,6 +1,7 @@
 import type { ElementChainTarget } from "../elementChainResolver.js";
 import type { Progress } from "../progress.js";
 import type { PreparedApcDocument, PreparedApcNode } from "./candidates.js";
+import { isHiddenFromView } from "./actions.js";
 import { describeApcNode } from "./describe.js";
 import type { ApcScopeMembership } from "./scopes.js";
 
@@ -53,9 +54,13 @@ export function formatApcCandidateTree(
     inScope.set(node, included);
 
     const selectable = targetsById.has(node.id);
-    // Excluded controls can have descendants containing their entered values.
+    // Excluded controls can have descendants containing their entered values, & text a user
+    // cannot see is not evidence about the page.
     const omitted =
-      !selectable && (node.ownsContent || (parent !== undefined && omittedControls.has(parent)));
+      !selectable &&
+      (node.ownsContent ||
+        isHiddenFromView(attributes) ||
+        (parent !== undefined && omittedControls.has(parent)));
     if (omitted) omittedControls.add(node);
     const depth = parent ? (depths.get(parent) ?? 0) : 0;
     depths.set(node, depth);
