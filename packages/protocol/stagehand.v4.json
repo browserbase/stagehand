@@ -1207,6 +1207,16 @@
       "required": ["browserbase_session_create_params", "page_event_name"],
       "additionalProperties": false
     },
+    "client_models": {
+      "type": "object",
+      "properties": {
+        "prompt_locator_descriptor": {
+          "$ref": "#/$defs/PromptLocatorDescriptor"
+        }
+      },
+      "required": ["prompt_locator_descriptor"],
+      "additionalProperties": false
+    },
     "jsonrpc": {
       "type": "object",
       "properties": {
@@ -6999,6 +7009,19 @@
     "PageEventName": {
       "type": "string",
       "enum": ["console"]
+    },
+    "PromptLocatorDescriptor": {
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "type": "string"
+        },
+        "prompt": {
+          "$ref": "#/$defs/PromptLocatorQuery"
+        }
+      },
+      "required": ["page_id", "prompt"],
+      "additionalProperties": false
     },
     "StagehandRpcRequest": {
       "anyOf": [

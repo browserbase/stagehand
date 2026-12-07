@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from stagehand import FilePayload, Locator, PromptLocator
-from stagehand._generated.models import PageRef
+from stagehand._generated.models import PageRef, PromptLocatorDescriptor
 from stagehand.page import Page
 from stagehand.rpc_client import RPCClient
 from stagehand.stagehand import _serialize_locator
@@ -31,6 +31,7 @@ async def test_prompt_is_lazy_and_snapshots_the_deterministic_prefix() -> None:
     )
     prefix = scope.descriptor.model_dump(exclude_unset=True)["chain"]
     prompt = assert_type(scope.get_by_prompt("save changes"), PromptLocator)
+    assert type(prompt._actions.descriptor) is PromptLocatorDescriptor
     other = scope.get_by_prompt("discard changes")
     assert scope._chain is not None
     scope._chain.steps.clear()

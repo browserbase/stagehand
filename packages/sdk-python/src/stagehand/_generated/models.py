@@ -2832,6 +2832,15 @@ ProbabilitiesAdditionalProperty = TypeAliasType(
 )
 
 
+class PromptLocatorDescriptor(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    prompt: PromptLocatorQuery
+
+
 class PromptLocatorQuery(PromptLocatorQueryValidation):
     model_config = ConfigDict(
         extra="forbid",

@@ -1439,6 +1439,11 @@ class LocatorTypeParams3(TypedDict):
 LocatorTypeParams: TypeAlias = LocatorTypeParams1 | LocatorTypeParams2 | LocatorTypeParams3
 
 
+class PromptLocatorDescriptor(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+
+
 class SnapshotResult(TypedDict):
     formatted_tree: str
     xpath_map: dict[str, str]

@@ -5,8 +5,8 @@ from typing import Literal
 
 from ._generated.models import (
     LocatorChain,
-    LocatorHoverParams,
     MouseButton,
+    PromptLocatorDescriptor,
     PromptLocatorQuery,
 )
 from ._locator_actions import LocatorActions
@@ -27,7 +27,7 @@ class PromptLocator:
             "value": prompt,
             **({"prefix": prefix} if prefix is not None else {}),
         })
-        descriptor = LocatorHoverParams.model_validate({"page_id": page_id, "prompt": query})
+        descriptor = PromptLocatorDescriptor.model_validate({"page_id": page_id, "prompt": query})
         self._actions = LocatorActions(rpc_client, lambda: descriptor)
 
     async def click(
