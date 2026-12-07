@@ -196,6 +196,7 @@ describe("prompt target resolution", () => {
   it("does not capture or choose when the prefix has no matches", async () => {
     expect(await resolver.resolve({ ...request, prefix }, progress)).toEqual({
       status: "no_match",
+      reason: "no_scope",
     });
     expect(query).not.toHaveBeenCalled();
     expect(choose).not.toHaveBeenCalled();
@@ -301,7 +302,10 @@ describe("prompt target resolution", () => {
 
   it("does not choose when there are no eligible candidates", async () => {
     candidates.candidates = [];
-    expect(await resolver.resolve(request, progress)).toEqual({ status: "no_match" });
+    expect(await resolver.resolve(request, progress)).toEqual({
+      status: "no_match",
+      reason: "no_candidates",
+    });
     expect(query).toHaveBeenCalledTimes(1);
     expect(choose).not.toHaveBeenCalled();
   });
@@ -329,7 +333,13 @@ describe("prompt target resolution", () => {
       expect(result).toMatchObject({ status, decision });
       if (status === "selected")
         expect(result).toHaveProperty("target", candidates.targetsById.get("first"));
-      else expect(result).not.toHaveProperty("target");
+      else
+        expect(result).toEqual({
+          status,
+          reason: "below_match_threshold",
+          matchProbability: probability,
+          decision,
+        });
       expect(choiceQuestion(choose.mock.calls[0]![0]).criteria).toEqual({ first: null });
       expect(choose).toHaveBeenCalledOnce();
     },

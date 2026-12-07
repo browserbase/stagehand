@@ -275,7 +275,12 @@ describe("terminal prompt action dispatch", () => {
     },
   );
 
-  it.each<{ status: string; answers: DecisionRequestResult["answers"]; error: string }>([
+  it.each<{
+    status: string;
+    answers: DecisionRequestResult["answers"];
+    error: string;
+    message?: string;
+  }>([
     {
       status: "no_match",
       answers: {
@@ -283,6 +288,7 @@ describe("terminal prompt action dispatch", () => {
         match: { type: "boolean", probability: 0.49 },
       },
       error: "PromptLocatorNoMatchError",
+      message: "No element matched the prompt: the decision model gave a match probability of 0.49",
     },
     {
       status: "target refused",
@@ -294,10 +300,13 @@ describe("terminal prompt action dispatch", () => {
       answers: { target: { type: "choice", choice: "save" }, match: { type: "refusal" } },
       error: "PromptLocatorRefusedError",
     },
-  ])("reports $status without acting", async ({ answers, error }) => {
+  ])("reports $status without acting", async ({ answers, error, message }) => {
     const { dispatch, choose, send } = setup();
     choose.mockResolvedValue({ answers });
-    await expect(dispatch()).rejects.toMatchObject({ name: error });
+    await expect(dispatch()).rejects.toMatchObject({
+      name: error,
+      ...(message ? { message, reason: "below_match_threshold", matchProbability: 0.49 } : {}),
+    });
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -321,7 +330,11 @@ describe("terminal prompt action dispatch", () => {
       candidates: [],
       targetsById: new Map(),
     });
-    await expect(dispatch()).rejects.toMatchObject({ name: "PromptLocatorNoMatchError" });
+    await expect(dispatch()).rejects.toMatchObject({
+      name: "PromptLocatorNoMatchError",
+      reason: "no_candidates",
+      message: "No element matched the prompt: the scope has no elements that support this action",
+    });
     expect(choose).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });

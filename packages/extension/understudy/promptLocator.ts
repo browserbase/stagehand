@@ -7,12 +7,31 @@ import type { ElementChainTarget } from "./elementChainResolver.js";
 import { Frame } from "./frame.js";
 import type { Page } from "./page.js";
 import { runLocatorStep, type Progress } from "./progress.js";
-import { PromptTargetResolver, type PromptDecision } from "./promptTargetResolver.js";
+import {
+  PromptTargetResolver,
+  type PromptDecision,
+  type PromptTargetResult,
+} from "./promptTargetResolver.js";
+
+type PromptNoMatch = Extract<PromptTargetResult, { status: "no_match" }>;
 
 export class PromptLocatorNoMatchError extends Error {
-  constructor() {
-    super("No element matched the prompt");
+  readonly reason: PromptNoMatch["reason"];
+  readonly matchProbability?: number;
+
+  constructor(result: PromptNoMatch) {
+    super(
+      `No element matched the prompt: ${
+        result.reason === "below_match_threshold"
+          ? `the decision model gave a match probability of ${result.matchProbability}`
+          : result.reason === "no_scope"
+            ? "the scope before the prompt matched no elements"
+            : "the scope has no elements that support this action"
+      }`,
+    );
     this.name = "PromptLocatorNoMatchError";
+    this.reason = result.reason;
+    if (result.reason === "below_match_threshold") this.matchProbability = result.matchProbability;
   }
 }
 
@@ -35,7 +54,7 @@ export async function resolvePromptLocator(
     progress,
   );
   progress.throwIfStopped();
-  if (result.status === "no_match") throw new PromptLocatorNoMatchError();
+  if (result.status === "no_match") throw new PromptLocatorNoMatchError(result);
   if (result.status === "refused") throw new PromptLocatorRefusedError();
   return new PromptTargetLocator(page, result.target, progress);
 }

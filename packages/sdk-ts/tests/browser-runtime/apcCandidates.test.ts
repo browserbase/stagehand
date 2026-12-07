@@ -743,10 +743,12 @@ describe("scoped APC candidates in Chrome", () => {
       const capture = vi.spyOn(page, "captureAnnotatedPageContent");
       expect(await resolvePrompt(choose, { prefix: css(".missing") })).toEqual({
         status: "no_match",
+        reason: "no_scope",
       });
       expect(capture).not.toHaveBeenCalled();
       expect(await resolvePrompt(choose, { prefix: css("#first") })).toEqual({
         status: "no_match",
+        reason: "no_candidates",
       });
       expect(capture).toHaveBeenCalledOnce();
       expect(choose).not.toHaveBeenCalled();
@@ -761,6 +763,8 @@ describe("scoped APC candidates in Chrome", () => {
       }));
       expect(await resolvePrompt(choose, { prefix: css("#b") })).toMatchObject({
         status: "no_match",
+        reason: "below_match_threshold",
+        matchProbability: 0,
         decision: {
           answers: {
             target: { type: "choice" },
