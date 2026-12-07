@@ -7,7 +7,7 @@ and snapshot IDs survive across tool calls.
 
 ## Setup
 
-Use Node.js 24 or later. From the repository root, install dependencies and build the
+Use Node.js 24 or later and pnpm 11.11.0. From the repository root, install dependencies and build the
 Stagehand integrations package:
 
 ```bash
@@ -45,7 +45,7 @@ Use `pnpm --dir packages/integrations/grok-build dev` to open the local playgrou
 | Variable                     | Purpose                                                                                      |
 | ---------------------------- | -------------------------------------------------------------------------------------------- |
 | `CURSOR_API_KEY`             | Grok Build user or service-account key. Never forwarded to the browser process.              |
-| `GROK_BUILD_STAGEHAND_MODEL` | Optional Grok Build model ID. Defaults to `grok-4.7`.                                        |
+| `GROK_BUILD_STAGEHAND_MODEL` | Optional model ID. The Agent SDK defaults to `grok-4.7`.                                     |
 | `STAGEHAND_BROWSER`          | Browser backend. Defaults to Browserbase when `BROWSERBASE_API_KEY` is set, otherwise local. |
 | `BROWSERBASE_API_KEY`        | Browserbase credential for the browser session.                                              |
 | `BROWSERBASE_PROJECT_ID`     | Optional Browserbase project.                                                                |
