@@ -221,6 +221,33 @@ describe("prompt target resolution", () => {
     });
   });
 
+  it.each([
+    { choice: "second", match: 1, outcome: "selected" },
+    { choice: "framed", match: 0, outcome: "no_match" },
+    { choice: "framed", match: 1, outcome: "APC frame changed" },
+  ])(
+    "checks only the chosen frame after a candidate frame reloads: $choice, match $match",
+    async ({ choice, match, outcome }) => {
+      candidates.candidates = [...candidates.candidates, { id: "framed", description: "button" }];
+      candidates.targetsById = new Map([
+        ...candidates.targetsById,
+        ["framed", { frameId: "child", session: child, backendNodeId: 3 }],
+      ]);
+      choose.mockImplementation(async () => {
+        page.registry.frames.get("child")!.lastSeen!.loaderId = "new-loader";
+        return {
+          answers: {
+            target: { type: "choice", choice },
+            match: { type: "boolean", probability: match },
+          },
+        };
+      });
+      const result = resolver.resolve(request, progress);
+      if (outcome === "APC frame changed") await expect(result).rejects.toThrow(outcome);
+      else expect(await result).toMatchObject({ status: outcome });
+    },
+  );
+
   it("ignores frame owners left in the registry after their documents detach", async () => {
     resolve.mockResolvedValue({
       mode: "all",

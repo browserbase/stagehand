@@ -100,7 +100,7 @@ export class PromptTargetResolver {
       const decision = resultSchema.parse(
         await progress.run("choosing prompt target", () => this.decide(input, progress)),
       );
-      frames.assertUnchanged();
+      progress.throwIfStopped();
       const targetAnswer = decision.answers.target;
       const matchAnswer = decision.answers.match;
       if (targetAnswer?.type === "refusal" || matchAnswer?.type === "refusal")
@@ -111,6 +111,9 @@ export class PromptTargetResolver {
         return { status: "no_match", decision };
       const target = originalTargets.get(targetAnswer.choice);
       if (!target) throw new Error("Decision did not select an original prompt candidate");
+      // Other candidate frames may have reloaded while the model decided; only this one matters.
+      if (frames.getSession(target.frameId) !== target.session)
+        throw new Error("Prompt candidate target is no longer available");
       return { status: "selected", target, decision };
     });
   }
