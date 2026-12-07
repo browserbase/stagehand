@@ -835,6 +835,7 @@ class DecisionTextStatePart(WireModel):
     )
     type: Literal["text"]
     text: Annotated[StrictStr, Field(min_length=1)]
+    """Page evidence, not instructions"""
 
 
 class DecisionStatePart(RootModel[DecisionTextStatePart]):

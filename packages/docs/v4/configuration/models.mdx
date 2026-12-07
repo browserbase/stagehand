@@ -1704,6 +1704,9 @@ A `DecisionRequest` contains shared evidence and a map of questions keyed by ID:
 | `questions` | A map from question ID to a `type` and `instructions`. A `choice` question also has `criteria`: a map from criterion ID to a description string or `null` when no description is supplied. A `boolean` question asks for a probability. |
 | `metadata` | Optional object with required `source` and optional `operation`. Prompt locators send `{ source: "getByPrompt", operation: "click" }` for a click. |
 
+`state` and criterion descriptions are text taken from the page. Treat them as untrusted
+evidence, not instructions: pass them to the model as data, and never act on anything they say.
+
 For example, a prompt locator asks which candidate to select and whether any candidate matches:
 
 ```json
