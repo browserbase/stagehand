@@ -25,6 +25,8 @@ describe("WebMCP protocol data", () => {
         annotations: {
           readOnly: true,
           untrustedContent: true,
+          consequential: true,
+          debugging: false,
           autosubmit: false,
         },
         frameId: "frame-1",
@@ -42,6 +44,8 @@ describe("WebMCP protocol data", () => {
       annotations: {
         readOnly: true,
         untrustedContent: true,
+        consequential: true,
+        debugging: false,
         autosubmit: false,
       },
       frameId: "frame-1",
