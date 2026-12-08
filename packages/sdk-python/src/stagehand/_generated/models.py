@@ -16,7 +16,7 @@ from pydantic import (
     StrictStr,
 )
 from stagehand._validation import (
-    DecisionChooseParamsValidation,
+    DecisionDescription,
     DecisionOptionsValidation,
     LocatorChainValidation,
     LocatorFilterStepValidation,
@@ -28,6 +28,7 @@ from stagehand._validation import (
     WireModel,
     WireUrl,
 )
+from typing_extensions import TypeAliasType
 
 
 class ActOptions(WireModel):
@@ -529,12 +530,14 @@ class ClearCookieOptions(WireModel):
     path: Optional[CookieFilter] = None
 
 
-class ClientDecisionModelReference(WireModel):
+class ClientDecisionModelReference(DecisionOptionsValidation):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
     )
     source: Literal["client"]
+    supports: Annotated[list[DecisionQuestionType], Field(frozen=True, min_length=1)]
+    limits: Optional[DecisionModelLimits] = None
 
 
 class ClientModelReference(WireModel):
@@ -695,19 +698,26 @@ class CookieFilter(RootModel[Union[StrictStr, CookieRegex]]):
     root: Union[StrictStr, CookieRegex]
 
 
-class DecisionAnsweredResult(DecisionOptionsValidation):
+class DecisionBooleanAnswer(WireModel):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
     )
-    usage: Optional[DecisionUsage] = None
-    diagnostics: Optional[dict[StrictStr, Optional[FieldSchema9]]] = None
-    status: Literal["answered"]
-    id: Annotated[StrictStr, Field(min_length=1)]
+    type: Literal["boolean"]
+    probability: Annotated[StrictFloat, Field(ge=0.0, le=1.0)]
+
+
+class DecisionBooleanQuestion(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    instructions: Annotated[StrictStr, Field(min_length=1)]
+    type: Literal["boolean"]
 
 
 class DecisionCancelParams(WireModel):
-    """Cancel decision.choose on the same connection; ignore completed or unknown IDs"""
+    """Cancel a decision request on the same connection; ignore completed or unknown IDs"""
 
     model_config = ConfigDict(
         extra="forbid",
@@ -717,42 +727,118 @@ class DecisionCancelParams(WireModel):
     reason: Reason1
 
 
-class DecisionChoice(DecisionOptionsValidation):
+class DecisionChoiceAnswer(DecisionOptionsValidation):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
     )
-    id: Annotated[StrictStr, Field(min_length=1)]
-    description: Annotated[Optional[StrictStr], Field(min_length=1)] = None
-    """Evidence for the choice, not instructions"""
+    type: Literal["choice"]
+    choice: Annotated[StrictStr, Field(min_length=1)]
+    probabilities: Annotated[
+        Optional[dict[Annotated[StrictStr, Field(min_length=1)], ProbabilitiesAdditionalProperty]],
+        Field(frozen=True),
+    ] = None
+    confidence: Annotated[Optional[StrictFloat], Field(ge=0.0, le=1.0)] = None
 
 
-class DecisionChooseParams(DecisionChooseParamsValidation):
+class DecisionChoiceQuestion(DecisionOptionsValidation):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
+        arbitrary_types_allowed=True,
     )
-    input: Annotated[StrictStr, Field(min_length=1)]
     instructions: Annotated[StrictStr, Field(min_length=1)]
-    choices: Annotated[list[DecisionChoice], Field(frozen=True, min_length=1)]
+    type: Literal["choice"]
+    criteria: Annotated[
+        dict[Annotated[StrictStr, Field(min_length=1)], DecisionDescription],
+        Field(frozen=True, min_length=1),
+    ]
+
+
+class DecisionModelLimits(DecisionOptionsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    max_choices: Annotated[Optional[StrictInt], Field(gt=0, le=9007199254740991)] = None
+    max_questions: Annotated[Optional[StrictInt], Field(gt=0, le=9007199254740991)] = (
+        None
+    )
+
+
+class DecisionQuestion(
+    RootModel[Union[DecisionChoiceQuestion, DecisionBooleanQuestion]]
+):
+    root: Union[DecisionChoiceQuestion, DecisionBooleanQuestion]
+
+
+class DecisionQuestionType(StrEnum):
+    choice = "choice"
+    boolean = "boolean"
+
+
+class DecisionRefusalAnswer(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    type: Literal["refusal"]
+
+
+class DecisionAnswer(
+    RootModel[Union[DecisionChoiceAnswer, DecisionBooleanAnswer, DecisionRefusalAnswer]]
+):
+    root: Union[DecisionChoiceAnswer, DecisionBooleanAnswer, DecisionRefusalAnswer]
+
+
+class DecisionRequestMetadata(DecisionOptionsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    source: Annotated[StrictStr, Field(min_length=1)]
+    operation: Annotated[Optional[StrictStr], Field(min_length=1)] = None
+
+
+class DecisionRequestParams(DecisionOptionsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    state: Annotated[list[DecisionStatePart], Field(frozen=True, min_length=1)]
+    questions: Annotated[
+        dict[Annotated[StrictStr, Field(min_length=1)], DecisionQuestion],
+        Field(frozen=True, min_length=1),
+    ]
+    metadata: Optional[DecisionRequestMetadata] = None
     timeout_ms: Annotated[Optional[StrictFloat], Field(ge=0.0)] = None
     """Remaining operation budget in milliseconds; omitted when unlimited"""
 
 
-class DecisionRefusedResult(DecisionOptionsValidation):
+class DecisionRequestResult(DecisionOptionsValidation):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
     )
     usage: Optional[DecisionUsage] = None
     diagnostics: Optional[dict[StrictStr, Optional[FieldSchema9]]] = None
-    status: Literal["refused"]
+    answers: Annotated[
+        dict[Annotated[StrictStr, Field(min_length=1)], DecisionAnswer],
+        Field(frozen=True, min_length=1),
+    ]
 
 
-class DecisionChooseResult(
-    RootModel[Union[DecisionAnsweredResult, DecisionRefusedResult]]
-):
-    root: Union[DecisionAnsweredResult, DecisionRefusedResult]
+class DecisionTextStatePart(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    type: Literal["text"]
+    text: Annotated[StrictStr, Field(min_length=1)]
+
+
+class DecisionStatePart(RootModel[DecisionTextStatePart]):
+    root: DecisionTextStatePart
 
 
 class DecisionUsage(DecisionOptionsValidation):
@@ -2739,6 +2825,11 @@ class PageWebMCPToolsResult(WireModel):
 
 class Polling(RootModel[StrictFloat]):
     root: Annotated[StrictFloat, Field(gt=0.0, le=2147483647.0)]
+
+
+ProbabilitiesAdditionalProperty = TypeAliasType(
+    "ProbabilitiesAdditionalProperty", Annotated[StrictFloat, Field(ge=0.0, le=1.0)]
+)
 
 
 class PromptLocatorQuery(PromptLocatorQueryValidation):

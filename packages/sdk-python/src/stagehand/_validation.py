@@ -8,6 +8,8 @@ from pydantic import (
     AnyUrl,
     BaseModel,
     ConfigDict,
+    Field,
+    StrictStr,
     TypeAdapter,
     ValidationError,
     ValidatorFunctionWrapHandler,
@@ -26,6 +28,7 @@ def _validate_url(value: str) -> str:
 
 
 WireUrl = Annotated[str, AfterValidator(_validate_url)]
+DecisionDescription = Annotated[StrictStr, Field(min_length=1)] | None
 
 # RFC 9110 field names are tokens. Restrict values to ASCII so HTTP discovery
 # and WebSocket handshakes encode them identically; allow only internal whitespace.
@@ -121,6 +124,13 @@ class DecisionOptionsValidation(WireModel):
         "total_tokens",
         "reasoning_tokens",
         "cached_input_tokens",
+        "metadata",
+        "operation",
+        "probabilities",
+        "confidence",
+        "limits",
+        "max_choices",
+        "max_questions",
         mode="before",
         check_fields=False,
     )
@@ -129,16 +139,6 @@ class DecisionOptionsValidation(WireModel):
         if value is None:
             raise ValueError("Decision options must be omitted rather than null")
         return value
-
-
-class DecisionChooseParamsValidation(DecisionOptionsValidation):
-    @field_validator("choices", check_fields=False)
-    @classmethod
-    def require_unique_choices(cls, choices: list[BaseModel]) -> list[BaseModel]:
-        ids = [choice.model_dump()["id"] for choice in choices]
-        if len(set(ids)) != len(ids):
-            raise ValueError("Decision choice IDs must be unique")
-        return choices
 
 
 class RoleSelectorQueryValidation(WireModel):

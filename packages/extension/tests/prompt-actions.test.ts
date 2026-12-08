@@ -1,21 +1,41 @@
 import * as browserApi from "@browserbasehq/stagehand-browser-api/page";
 import type { StagehandCommandClient } from "@browserbasehq/stagehand-browser-api/commandClient";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { StagehandRpcRequest } from "@browserbasehq/stagehand-protocol/types";
+import type {
+  ClientDecisionModelReference,
+  DecisionRequestResult,
+  StagehandRpcRequest,
+} from "@browserbasehq/stagehand-protocol/types";
 import { encodeWireValue } from "@browserbasehq/stagehand-protocol/json-rpc/wire-casing";
+import { STAGEHAND_PROTOCOL_VERSION } from "@browserbasehq/stagehand-protocol/schemas";
 import { DecisionModelNotConfiguredError } from "../clients/decisionClient.js";
 import { createStagehandRuntime } from "../runtime.js";
 import { RPCRouter } from "../rpcRouter.js";
 import * as apc from "../understudy/annotatedPageContent/query.js";
 import type { CDPSessionLike } from "../understudy/cdp.js";
 import { Frame } from "../understudy/frame.js";
+import { FrameChainResolver } from "../understudy/frameChainResolver.js";
 import { Locator } from "../understudy/locator.js";
 import type { Page } from "../understudy/page.js";
 import { Progress } from "../understudy/progress.js";
 import { PromptTargetLocator } from "../understudy/promptLocator.js";
 
-function setup() {
+function setup(
+  decisionModel: ClientDecisionModelReference | null = {
+    source: "client",
+    supports: ["choice", "boolean"],
+  },
+) {
   const runtime = createStagehandRuntime();
+  runtime.state.setState({
+    status: "initialized",
+    initParams: {
+      protocolVersion: STAGEHAND_PROTOCOL_VERSION,
+      clientInfo: { name: "test", version: "1" },
+      logLevel: "off",
+      ...(decisionModel ? { decisionModel } : {}),
+    },
+  });
   const send = vi.fn(async (method: string, params?: Record<string, unknown>): Promise<unknown> => {
     if (method === "DOM.resolveNode") return { object: { objectId: "selected-node" } };
     if (method === "Runtime.callFunctionOn") {
@@ -50,9 +70,12 @@ function setup() {
     tree: 'region: "Settings"\n  [save] button: "Save"',
     unresolvedCount: 0,
   });
-  const choose = vi
-    .spyOn(runtime, "chooseDecision")
-    .mockResolvedValue({ status: "answered", id: "save" });
+  const choose = vi.spyOn(runtime, "decide").mockResolvedValue({
+    answers: {
+      target: { type: "choice", choice: "save" },
+      match: { type: "boolean", probability: 1 },
+    },
+  });
   const router = new RPCRouter(runtime);
   const dispatch = (method = "locator.click", params: Record<string, unknown> = {}) =>
     router.handle({
@@ -79,14 +102,23 @@ afterEach(() => {
 const actions = [
   {
     operation: "click",
+    decisionOperation: "click",
     method: "locator.click",
     fields: { options: { button: "right", clickCount: 2 } },
     args: [{ button: "right", clickCount: 2 }],
     result: { clicked: true },
   },
-  { operation: "hover", method: "locator.hover", fields: {}, args: [], result: { hovered: true } },
+  {
+    operation: "hover",
+    decisionOperation: "hover",
+    method: "locator.hover",
+    fields: {},
+    args: [],
+    result: { hovered: true },
+  },
   {
     operation: "fill",
+    decisionOperation: "fill",
     method: "locator.fill",
     fields: { value: "hello" },
     args: ["hello"],
@@ -94,6 +126,7 @@ const actions = [
   },
   {
     operation: "type",
+    decisionOperation: "type",
     method: "locator.type",
     fields: { text: "hello", options: { delay: 10 } },
     args: ["hello", { delay: 10 }],
@@ -101,6 +134,7 @@ const actions = [
   },
   {
     operation: "scrollTo",
+    decisionOperation: "scroll",
     method: "locator.scroll_to",
     fields: { percent: "bottom" },
     args: ["bottom"],
@@ -108,6 +142,7 @@ const actions = [
   },
   {
     operation: "sendClickEvent",
+    decisionOperation: "click",
     method: "locator.send_click_event",
     fields: { options: { bubbles: false, cancelable: false, composed: false, detail: 2 } },
     args: [{ bubbles: false, cancelable: false, composed: false, detail: 2 }],
@@ -115,6 +150,7 @@ const actions = [
   },
   {
     operation: "selectOption",
+    decisionOperation: "select",
     method: "locator.select_option",
     fields: { values: ["pro"] },
     args: [["pro"]],
@@ -122,6 +158,7 @@ const actions = [
   },
   {
     operation: "setInputFiles",
+    decisionOperation: "upload",
     method: "locator.set_input_files",
     fields: {
       files: [{ name: "secret.txt", data: "c2VjcmV0", mimeType: "text/plain", lastModified: 123 }],
@@ -141,9 +178,63 @@ const actions = [
 ] as const;
 
 describe("terminal prompt action dispatch", () => {
+  it.each<{
+    name: string;
+    decisionModel: ClientDecisionModelReference | null;
+    error: string;
+  }>([
+    { name: "missing callback", decisionModel: null, error: "not configured" },
+    {
+      name: "choice-only callback",
+      decisionModel: { source: "client", supports: ["choice"] },
+      error: 'requires type "boolean"',
+    },
+    {
+      name: "boolean-only callback",
+      decisionModel: { source: "client", supports: ["boolean"] },
+      error: 'requires type "choice"',
+    },
+    {
+      name: "one-question limit",
+      decisionModel: {
+        source: "client",
+        supports: ["choice", "boolean"],
+        limits: { maxQuestions: 1 },
+      },
+      error: "maxQuestions limit of 1",
+    },
+  ])(
+    "rejects $name before resolving an empty scope or capturing an empty page",
+    async ({ decisionModel, error }) => {
+      const { dispatch, query, choose, send } = setup(decisionModel);
+      const scopes = vi
+        .spyOn(FrameChainResolver.prototype, "resolve")
+        .mockResolvedValue({ mode: "all", targets: [] });
+      query.mockResolvedValue({
+        tree: "",
+        candidates: [],
+        targetsById: new Map(),
+        unresolvedCount: 0,
+      });
+      for (const prompt of [
+        { value: "save" },
+        {
+          value: "save",
+          prefix: { steps: [{ type: "query", selector: { kind: "css", value: ".missing" } }] },
+        },
+      ]) {
+        await expect(dispatch("locator.click", { prompt })).rejects.toThrow(error);
+      }
+      expect(scopes).not.toHaveBeenCalled();
+      expect(query).not.toHaveBeenCalled();
+      expect(choose).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(actions)(
     "delegates $operation once with its original arguments & exact target",
-    async ({ operation, method, fields, args, result }) => {
+    async ({ operation, decisionOperation, method, fields, args, result }) => {
       const { dispatch, query, choose, send } = setup();
       let actionProgress: Progress | undefined;
       const action = vi.spyOn(Locator.prototype, operation).mockImplementation(async function (
@@ -166,9 +257,19 @@ describe("terminal prompt action dispatch", () => {
       expect(choose.mock.calls[0]![1]).toBe(actionProgress);
       expect(choose).toHaveBeenCalledOnce();
       expect(choose.mock.calls[0]![0]).toEqual({
-        input: 'region: "Settings"\n  [save] button: "Save"',
-        instructions: expect.stringContaining(`${operation} action`),
-        choices: [{ id: "save" }, { id: "0" }],
+        state: [{ type: "text", text: 'region: "Settings"\n  [save] button: "Save"' }],
+        questions: {
+          target: {
+            type: "choice",
+            instructions: expect.stringContaining(`${decisionOperation} action`),
+            criteria: { save: null },
+          },
+          match: {
+            type: "boolean",
+            instructions: expect.stringContaining(`${decisionOperation} action`),
+          },
+        },
+        metadata: { source: "getByPrompt", operation: decisionOperation },
       });
       expect(JSON.stringify(choose.mock.calls[0]![0])).not.toContain("secret");
       expect(send).toHaveBeenCalledWith("DOM.resolveNode", { backendNodeId: 42 });
@@ -176,14 +277,43 @@ describe("terminal prompt action dispatch", () => {
     },
   );
 
-  it.each([
-    { status: "no_match", answer: "0", error: "PromptLocatorNoMatchError" },
-    { status: "refused", answer: undefined, error: "PromptLocatorRefusedError" },
-  ])("reports $status without acting", async ({ answer, error }) => {
+  it.each<{ status: string; answers: DecisionRequestResult["answers"]; error: string }>([
+    {
+      status: "no_match",
+      answers: {
+        target: { type: "choice", choice: "save", confidence: 1 },
+        match: { type: "boolean", probability: 0.49 },
+      },
+      error: "PromptLocatorNoMatchError",
+    },
+    {
+      status: "target refused",
+      answers: { target: { type: "refusal" }, match: { type: "boolean", probability: 1 } },
+      error: "PromptLocatorRefusedError",
+    },
+    {
+      status: "match refused",
+      answers: { target: { type: "choice", choice: "save" }, match: { type: "refusal" } },
+      error: "PromptLocatorRefusedError",
+    },
+  ])("reports $status without acting", async ({ answers, error }) => {
     const { dispatch, choose, send } = setup();
-    choose.mockResolvedValue(answer ? { status: "answered", id: answer } : { status: "refused" });
+    choose.mockResolvedValue({ answers });
     await expect(dispatch()).rejects.toMatchObject({ name: error });
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("acts at the match threshold with answers in reverse order", async () => {
+    const { dispatch, choose } = setup();
+    const action = vi.spyOn(Locator.prototype, "click").mockResolvedValue();
+    choose.mockResolvedValue({
+      answers: {
+        match: { type: "boolean", probability: 0.5 },
+        target: { type: "choice", choice: "save" },
+      },
+    });
+    await expect(dispatch()).resolves.toEqual({ clicked: true });
+    expect(action).toHaveBeenCalledOnce();
   });
 
   it("skips inference & action for an empty candidate set", async () => {
@@ -210,9 +340,40 @@ describe("terminal prompt action dispatch", () => {
     },
   );
 
-  it("rejects an invalid answer without resolving a target", async () => {
+  it.each<{ name: string; answers: DecisionRequestResult["answers"] }>([
+    {
+      name: "unknown choice even when the match probability is low",
+      answers: {
+        target: { type: "choice", choice: "injected" },
+        match: { type: "boolean", probability: 0 },
+      },
+    },
+    {
+      name: "missing match answer",
+      answers: { target: { type: "choice", choice: "save" } },
+    },
+    {
+      name: "missing target answer",
+      answers: { match: { type: "boolean", probability: 1 } },
+    },
+
+    {
+      name: "mismatched answer type",
+      answers: {
+        target: { type: "choice", choice: "save" },
+        match: { type: "choice", choice: "save" },
+      },
+    },
+    ...[-0.1, 1.1, NaN, Infinity].map((probability) => ({
+      name: `invalid match probability ${probability}`,
+      answers: {
+        target: { type: "choice" as const, choice: "save" },
+        match: { type: "boolean" as const, probability },
+      },
+    })),
+  ])("rejects $name without resolving a target", async ({ answers }) => {
     const { dispatch, choose, send } = setup();
-    choose.mockResolvedValue({ status: "answered", id: "injected" });
+    choose.mockResolvedValue({ answers });
     await expect(dispatch()).rejects.toThrow();
     expect(send).not.toHaveBeenCalled();
   });
@@ -318,7 +479,12 @@ describe("prompt action budget", () => {
     });
     choose.mockImplementationOnce(async () => {
       await vi.advanceTimersByTimeAsync(30);
-      return { status: "answered", id: "save" };
+      return {
+        answers: {
+          target: { type: "choice", choice: "save" },
+          match: { type: "boolean", probability: 1 },
+        },
+      };
     });
     const action = vi
       .spyOn(Locator.prototype, "click")
@@ -338,7 +504,12 @@ describe("prompt action budget", () => {
     const stopped = expect(pending).rejects.toThrow("timed out");
     await vi.advanceTimersByTimeAsync(100);
     await stopped;
-    work.resolve({ status: "answered", id: "save" });
+    work.resolve({
+      answers: {
+        target: { type: "choice", choice: "save" },
+        match: { type: "boolean", probability: 1 },
+      },
+    });
     await vi.advanceTimersByTimeAsync(0);
     expect(send).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);

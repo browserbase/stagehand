@@ -1,10 +1,11 @@
-import type { DecisionChooseCallback } from "./decisionRpc.js";
+import type { DecisionCallback } from "./decisionRpc.js";
 import { z } from "zod/v4";
 import type Browserbase from "@browserbasehq/sdk";
 import type { ClientOptions } from "@browserbasehq/sdk";
 import type { StagehandLog } from "@browserbasehq/stagehand-protocol/types";
 import {
   BrowserbaseRegionSchema,
+  ClientDecisionModelReferenceSchema,
   LLMGenerateParamsSchema,
   LLMGenerateResultSchema,
   ModelConfigSchema,
@@ -277,9 +278,11 @@ export const ClientLLMSchema = z
 
 export const ClientDecisionModelSchema = z
   .strictObject({
-    choose: z.custom<DecisionChooseCallback>(
+    supports: ClientDecisionModelReferenceSchema.shape.supports.default(["choice", "boolean"]),
+    limits: ClientDecisionModelReferenceSchema.shape.limits,
+    decide: z.custom<DecisionCallback>(
       (value) => typeof value === "function",
-      "choose must be a function",
+      "decide must be a function",
     ),
   })
   .meta({ id: "ClientDecisionModel" });
@@ -357,7 +360,7 @@ export const StagehandCreateOptionsSchema = StagehandClientCreateConfigSchema.ex
   browser: StagehandBrowserSchema,
 }).meta({ id: "StagehandCreateOptions" });
 
-export type ClientDecisionModel = z.infer<typeof ClientDecisionModelSchema>;
+export type ClientDecisionModel = z.input<typeof ClientDecisionModelSchema>;
 export type ClientLLM = z.infer<typeof ClientLLMSchema>;
 export type StagehandClientLoggingConfig = z.input<typeof StagehandClientLoggingConfigSchema>;
 export type ResolvedStagehandClientLoggingConfig = z.output<

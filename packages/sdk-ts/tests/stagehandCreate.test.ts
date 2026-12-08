@@ -456,19 +456,23 @@ describe("Stagehand.create", () => {
     "owns decision registration through initialization (failure=%s)",
     async (fail) => {
       const cdp = new FakeCDPClient();
-      const choose = vi.fn<ClientDecisionModel["choose"]>(() => ({
-        status: "answered",
-        id: "none",
+      const decide = vi.fn<ClientDecisionModel["decide"]>(() => ({
+        answers: { target: { type: "choice", choice: "none" } },
       }));
       cdp.beforeInit = () =>
         cdp.emit({
           jsonrpc: "2.0",
           id: 99,
-          method: "decision.choose",
+          method: "decision.request",
           params: {
-            input: "Save",
-            instructions: "Choose one",
-            choices: [{ id: "none", description: "None of these" }],
+            state: [{ type: "text", text: "Save" }],
+            questions: {
+              target: {
+                type: "choice",
+                instructions: "Choose one",
+                criteria: { none: "None of these" },
+              },
+            },
           },
         });
       if (fail) cdp.initError = new Error("initialization failed");
@@ -476,18 +480,18 @@ describe("Stagehand.create", () => {
         connectCdp: async () => cdp as unknown as CDPClient,
       });
       const browser = await localBrowser.connect({ cdpUrl: cdp.webSocketDebuggerUrl });
-      const create = Stagehand.create({ browser, decisionModel: { choose } });
+      const create = Stagehand.create({ browser, decisionModel: { decide } });
       if (fail) await expect(create).rejects.toThrow("initialization failed");
       else await (await create).close();
-      expect(choose).toHaveBeenCalledOnce();
-      expect(choose.mock.calls[0]![1].remainingMs()).toBe(Infinity);
+      expect(decide).toHaveBeenCalledOnce();
+      expect(decide.mock.calls[0]![1].remainingMs()).toBe(Infinity);
       expect(cdp.requests).toContainEqual({
         jsonrpc: "2.0",
         id: 99,
-        result: { status: "answered", id: "none" },
+        result: { answers: { target: { type: "choice", choice: "none" } } },
       });
       expect(cdp.requestsFor("stagehand.init")[0]).toMatchObject({
-        params: { decision_model: { source: "client" } },
+        params: { decision_model: { source: "client", supports: ["choice", "boolean"] } },
       });
       cdp.beforeInit = undefined;
       cdp.initError = undefined;
@@ -495,14 +499,15 @@ describe("Stagehand.create", () => {
       await cdp.emit({
         jsonrpc: "2.0",
         id: 100,
-        method: "decision.choose",
+        method: "decision.request",
         params: {
-          input: "Save",
-          instructions: "Choose one",
-          choices: [{ id: "none", description: "None" }],
+          state: [{ type: "text", text: "Save" }],
+          questions: {
+            target: { type: "choice", instructions: "Choose one", criteria: { none: "None" } },
+          },
         },
       });
-      expect(choose).toHaveBeenCalledOnce();
+      expect(decide).toHaveBeenCalledOnce();
       expect(cdp.requests).toContainEqual(
         expect.objectContaining({ id: 100, error: expect.objectContaining({ code: -32601 }) }),
       );
@@ -511,10 +516,53 @@ describe("Stagehand.create", () => {
     },
   );
 
+  it("defaults decision capabilities without requiring them on the public input type", () => {
+    const decisionModel: ClientDecisionModel = {
+      decide: () => ({ answers: { target: { type: "refusal" } } }),
+    };
+    expect(StagehandCreateOptionsSchema.shape.decisionModel.parse(decisionModel)).toEqual({
+      ...decisionModel,
+      supports: ["choice", "boolean"],
+    });
+  });
+
   it.each([
+    { supports: ["choice"] },
+    { limits: { maxChoices: 255 } },
+    { limits: { maxQuestions: 400 } },
+    { limits: {} },
+  ])("accepts optional capabilities and limits: %j", (fields) => {
+    const decisionModel = { decide: () => ({ answers: {} }), ...fields };
+    expect(StagehandCreateOptionsSchema.shape.decisionModel.safeParse(decisionModel).success).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    { supports: [] },
+    { supports: ["score"] },
+    { supports: null },
+    { limits: null },
+    { limits: { maxChoices: 0 } },
+    { limits: { maxQuestions: -1 } },
+    { limits: { maxChoices: 1.5 } },
+    { limits: { maxQuestions: Infinity } },
+    { limits: { maxChoices: null } },
+    { limits: { maxTokens: 1000 } },
+  ])("rejects invalid capability declarations: %j", (fields) => {
+    expect(
+      StagehandCreateOptionsSchema.shape.decisionModel.safeParse({
+        decide: () => ({ answers: {} }),
+        ...fields,
+      }).success,
+    ).toBe(false);
+  });
+
+  it.each([
+    { choose: () => ({ status: "refused" }) },
     { source: "client" },
-    { choose: "invalid" },
-    { choose: () => ({ status: "refused" }), apiKey: "secret" },
+    { decide: "invalid" },
+    { decide: () => ({ answers: { target: { type: "refusal" } } }), apiKey: "secret" },
   ])("rejects invalid decision configuration: %j", (decisionModel) => {
     expect(StagehandCreateOptionsSchema.shape.decisionModel.safeParse(decisionModel).success).toBe(
       false,
@@ -536,11 +584,14 @@ describe("Stagehand.create", () => {
     const stagehand = await Stagehand.create({
       browser,
       model: { generate },
-      decisionModel: { choose: () => ({ status: "refused" }) },
+      decisionModel: { decide: () => ({ answers: { target: { type: "refusal" } } }) },
     });
 
     expect(cdp.requestsFor("stagehand.init")[0]).toMatchObject({
-      params: { model: { source: "client" }, decision_model: { source: "client" } },
+      params: {
+        model: { source: "client" },
+        decision_model: { source: "client", supports: ["choice", "boolean"] },
+      },
     });
     await cdp.emit({
       jsonrpc: "2.0",

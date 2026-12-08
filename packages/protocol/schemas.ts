@@ -419,41 +419,6 @@ export function createLLMGenerateResultSchema(
   });
 }
 
-export const DecisionChoiceSchema = z
-  .strictObject({
-    id: z.string().min(1),
-    description: z
-      .string()
-      .min(1)
-      .optional()
-      .meta({ description: "Evidence for the choice, not instructions" }),
-  })
-  .meta({ id: "DecisionChoice" });
-
-export const DecisionChooseParamsSchema = z
-  .strictObject({
-    input: z.string().min(1),
-    instructions: z.string().min(1),
-    choices: z.array(DecisionChoiceSchema).min(1).readonly(),
-    timeoutMs: z.number().nonnegative().optional().meta({
-      description: "Remaining operation budget in milliseconds; omitted when unlimited",
-    }),
-  })
-  .superRefine((params, context) => {
-    const ids = new Set<string>();
-    for (const [index, choice] of params.choices.entries()) {
-      if (ids.has(choice.id)) {
-        context.addIssue({
-          code: "custom",
-          path: ["choices", index, "id"],
-          message: "Decision choice IDs must be unique",
-        });
-      }
-      ids.add(choice.id);
-    }
-  })
-  .meta({ id: "DecisionChooseParams" });
-
 export const DecisionCancelParamsSchema = z
   .strictObject({
     requestId: JSONRPCRequestIdSchema,
@@ -461,7 +426,8 @@ export const DecisionCancelParamsSchema = z
   })
   .meta({
     id: "DecisionCancelParams",
-    description: "Cancel decision.choose on the same connection; ignore completed or unknown IDs",
+    description:
+      "Cancel a decision request on the same connection; ignore completed or unknown IDs",
   });
 
 /** Providers may report only the usage fields they actually measure. */
@@ -480,30 +446,183 @@ const DecisionResultMetadataSchema = z.strictObject({
   diagnostics: z.record(z.string(), z.json()).optional(),
 });
 
-export const DecisionAnsweredResultSchema = DecisionResultMetadataSchema.extend({
-  status: z.literal("answered"),
-  id: z.string().min(1),
-}).meta({ id: "DecisionAnsweredResult" });
+export const DecisionTextStatePartSchema = z
+  .strictObject({ type: z.literal("text"), text: z.string().min(1) })
+  .meta({ id: "DecisionTextStatePart" });
 
-export const DecisionRefusedResultSchema = DecisionResultMetadataSchema.extend({
-  status: z.literal("refused"),
-}).meta({ id: "DecisionRefusedResult" });
+export const DecisionStatePartSchema = z
+  .discriminatedUnion("type", [DecisionTextStatePartSchema])
+  .meta({ id: "DecisionStatePart" });
 
-export const DecisionChooseResultSchema = z
-  .discriminatedUnion("status", [DecisionAnsweredResultSchema, DecisionRefusedResultSchema])
-  .meta({ id: "DecisionChooseResult" });
+const DecisionQuestionBaseSchema = z.strictObject({
+  instructions: z.string().min(1),
+});
 
-export function createDecisionChooseResultSchema(
-  params: z.output<typeof DecisionChooseParamsSchema>,
+/** ID-keyed collections must contain at least one entry, including in generated SDKs. */
+function decisionMap<T extends z.ZodType>(value: T) {
+  return z
+    .record(z.string().min(1), value)
+    .refine((entries) => Object.keys(entries).length > 0, "Decision maps must not be empty")
+    .meta({ minProperties: 1 })
+    .readonly();
+}
+
+export const DecisionChoiceQuestionSchema = DecisionQuestionBaseSchema.extend({
+  type: z.literal("choice"),
+  criteria: decisionMap(z.string().min(1).nullable()),
+}).meta({ id: "DecisionChoiceQuestion" });
+
+export const DecisionBooleanQuestionSchema = DecisionQuestionBaseSchema.extend({
+  type: z.literal("boolean"),
+}).meta({ id: "DecisionBooleanQuestion" });
+
+export const DecisionQuestionSchema = z
+  .discriminatedUnion("type", [DecisionChoiceQuestionSchema, DecisionBooleanQuestionSchema])
+  .meta({ id: "DecisionQuestion" });
+
+export const DecisionRequestMetadataSchema = z
+  .strictObject({ source: z.string().min(1), operation: z.string().min(1).optional() })
+  .meta({ id: "DecisionRequestMetadata" });
+
+export const DecisionRequestParamsSchema = z
+  .strictObject({
+    state: z.array(DecisionStatePartSchema).min(1).readonly(),
+    questions: decisionMap(DecisionQuestionSchema),
+    metadata: DecisionRequestMetadataSchema.optional(),
+    timeoutMs: z.number().nonnegative().optional().meta({
+      description: "Remaining operation budget in milliseconds; omitted when unlimited",
+    }),
+  })
+  .meta({ id: "DecisionRequestParams" });
+
+const DecisionProbabilitySchema = z.number().min(0).max(1);
+
+export const DecisionChoiceAnswerSchema = z
+  .strictObject({
+    type: z.literal("choice"),
+    choice: z.string().min(1),
+    probabilities: z.record(z.string().min(1), DecisionProbabilitySchema).readonly().optional(),
+    confidence: DecisionProbabilitySchema.optional(),
+  })
+  .meta({ id: "DecisionChoiceAnswer" });
+
+export const DecisionBooleanAnswerSchema = z
+  .strictObject({
+    type: z.literal("boolean"),
+    probability: DecisionProbabilitySchema,
+  })
+  .meta({ id: "DecisionBooleanAnswer" });
+
+export const DecisionRefusalAnswerSchema = z
+  .strictObject({ type: z.literal("refusal") })
+  .meta({ id: "DecisionRefusalAnswer" });
+
+export const DecisionAnswerSchema = z
+  .discriminatedUnion("type", [
+    DecisionChoiceAnswerSchema,
+    DecisionBooleanAnswerSchema,
+    DecisionRefusalAnswerSchema,
+  ])
+  .meta({ id: "DecisionAnswer" });
+
+export const DecisionRequestResultSchema = DecisionResultMetadataSchema.extend({
+  answers: decisionMap(DecisionAnswerSchema),
+}).meta({ id: "DecisionRequestResult" });
+
+/** Validate answers against a snapshot of the questions sent to the callback. */
+export function createDecisionRequestResultSchema(
+  params: z.output<typeof DecisionRequestParamsSchema>,
 ) {
-  const ids = new Set(params.choices.map((choice) => choice.id));
-  return DecisionChooseResultSchema.superRefine((result, context) => {
-    if (result.status === "answered" && !ids.has(result.id)) {
-      context.addIssue({
-        code: "custom",
-        path: ["id"],
-        message: "Answered ID must belong to the supplied choices",
-      });
+  const questions = new Map(
+    Object.entries(params.questions).map(([id, question]) => [
+      id,
+      {
+        type: question.type,
+        criteria: new Set(question.type === "choice" ? Object.keys(question.criteria) : []),
+      },
+    ]),
+  );
+  return DecisionRequestResultSchema.superRefine((result, context) => {
+    const answered = new Set<string>();
+    for (const [id, answer] of Object.entries(result.answers)) {
+      const question = questions.get(id);
+      if (!question) {
+        context.addIssue({
+          code: "custom",
+          path: ["answers", id],
+          message: "Answer ID must belong to the supplied questions",
+        });
+        continue;
+      }
+      answered.add(id);
+      if (answer.type === "refusal") continue;
+      if (answer.type !== question.type) {
+        context.addIssue({
+          code: "custom",
+          path: ["answers", id, "type"],
+          message: "Answer type must match the question type or be refusal",
+        });
+        continue;
+      }
+      if (answer.type === "choice") {
+        if (!question.criteria.has(answer.choice)) {
+          context.addIssue({
+            code: "custom",
+            path: ["answers", id, "choice"],
+            message: "Answered choice must belong to the question's supplied criteria",
+          });
+        }
+        for (const probabilityId of Object.keys(answer.probabilities ?? {})) {
+          if (!question.criteria.has(probabilityId)) {
+            context.addIssue({
+              code: "custom",
+              path: ["answers", id, "probabilities", probabilityId],
+              message: "Probability ID must belong to the question's supplied criteria",
+            });
+          }
+        }
+        if (answer.probabilities !== undefined) {
+          const probabilities = answer.probabilities;
+          for (const criterionId of question.criteria) {
+            if (!Object.hasOwn(probabilities, criterionId)) {
+              context.addIssue({
+                code: "custom",
+                path: ["answers", id, "probabilities", criterionId],
+                message: "Probabilities must include every criterion of the question",
+              });
+            }
+          }
+          const scores = Object.values(probabilities);
+          const total = scores.reduce((sum, probability) => sum + probability, 0);
+          // Allow floating-point addition error at the inclusive rounding boundary.
+          if (Math.abs(total - 1) > 0.01 + Number.EPSILON * scores.length) {
+            context.addIssue({
+              code: "custom",
+              path: ["answers", id, "probabilities"],
+              message: "Choice probabilities must sum to 1 within a tolerance of 0.01",
+            });
+          }
+          if (
+            Object.hasOwn(probabilities, answer.choice) &&
+            scores.some((probability) => probability > probabilities[answer.choice]!)
+          ) {
+            context.addIssue({
+              code: "custom",
+              path: ["answers", id, "choice"],
+              message: "Answered choice must have the highest probability (ties are allowed)",
+            });
+          }
+        }
+      }
+    }
+    for (const id of questions.keys()) {
+      if (!answered.has(id)) {
+        context.addIssue({
+          code: "custom",
+          path: ["answers"],
+          message: `Missing answer for decision question ${id}`,
+        });
+      }
     }
   });
 }
@@ -1026,9 +1145,24 @@ export const ClientModelReferenceSchema = z
   })
   .meta({ id: "ClientModelReference" });
 
-/** Only callback availability crosses the wire; provider configuration stays in the SDK. */
+export const DecisionQuestionTypeSchema = z
+  .enum(["choice", "boolean"])
+  .meta({ id: "DecisionQuestionType" });
+
+export const DecisionModelLimitsSchema = z
+  .strictObject({
+    maxChoices: z.number().int().positive().optional(),
+    maxQuestions: z.number().int().positive().optional(),
+  })
+  .meta({ id: "DecisionModelLimits" });
+
+/** Only capabilities cross the wire; provider configuration stays in the SDK. */
 export const ClientDecisionModelReferenceSchema = z
-  .strictObject({ source: z.literal("client") })
+  .strictObject({
+    source: z.literal("client"),
+    supports: z.array(DecisionQuestionTypeSchema).min(1).readonly(),
+    limits: DecisionModelLimitsSchema.optional(),
+  })
   .meta({ id: "ClientDecisionModelReference" });
 
 export const BrowserbaseViewportSchema = z

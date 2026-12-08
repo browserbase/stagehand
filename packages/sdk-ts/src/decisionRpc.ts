@@ -2,36 +2,34 @@ import {
   StagehandMethods,
   StagehandNotifications,
 } from "@browserbasehq/stagehand-protocol/schema-registry";
-import { createDecisionChooseResultSchema } from "@browserbasehq/stagehand-protocol/schemas";
+import { createDecisionRequestResultSchema } from "@browserbasehq/stagehand-protocol/schemas";
 import type {
   DecisionCancelParams,
-  DecisionChooseParams,
-  DecisionChooseResult,
+  DecisionRequestParams,
+  DecisionRequestResult,
 } from "@browserbasehq/stagehand-protocol/types";
 import type { RPCClient } from "./rpcClient.js";
 
-export type DecisionChooseInput = Omit<DecisionChooseParams, "timeoutMs">;
+export type DecisionRequest = Omit<DecisionRequestParams, "timeoutMs">;
+export type DecisionResult = DecisionRequestResult;
 export type DecisionContext = {
   readonly requestId: number;
   readonly signal: AbortSignal;
   /** Remaining milliseconds, or Infinity when the operation has no deadline. */
   remainingMs(): number;
 };
-export type DecisionChooseCallback = (
-  input: DecisionChooseInput,
+export type DecisionCallback = (
+  input: DecisionRequest,
   context: DecisionContext,
-) => DecisionChooseResult | Promise<DecisionChooseResult>;
+) => DecisionResult | Promise<DecisionResult>;
 
-export function registerDecisionHandler(
-  client: RPCClient,
-  choose: DecisionChooseCallback,
-): () => void {
+export function registerDecisionHandler(client: RPCClient, decide: DecisionCallback): () => void {
   const pending = new Map<number, AbortController>();
   const removeRequest = client.onRequest(
-    StagehandMethods.decisionChoose,
+    StagehandMethods.decisionRequest,
     async (params, context) => {
       if (pending.has(context.requestId)) throw new Error("Decision request ID is already in use");
-      const resultSchema = createDecisionChooseResultSchema(params);
+      const resultSchema = createDecisionRequestResultSchema(params);
       const { timeoutMs, ...input } = params;
       const deadline = timeoutMs === undefined ? Infinity : performance.now() + timeoutMs;
       const remainingMs = () => Math.max(0, deadline - performance.now());
@@ -60,7 +58,7 @@ export function registerDecisionHandler(
         });
         const work = Promise.resolve().then(() => {
           check();
-          return choose(input, { requestId: context.requestId, signal, remainingMs });
+          return decide(input, { requestId: context.requestId, signal, remainingMs });
         });
         const result = await Promise.race([work, stopped]);
         check();

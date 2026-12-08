@@ -4,6 +4,8 @@ from typing import Literal, NotRequired, TypedDict
 import httpx
 
 from ._generated.input_types import (
+    DecisionModelLimits,
+    DecisionQuestionType,
     ModelConfig,
     TelemetryConfig,
 )
@@ -14,7 +16,7 @@ from ._generated.models import (
     LLMStructuredGenerateResult,
     StagehandLog,
 )
-from .decision import DecisionChooseCallback
+from .decision import DecisionCallback
 
 LLMGenerateInput = LLMStructuredGenerateParams | LLMMessageGenerateParams
 LLMGenerateOutput = LLMStructuredGenerateResult | LLMMessageGenerateResult
@@ -93,7 +95,9 @@ class BrowserbaseConnectOptions(TypedDict):
 
 
 class ClientDecisionModel(TypedDict):
-    choose: DecisionChooseCallback
+    decide: DecisionCallback
+    supports: NotRequired[list[DecisionQuestionType]]
+    limits: NotRequired[DecisionModelLimits]
 
 
 class ClientLLM(TypedDict):

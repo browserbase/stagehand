@@ -1,17 +1,27 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from typing import TypeAlias
 
-from ._generated.models import DecisionAnsweredResult, DecisionChoice, DecisionRefusedResult
+from ._generated.models import (
+    DecisionBooleanQuestion,
+    DecisionChoiceQuestion,
+    DecisionRequestMetadata,
+    DecisionRequestResult,
+    DecisionTextStatePart,
+)
+
+DecisionQuestion: TypeAlias = DecisionChoiceQuestion | DecisionBooleanQuestion
+DecisionStatePart: TypeAlias = DecisionTextStatePart
 
 
 @dataclass(frozen=True)
-class DecisionChooseInput:
-    input: str
-    instructions: str
-    choices: tuple[DecisionChoice, ...]
+class DecisionRequest:
+    state: tuple[DecisionStatePart, ...]
+    questions: Mapping[str, DecisionQuestion]
+    metadata: DecisionRequestMetadata | None = None
 
 
 @dataclass(frozen=True)
@@ -26,8 +36,8 @@ class DecisionContext:
         return max(0.0, (self._deadline - asyncio.get_running_loop().time()) * 1000)
 
 
-DecisionChooseOutput = DecisionAnsweredResult | DecisionRefusedResult
-DecisionChooseCallback = Callable[
-    [DecisionChooseInput, DecisionContext],
-    DecisionChooseOutput | Awaitable[DecisionChooseOutput],
+DecisionResult = DecisionRequestResult
+DecisionCallback = Callable[
+    [DecisionRequest, DecisionContext],
+    DecisionResult | Awaitable[DecisionResult],
 ]

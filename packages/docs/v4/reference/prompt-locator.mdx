@@ -9,16 +9,23 @@ on your Stagehand instance before using it. The callback selects the element; yo
 chooses the action and supplies its arguments.
 
 Construction is lazy. Each action prepares eligible candidates in the scope & asks your
-callback to choose one. With no prefix, the scope is the current document. A deterministic
-prefix considers every matched container; a matched iframe scopes the prompt to its child
+callback which candidate to select and whether any candidate matches. With no prefix,
+the scope is the current document. A deterministic prefix considers every matched
+container; a matched iframe scopes the prompt to its child
 document. Prompt locators do not search child iframe documents automatically; chain a
 locator for the iframe first. Captured candidates can include open & closed shadow roots.
-The callback is invoked even when only one eligible candidate exists, and its choices
-include a “none of these” option. With no eligible candidates, the action fails without
-calling the model.
+Stagehand checks that the callback is configured, supports both question types, and allows
+at least two questions before resolving the scope or capturing the page. The callback is
+invoked even when only one eligible candidate exists. With valid configuration and no
+eligible candidates, the action fails without calling the model.
 
 The model receives a scoped page tree, the requested action, & your element description.
-It selects an ID from the eligible elements. See the [callback contract](/v4/configuration/models#request-and-result).
+The request has a `target` choice question containing only eligible element IDs and a
+`match` boolean question asking whether any candidate matches. For a valid result without
+refusals, a match probability below Stagehand's match threshold means no match, even if the
+model selected a target with high confidence. At or above the threshold, Stagehand uses
+the selected target. Refusal on either question fails the action as a refusal. See the
+[callback contract](/v4/configuration/models#request-and-result).
 
 A prompt locator supports only the actions below. It has no reads, `count()`, `first()`,
 `nth()`, filters, further queries, or use as a screenshot mask or act/observe/extract scope.
@@ -38,15 +45,16 @@ contents are not included in the decision request.
 
 | Situation | Result |
 | --- | --- |
-| No eligible candidates, or the model chooses “none of these” | The action fails with “No element matched the prompt” |
-| The model returns `refused` | The action fails because the model declined to select a target. |
-| No decision callback is configured | An action that needs a decision fails with a configuration error. |
+| Valid configuration with no eligible candidates, or a valid result without refusals has match probability below Stagehand's threshold | The action fails with “No element matched the prompt” |
+| The model returns `type: "refusal"` for either question | The action fails because the model declined to select a target. |
+| No decision callback is configured, either required question type is unsupported, or a declared limit is exceeded | The action fails with a configuration error before the callback runs. |
 | The callback throws, returns an invalid result, or selects an unknown ID | The action fails; Stagehand does not turn the failure into “no match.” |
 | The operation times out during selection | No action is dispatched; a late model answer is ignored. |
 | Validation detects that the chosen element detached or its frame changed | The action fails without selecting a replacement. |
 
 The callback's [request, result, and cancellation contract](/v4/configuration/models#decision-model-callbacks)
-also explains how to handle provider choice limits.
+also explains `supports` and provider limits. Prompt locators require both `choice` and
+`boolean` support, the default; a callback declaring only `choice` cannot handle them.
 
 <Tabs>
 <Tab title="TypeScript">
