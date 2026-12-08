@@ -3,6 +3,9 @@ import {
   DecisionModelNotConfiguredError,
   type ClientDecisionRequest,
 } from "./clients/decisionClient.js";
+import { getStagehandMethod } from "@browserbasehq/stagehand-protocol/schema-registry";
+import { resolvePromptLocator } from "./understudy/promptLocator.js";
+import type { ApcLocatorOperation } from "./understudy/annotatedPageContent/query.js";
 import { ChainLocatorDelegate } from "./understudy/chainLocator.js";
 import type { ClientBrowserbaseRequest } from "./clients/browserbaseClient.js";
 import { DEFAULT_LOCATOR_TIMEOUT_MS } from "@browserbasehq/stagehand-protocol/schemas";
@@ -50,6 +53,7 @@ import type {
   LocatorHighlightParams,
   LocatorHighlightResult,
   LocatorHoverResult,
+  LocatorHoverParams,
   LocatorInnerHtmlResult,
   LocatorInnerTextResult,
   LocatorInputValueResult,
@@ -146,6 +150,17 @@ import { Response } from "./understudy/response.js";
 import { StagehandMetricsAccumulator } from "./metrics.js";
 import { ResponseHandleTable } from "./responseHandleTable.js";
 import { DuplicatePageEventSubscriptionError } from "./errors.js";
+
+const promptActionOperations = {
+  "locator.click": "click",
+  "locator.hover": "hover",
+  "locator.fill": "fill",
+  "locator.scroll_to": "scrollTo",
+  "locator.send_click_event": "sendClickEvent",
+  "locator.type": "type",
+  "locator.select_option": "selectOption",
+  "locator.set_input_files": "setInputFiles",
+} as const satisfies Record<string, ApcLocatorOperation>;
 
 export type UnderstudyRuntimePage = {
   targetId(): string;
@@ -991,7 +1006,7 @@ export class StagehandRuntime {
     return { clicked: true };
   }
 
-  async locatorHover(params: LocatorParams): Promise<LocatorHoverResult> {
+  async locatorHover(params: LocatorHoverParams): Promise<LocatorHoverResult> {
     await this.runLocator("locator.hover", params, (locator, progress) => locator.hover(progress));
     return { hovered: true };
   }
@@ -1114,12 +1129,26 @@ export class StagehandRuntime {
 
   private runLocator<T>(
     name: string,
-    params: LocatorParams,
+    params: LocatorParams | LocatorHoverParams,
     action: (locator: UnderstudyRuntimeLocator, progress: Progress) => Promise<T> | T,
   ): Promise<T> {
     return runWithProgress(
       { name, timeout: params.options?.timeout ?? DEFAULT_LOCATOR_TIMEOUT_MS },
-      async (progress) => action(this.resolveLocator(params), progress),
+      async (progress) => {
+        if (!("prompt" in params)) return action(this.resolveLocator(params), progress);
+        params = getStagehandMethod(name)!.params.parse(params) as typeof params;
+        const operation = promptActionOperations[name as keyof typeof promptActionOperations];
+        if (!operation) throw new Error("Prompt locators only support terminal actions");
+        const locator = await resolvePromptLocator(
+          this.resolveUnderstudyPage(params.pageId),
+          params,
+          operation,
+          (input, context) => this.chooseDecision(input, context),
+          progress,
+        );
+        progress.throwIfStopped();
+        return action(locator, progress);
+      },
     );
   }
 
@@ -1223,6 +1252,7 @@ export class StagehandRuntime {
   }
 
   resolveLocator(params: LocatorRequestDescriptor): UnderstudyRuntimeLocator {
+    if ("prompt" in params) throw new Error("Prompt locators only support terminal actions");
     if ("chain" in params)
       return new ChainLocatorDelegate(this.resolveUnderstudyPage(params.pageId), params.chain);
     const locator = this.resolvePage(params.pageId).deepLocator(params.selector);

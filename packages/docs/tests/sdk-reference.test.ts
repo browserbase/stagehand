@@ -192,6 +192,12 @@ const SDK_OBJECTS = [
     typescriptFile: "../../shared/browser-api/src/locator.ts",
     pythonFile: "locator.py",
   },
+  {
+    className: "PromptLocator",
+    classSlug: "prompt-locator",
+    typescriptFile: "../../shared/browser-api/src/promptLocator.ts",
+    pythonFile: "prompt_locator.py",
+  },
 ] as const satisfies readonly SdkObject[];
 
 const TYPESCRIPT_FIELD_SPELLINGS = uniqueSpellingsByWireName(

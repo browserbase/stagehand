@@ -22,6 +22,12 @@ import {
 import { createStagehandRuntime } from "../runtime.js";
 import { Progress, runWithProgress } from "../understudy/progress.js";
 import { RPCRouter } from "../rpcRouter.js";
+import { createCallbackBatchController } from "../callbackBatch.js";
+import * as apc from "../understudy/annotatedPageContent/query.js";
+import type { CDPSessionLike } from "../understudy/cdp.js";
+import { Frame } from "../understudy/frame.js";
+import { Locator } from "../understudy/locator.js";
+import type { Page } from "../understudy/page.js";
 
 const input = () => wireSchema(DecisionChooseParamsSchema).parse(fixture.params);
 
@@ -77,7 +83,8 @@ async function connect(decisionModel?: ClientDecisionModel) {
       close: async () => {},
     }),
   });
-  const rpc = new RPCClient(workerTransport, new RPCRouter(runtime));
+  const router = new RPCRouter(runtime);
+  const rpc = new RPCClient(workerTransport, router);
   const { localBrowser } = createBrowserFactoriesForTest({
     connectCdp: async () => clientTransport as unknown as CDPClient,
   });
@@ -88,6 +95,8 @@ async function connect(decisionModel?: ClientDecisionModel) {
   });
   return {
     runtime,
+    router,
+    stagehand,
     messages,
     workerMessages,
     rpc,
@@ -136,6 +145,68 @@ describe("client decision requests", () => {
         await expect(bridge.choose()).resolves.toEqual(result);
         expect(choose).toHaveBeenCalledOnce();
       } finally {
+        await bridge.close();
+      }
+    },
+  );
+
+  it.each(["SDK", "callback batch"] as const)(
+    "uses the registered decision callback for a prompt action through %s",
+    async (entry) => {
+      const choose = vi.fn<ClientDecisionModel["choose"]>(({ choices }) => ({
+        status: "answered",
+        id: choices[0]!.id,
+      }));
+      const bridge = await connect({ choose });
+      try {
+        const session = { id: "main-session" } as CDPSessionLike;
+        const page = {
+          pageId: "p",
+          browserIsRemote: false,
+          logger: bridge.runtime.logger,
+          mainFrameId: () => "main",
+          mainFrame: () => new Frame(session, "main", "p", false, bridge.runtime.logger),
+          getSessionForFrame: () => session,
+          registry: { frames: new Map([["main", { lastSeen: { loaderId: "loader" } }]]) },
+        } as unknown as Page;
+        vi.spyOn(bridge.runtime, "contextActivePage").mockResolvedValue({ pageId: "p" });
+        vi.spyOn(bridge.runtime, "resolveUnderstudyPage").mockReturnValue(page);
+        const capture = vi.spyOn(apc, "queryAnnotatedPageContentCandidates").mockResolvedValue({
+          candidates: [{ id: "save", description: "Save button" }],
+          targetsById: new Map([["save", { frameId: "main", session, backendNodeId: 42 }]]),
+          unresolvedCount: 0,
+        });
+        const action = vi.spyOn(Locator.prototype, "click").mockResolvedValue();
+        if (entry === "SDK") {
+          const publicPage = await bridge.stagehand.browser.context.activePage();
+          await publicPage!.getByPrompt("save settings").click({ timeout: 1000 });
+        } else {
+          const callback = async ({ page }: import("../callbackBatch.js").CallbackStagehand) => {
+            await page.getByPrompt("save settings").click({ timeout: 1000 });
+          };
+          await createCallbackBatchController(bridge.router).run(
+            { callbackSource: callback.toString(), input: null, options: { timeout: 1500 } },
+            {
+              logger: bridge.runtime.logger,
+              telemetryScope: Symbol("prompt-callback-test"),
+              runtimeAttachments: { callback },
+            },
+          );
+        }
+        expect(capture).toHaveBeenCalledOnce();
+        expect(action).toHaveBeenCalledOnce();
+        expect(choose).toHaveBeenCalledOnce();
+        expect(choose.mock.calls[0]![0]).toMatchObject({
+          input: "save settings",
+          choices: [{ id: "save", description: "Save button" }, { id: "none" }],
+        });
+        expect(
+          bridge.workerMessages.filter(
+            (message) => "method" in message && message.method === "decision.choose",
+          ),
+        ).toHaveLength(1);
+      } finally {
+        vi.restoreAllMocks();
         await bridge.close();
       }
     },

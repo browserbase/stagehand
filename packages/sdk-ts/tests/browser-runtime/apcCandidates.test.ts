@@ -1,4 +1,12 @@
+import type { z } from "zod/v4";
+import type { RPCMethod } from "@browserbasehq/stagehand-protocol/json-rpc/schemas";
 import { trace } from "@opentelemetry/api";
+import * as browserApi from "@browserbasehq/stagehand-browser-api/page";
+import type { StagehandCommandClient } from "@browserbasehq/stagehand-browser-api/commandClient";
+import { encodeWireValue } from "@browserbasehq/stagehand-protocol/json-rpc/wire-casing";
+import { StagehandRpcRequestSchema } from "@browserbasehq/stagehand-protocol/schema-registry";
+import { createStagehandRuntime } from "../../../extension/runtime.js";
+import { RPCRouter } from "../../../extension/rpcRouter.js";
 import type { LocatorChain } from "@browserbasehq/stagehand-protocol/types";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -119,14 +127,16 @@ describe("scoped APC candidates in Chrome", () => {
     );
 
   async function target(
-    selector: string,
+    selector: string | LocatorChain,
     frameId = page.mainFrameId(),
   ): Promise<ElementChainTarget> {
     const result = await runWithProgress(
       { name: "resolve test scope", timeout: 10_000 },
       (progress) =>
         new FrameChainResolver(page, page.frameForId(frameId)).resolve(
-          { steps: [{ type: "query", selector: { kind: "css", value: selector } }] },
+          typeof selector === "string"
+            ? { steps: [{ type: "query", selector: { kind: "css", value: selector } }] }
+            : selector,
           { mode: "all" },
           progress,
         ),
@@ -328,6 +338,171 @@ describe("scoped APC candidates in Chrome", () => {
     expect(
       result.candidates.some((candidate) => candidate.description.includes("Replacement")),
     ).toBe(false);
+  });
+
+  describe("public prompt actions", () => {
+    function publicPage() {
+      const runtime = createStagehandRuntime();
+      vi.spyOn(runtime, "resolveUnderstudyPage").mockReturnValue(page);
+      const choose = vi
+        .spyOn(runtime, "chooseDecision")
+        .mockImplementation(async ({ choices }) => ({
+          status: "answered",
+          id: choices[0]!.id,
+        }));
+      const router = new RPCRouter(runtime);
+      let id = 0;
+      const client: StagehandCommandClient = {
+        async send<Method extends RPCMethod>(
+          method: Method,
+          params: z.input<Method["params"]>,
+        ): Promise<z.output<Method["result"]>> {
+          return method.result.parse(
+            await router.handle(
+              StagehandRpcRequestSchema.parse({
+                jsonrpc: "2.0",
+                id: ++id,
+                method: method.name,
+                params: encodeWireValue(method.params.parse(params), method.paramsWire),
+              }),
+            ),
+          ) as z.output<Method["result"]>;
+        },
+        onNotification: () => () => {},
+      };
+      return { sdkPage: new browserApi.Page(client, { pageId: page.pageId }), choose };
+    }
+
+    it("acts on the original scoped element after it is renamed & moved", async () => {
+      const { sdkPage, choose } = publicPage();
+      const capture = vi.spyOn(page, "captureAnnotatedPageContent");
+      const action = sdkPage
+        .locator("section")
+        .filter({ hasText: "Save" })
+        .first()
+        .getByPrompt("save the first section");
+      choose.mockImplementation(async ({ choices }) => {
+        await page.evaluate(() => {
+          const element = document.getElementById("first")!;
+          element.id = "renamed";
+          document.body.append(element);
+        });
+        return { status: "answered", id: choices[0]!.id };
+      });
+      await action.click({ timeout: 10_000 });
+      expect(await page.evaluate(() => document.body.dataset.clicked)).toBe("renamed");
+      expect(choose).toHaveBeenCalledOnce();
+      expect(capture).toHaveBeenCalledOnce();
+    });
+
+    it("fails on a detached selection without clicking its identical replacement", async () => {
+      const { sdkPage, choose } = publicPage();
+      const capture = vi.spyOn(page, "captureAnnotatedPageContent");
+      choose.mockImplementation(async ({ choices }) => {
+        await page.evaluate(() => {
+          const original = document.getElementById("first")!;
+          Reflect.set(window, "detachedPromptTarget", original);
+          original.replaceWith(original.cloneNode(true));
+        });
+        return { status: "answered", id: choices[0]!.id };
+      });
+      await expect(
+        sdkPage.locator("#a").getByPrompt("save").click({ timeout: 10_000 }),
+      ).rejects.toThrow("no longer attached");
+      expect(await page.evaluate(() => document.body.dataset.clicked)).toBeUndefined();
+      expect(choose).toHaveBeenCalledOnce();
+      expect(capture).toHaveBeenCalledOnce();
+    });
+
+    it.each(["open", "closed"] as const)(
+      "dispatches to a target inside a %s shadow root",
+      async (mode) => {
+        await page.goto(new URL("/shadows", fixture.url).href);
+        const expected = await target(`#${mode}-nested`);
+        await callTarget(
+          expected,
+          `function() { this.addEventListener('click', () => { this.dataset.clicked = 'yes'; }); }`,
+        );
+        const { sdkPage, choose } = publicPage();
+        choose.mockImplementation(async ({ choices }) => ({
+          status: "answered",
+          id: choices.find(({ description }) => description.includes("Nested action"))!.id,
+        }));
+        await sdkPage.locator(`#${mode}`).getByPrompt("nested action").click({ timeout: 10_000 });
+        expect(await callTarget(expected, "function() { return this.dataset.clicked; }")).toBe(
+          "yes",
+        );
+        expect(choose).toHaveBeenCalledOnce();
+      },
+    );
+
+    it("acts within explicitly scoped same-origin & out-of-process frames", async () => {
+      await page.goto(new URL("/frames", fixture.url).href, { waitUntil: "load" });
+      const { sdkPage, choose } = publicPage();
+      const childTargets: Array<{
+        selectors: string[];
+        clicked: boolean;
+        target: ElementChainTarget;
+      }> = [];
+      for (const scope of [
+        { selectors: ["#same-a"], clicked: true },
+        { selectors: ["#same-b"], clicked: false },
+        { selectors: ["#cross"], clicked: true },
+        { selectors: ["#cross", "#inner-frame"], clicked: false },
+      ]) {
+        const child = await target({
+          steps: [
+            { type: "query", selector: { kind: "css", value: scope.selectors[0]! } },
+            ...[...scope.selectors.slice(1), "#child-button"].map((value) => ({
+              type: "query" as const,
+              selector: { kind: "css" as const, value },
+            })),
+          ],
+        });
+        expect(child.session === page.mainSession).toBe(scope.selectors[0] !== "#cross");
+        childTargets.push({ ...scope, target: child });
+      }
+      for (const selector of ["#same-a", "#cross"]) {
+        await sdkPage.locator(selector).getByPrompt("child action").click({ timeout: 10_000 });
+        expect(choose.mock.calls.at(-1)![0].choices).toHaveLength(2);
+      }
+      for (const { selectors, target: child, clicked } of childTargets) {
+        expect(
+          await callTarget(
+            child,
+            "function() { return this.ownerDocument.body.dataset.clicked === 'yes'; }",
+          ),
+          selectors.join(" -> "),
+        ).toBe(clicked);
+      }
+      expect(await page.evaluate(() => document.body.dataset.clicked)).toBeUndefined();
+      expect(choose).toHaveBeenCalledTimes(2);
+    });
+
+    it("preserves form action values & file payloads", async () => {
+      await page.goto(new URL("/controls", fixture.url).href);
+      const { sdkPage, choose } = publicPage();
+      const controls = sdkPage.locator("#controls");
+      await controls.getByPrompt("email").fill("first@example.com", { timeout: 10_000 });
+      expect(await page.locator("#email").inputValue()).toBe("first@example.com");
+      await controls.getByPrompt("email").type("x", { timeout: 10_000, delay: 0 });
+      expect(await page.locator("#email").inputValue()).toContain("x");
+      expect(await controls.getByPrompt("plan").selectOption("pro", { timeout: 10_000 })).toEqual([
+        "pro",
+      ]);
+      await controls
+        .getByPrompt("attachment")
+        .setInputFiles({ name: "secret.txt", buffer: "secret-file-content" }, { timeout: 10_000 });
+      expect(
+        await page.evaluate(
+          () => (document.getElementById("upload") as HTMLInputElement).files![0]!.name,
+        ),
+      ).toBe("secret.txt");
+      expect(JSON.stringify(choose.mock.calls.map(([request]) => request))).not.toContain(
+        "secret-file-content",
+      );
+      expect(choose).toHaveBeenCalledTimes(4);
+    });
   });
 
   describe("prompt target resolution", () => {
