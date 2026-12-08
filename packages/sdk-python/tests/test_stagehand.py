@@ -954,13 +954,22 @@ async def test_decision_model_connection_options_need_a_model_name() -> None:
         )
 
 
-@pytest.mark.parametrize("model_name", ["openai/gpt-6-luna", "groq/some-model"])
-async def test_decision_model_config_dict_is_rejected_without_revealing_its_key(
-    model_name: str,
+@pytest.mark.parametrize(
+    ("config", "named"),
+    [
+        ({"model_name": "openai/gpt-6-luna", "api_key": "secret-key"}, "api_key, model_name"),
+        ({"model_name": "groq/some-model", "api_key": "secret-key"}, "api_key, model_name"),
+        ({"api_key": "secret-key"}, "api_key"),
+        ({"headers": {"X-Auth": "secret-header"}}, "headers"),
+        ({"decide": lambda *_: None, "api_key": "secret-key"}, "api_key"),
+        ({"decide": lambda *_: None, "suports": ["secret-value"]}, "suports"),
+    ],
+)
+async def test_unexpected_decision_model_keys_are_named_without_their_values(
+    config: dict[str, object], named: str
 ) -> None:
     browser, _ = _browser_handle()
-    config = {"model_name": model_name, "api_key": "secret-key"}
-    with pytest.raises(TypeError, match="takes a model name string") as raised:
+    with pytest.raises(TypeError, match=f"does not accept {named};") as raised:
         await Stagehand.create(browser=browser, decision_model=cast(Any, config))
     assert "secret" not in str(raised.value)
 

@@ -169,11 +169,17 @@ class Stagehand:
         else:
             resolved_model = None
 
-        if isinstance(decision_model, Mapping) and "model_name" in decision_model:
-            raise TypeError(
-                "decision_model takes a model name string; pass its connection options as "
-                "decision_model_api_key & decision_model_headers"
+        if isinstance(decision_model, Mapping):
+            # Checked here by name: a validation error would repeat the values, such as an API key.
+            unexpected = sorted(
+                str(key) for key in decision_model if key not in {"decide", "supports", "limits"}
             )
+            if unexpected:
+                raise TypeError(
+                    f"decision_model does not accept {', '.join(unexpected)}; pass a model name "
+                    "string with decision_model_api_key & decision_model_headers, or a callback "
+                    "with decide, supports, & limits"
+                )
         decision_connection_options = (decision_model_api_key, decision_model_headers)
         if any(value is not None for value in decision_connection_options):
             if decision_model is None:
