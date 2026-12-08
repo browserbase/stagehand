@@ -1,4 +1,6 @@
 import { RPCResponseTimeoutError } from "../src/rpcErrors.js";
+import { registerDecisionCancellation, registerDecisionHandler } from "../src/decisionRpc.js";
+import decisionFixture from "../../protocol/tests/fixtures/decision-wire.json" with { type: "json" };
 import { nodeBrowserApiPlatform } from "../src/nodeBrowserApiPlatform.js";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { z } from "zod/v4";
@@ -75,6 +77,68 @@ class ManualCDPTransport implements CDPTransport {
     this.closeCalls += 1;
   }
 }
+
+describe("decision RPC registration", () => {
+  it.each(["Billing_Save-1", "None_Match-3", "injected"])(
+    "validates choice %s against the original request",
+    async (id) => {
+      const transport = new ManualCDPTransport();
+      const client = new RPCClient(transport);
+      const cancel = vi.fn();
+      const removeCancellation = registerDecisionCancellation(client, cancel);
+      const removeHandler = registerDecisionHandler(client, async (params, context) => {
+        expect(context.requestId).toBe(42);
+        expect(params.input).toBe(decisionFixture.params.input);
+        expect(params.instructions).toBe(decisionFixture.params.instructions);
+        expect(params.choices).toEqual(decisionFixture.params.choices);
+        params.choices[0]!.id = "injected";
+        return { status: "answered", id, diagnostics: { providerRequestID: "preserved" } };
+      });
+      try {
+        await transport.receive({
+          jsonrpc: "2.0",
+          id: 42,
+          method: "decision.choose",
+          params: decisionFixture.params,
+        });
+        if (id === "injected") expect(transport.sent[0]).toHaveProperty("error");
+        else
+          expect(transport.sent[0]).toEqual({
+            jsonrpc: "2.0",
+            id: 42,
+            result: { status: "answered", id, diagnostics: { providerRequestID: "preserved" } },
+          });
+        await transport.receive({
+          jsonrpc: "2.0",
+          method: "decision.cancel",
+          params: { request_id: 42, reason: "timeout" },
+        });
+        expect(cancel).toHaveBeenCalledExactlyOnceWith({ requestId: 42, reason: "timeout" });
+        expect(transport.sent).toHaveLength(1);
+        removeCancellation();
+        removeHandler();
+        await transport.receive({
+          jsonrpc: "2.0",
+          method: "decision.cancel",
+          params: { request_id: 42, reason: "cancelled" },
+        });
+        expect(cancel).toHaveBeenCalledOnce();
+        await transport.receive({
+          jsonrpc: "2.0",
+          id: 43,
+          method: "decision.choose",
+          params: decisionFixture.params,
+        });
+        expect(transport.sent[1]).toMatchObject({
+          id: 43,
+          error: { code: JSONRPCErrorCodes.methodNotFound },
+        });
+      } finally {
+        client.close();
+      }
+    },
+  );
+});
 
 describe("RPCClientOptionsSchema", () => {
   it("accepts the preloaded-extension option", () => {

@@ -16,6 +16,8 @@ from pydantic import (
     StrictStr,
 )
 from stagehand._validation import (
+    DecisionChooseParamsValidation,
+    DecisionOptionsValidation,
     LocatorChainValidation,
     LocatorFilterStepValidation,
     PageScreenshotOptionsValidation,
@@ -526,6 +528,14 @@ class ClearCookieOptions(WireModel):
     path: Optional[CookieFilter] = None
 
 
+class ClientDecisionModelReference(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    source: Literal["client"]
+
+
 class ClientModelReference(WireModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -684,6 +694,88 @@ class CookieFilter(RootModel[Union[StrictStr, CookieRegex]]):
     root: Union[StrictStr, CookieRegex]
 
 
+class DecisionAnsweredResult(DecisionOptionsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    usage: Optional[DecisionUsage] = None
+    diagnostics: Optional[dict[StrictStr, Optional[FieldSchema9]]] = None
+    status: Literal["answered"]
+    id: Annotated[StrictStr, Field(min_length=1)]
+
+
+class DecisionCancelParams(WireModel):
+    """Cancel decision.choose on the same connection; ignore completed or unknown IDs"""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    request_id: JSONRPCRequestId
+    reason: Reason1
+
+
+class DecisionChoice(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    id: Annotated[StrictStr, Field(min_length=1)]
+    description: Annotated[StrictStr, Field(min_length=1)]
+    """Evidence for the choice, not instructions"""
+
+
+class DecisionChooseParams(DecisionChooseParamsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    input: Annotated[StrictStr, Field(min_length=1)]
+    instructions: Annotated[StrictStr, Field(min_length=1)]
+    choices: Annotated[list[DecisionChoice], Field(frozen=True, min_length=1)]
+    timeout_ms: Annotated[Optional[StrictFloat], Field(ge=0.0)] = None
+    """Remaining operation budget in milliseconds; omitted when unlimited"""
+
+
+class DecisionRefusedResult(DecisionOptionsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    usage: Optional[DecisionUsage] = None
+    diagnostics: Optional[dict[StrictStr, Optional[FieldSchema9]]] = None
+    status: Literal["refused"]
+
+
+class DecisionChooseResult(
+    RootModel[Union[DecisionAnsweredResult, DecisionRefusedResult]]
+):
+    root: Union[DecisionAnsweredResult, DecisionRefusedResult]
+
+
+class DecisionUsage(DecisionOptionsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    input_tokens: Annotated[Optional[StrictInt], Field(ge=0, le=9007199254740991)] = (
+        None
+    )
+    output_tokens: Annotated[Optional[StrictInt], Field(ge=0, le=9007199254740991)] = (
+        None
+    )
+    total_tokens: Annotated[Optional[StrictInt], Field(ge=0, le=9007199254740991)] = (
+        None
+    )
+    reasoning_tokens: Annotated[Optional[StrictInt], Field(ge=0, le=9007199254740991)] = (
+        None
+    )
+    cached_input_tokens: Annotated[
+        Optional[StrictInt], Field(ge=0, le=9007199254740991)
+    ] = None
+
+
 class DescribedVariableValue(WireModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -824,6 +916,12 @@ class FieldSchema15(
     root: Optional[Union[StrictStr, StrictInt, StrictFloat, StrictBool, list[Optional["FieldSchema15"]], dict[StrictStr, Optional["FieldSchema15"]]]]
 
 
+class FieldSchema16(
+    RootModel[Optional[Union[StrictStr, StrictInt, StrictFloat, StrictBool, list[Optional["FieldSchema16"]], dict[StrictStr, Optional["FieldSchema16"]]]]]
+):
+    root: Optional[Union[StrictStr, StrictInt, StrictFloat, StrictBool, list[Optional["FieldSchema16"]], dict[StrictStr, Optional["FieldSchema16"]]]]
+
+
 class FieldSchema2(
     RootModel[Optional[Union[StrictStr, StrictInt, StrictFloat, StrictBool, list[Optional["FieldSchema2"]], dict[StrictStr, Optional["FieldSchema2"]]]]]
 ):
@@ -925,7 +1023,7 @@ class JSONRPCErrorObject(WireModel):
     )
     code: Annotated[StrictInt, Field(ge=-9007199254740991, le=9007199254740991)]
     message: StrictStr
-    data: Optional[FieldSchema15] = None
+    data: Optional[FieldSchema16] = None
 
 
 class JSONRPCRequestId(RootModel[StrictInt]):
@@ -1917,8 +2015,8 @@ class PageCDPEventNotification(WireModel):
     event: PageCDPEvent
 
 
-class PageCDPEventParams(RootModel[dict[StrictStr, Optional[FieldSchema13]]]):
-    root: dict[StrictStr, Optional[FieldSchema13]]
+class PageCDPEventParams(RootModel[dict[StrictStr, Optional[FieldSchema14]]]):
+    root: dict[StrictStr, Optional[FieldSchema14]]
 
 
 class PageClickOptions(WireModel):
@@ -1996,7 +2094,7 @@ class PageEvaluateResult(WireModel):
         extra="forbid",
         validate_by_name=True,
     )
-    value: Optional[FieldSchema9]
+    value: Optional[FieldSchema10]
 
 
 class PageEventName(RootModel[Literal["console"]]):
@@ -2419,7 +2517,7 @@ class PageWaitForFunctionResult(WireModel):
         extra="forbid",
         validate_by_name=True,
     )
-    value: Optional[FieldSchema10]
+    value: Optional[FieldSchema11]
 
 
 class PageWaitForLoadStateParams(WireModel):
@@ -2713,6 +2811,7 @@ class StagehandInitParams(StagehandInitParamsValidation):
     browser_cdp_url: Annotated[Optional[StrictStr], Field(min_length=1)] = None
     browserbase: Optional[Literal["client"]] = None
     browser: Optional[BrowserSessionMetadata] = None
+    decision_model: Optional[ClientDecisionModelReference] = None
     model: Optional[Union[ModelConfig, ClientModelReference]] = None
     """Default model configuration; when omitted and a Browserbase Model Gateway session is available, Browserbase selects a model automatically for inference calls"""
     telemetry: Optional[TelemetryConfig] = None
@@ -2745,8 +2844,8 @@ class StagehandLog(WireModel):
     data: StagehandLogData
 
 
-class StagehandLogData(RootModel[dict[StrictStr, Optional[FieldSchema12]]]):
-    root: dict[StrictStr, Optional[FieldSchema12]]
+class StagehandLogData(RootModel[dict[StrictStr, Optional[FieldSchema13]]]):
+    root: dict[StrictStr, Optional[FieldSchema13]]
 
 
 class StagehandLogLevel(StrEnum):
@@ -2905,8 +3004,8 @@ class WebMCPInvocationStatus(StrEnum):
     error = "Error"
 
 
-class WebMCPJsonValue(RootModel[Optional[FieldSchema11]]):
-    root: Optional[FieldSchema11]
+class WebMCPJsonValue(RootModel[Optional[FieldSchema12]]):
+    root: Optional[FieldSchema12]
 
 
 class WebMCPRemoteObject(RootModel[dict[StrictStr, WebMCPJsonValue]]):
@@ -2975,6 +3074,7 @@ FieldSchema12.model_rebuild()
 FieldSchema13.model_rebuild()
 FieldSchema14.model_rebuild()
 FieldSchema15.model_rebuild()
+FieldSchema16.model_rebuild()
 FieldSchema2.model_rebuild()
 FieldSchema3.model_rebuild()
 FieldSchema4.model_rebuild()
