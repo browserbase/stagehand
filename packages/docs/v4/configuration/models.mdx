@@ -1688,11 +1688,49 @@ defer func() { err = errors.Join(err, client.Close(ctx)) }()
 
 ---
 
+## Decision models
+
+[Prompt locators](/v4/reference/prompt-locator) ask a decision model which element a prompt
+describes. Name a model, and Stagehand calls the provider for you:
+
+<Tabs>
+<Tab title="TypeScript">
+
+```typescript
+const stagehand = await Stagehand.create({
+  browser,
+  decisionModel: {
+    modelName: "openai/gpt-6-luna",
+    apiKey: process.env.OPENAI_API_KEY,
+  },
+});
+```
+
+</Tab>
+<Tab title="Python">
+
+```python
+stagehand = await Stagehand.create(
+    browser=browser,
+    decision_model="openai/gpt-6-luna",
+    decision_model_api_key=os.environ["OPENAI_API_KEY"],
+)
+```
+
+</Tab>
+</Tabs>
+
+Decision model names use the `openai/`, `google/`, `anthropic/`, or `typesafe-ai/` prefix.
+The decision model is separate from `model`: it has its own API key and headers, and
+`act()`, `extract()`, and `observe()` do not use it.
+
+Stagehand sends the API key to the browser, and the browser calls the provider. To keep the
+key and the provider call in your own process, use a callback instead.
+
 ## Decision model callbacks
 
-[Prompt locators](/v4/reference/prompt-locator) use your `decide` callback to answer
-questions about eligible elements. Your callback calls the model and returns its answers.
-Provider clients and credentials stay in your process.
+A `decide` callback answers the same questions in your own process. Your callback calls the
+model and returns its answers. Provider clients and credentials stay in your process.
 
 ### Request and result
 
