@@ -47,3 +47,14 @@ def test_request_post_data_json_parses_forms_json_and_missing_bodies() -> None:
     assert Request(descriptor("[1, 2]", "application/json")).post_data_json == [1, 2]
     with pytest.raises(ValueError):
         _ = Request(descriptor("not json", "application/json")).post_data_json
+
+
+def test_request_post_data_json_matches_the_media_type_case_insensitively() -> None:
+    mixed_case = descriptor("a=1", " Application/X-WWW-Form-Urlencoded ; charset=UTF-8")
+    assert Request(mixed_case).post_data_json == {"a": "1"}
+    with pytest.raises(ValueError):
+        _ = Request(descriptor("a=1", "application/x-www-form-urlencoded-lookalike")).post_data_json
+    mixed_case_header = descriptor("a=1").model_copy(
+        update={"headers": {"Content-Type": "application/x-www-form-urlencoded"}}
+    )
+    assert Request(mixed_case_header).post_data_json == {"a": "1"}

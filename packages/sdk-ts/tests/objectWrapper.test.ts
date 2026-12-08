@@ -720,6 +720,22 @@ describe("Stagehand TS object wrapper", () => {
     ).toStrictEqual({ a: "1", b: "two words" });
     expect(request("[1,2]").postDataJSON()).toStrictEqual([1, 2]);
     expect(() => request("not json").postDataJSON()).toThrow(SyntaxError);
+    expect(
+      request("a=1", " Application/X-WWW-Form-Urlencoded ; charset=UTF-8").postDataJSON(),
+    ).toStrictEqual({ a: "1" });
+    expect(() =>
+      request("a=1", "application/x-www-form-urlencoded-lookalike").postDataJSON(),
+    ).toThrow(SyntaxError);
+    const mixedCaseHeader = new Request({
+      url: "https://example.test/",
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      postData: "a=1",
+      resourceType: "fetch",
+      isNavigationRequest: false,
+      frameId: null,
+    });
+    expect(mixedCaseHeader.postDataJSON()).toStrictEqual({ a: "1" });
   });
 
   it("delivers added tools as callable wrappers and filters unrelated events", async () => {

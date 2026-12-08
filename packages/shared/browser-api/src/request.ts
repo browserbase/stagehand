@@ -29,8 +29,7 @@ export class Request {
   postDataJSON(): unknown {
     const postData = this.postData();
     if (postData === null) return null;
-    const contentType = this.#descriptor.headers["content-type"] ?? "";
-    if (contentType.includes("application/x-www-form-urlencoded")) {
+    if (this.mediaType() === "application/x-www-form-urlencoded") {
       const fields: Record<string, string> = {};
       new URLSearchParams(postData).forEach((value, name) => {
         fields[name] = value;
@@ -38,6 +37,13 @@ export class Request {
       return fields;
     }
     return JSON.parse(postData) as unknown;
+  }
+
+  private mediaType(): string {
+    const header = Object.entries(this.#descriptor.headers).find(
+      ([name]) => name.toLowerCase() === "content-type",
+    );
+    return (header?.[1].split(";", 1)[0] ?? "").trim().toLowerCase();
   }
 
   resourceType(): string {
