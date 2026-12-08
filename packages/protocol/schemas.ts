@@ -1154,6 +1154,36 @@ export const ModelConfigSchema = ModelConnectionSchema.extend({
   }),
 }).meta({ id: "ModelConfig" });
 
+export const TypeSafeAiModelIdSchema = ModelIdSchema.meta({ id: "TypeSafeAiModelId" });
+export const TypeSafeAiModelNameSchema = z
+  .templateLiteral(["typesafe-ai/", TypeSafeAiModelIdSchema])
+  .meta({ id: "TypeSafeAiModelName" });
+
+/** The providers whose AI SDK package offers a decision model. */
+export const DecisionModelProviderSchema = z
+  .enum(["openai", "google", "anthropic", "typesafe-ai"])
+  .meta({ id: "DecisionModelProvider" });
+
+export const DecisionModelNameSchema = z
+  .union([
+    OpenAIModelNameSchema,
+    GoogleModelNameSchema,
+    AnthropicModelNameSchema,
+    TypeSafeAiModelNameSchema,
+  ])
+  .meta({
+    id: "DecisionModelName",
+    description: "A decision model name with a supported provider prefix",
+  });
+
+/** A decision model the runtime calls itself, as it does for a language model config. */
+export const DecisionModelConfigSchema = ModelConnectionSchema.extend({
+  modelName: DecisionModelNameSchema.meta({
+    description: "A decision model name with a supported provider prefix",
+    example: "openai/gpt-6-luna",
+  }),
+}).meta({ id: "DecisionModelConfig" });
+
 /** Serializable reference to an LLM implemented by the connected Stagehand client. */
 export const ClientModelReferenceSchema = z
   .strictObject({
@@ -2000,7 +2030,13 @@ export const StagehandInitParamsSchema = z
     browserCdpUrl: z.string().min(1).optional(),
     browserbase: z.literal("client").optional(),
     browser: BrowserSessionMetadataSchema.optional(),
-    decisionModel: ClientDecisionModelReferenceSchema.optional(),
+    decisionModel: z
+      .union([DecisionModelConfigSchema, ClientDecisionModelReferenceSchema])
+      .optional()
+      .meta({
+        description:
+          "Decision model for prompt locators: a model the runtime calls itself, or a reference to a callback in the connected Stagehand client",
+      }),
     model: z.union([ModelConfigSchema, ClientModelReferenceSchema]).optional().meta({
       description:
         "Default model configuration; when omitted and a Browserbase Model Gateway session is available, Browserbase selects a model automatically for inference calls",

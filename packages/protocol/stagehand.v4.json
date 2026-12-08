@@ -1263,7 +1263,15 @@
           "$ref": "#/$defs/BrowserSessionMetadata"
         },
         "decision_model": {
-          "$ref": "#/$defs/ClientDecisionModelReference"
+          "description": "Decision model for prompt locators: a model the runtime calls itself, or a reference to a callback in the connected Stagehand client",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecisionModelConfig"
+            },
+            {
+              "$ref": "#/$defs/ClientDecisionModelReference"
+            }
+          ]
         },
         "model": {
           "description": "Default model configuration; when omitted and a Browserbase Model Gateway session is available, Browserbase selects a model automatically for inference calls",
@@ -1339,6 +1347,66 @@
       "type": "string",
       "enum": ["us-west-2", "us-east-1", "eu-central-1", "ap-southeast-1"]
     },
+    "DecisionModelConfig": {
+      "type": "object",
+      "properties": {
+        "api_key": {
+          "description": "API key for the model provider",
+          "example": "sk-some-openai-api-key",
+          "type": "string",
+          "minLength": 1
+        },
+        "headers": {
+          "description": "Custom headers sent with every request to the model provider",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "model_name": {
+          "example": "openai/gpt-6-luna",
+          "$ref": "#/$defs/DecisionModelName"
+        }
+      },
+      "required": ["model_name"],
+      "additionalProperties": false
+    },
+    "OpenAIModelName": {
+      "type": "string",
+      "pattern": "^openai\\/\\S+$"
+    },
+    "GoogleModelName": {
+      "type": "string",
+      "pattern": "^google\\/\\S+$"
+    },
+    "AnthropicModelName": {
+      "type": "string",
+      "pattern": "^anthropic\\/\\S+$"
+    },
+    "TypeSafeAiModelName": {
+      "type": "string",
+      "pattern": "^typesafe-ai\\/\\S+$"
+    },
+    "DecisionModelName": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OpenAIModelName"
+        },
+        {
+          "$ref": "#/$defs/GoogleModelName"
+        },
+        {
+          "$ref": "#/$defs/AnthropicModelName"
+        },
+        {
+          "$ref": "#/$defs/TypeSafeAiModelName"
+        }
+      ],
+      "description": "A decision model name with a supported provider prefix"
+    },
     "ClientDecisionModelReference": {
       "type": "object",
       "properties": {
@@ -1407,18 +1475,6 @@
       },
       "required": ["model_name"],
       "additionalProperties": false
-    },
-    "OpenAIModelName": {
-      "type": "string",
-      "pattern": "^openai\\/\\S+$"
-    },
-    "AnthropicModelName": {
-      "type": "string",
-      "pattern": "^anthropic\\/\\S+$"
-    },
-    "GoogleModelName": {
-      "type": "string",
-      "pattern": "^google\\/\\S+$"
     },
     "GroqModelName": {
       "type": "string",

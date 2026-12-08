@@ -755,6 +755,25 @@ class DecisionChoiceQuestion(DecisionOptionsValidation):
     ]
 
 
+class DecisionModelConfig(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    api_key: Annotated[
+        Optional[StrictStr], Field(examples=["sk-some-openai-api-key"], min_length=1)
+    ] = None
+    """
+    API key for the model provider
+
+    Example: 'sk-some-openai-api-key'
+    """
+    headers: Optional[dict[StrictStr, StrictStr]] = None
+    """Custom headers sent with every request to the model provider"""
+    model_name: Annotated[DecisionModelName, Field(examples=["openai/gpt-6-luna"])]
+    """Example: 'openai/gpt-6-luna'"""
+
+
 class DecisionModelLimits(DecisionOptionsValidation):
     model_config = ConfigDict(
         extra="forbid",
@@ -3040,7 +3059,10 @@ class StagehandInitParams(StagehandInitParamsValidation):
     browser_cdp_url: Annotated[Optional[StrictStr], Field(min_length=1)] = None
     browserbase: Optional[Literal["client"]] = None
     browser: Optional[BrowserSessionMetadata] = None
-    decision_model: Optional[ClientDecisionModelReference] = None
+    decision_model: Optional[Union[DecisionModelConfig, ClientDecisionModelReference]] = (
+        None
+    )
+    """Decision model for prompt locators: a model the runtime calls itself, or a reference to a callback in the connected Stagehand client"""
     model: Optional[Union[ModelConfig, ClientModelReference]] = None
     """Default model configuration; when omitted and a Browserbase Model Gateway session is available, Browserbase selects a model automatically for inference calls"""
     telemetry: Optional[TelemetryConfig] = None
@@ -3192,6 +3214,17 @@ class Theme(StrEnum):
 class Type(StrEnum):
     png = "png"
     jpeg = "jpeg"
+
+
+class TypeSafeAiModelName(RootModel[StrictStr]):
+    root: Annotated[StrictStr, Field(pattern="^typesafe-ai\\/\\S+$")]
+
+
+class DecisionModelName(
+    RootModel[Union[OpenAIModelName, GoogleModelName, AnthropicModelName, TypeSafeAiModelName]]
+):
+    root: Union[OpenAIModelName, GoogleModelName, AnthropicModelName, TypeSafeAiModelName]
+    """A decision model name with a supported provider prefix"""
 
 
 class VariablePrimitive(RootModel[Union[StrictStr, StrictFloat, StrictBool]]):

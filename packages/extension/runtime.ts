@@ -582,7 +582,10 @@ export class StagehandRuntime {
     if (state.status !== "initialized" || !state.initParams.decisionModel) {
       throw new DecisionModelNotConfiguredError();
     }
-    const { supports, limits } = state.initParams.decisionModel;
+    const decisionModel = state.initParams.decisionModel;
+    // Calling a configured decision model from the runtime is not wired up yet.
+    if (!("source" in decisionModel)) throw new DecisionModelNotConfiguredError();
+    const { supports, limits } = decisionModel;
     if (limits?.maxQuestions !== undefined && Object.keys(questions).length > limits.maxQuestions) {
       throw new DecisionModelConfigurationError(
         `Decision request has ${Object.keys(questions).length} questions, exceeding the configured decision model maxQuestions limit of ${limits.maxQuestions}`,
@@ -595,7 +598,7 @@ export class StagehandRuntime {
         );
       }
     }
-    return state.initParams.decisionModel;
+    return decisionModel;
   }
 
   /**

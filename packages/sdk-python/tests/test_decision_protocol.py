@@ -5,6 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from stagehand._generated import models
+from stagehand._generated.protocol_version import STAGEHAND_PROTOCOL_VERSION
 
 FIXTURE = json.loads(
     (Path(__file__).parents[2] / "protocol/tests/fixtures/decision-wire.json").read_text()
@@ -86,6 +87,33 @@ def test_capability_reference_cannot_include_provider_secrets() -> None:
             "source": "client",
             "supports": ["choice", "boolean"],
             "api_key": "secret",
+        })
+
+
+@pytest.mark.parametrize("wire", FIXTURE["modelConfigs"]["valid"], ids=str)
+def test_decision_model_config_round_trips_alone_and_at_initialization(
+    wire: dict[str, object],
+) -> None:
+    config = models.DecisionModelConfig.model_validate(wire)
+    assert config.model_dump(mode="json", exclude_unset=True) == wire
+    params = models.StagehandInitParams.model_validate({
+        "protocol_version": STAGEHAND_PROTOCOL_VERSION,
+        "client_info": {"name": "test", "version": "1"},
+        "decision_model": wire,
+    })
+    assert isinstance(params.decision_model, models.DecisionModelConfig)
+    assert params.model_dump(mode="json", exclude_unset=True)["decision_model"] == wire
+
+
+@pytest.mark.parametrize("wire", FIXTURE["modelConfigs"]["invalid"], ids=str)
+def test_decision_model_config_rejects_invalid_values(wire: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        models.DecisionModelConfig.model_validate(wire)
+    with pytest.raises(ValidationError):
+        models.StagehandInitParams.model_validate({
+            "protocol_version": STAGEHAND_PROTOCOL_VERSION,
+            "client_info": {"name": "test", "version": "1"},
+            "decision_model": wire,
         })
 
 
