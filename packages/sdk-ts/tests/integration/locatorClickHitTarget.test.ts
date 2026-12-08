@@ -401,6 +401,40 @@ describe("pointer actions hit-test their target", () => {
       expect(await run(page, "notify")).toEqual({ status: "ok", fx: 0.5, fy: 0.5 });
     });
 
+    it("falls back to an off-center point on a later line", async () => {
+      // Covers scroll with the page: all of line one, and the middle of line two.
+      const page = await open(
+        html(`
+          ${wrappedLinkBody}
+          <script>
+            const [first, second] = document.getElementById("link").getClientRects();
+            const cover = (left, top, width, height) => {
+              const div = document.createElement("div");
+              div.style.cssText = "position: absolute; background: red; left: " + left + "px; top: " +
+                top + "px; width: " + width + "px; height: " + height + "px";
+              document.body.append(div);
+            };
+            cover(first.left, first.top, first.width, first.height);
+            cover(second.left + second.width * 0.4, second.top, second.width * 0.2, second.height);
+          </script>
+        `),
+      );
+      const result = await run(page, "link");
+      const expected = await page.evaluate(() => {
+        const link = document.getElementById("link")!;
+        const bounds = link.getBoundingClientRect();
+        const second = link.getClientRects()[1]!;
+        return {
+          fx: (second.left + second.width * 0.25 - bounds.left) / bounds.width,
+          fy: (second.top + second.height * 0.5 - bounds.top) / bounds.height,
+        };
+      });
+      expect(result).toMatchObject({ status: "ok" });
+      const { fx, fy } = result as { fx: number; fy: number };
+      expect(fx).toBeCloseTo(expected.fx);
+      expect(fy).toBeCloseTo(expected.fy);
+    });
+
     it.each([
       ["a link that wraps onto two lines", wrappedLinkBody],
       ["a short link that breaks at the end of a line", shortLinkBody],

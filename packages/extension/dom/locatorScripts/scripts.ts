@@ -183,10 +183,11 @@ export function findClickablePoint(this: Element): ClickablePointResult | null {
       scrollTo(block);
       const layout = measure();
       if (!layout) return null;
-      const [first, ...rest] = layout.fragments;
       const points = [
-        ...offCenter.map(([fx, fy]) => pointIn(first, fx, fy)),
-        ...rest.map((fragment) => pointIn(fragment, 0.5, 0.5)),
+        ...layout.fragments.slice(1).map((fragment) => pointIn(fragment, 0.5, 0.5)),
+        ...layout.fragments.flatMap((fragment) =>
+          offCenter.map(([fx, fy]) => pointIn(fragment, fx, fy)),
+        ),
       ];
       for (const point of points) {
         const found = tryPoint(layout, point);
