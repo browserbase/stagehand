@@ -81,8 +81,6 @@ export async function decideWithAiSdk(
       state: request.state.map((part) => ({ type: "text" as const, text: part.text })),
       questions,
       abortSignal: signal,
-      // Stagehand does not retry inference; the action's own deadline bounds the call.
-      maxRetries: 0,
     });
   } catch (error) {
     if (!Experimental_DecisionRefusalError.isInstance(error)) throw error;

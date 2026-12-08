@@ -158,21 +158,50 @@ describe("AI SDK decision client", () => {
     });
   });
 
-  it("does not retry a failed provider call", async () => {
-    const failure = new APICallError({
+  const overloaded = () =>
+    new APICallError({
       message: "overloaded",
       url: "https://provider.test/decisions",
       requestBodyValues: {},
       statusCode: 503,
       isRetryable: true,
     });
-    const { model, call } = mockModel(async () => {
-      throw failure;
-    });
-    await expect(decideWithAiSdk(model, request, new AbortController().signal)).rejects.toThrow(
-      "overloaded",
-    );
-    expect(call).toHaveBeenCalledOnce();
+
+  it("retries a retryable provider failure, as language model calls do", async () => {
+    vi.useFakeTimers();
+    try {
+      let attempts = 0;
+      const { model, call } = mockModel(async () => {
+        if (++attempts === 1) throw overloaded();
+        return answered();
+      });
+      const pending = decideWithAiSdk(model, request, new AbortController().signal);
+      await vi.runAllTimersAsync();
+      expect((await pending).answers.target).toMatchObject({ choice: "1" });
+      expect(call).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops retrying when the caller's signal aborts", async () => {
+    vi.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      const { model, call } = mockModel(async () => {
+        throw overloaded();
+      });
+      const pending = decideWithAiSdk(model, request, controller.signal);
+      const rejected = expect(pending).rejects.toThrow();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(call).toHaveBeenCalledOnce();
+      controller.abort(new DOMException("Decision timed out", "TimeoutError"));
+      await rejected;
+      await vi.runAllTimersAsync();
+      expect(call).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stops when the caller's signal aborts", async () => {
