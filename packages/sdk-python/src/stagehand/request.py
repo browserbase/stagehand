@@ -34,10 +34,20 @@ class Request:
         post_data = self.post_data
         if post_data is None:
             return None
-        content_type = self._descriptor.headers.get("content-type", "")
-        if "application/x-www-form-urlencoded" in content_type:
+        if self._media_type() == "application/x-www-form-urlencoded":
             return dict(parse_qsl(post_data, keep_blank_values=True))
         return cast(JsonValue, json.loads(post_data))
+
+    def _media_type(self) -> str:
+        content_type = next(
+            (
+                value
+                for name, value in self._descriptor.headers.items()
+                if name.lower() == "content-type"
+            ),
+            "",
+        )
+        return content_type.split(";", 1)[0].strip().lower()
 
     @property
     def resource_type(self) -> str:
