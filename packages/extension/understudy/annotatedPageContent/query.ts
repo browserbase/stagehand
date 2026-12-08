@@ -2,6 +2,7 @@ import type { Locator } from "../locator.js";
 import type { ElementChainTarget } from "../elementChainResolver.js";
 import type { Page } from "../page.js";
 import type { Progress } from "../progress.js";
+import { formatApcCandidateTree } from "./tree.js";
 import type { ApcAction } from "./actions.js";
 import {
   prepareAnnotatedPageContent,
@@ -30,6 +31,7 @@ const operationActions = {
 export type ApcLocatorOperation = keyof typeof operationActions;
 
 export type ApcCandidateResult = {
+  tree: string;
   candidates: readonly { id: string; description: string }[];
   targetsById: ReadonlyMap<string, ElementChainTarget>;
   /** Eligible capture nodes with missing identities or unresolved documents; scope may be unknown. */
@@ -46,7 +48,8 @@ export async function queryAnnotatedPageContentCandidates(
     throw new Error("APC candidates require an explicit scope list");
   if (typeof options.operation !== "string" || !Object.hasOwn(operationActions, options.operation))
     throw new Error("Unsupported APC action operation");
-  if (!options.scopes.length) return { candidates: [], targetsById: new Map(), unresolvedCount: 0 };
+  if (!options.scopes.length)
+    return { tree: "", candidates: [], targetsById: new Map(), unresolvedCount: 0 };
 
   const frames = new ApcFrameSnapshot(page, progress);
   const content = await page.captureAnnotatedPageContent(progress);
@@ -67,7 +70,16 @@ export async function queryAnnotatedPageContentCandidates(
     progress,
   );
   frames.assertUnchanged();
-  return result;
+  return {
+    ...result,
+    tree: formatApcCandidateTree(
+      prepared.nodes,
+      frameIdsByDocument,
+      membership,
+      result.targetsById,
+      progress,
+    ),
+  };
 }
 
 function buildCandidateResult(
@@ -76,7 +88,7 @@ function buildCandidateResult(
   membership: ApcScopeMembership,
   frames: ApcFrameSnapshot,
   progress: Progress,
-): ApcCandidateResult {
+): Omit<ApcCandidateResult, "tree"> {
   const resolvedCandidates: { node: PreparedApcNode; target: ElementChainTarget }[] = [];
   let unresolvedCount = 0;
   for (const node of eligibleNodes) {

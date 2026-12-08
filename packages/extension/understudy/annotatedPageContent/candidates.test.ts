@@ -80,6 +80,7 @@ describe("APC candidate preparation", () => {
     const buttons = result.nodes.filter((node) => node.actions.includes("click"));
     expect(buttons.map((node) => node.source)).toEqual([main, child, nested]);
     expect(new Set(buttons.map((node) => node.id)).size).toBe(3);
+    expect(result.nodes.every((node) => /^[1-9]\d*$/.test(node.id))).toBe(true);
     expect(buttons.map((node) => node.document.id)).toEqual([
       "document-1",
       "document-2",

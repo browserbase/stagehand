@@ -47,6 +47,7 @@ function setup() {
   const query = vi.spyOn(apc, "queryAnnotatedPageContentCandidates").mockResolvedValue({
     candidates: [{ id: "save", description: "Save button" }],
     targetsById: new Map([["save", { frameId: "main", session, backendNodeId: 42 }]]),
+    tree: 'region: "Settings"\n  [save] button: "Save"',
     unresolvedCount: 0,
   });
   const choose = vi
@@ -164,6 +165,11 @@ describe("terminal prompt action dispatch", () => {
       expect(query.mock.calls[0]![2]).toBe(actionProgress);
       expect(choose.mock.calls[0]![1]).toBe(actionProgress);
       expect(choose).toHaveBeenCalledOnce();
+      expect(choose.mock.calls[0]![0]).toEqual({
+        input: 'region: "Settings"\n  [save] button: "Save"',
+        instructions: expect.stringContaining(`${operation} action`),
+        choices: [{ id: "save" }, { id: "0" }],
+      });
       expect(JSON.stringify(choose.mock.calls[0]![0])).not.toContain("secret");
       expect(send).toHaveBeenCalledWith("DOM.resolveNode", { backendNodeId: 42 });
       expect(send.mock.calls.some(([command]) => command === "DOM.querySelector")).toBe(false);
@@ -171,7 +177,7 @@ describe("terminal prompt action dispatch", () => {
   );
 
   it.each([
-    { status: "no_match", answer: "none", error: "PromptLocatorNoMatchError" },
+    { status: "no_match", answer: "0", error: "PromptLocatorNoMatchError" },
     { status: "refused", answer: undefined, error: "PromptLocatorRefusedError" },
   ])("reports $status without acting", async ({ answer, error }) => {
     const { dispatch, choose, send } = setup();
@@ -182,7 +188,12 @@ describe("terminal prompt action dispatch", () => {
 
   it("skips inference & action for an empty candidate set", async () => {
     const { dispatch, query, choose, send } = setup();
-    query.mockResolvedValue({ candidates: [], targetsById: new Map(), unresolvedCount: 0 });
+    query.mockResolvedValue({
+      tree: "",
+      candidates: [],
+      targetsById: new Map(),
+      unresolvedCount: 0,
+    });
     await expect(dispatch()).rejects.toMatchObject({ name: "PromptLocatorNoMatchError" });
     expect(choose).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();

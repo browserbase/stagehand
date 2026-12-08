@@ -1690,52 +1690,35 @@ defer func() { err = errors.Join(err, client.Close(ctx)) }()
 
 ## Decision model callbacks
 
-Configure `decisionModel: { choose }` in TypeScript or `decision_model={"choose": callback}`
-in Python to answer questions with one of the supplied choices.
-[Prompt locators](/v4/reference/prompt-locator) use this callback to select the element
-for an action. Call `page.getByPrompt()` or `locator.getByPrompt()` in TypeScript,
-or `get_by_prompt()` in Python, then invoke an action such as `click()` or `fill()`.
-Creating the locator does not call the model; invoking the action does.
+[Prompt locators](/v4/reference/prompt-locator) call your `choose` callback to select
+an element for an action. Your callback calls the model and returns its answer.
 
 ### Request and result
 
-Stagehand supplies the question. Your callback translates it into one provider request
-and translates the model's response back. Provider clients, model settings, and credentials
-stay in your application process.
+Forward these fields to your model:
 
-| Request field | Meaning |
+| Field | Meaning |
 | --- | --- |
-| `input` | The user's request. |
-| `instructions` | The task the model should answer. |
-| `choices` | A nonempty collection of `{ id, description }` entries with unique IDs. |
+| `input` | Shared evidence. For prompt locators, a scoped page tree with selectable element IDs. |
+| `instructions` | The question to answer, including the action, element description, and no-match option. |
+| `choices` | Entries with unique string IDs: `{ id, description? }`. Prompt locators supply only `{ id }`. |
 
-After calling your model, your `choose` callback returns one of two results:
+Return the selected ID unchanged. IDs belong to one request; don't parse the tree
+or hard-code IDs in your callback.
 
 | Outcome | TypeScript | Python |
 | --- | --- | --- |
-| The model selected a choice | `{ status: "answered", id: "choice-1" }` | `DecisionAnsweredResult(status="answered", id="choice-1")` |
-| The model declined to answer | `{ status: "refused" }` | `DecisionRefusedResult(status="refused")` |
+| Selected a choice | `{ status: "answered", id: "7" }` | `DecisionAnsweredResult(status="answered", id="7")` |
+| Model refused | `{ status: "refused" }` | `DecisionRefusedResult(status="refused")` |
 
-For an `answered` result, set `id` to the selected entry's ID from `choices`.
-If the supplied choices include a “none of these” option and the model selects it,
-return `answered` with that option's ID. Use `refused` only when the model declines
-to answer the question.
-
-Either result can also include metadata from your provider:
-
-- `usage`: token counts, such as `inputTokens` and `outputTokens`. The other supported
-  fields are `totalTokens`, `reasoningTokens`, and `cachedInputTokens`. In Python,
-  use `DecisionUsage` with snake_case field names, such as `input_tokens`.
-- `diagnostics`: a JSON object for additional provider details. Stagehand preserves
-  its keys as supplied.
-
-Include only the metadata your provider supplies; omit unavailable fields.
+“None of these” is an ordinary choice: return `answered` with its supplied ID.
+Use `refused` only when the model declines to answer. Both results accept optional
+`usage` token counts and `diagnostics`; omit unavailable fields.
 
 ### Register a callback
 
-These examples assume you already have a `browser`. The `callProvider` / `call_provider`
-helper is your own code: it calls your model and returns an `answered` or `refused`
-result as described above.
+These examples assume you have a `browser`. `callProvider` / `call_provider` is your
+adapter: it calls your model and returns one of the results above.
 
 <Tabs>
 <Tab title="TypeScript">
@@ -1751,15 +1734,9 @@ const stagehand = await Stagehand.create({
     },
   },
 });
-
-const page = await browser.context.activePage();
-if (!page) throw new Error("No active page");
-await page.getByPrompt("save billing settings").click();
 ```
 
-`choose` may return a result directly or a promise. Its `DecisionContext` supplies
-`requestId`, an `AbortSignal`, and `remainingMs()`. The latter returns the remaining
-budget in milliseconds, or `Infinity` when there is no deadline.
+`context` provides `requestId`, `signal`, and `remainingMs()`.
 
 </Tab>
 <Tab title="Python">
@@ -1774,42 +1751,21 @@ stagehand = await Stagehand.create(
     browser=browser,
     decision_model={"choose": choose},
 )
-
-page = await browser.context.active_page()
-if page is None:
-    raise RuntimeError("No active page")
-await page.get_by_prompt("save billing settings").click()
 ```
 
-`choose` may return a result directly or an awaitable. Its `DecisionContext` supplies
-`request_id` and `remaining_ms()`, which returns milliseconds or `float("inf")`.
-Cancellation is delivered to the callback task as `asyncio.CancelledError`. Allow it
-to propagate, and use `finally` for provider cleanup. Use an asynchronous provider
-client so a blocking call does not prevent cancellation or deadline handling.
+`context` provides `request_id` and `remaining_ms()`. Use an async provider client
+and let `asyncio.CancelledError` propagate.
 
 </Tab>
 </Tabs>
 
-Call `await stagehand.close()` when
-finished, and close the caller-owned browser separately.
-
 ### Deadlines and failures
 
-The callback receives the remaining budget of the operation that requested the decision;
-starting inference does not give that operation a new timeout. Use `remainingMs()` /
-`remaining_ms()` to set your provider client's timeout, converting milliseconds to seconds
-if its API requires it. Cancellation, expiry, disconnect, or disposal stops waiting for the callback. Concurrent requests have separate
-identities and cancellation. A provider may continue working if it ignores cancellation,
-but its late result cannot resume the abandoned operation.
-
-Throw or raise provider, network, and malformed-response errors. Do not turn them into
-refusal or a “none of these” answer. Stagehand validates returned IDs and result shapes,
-and does not automatically retry inference or switch providers. A prompt action that needs a decision
-without configured callback support fails with a missing-configuration error.
-
-Stagehand does not impose a fixed provider choice limit or split oversized questions
-into a tournament. If your provider cannot accept the supplied choices, raise a clear
-size-limit error without silently dropping choices or truncating descriptions.
+- The model call shares the action's timeout. Use the context's remaining time
+  (in milliseconds) for your provider timeout; it is infinite when no deadline is set.
+- Raise provider errors. Stagehand validates the answer and does not retry inference.
+- If the request exceeds your provider's limits, raise an error. Stagehand does not
+  split requests; don't silently drop choices or truncate evidence.
 
 ---
 

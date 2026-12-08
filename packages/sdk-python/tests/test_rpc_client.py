@@ -1019,13 +1019,19 @@ async def test_locator_timeout_error_keeps_remote_message_and_details() -> None:
         await client.close()
 
 
+@pytest.mark.parametrize("choice_style", ["described", "ID-only", "mixed"])
 @pytest.mark.parametrize("answered_id", ["Billing_Save-1", "None_Match-3", "injected"])
 async def test_decision_registration_validates_original_choices_and_unregisters(
     answered_id: str,
+    choice_style: str,
 ) -> None:
     fixture = json.loads(
         (Path(__file__).parents[2] / "protocol/tests/fixtures/decision-wire.json").read_text()
     )
+    if choice_style != "described":
+        fixture["params"]["choices"] = next(
+            case["choices"] for case in fixture["choiceSets"] if case["name"] == choice_style
+        )
     transport = QueueTransport()
     client = RPCClient(transport)
     cancellations: list[models.DecisionCancelParams] = []
@@ -1039,7 +1045,9 @@ async def test_decision_registration_validates_original_choices_and_unregisters(
         assert context.request_id == 42
         assert params.input == fixture["params"]["input"]
         assert params.instructions == fixture["params"]["instructions"]
-        assert [choice.model_dump() for choice in params.choices] == fixture["params"]["choices"]
+        assert [
+            choice.model_dump(mode="json", exclude_unset=True) for choice in params.choices
+        ] == fixture["params"]["choices"]
         assert 0 < context.remaining_ms() <= fixture["params"]["timeout_ms"]
         params.choices[0].id = "injected"
         return models.DecisionAnsweredResult.model_validate({

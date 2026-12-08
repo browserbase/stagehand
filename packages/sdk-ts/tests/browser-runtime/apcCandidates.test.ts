@@ -147,6 +147,9 @@ describe("scoped APC candidates in Chrome", () => {
   }
 
   async function ids(result: ApcCandidateResult): Promise<string[]> {
+    const markers = [...result.tree.matchAll(/^\s*\[(\d+)\]/gm)].map((match) => match[1]);
+    expect(markers.sort()).toEqual(result.candidates.map((candidate) => candidate.id).sort());
+    expect(new Set(markers).size).toBe(markers.length);
     const values: string[] = [];
     for (const candidate of result.candidates) {
       const target = result.targetsById.get(candidate.id)!;
@@ -184,6 +187,16 @@ describe("scoped APC candidates in Chrome", () => {
     }
   }
 
+  function choiceFromTree(request: Parameters<PromptDecision>[0], text: string): string {
+    const matches = request.input
+      .split("\n")
+      .filter((line) => line.includes(text) && /^\s*\[\d+\]/.test(line));
+    expect(matches).toHaveLength(1);
+    const id = matches[0]!.match(/^\s*\[(\d+)\]/)![1]!;
+    expect(request.choices).toContainEqual({ id });
+    return id;
+  }
+
   it("captures once, preserves scope order & dedupes overlapping live targets", async () => {
     const a = await target("#a");
     const b = await target("#b");
@@ -194,6 +207,17 @@ describe("scoped APC candidates in Chrome", () => {
     expect(await ids(result)).toEqual(["third", "first", "second"]);
     expect(result.unresolvedCount).toBe(0);
     expect(new Set(result.candidates.map((candidate) => candidate.id)).size).toBe(3);
+    const profile = result.tree.indexOf("Profile settings");
+    const billing = result.tree.indexOf("Billing settings");
+    expect(profile).toBeGreaterThanOrEqual(0);
+    expect(billing).toBeGreaterThan(profile);
+    for (const candidate of result.candidates.slice(1)) {
+      const marker = result.tree.indexOf(`[${candidate.id}]`);
+      expect(marker).toBeGreaterThan(profile);
+      expect(marker).toBeLessThan(billing);
+    }
+    expect(result.tree.indexOf(`[${result.candidates[0]!.id}]`)).toBeGreaterThan(billing);
+    expect(result.tree).not.toContain("Outside");
     const first = result.targetsById.get(result.candidates[1]!.id)!;
     await callTarget(first, "function() { this.click(); }");
     expect(await page.evaluate(() => document.body.dataset.clicked)).toBe("first");
@@ -204,7 +228,9 @@ describe("scoped APC candidates in Chrome", () => {
     const capture = vi.spyOn(page, "captureAnnotatedPageContent");
     expect((await query([])).candidates).toEqual([]);
     expect(capture).not.toHaveBeenCalled();
-    expect((await query([elementScope(button)])).candidates).toEqual([]);
+    const empty = await query([elementScope(button)]);
+    expect(empty.candidates).toEqual([]);
+    expect(empty.tree).toBe("");
     expect(await ids(await query([documentScope()]))).toEqual([
       "first",
       "second",
@@ -223,6 +249,10 @@ describe("scoped APC candidates in Chrome", () => {
         [`${mode}-button`, `${mode}-nested`, `${mode}-slotted`].sort(),
       );
       expect(result.unresolvedCount).toBe(0);
+      expect(result.tree).not.toContain("Outside");
+      expect(result.tree).toContain("Shadow action");
+      expect(result.tree).toContain("Nested action");
+      expect(result.tree).toContain("Slotted action");
       expect(result.candidates.every((candidate) => candidate.description.includes("action"))).toBe(
         true,
       );
@@ -234,13 +264,18 @@ describe("scoped APC candidates in Chrome", () => {
     const sameA = await target("#same-a");
     const sameB = await target("#same-b");
     const cross = await target("#cross");
-    expect(await ids(await query([documentScope()]))).toEqual(["main-button"]);
+    const main = await query([documentScope()]);
+    expect(await ids(main)).toEqual(["main-button"]);
+    expect(main.tree).not.toContain("Child action");
     expect((await query([elementScope(cross)])).candidates).toEqual([]);
 
     const a = await query([frameScope(sameA)]);
     const b = await query([frameScope(sameB)]);
     const outer = await query([frameScope(cross)]);
-    for (const result of [a, b, outer]) expect(await ids(result)).toEqual(["child-button"]);
+    for (const result of [a, b, outer]) {
+      expect(await ids(result)).toEqual(["child-button"]);
+      expect(result.tree).not.toContain("Main action");
+    }
     const [aTarget, bTarget, outerTarget] = [a, b, outer].map(
       (result) => [...result.targetsById.values()][0]!,
     );
@@ -268,6 +303,8 @@ describe("scoped APC candidates in Chrome", () => {
     // Chrome's capture marks readonly inputs as disabled too.
     expect(await ids(click)).toEqual(["email", "single", "multiple", "upload"]);
     expect(JSON.stringify([fill.candidates, click.candidates])).not.toContain("secret-");
+    expect(fill.tree + click.tree).not.toContain("secret-");
+    expect(fill.tree).not.toMatch(/Fixed|Basic|Pro|Closed|Blue/);
 
     const selects = await query([controls], "selectOption");
     expect(await ids(selects)).toEqual(["single", "multiple"]);
@@ -373,6 +410,33 @@ describe("scoped APC candidates in Chrome", () => {
       return { sdkPage: new browserApi.Page(client, { pageId: page.pageId }), choose };
     }
 
+    it("selects the billing Save button from shared context & acts without recapturing", async () => {
+      const expected = await target("#third");
+      await callTarget(
+        expected,
+        "function() { this.addEventListener('click', () => { this.ownerDocument.body.dataset.clicked = this.id; }); }",
+      );
+      const capture = vi.spyOn(page, "captureAnnotatedPageContent");
+      const { sdkPage, choose } = publicPage();
+      choose.mockImplementation(async (request) => {
+        expect(request.input).toContain("Profile settings");
+        expect(request.input).toContain("Billing settings");
+        expect(request.input).not.toContain("Outside");
+        expect(request.instructions).toContain(
+          'They described the element as "save billing settings".',
+        );
+        const billing = request.input.slice(request.input.indexOf("Billing settings"));
+        return { status: "answered", id: choiceFromTree({ ...request, input: billing }, "Save") };
+      });
+      await sdkPage
+        .locator("section")
+        .getByPrompt("save billing settings")
+        .click({ timeout: 10_000 });
+      expect(await page.evaluate(() => document.body.dataset.clicked)).toBe("third");
+      expect(capture).toHaveBeenCalledOnce();
+      expect(choose).toHaveBeenCalledOnce();
+    });
+
     it("acts on the original scoped element after it is renamed & moved", async () => {
       const { sdkPage, choose } = publicPage();
       const capture = vi.spyOn(page, "captureAnnotatedPageContent");
@@ -424,9 +488,9 @@ describe("scoped APC candidates in Chrome", () => {
           `function() { this.addEventListener('click', () => { this.dataset.clicked = 'yes'; }); }`,
         );
         const { sdkPage, choose } = publicPage();
-        choose.mockImplementation(async ({ choices }) => ({
+        choose.mockImplementation(async (request) => ({
           status: "answered",
-          id: choices.find(({ description }) => description.includes("Nested action"))!.id,
+          id: choiceFromTree(request, "Nested action"),
         }));
         await sdkPage.locator(`#${mode}`).getByPrompt("nested action").click({ timeout: 10_000 });
         expect(await callTarget(expected, "function() { return this.dataset.clicked; }")).toBe(
@@ -546,12 +610,16 @@ describe("scoped APC candidates in Chrome", () => {
       expect(capture).toHaveBeenCalledOnce();
       expect(choose).toHaveBeenCalledOnce();
       const input = choose.mock.calls[0]![0];
-      expect(input.input).toBe("save in the last section");
+      expect(input.input).toContain("Profile settings");
+      expect(input.input).toContain("Billing settings");
+      expect(input.input).not.toContain("save in the last section");
+      expect(input.instructions).toContain(
+        'They described the element as "save in the last section".',
+      );
       expect(input.choices).toHaveLength(4);
-      expect(
-        input.choices.slice(0, -1).every(({ description }) => description.includes("Save")),
-      ).toBe(true);
-      expect(input.choices.some(({ description }) => description.includes("Outside"))).toBe(false);
+      const elementIds = [...input.input.matchAll(/^\s*\[(\d+)\]/gm)].map((match) => match[1]!);
+      expect(input.choices).toEqual([...elementIds.map((id) => ({ id })), { id: "0" }]);
+      expect(input.input).not.toContain("Outside");
     });
 
     it("applies deterministic filters & indices before selecting from one candidate", async () => {
@@ -615,18 +683,18 @@ describe("scoped APC candidates in Chrome", () => {
       "selects live nested & slotted targets within a %s shadow root scope",
       async (mode) => {
         await page.goto(new URL("/shadows", fixture.url).href);
-        const choose = vi.fn<PromptDecision>(async ({ choices }) => ({
+        const choose = vi.fn<PromptDecision>(async (request) => ({
           status: "answered",
-          id: choices.find(({ description }) => description.includes("Nested action"))!.id,
+          id: choiceFromTree(request, "Nested action"),
         }));
         const result = await resolvePrompt(choose, { prefix: css(`#${mode}`) });
         expect(choose.mock.calls[0]![0].choices).toHaveLength(4);
         expect(
           await callTarget(selected(result), "function() { return [this.id, this.isConnected]; }"),
         ).toEqual([`${mode}-nested`, true]);
-        choose.mockImplementation(async ({ choices }) => ({
+        choose.mockImplementation(async (request) => ({
           status: "answered",
-          id: choices.find(({ description }) => description.includes("Slotted action"))!.id,
+          id: choiceFromTree(request, "Slotted action"),
         }));
         const slotted = await resolvePrompt(choose, { prefix: css(`#${mode}`) });
         expect(

@@ -11,9 +11,17 @@ FIXTURE = json.loads(
 )
 
 
-def test_selection_task_round_trips_without_changing_evidence_or_ids() -> None:
-    params = models.DecisionChooseParams.model_validate(FIXTURE["params"])
-    assert params.model_dump(mode="json", exclude_unset=True) == FIXTURE["params"]
+@pytest.mark.parametrize(
+    "choices",
+    [FIXTURE["params"]["choices"], *[case["choices"] for case in FIXTURE["choiceSets"]]],
+    ids=["described", *[case["name"] for case in FIXTURE["choiceSets"]]],
+)
+def test_selection_task_round_trips_without_changing_evidence_or_ids(
+    choices: list[dict[str, object]],
+) -> None:
+    wire = {**FIXTURE["params"], "choices": choices}
+    params = models.DecisionChooseParams.model_validate(wire)
+    assert params.model_dump(mode="json", exclude_unset=True) == wire
 
 
 @pytest.mark.parametrize("result", FIXTURE["results"])
@@ -36,6 +44,9 @@ def test_cancellation_preserves_request_ids(params: dict[str, object]) -> None:
         {"choices": []},
         {"choices": [{"id": "", "description": "Save"}]},
         {"choices": [{"id": "1", "description": ""}]},
+        {"choices": [{"id": "1", "description": None}]},
+        {"choices": [{"id": "1", "description": 42}]},
+        {"choices": [{"id": "1"}, {"id": "1", "description": "Duplicate"}]},
         {"choices": [FIXTURE["params"]["choices"][0]] * 2},
         {"input": None},
         {"timeout_ms": -1},
@@ -113,3 +124,18 @@ def test_capability_reference_cannot_include_provider_secrets() -> None:
             "source": "client",
             "api_key": "secret",
         })
+
+
+def test_choice_constructor_omits_absent_description() -> None:
+    choice = models.DecisionChoice(id="route")
+    assert choice.model_dump(mode="json", exclude_unset=True) == {"id": "route"}
+    choice.description = "Route to support"
+    assert choice.model_dump(mode="json", exclude_unset=True) == {
+        "id": "route",
+        "description": "Route to support",
+    }
+    with pytest.raises(ValidationError):
+        choice.description = None
+    assert choice.description == "Route to support"
+    with pytest.raises(ValidationError):
+        choice.description = ""

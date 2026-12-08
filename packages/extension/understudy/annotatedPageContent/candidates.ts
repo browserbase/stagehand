@@ -16,6 +16,8 @@ export type PreparedApcNode = {
   id: string;
   source: ApcContentNode;
   document: PreparedApcDocument;
+  parent?: PreparedApcNode;
+  internal: boolean;
   actions: readonly ApcAction[];
   description: string;
 };
@@ -69,9 +71,11 @@ export function prepareAnnotatedPageContent(
       continue;
     const index = nodes.length;
     const node: PreparedApcNode = {
-      id: `candidate-${index + 1}`,
+      id: String(index + 1),
       source: item.source,
       document: item.document,
+      parent: item.parent === undefined ? undefined : nodes[item.parent],
+      internal: item.internal,
       actions: item.internal ? [] : classifyActions(attributes),
       description: "",
     };

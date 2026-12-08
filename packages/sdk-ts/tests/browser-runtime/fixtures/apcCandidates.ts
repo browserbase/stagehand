@@ -1,7 +1,7 @@
 export const candidatePage = `<!doctype html><title>Candidate scopes</title>
-  <section id="a"><button id="first" onclick="document.body.dataset.clicked=this.id">Save</button>
+  <section id="a"><h2>Profile settings</h2><button id="first" onclick="document.body.dataset.clicked=this.id">Save</button>
     <div id="inner"><button id="second">Save</button></div></section>
-  <section id="b"><button id="third">Save</button></section>
+  <section id="b"><h2>Billing settings</h2><button id="third">Save</button></section>
   <button id="outside">Outside</button>`;
 
 export const controlsPage = `<!doctype html><title>Candidate controls</title>
