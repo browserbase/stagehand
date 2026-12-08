@@ -238,6 +238,10 @@ describe("JSON-RPC wire casing", () => {
             type: "object",
             properties: { searchQuery: { type: "string" } },
           },
+          outputSchema: {
+            type: "object",
+            properties: { resultCount: { type: "number" } },
+          },
           frameId: "frame-1",
         },
       ],
@@ -250,6 +254,10 @@ describe("JSON-RPC wire casing", () => {
           input_schema: {
             type: "object",
             properties: { searchQuery: { type: "string" } },
+          },
+          output_schema: {
+            type: "object",
+            properties: { resultCount: { type: "number" } },
           },
           frame_id: "frame-1",
         },

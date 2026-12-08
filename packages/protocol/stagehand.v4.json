@@ -5189,6 +5189,15 @@
             "$ref": "#/$defs/WebMCPJsonValue"
           }
         },
+        "output_schema": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/WebMCPJsonValue"
+          }
+        },
         "annotations": {
           "$ref": "#/$defs/WebMCPAnnotation"
         },
@@ -5246,6 +5255,12 @@
           "type": "boolean"
         },
         "untrusted_content": {
+          "type": "boolean"
+        },
+        "consequential": {
+          "type": "boolean"
+        },
+        "debugging": {
           "type": "boolean"
         },
         "autosubmit": {

@@ -1602,6 +1602,8 @@ class StagehandObserveParams(TypedDict):
 class WebMCPAnnotation(TypedDict):
     read_only: NotRequired[bool]
     untrusted_content: NotRequired[bool]
+    consequential: NotRequired[bool]
+    debugging: NotRequired[bool]
     autosubmit: NotRequired[bool]
 
 
@@ -1644,6 +1646,7 @@ class WebMCPToolDescriptor(TypedDict):
     name: str
     description: str
     input_schema: NotRequired[dict[str, WebMCPJsonValue]]
+    output_schema: NotRequired[dict[str, WebMCPJsonValue]]
     annotations: NotRequired[WebMCPAnnotation]
     frame_id: str
     backend_node_id: NotRequired[int]

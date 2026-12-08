@@ -435,8 +435,9 @@ await subscription.unsubscribe();
 <ParamField path="listener" type="ToolsAddedListener">
   A callback with the signature `(tools: WebMCPTool[]) => unknown`. Each call receives
   an array of added tools. Each tool exposes `name`, `description`, `frameId`, optional
-  `toolId`, `inputSchema`, `annotations`, and `backendNodeId`, and an `invoke()` method. See the
-  [WebMCP reference](/v4/reference/webmcp) for property types and invocation options.
+  `toolId`, `inputSchema`, `outputSchema`, `annotations`, and `backendNodeId`, and an `invoke()`
+  method. See the [WebMCP reference](/v4/reference/webmcp) for property types and invocation
+  options.
   Async callbacks may overlap and are not awaited by later page calls.
 </ParamField>
 
@@ -1458,8 +1459,8 @@ await subscription.unsubscribe()
 
 <ParamField path="listener" type="ToolsAddedListener">
   A sync or async callback that receives a `list[WebMCPTool]` of added tools. Each tool
-  exposes `name`, `description`, `frame_id`, optional `tool_id`, `input_schema`, `annotations`,
-  and `backend_node_id`, and an `invoke()` method. See the
+  exposes `name`, `description`, `frame_id`, optional `tool_id`, `input_schema`, `output_schema`,
+  `annotations`, and `backend_node_id`, and an `invoke()` method. See the
   [WebMCP reference](/v4/reference/webmcp) for property types and invocation options.
   Async callbacks may overlap and are not awaited by later page calls.
 </ParamField>

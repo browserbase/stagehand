@@ -3213,6 +3213,8 @@ class WebMCPAnnotation(WireModel):
     )
     read_only: Optional[StrictBool] = None
     untrusted_content: Optional[StrictBool] = None
+    consequential: Optional[StrictBool] = None
+    debugging: Optional[StrictBool] = None
     autosubmit: Optional[StrictBool] = None
 
 
@@ -3258,6 +3260,7 @@ class WebMCPToolDescriptor(WireModel):
     name: Annotated[StrictStr, Field(min_length=1)]
     description: StrictStr
     input_schema: Optional[dict[StrictStr, WebMCPJsonValue]] = None
+    output_schema: Optional[dict[StrictStr, WebMCPJsonValue]] = None
     annotations: Optional[WebMCPAnnotation] = None
     frame_id: Annotated[StrictStr, Field(min_length=1)]
     backend_node_id: Annotated[Optional[StrictInt], Field(ge=0, le=9007199254740991)] = (

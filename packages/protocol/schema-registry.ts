@@ -410,7 +410,7 @@ export const StagehandMethods = {
     name: "page.webmcp_tools",
     params: PageWebMCPToolsParamsSchema,
     result: PageWebMCPToolsResultSchema,
-    resultWire: { opaqueKeys: ["inputSchema"] },
+    resultWire: { opaqueKeys: ["inputSchema", "outputSchema"] },
   },
   pageWebMCPInvokeTool: {
     name: "page.webmcp_invoke_tool",
@@ -588,7 +588,7 @@ export const StagehandNotifications = {
   pageEvent: {
     name: "page.event",
     params: PageEventNotificationSchema,
-    paramsWire: { opaqueKeys: ["inputSchema"] },
+    paramsWire: { opaqueKeys: ["inputSchema", "outputSchema"] },
   },
 } as const satisfies Record<string, RPCNotification>;
 

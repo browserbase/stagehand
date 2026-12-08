@@ -1767,6 +1767,8 @@ export const WebMCPAnnotationSchema = z
   .strictObject({
     readOnly: z.boolean().optional(),
     untrustedContent: z.boolean().optional(),
+    consequential: z.boolean().optional(),
+    debugging: z.boolean().optional(),
     autosubmit: z.boolean().optional(),
   })
   .meta({ id: "WebMCPAnnotation" });
@@ -1779,6 +1781,7 @@ export const WebMCPToolDescriptorSchema = z
     name: z.string().min(1),
     description: z.string(),
     inputSchema: z.record(z.string(), WebMCPJsonValueSchema).optional(),
+    outputSchema: z.record(z.string(), WebMCPJsonValueSchema).optional(),
     annotations: WebMCPAnnotationSchema.optional(),
     frameId: z.string().min(1),
     backendNodeId: z.number().int().nonnegative().optional(),
