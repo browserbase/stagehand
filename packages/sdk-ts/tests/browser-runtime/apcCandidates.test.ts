@@ -1,0 +1,321 @@
+import { trace } from "@opentelemetry/api";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { StagehandLogger } from "../../../extension/logger.js";
+import {
+  queryAnnotatedPageContentCandidates,
+  type ApcCandidateResult,
+  type ApcLocatorOperation,
+} from "../../../extension/understudy/annotatedPageContent/query.js";
+import type { ApcScope } from "../../../extension/understudy/annotatedPageContent/scopes.js";
+import { browserWebSocketFactory } from "../../../extension/understudy/browserWebSocketTransport.js";
+import { BrowserContext } from "../../../extension/understudy/context.js";
+import type { ElementChainTarget } from "../../../extension/understudy/elementChainResolver.js";
+import { FrameChainResolver } from "../../../extension/understudy/frameChainResolver.js";
+import type { Page } from "../../../extension/understudy/page.js";
+import { runWithProgress } from "../../../extension/understudy/progress.js";
+import { launchLocalBrowser } from "../../src/browser/localBrowser.js";
+import { startFixtureServer, type FixtureServer } from "../integration/_support.js";
+import { candidatePage, controlsPage, childPage, shadowPage } from "./fixtures/apcCandidates.js";
+
+describe("scoped APC candidates in Chrome", () => {
+  let chrome: Awaited<ReturnType<typeof launchLocalBrowser>> | undefined;
+  let context: BrowserContext | undefined;
+  let fixture: FixtureServer;
+  let page: Page;
+
+  beforeAll(async () => {
+    const url = (path: string, hostname?: string) => {
+      const value = new URL(path, fixture.url);
+      if (hostname) value.hostname = hostname;
+      return value.href;
+    };
+    fixture = await startFixtureServer({
+      "/": candidatePage,
+      "/controls": controlsPage,
+      "/child": childPage,
+      "/shadows": shadowPage,
+      "/nested": () =>
+        `${childPage}<iframe id="inner-frame" src="${url("/child", "grandchild.test")}"></iframe>`,
+      "/frames": () => `<!doctype html><button id="main-button">Main action</button>
+        <iframe id="same-a" src="${url("/child")}"></iframe>
+        <iframe id="same-b" src="${url("/child")}"></iframe>
+        <iframe id="cross" src="${url("/nested", "child.test")}"></iframe>`,
+    });
+    chrome = await launchLocalBrowser(
+      {
+        headless: true,
+        args: [
+          "--host-resolver-rules=MAP child.test 127.0.0.1,MAP grandchild.test 127.0.0.1",
+          "--site-per-process",
+          "--no-proxy-server",
+        ],
+      },
+      AbortSignal.timeout(60_000),
+    );
+    const version = (await fetch(`${chrome.cdpUrl}/json/version`).then((response) =>
+      response.json(),
+    )) as { webSocketDebuggerUrl: string };
+    context = await BrowserContext.create(version.webSocketDebuggerUrl, {
+      websocketFactory: browserWebSocketFactory,
+      blankPageUrl: "about:blank",
+      fallbackLocatorScriptSource: await readFile(
+        new URL("../../../extension/dist/content-script.js", import.meta.url),
+        "utf8",
+      ),
+      chromeTabs: {
+        activeTargetId: async () => undefined,
+        targetIdForTabId: async () => undefined,
+        tabIdForTargetId: async () => undefined,
+        activateTarget: async () => {},
+      },
+      logger: new StagehandLogger(
+        { tracer: trace.getTracer("apc-candidates-test") },
+        () => {},
+        undefined,
+        "off",
+      ),
+    });
+    await context.conn.send("Extensions.loadUnpacked", {
+      path: fileURLToPath(new URL("../../../extension/dist", import.meta.url)),
+    });
+    page = context.pages()[0]!;
+  }, 60_000);
+
+  beforeEach(async () => {
+    await page.goto(fixture.url);
+  });
+  afterEach(() => vi.restoreAllMocks());
+  afterAll(async () => {
+    try {
+      await context?.close();
+    } finally {
+      try {
+        await chrome?.close();
+      } finally {
+        await fixture?.close();
+      }
+    }
+  });
+
+  const documentScope = (frameId = page.mainFrameId()): ApcScope => ({ type: "document", frameId });
+  const elementScope = (target: ElementChainTarget): ApcScope => ({ type: "element", target });
+  const frameScope = (target: ElementChainTarget): ApcScope => ({ type: "frame", target });
+  const query = (scopes: ApcScope[], operation: ApcLocatorOperation = "click") =>
+    runWithProgress({ name: "query APC candidates", timeout: 10_000 }, (progress) =>
+      queryAnnotatedPageContentCandidates(page, { scopes, operation }, progress),
+    );
+
+  async function target(
+    selector: string,
+    frameId = page.mainFrameId(),
+  ): Promise<ElementChainTarget> {
+    const result = await runWithProgress(
+      { name: "resolve test scope", timeout: 10_000 },
+      (progress) =>
+        new FrameChainResolver(page, page.frameForId(frameId)).resolve(
+          { steps: [{ type: "query", selector: { kind: "css", value: selector } }] },
+          { mode: "all" },
+          progress,
+        ),
+    );
+    if (result.mode === "count") throw new Error("Expected resolved scope targets");
+    expect(result.targets).toHaveLength(1);
+    return result.targets[0]!;
+  }
+
+  async function ids(result: ApcCandidateResult): Promise<string[]> {
+    const values: string[] = [];
+    for (const candidate of result.candidates) {
+      const target = result.targetsById.get(candidate.id)!;
+      const { node } = await target.session.send<{
+        node: { nodeType: number; attributes?: string[] };
+      }>("DOM.describeNode", { backendNodeId: target.backendNodeId });
+      const attributes = new Map<string, string>();
+      for (let i = 0; i < (node.attributes?.length ?? 0); i += 2)
+        attributes.set(node.attributes![i]!, node.attributes![i + 1]!);
+      expect(node.nodeType).toBe(1);
+      values.push(attributes.get("id") ?? "");
+    }
+    return values;
+  }
+
+  async function callTarget(target: ElementChainTarget, functionDeclaration: string) {
+    const { object } = await target.session.send<{ object: { objectId?: string } }>(
+      "DOM.resolveNode",
+      { backendNodeId: target.backendNodeId },
+    );
+    expect(object.objectId).toBeDefined();
+    try {
+      const response = await target.session.send<{
+        result: { value?: unknown };
+        exceptionDetails?: unknown;
+      }>("Runtime.callFunctionOn", {
+        objectId: object.objectId,
+        functionDeclaration,
+        returnByValue: true,
+      });
+      expect(response.exceptionDetails).toBeUndefined();
+      return response.result.value;
+    } finally {
+      await target.session.send("Runtime.releaseObject", { objectId: object.objectId });
+    }
+  }
+
+  it("captures once, preserves scope order & dedupes overlapping live targets", async () => {
+    const a = await target("#a");
+    const b = await target("#b");
+    const inner = await target("#inner");
+    const capture = vi.spyOn(page, "captureAnnotatedPageContent");
+    const result = await query([elementScope(b), elementScope(a), elementScope(inner)]);
+    expect(capture).toHaveBeenCalledOnce();
+    expect(await ids(result)).toEqual(["third", "first", "second"]);
+    expect(result.unresolvedCount).toBe(0);
+    expect(new Set(result.candidates.map((candidate) => candidate.id)).size).toBe(3);
+    const first = result.targetsById.get(result.candidates[1]!.id)!;
+    await callTarget(first, "function() { this.click(); }");
+    expect(await page.evaluate(() => document.body.dataset.clicked)).toBe("first");
+  });
+
+  it("keeps empty scopes empty & excludes an element scope's root", async () => {
+    const button = await target("#first");
+    const capture = vi.spyOn(page, "captureAnnotatedPageContent");
+    expect((await query([])).candidates).toEqual([]);
+    expect(capture).not.toHaveBeenCalled();
+    expect((await query([elementScope(button)])).candidates).toEqual([]);
+    expect(await ids(await query([documentScope()]))).toEqual([
+      "first",
+      "second",
+      "third",
+      "outside",
+    ]);
+  });
+
+  it.each(["open", "closed"] as const)(
+    "includes %s shadow descendants, nested roots & slotted controls",
+    async (mode) => {
+      await page.goto(new URL("/shadows", fixture.url).href);
+      const host = await target(`#${mode}`);
+      const result = await query([elementScope(host)]);
+      expect((await ids(result)).sort()).toEqual(
+        [`${mode}-button`, `${mode}-nested`, `${mode}-slotted`].sort(),
+      );
+      expect(result.unresolvedCount).toBe(0);
+      expect(result.candidates.every((candidate) => candidate.description.includes("action"))).toBe(
+        true,
+      );
+    },
+  );
+
+  it("maps identical URLs to distinct frames & requires explicit entry into nested OOPIFs", async () => {
+    await page.goto(new URL("/frames", fixture.url).href, { waitUntil: "load" });
+    const sameA = await target("#same-a");
+    const sameB = await target("#same-b");
+    const cross = await target("#cross");
+    expect(await ids(await query([documentScope()]))).toEqual(["main-button"]);
+    expect((await query([elementScope(cross)])).candidates).toEqual([]);
+
+    const a = await query([frameScope(sameA)]);
+    const b = await query([frameScope(sameB)]);
+    const outer = await query([frameScope(cross)]);
+    for (const result of [a, b, outer]) expect(await ids(result)).toEqual(["child-button"]);
+    const [aTarget, bTarget, outerTarget] = [a, b, outer].map(
+      (result) => [...result.targetsById.values()][0]!,
+    );
+    expect(aTarget.frameId).not.toBe(bTarget.frameId);
+    expect(aTarget.session).toBe(page.mainSession);
+    expect(bTarget.session).toBe(page.mainSession);
+    expect(outerTarget.session).not.toBe(page.mainSession);
+    const inner = await target("#inner-frame", outerTarget.frameId);
+    const nested = await query([frameScope(inner)]);
+    expect(await ids(nested)).toEqual(["child-button"]);
+    const nestedTarget = [...nested.targetsById.values()][0]!;
+    expect(nestedTarget.session).not.toBe(outerTarget.session);
+    await callTarget(nestedTarget, "function() { this.click(); }");
+    expect(
+      await page.frameForId(nestedTarget.frameId).evaluate(() => document.body.dataset.clicked),
+    ).toBe("yes");
+  });
+
+  it("filters controls by the requested action & does not expose redacted values", async () => {
+    await page.goto(new URL("/controls", fixture.url).href);
+    const controls = elementScope(await target("#controls"));
+    const fill = await query([controls], "fill");
+    expect(await ids(fill)).toEqual(["email"]);
+    const click = await query([controls]);
+    // Chrome's capture marks readonly inputs as disabled too.
+    expect(await ids(click)).toEqual(["email", "single", "multiple", "upload"]);
+    expect(JSON.stringify([fill.candidates, click.candidates])).not.toContain("secret-");
+
+    const selects = await query([controls], "selectOption");
+    expect(await ids(selects)).toEqual(["single", "multiple"]);
+    // Some Chrome versions omit option disabled state from APC.
+    expect(selects.candidates[0]!.description).toMatch(
+      /^  option: "Pro" \[value="pro"; unselected(?:; enabled)?\]$/m,
+    );
+    expect(selects.candidates[0]!.description).toMatch(
+      /^  option: "Closed" \[value="closed"; unselected(?:; disabled)?\]$/m,
+    );
+    expect(
+      await callTarget(
+        [...selects.targetsById.values()][0]!,
+        'function() { this.value="pro"; return this.value; }',
+      ),
+    ).toBe("pro");
+
+    const scrolling = await query([elementScope(await target("#scroll-scope"))], "scrollTo");
+    expect(await ids(scrolling)).toEqual(["scroller"]);
+    expect(
+      await callTarget(
+        [...scrolling.targetsById.values()][0]!,
+        "function() { this.scrollTop=100; return this.scrollTop; }",
+      ),
+    ).toBeGreaterThan(0);
+  });
+
+  it("offers captured file controls while leaving omitted hidden inputs undiscovered", async () => {
+    await page.goto(new URL("/controls", fixture.url).href);
+    expect(await ids(await query([documentScope()], "setInputFiles"))).toEqual(["upload"]);
+    expect(
+      (await query([elementScope(await target("#hidden-uploads"))], "setInputFiles")).candidates,
+    ).toEqual([]);
+    // Hidden inputs remain usable by deterministic locators even when APC omits them.
+    for (const id of ["hidden-upload", "display-none-upload"]) {
+      await page.locator(`#${id}`).setInputFiles({
+        name: "test.txt",
+        mimeType: "text/plain",
+        buffer: new TextEncoder().encode("test"),
+      });
+    }
+    expect(
+      await page.evaluate(() =>
+        Array.from(
+          document.querySelectorAll<HTMLInputElement>("#hidden-uploads input"),
+          (input) => input.files?.[0]?.name,
+        ),
+      ),
+    ).toEqual(["test.txt", "test.txt"]);
+  });
+
+  it("retains exact identities after attribute changes & never substitutes a replacement element", async () => {
+    const capture = page.captureAnnotatedPageContent.bind(page);
+    const spy = vi
+      .spyOn(page, "captureAnnotatedPageContent")
+      .mockImplementation(async (progress) => {
+        const content = await capture(progress);
+        await page.evaluate(() => {
+          document.getElementById("first")!.id = "renamed";
+          document.getElementById("second")!.outerHTML = '<button id="second">Replacement</button>';
+        });
+        return content;
+      });
+    const result = await query([documentScope()]);
+    expect(spy).toHaveBeenCalledOnce();
+    expect(await ids(result)).toEqual(["renamed", "third", "outside"]);
+    expect(result.unresolvedCount).toBe(1);
+    expect(
+      result.candidates.some((candidate) => candidate.description.includes("Replacement")),
+    ).toBe(false);
+  });
+});

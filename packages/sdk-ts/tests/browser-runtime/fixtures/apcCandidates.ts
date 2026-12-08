@@ -1,0 +1,41 @@
+export const candidatePage = `<!doctype html><title>Candidate scopes</title>
+  <section id="a"><button id="first" onclick="document.body.dataset.clicked=this.id">Save</button>
+    <div id="inner"><button id="second">Save</button></div></section>
+  <section id="b"><button id="third">Save</button></section>
+  <button id="outside">Outside</button>`;
+
+export const controlsPage = `<!doctype html><title>Candidate controls</title>
+  <form id="controls">
+    <label>Email<input id="email" name="email" type="email"></label>
+    <label>Readonly<input id="readonly" name="readonly" readonly value="Fixed"></label>
+    <label>Disabled<input id="disabled" name="disabled" disabled></label>
+    <label>Unavailable<input id="aria-disabled" name="aria-disabled" aria-disabled="true"></label>
+    <label>Password<input id="password" name="password" type="password" value="secret-password-7391"></label>
+    <label>Revealed<input id="revealed" name="revealed" type="password" value="secret-revealed-8264"></label>
+    <label>Plan<select id="single" name="single"><option value="basic" selected>Basic</option>
+      <option value="pro">Pro</option><option value="closed" disabled>Closed</option></select></label>
+    <label>Colors<select id="multiple" name="multiple" multiple><option value="red">Red</option>
+      <option value="blue">Blue</option></select></label>
+    <label>Attachment<input id="upload" name="upload" type="file" accept=".txt" multiple></label>
+    <div id="hidden-uploads"><input id="hidden-upload" name="hidden-upload" type="file" hidden>
+      <input id="display-none-upload" name="display-none-upload" type="file" style="display:none"></div>
+  </form>
+  <div id="scroll-scope"><div id="scroller" style="height:80px;width:200px;overflow:auto">
+    <div style="height:500px">Scrollable content</div></div></div>
+  <script>document.getElementById('revealed').type='text';</script>`;
+
+export const childPage = `<!doctype html><title>Child candidate</title>
+  <button id="child-button" onclick="document.body.dataset.clicked='yes'">Child action</button>`;
+
+export const shadowPage = `<!doctype html><title>Shadow candidates</title>
+  <div id="open"><button id="open-slotted">Slotted action</button></div>
+  <div id="closed"><button id="closed-slotted">Slotted action</button></div>
+  <button id="outside">Outside</button>
+  <script>
+    for (const mode of ['open', 'closed']) {
+      const root = document.getElementById(mode).attachShadow({ mode });
+      root.innerHTML = '<slot></slot><button id="' + mode + '-button">Shadow action</button><div id="nested"></div>';
+      root.getElementById('nested').attachShadow({ mode: mode === 'open' ? 'closed' : 'open' }).innerHTML =
+        '<button id="' + mode + '-nested">Nested action</button>';
+    }
+  </script>`;
