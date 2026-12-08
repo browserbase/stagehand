@@ -4,6 +4,7 @@ import type {
   NavigationSecurityDetails,
   NavigationServerAddr,
 } from "@browserbasehq/stagehand-protocol/types";
+import { JSONRPCErrorCodes } from "@browserbasehq/stagehand-protocol/json-rpc/schemas";
 import { StagehandMethods } from "@browserbasehq/stagehand-protocol/schema-registry";
 import { decodeBase64 } from "./base64.js";
 import type { StagehandCommandClient } from "./commandClient.js";
@@ -13,10 +14,20 @@ export type ResponseHeader = NavigationHeader;
 export type ResponseSecurityDetails = NavigationSecurityDetails;
 export type ResponseServerAddr = NavigationServerAddr;
 
+function isMethodNotFound(error: unknown): boolean {
+  const cause = error instanceof Error ? error.cause : undefined;
+  return (
+    typeof cause === "object" &&
+    cause !== null &&
+    "code" in cause &&
+    cause.code === JSONRPCErrorCodes.methodNotFound
+  );
+}
+
 export class Response {
   readonly #rpcClient: StagehandCommandClient;
   readonly #descriptor: NavigationResponseDescriptor;
-  readonly #request: Request | undefined;
+  #request: Promise<Request | null> | undefined;
 
   constructor(rpcClient: StagehandCommandClient, descriptor: NavigationResponseDescriptor) {
     this.#rpcClient = rpcClient;
@@ -24,16 +35,31 @@ export class Response {
       ...descriptor,
       headers: { ...descriptor.headers },
     };
-    this.#request = descriptor.request ? new Request(descriptor.request) : undefined;
   }
 
-  request(): Request {
-    if (!this.#request) {
-      throw new Error(
-        "response.request() is unavailable because the connected Stagehand runtime is older than this SDK",
-      );
-    }
+  request(): Promise<Request | null> {
+    this.#request ??= this.loadRequest().catch((error: unknown) => {
+      this.#request = undefined;
+      throw error;
+    });
     return this.#request;
+  }
+
+  private async loadRequest(): Promise<Request | null> {
+    try {
+      const result = await this.#rpcClient.send(StagehandMethods.responseRequest, {
+        responseId: this.#descriptor.responseId,
+      });
+      return result.request === null ? null : new Request(result.request);
+    } catch (error) {
+      if (isMethodNotFound(error)) {
+        throw new Error(
+          "response.request() is unavailable because the connected Stagehand runtime is older than this SDK",
+          { cause: error },
+        );
+      }
+      throw error;
+    }
   }
 
   url(): string {

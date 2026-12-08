@@ -441,6 +441,11 @@ export class RPCRouter {
           parseParams(StagehandMethods.responseFinished, request.params),
           context,
         );
+      case "response.request":
+        return this.responseController.request(
+          parseParams(StagehandMethods.responseRequest, request.params),
+          context,
+        );
       case "locator.click":
         return this.locatorController.click(
           parseParams(StagehandMethods.locatorClick, request.params),

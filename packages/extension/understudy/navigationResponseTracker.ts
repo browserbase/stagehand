@@ -2,7 +2,7 @@ import type { Protocol } from "devtools-protocol";
 import type { CDPSessionLike } from "./cdp.js";
 import type { RequestDescriptor } from "@browserbasehq/stagehand-protocol/types";
 import type { Page } from "./page.js";
-import { requestDescriptorFromEvent, requestDescriptorFromResponse } from "./request.js";
+import { requestDescriptorFromEvent } from "./request.js";
 import { Response } from "./response.js";
 
 export class NavigationResponseTracker {
@@ -199,8 +199,8 @@ export class NavigationResponseTracker {
     this.resolveResponse(response);
   }
 
-  requestDescriptor(event: Protocol.Network.ResponseReceivedEvent): RequestDescriptor {
+  requestDescriptor(event: Protocol.Network.ResponseReceivedEvent): RequestDescriptor | null {
     const request = this.documentRequests.get(event.requestId);
-    return request ? requestDescriptorFromEvent(request) : requestDescriptorFromResponse(event);
+    return request ? requestDescriptorFromEvent(request) : null;
   }
 }

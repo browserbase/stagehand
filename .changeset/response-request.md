@@ -5,4 +5,4 @@
 "@browserbasehq/stagehand-protocol": minor
 ---
 
-Add `response.request()` / `response.request` to read the request that produced a response.
+Add async `response.request()` to read the request that produced a response.

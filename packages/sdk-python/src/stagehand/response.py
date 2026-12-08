@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import json
@@ -16,28 +17,46 @@ from ._generated.models import (
     ResponseFinishedResult,
     ResponseHeadersArrayResult,
     ResponseIdParams,
+    ResponseRequestResult,
     ResponseSecurityDetailsResult,
     ResponseServerAddrResult,
 )
 from .request import Request
-from .rpc_client import RPCClient
+from .rpc_client import RPCClient, RPCError
+
+_METHOD_NOT_FOUND = -32601
 
 
 class Response:
     def __init__(self, rpc_client: RPCClient, descriptor: NavigationResponseDescriptor) -> None:
         self._rpc_client = rpc_client
         self._descriptor = descriptor.model_copy(deep=True)
-        request = self._descriptor.request
-        self._request = Request(request) if request is not None else None
+        self._request: asyncio.Future[Request | None] | None = None
 
-    @property
-    def request(self) -> Request:
+    async def request(self) -> Request | None:
         if self._request is None:
-            raise RuntimeError(
-                "response.request is unavailable because the connected Stagehand runtime "
-                "is older than this SDK"
+            self._request = asyncio.ensure_future(self._load_request())
+        try:
+            return await asyncio.shield(self._request)
+        except Exception:
+            self._request = None
+            raise
+
+    async def _load_request(self) -> Request | None:
+        try:
+            result = await self._rpc_client.send(
+                "response.request",
+                self._params(),
+                ResponseRequestResult,
             )
-        return self._request
+        except RPCError as error:
+            if error.code == _METHOD_NOT_FOUND:
+                raise RuntimeError(
+                    "response.request() is unavailable because the connected Stagehand runtime "
+                    "is older than this SDK"
+                ) from error
+            raise
+        return Request(result.request) if result.request is not None else None
 
     @property
     def url(self) -> str:

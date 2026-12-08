@@ -124,6 +124,7 @@ import type {
   ResponseAllHeadersResult,
   ResponseBodyResult,
   ResponseFinishedResult,
+  ResponseRequestResult,
   ResponseHeadersArrayResult,
   ResponseIdParams,
   ResponseSecurityDetailsResult,
@@ -787,6 +788,10 @@ export class StagehandRuntime {
     return { value: await this.responseHandles.resolve(params.responseId).serverAddr() };
   }
 
+  responseRequest(params: ResponseIdParams): ResponseRequestResult {
+    return { request: this.responseHandles.resolve(params.responseId).request };
+  }
+
   async responseFinished(params: ResponseIdParams): Promise<ResponseFinishedResult> {
     const error = await this.responseHandles.resolve(params.responseId).finished();
     return { error: error === null ? null : { message: error.message } };
@@ -1375,7 +1380,6 @@ export class StagehandRuntime {
       statusText: response.statusText(),
       headers: response.headers(),
       fromServiceWorker: response.fromServiceWorker(),
-      request: response.request,
     };
   }
 

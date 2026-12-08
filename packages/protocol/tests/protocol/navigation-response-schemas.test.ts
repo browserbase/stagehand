@@ -6,6 +6,7 @@ import {
   PageNavigationResultSchema,
   ResponseBodyResultSchema,
   ResponseFinishedResultSchema,
+  ResponseRequestResultSchema,
   ResponseSecurityDetailsResultSchema,
 } from "../../schemas.js";
 
@@ -19,20 +20,17 @@ const descriptor = {
     "X-Custom-Header": "value",
   },
   fromServiceWorker: false,
-  request: {
-    url: "https://example.test/final",
-    method: "GET",
-    headers: { "X-Request-Header": "value" },
-    postData: null,
-    resourceType: "document",
-    isNavigationRequest: true,
-    frameId: "frame-1",
-  },
 };
 
 describe("navigation response protocol", () => {
   it("defines a strict, immediate-only response initializer", () => {
     expect(NavigationResponseDescriptorSchema.parse(descriptor)).toStrictEqual(descriptor);
+    expect(
+      NavigationResponseDescriptorSchema.safeParse({
+        ...descriptor,
+        request: { url: descriptor.url },
+      }).success,
+    ).toBe(false);
     expect(() =>
       NavigationResponseDescriptorSchema.parse({
         ...descriptor,
@@ -90,11 +88,6 @@ describe("navigation response protocol", () => {
           "content-type": "text/html",
           "X-Custom-Header": "value",
         },
-        request: {
-          resource_type: "document",
-          is_navigation_request: true,
-          headers: { "X-Request-Header": "value" },
-        },
       },
     });
     expect(
@@ -141,5 +134,30 @@ describe("navigation response protocol", () => {
     expect(ResponseFinishedResultSchema.parse({ error: { message: "failed" } })).toStrictEqual({
       error: { message: "failed" },
     });
+  });
+
+  it("returns the issuing request through its own lazy method", () => {
+    const request = {
+      url: "https://example.test/final",
+      method: "GET",
+      headers: { "X-Request-Header": "value" },
+      postData: null,
+      resourceType: "document",
+      isNavigationRequest: true,
+      frameId: "frame-1",
+    };
+    const method = StagehandMethods.responseRequest;
+    expect(method.name).toBe("response.request");
+    expect(method.params.parse({ responseId: "response-1" })).toStrictEqual({
+      responseId: "response-1",
+    });
+    expect(method.result).toBe(ResponseRequestResultSchema);
+    expect(method.result.parse({ request: null })).toStrictEqual({ request: null });
+    const wire = encodeWireValue({ request }, method.resultWire);
+    expect(wire).toMatchObject({
+      request: { is_navigation_request: true, headers: { "X-Request-Header": "value" } },
+    });
+    expect(wireSchema(method.result, method.resultWire).parse(wire)).toStrictEqual({ request });
+    expect(method.result.safeParse({}).success).toBe(false);
   });
 });

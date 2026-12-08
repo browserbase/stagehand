@@ -1703,9 +1703,6 @@ export const NavigationResponseDescriptorSchema = z
     statusText: z.string(),
     headers: z.record(z.string(), z.string()),
     fromServiceWorker: z.boolean(),
-    request: RequestDescriptorSchema.optional().meta({
-      description: "The request that produced this response; omitted by older runtimes",
-    }),
   })
   .meta({ id: "NavigationResponseDescriptor" });
 
@@ -1752,6 +1749,15 @@ export const ResponseServerAddrResultSchema = z
     value: NavigationServerAddrSchema.nullable(),
   })
   .meta({ id: "ResponseServerAddrResult" });
+
+export const ResponseRequestResultSchema = z
+  .strictObject({
+    request: RequestDescriptorSchema.nullable().meta({
+      description:
+        "The request that produced this response, or null when the browser never reported it",
+    }),
+  })
+  .meta({ id: "ResponseRequestResult" });
 
 export const ResponseFinishedResultSchema = z
   .strictObject({

@@ -181,20 +181,12 @@ describe("page request events", () => {
     page.dispose();
   });
 
-  it("falls back to response metadata when the request was never observed", async () => {
+  it("reports no request instead of guessing when the request was never observed", async () => {
     const { page, session } = setup();
     const responses: Response[] = [];
     await page.subscribeResponse((response) => responses.push(response));
     headers(session, "unseen", "XHR");
-    expect(responses[0]!.request).toStrictEqual({
-      url: "https://example.test/api",
-      method: "GET",
-      headers: {},
-      postData: null,
-      resourceType: "xhr",
-      isNavigationRequest: false,
-      frameId: "frame",
-    });
+    expect(responses[0]!.request).toBeNull();
     page.dispose();
   });
 
@@ -277,7 +269,7 @@ describe("page request events", () => {
       type: "Document",
       response: { url: "https://child.test/next", status: 200, statusText: "OK", headers: {} },
     });
-    expect(responses[1]!.request.url).toBe("https://child.test/next");
+    expect(responses[1]!.request).toBeNull();
     page.dispose();
   });
 

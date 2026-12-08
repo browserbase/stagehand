@@ -45,8 +45,10 @@ describe("dedicated request callbacks", () => {
     });
     try {
       const navigation = await page.goto(`${origin}/#top`, { waitUntil: "load" });
-      expect(navigation?.request().isNavigationRequest()).toBe(true);
-      expect(navigation?.request().resourceType()).toBe("document");
+      const navigationRequest = await navigation?.request();
+      expect(navigationRequest?.isNavigationRequest()).toBe(true);
+      expect(navigationRequest?.resourceType()).toBe("document");
+      expect(await navigation?.request()).toBe(navigationRequest);
 
       await page.evaluate(
         'fetch("/api", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query: "x" }) }).then(r => r.text())',
@@ -76,10 +78,8 @@ describe("dedicated request callbacks", () => {
       ]);
 
       const apiResponses = responses.filter((response) => response.url().endsWith("/api"));
-      expect(apiResponses.map((response) => response.request().method()).sort()).toEqual([
-        "GET",
-        "POST",
-      ]);
+      const apiRequests = await Promise.all(apiResponses.map((response) => response.request()));
+      expect(apiRequests.map((request) => request?.method()).sort()).toEqual(["GET", "POST"]);
 
       await subscription.unsubscribe();
       const count = requests.length;

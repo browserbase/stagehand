@@ -5,7 +5,7 @@ import { SessionNetworkCapture } from "./sessionNetworkCapture.js";
 import type { Page } from "./page.js";
 import type { RequestDescriptor } from "@browserbasehq/stagehand-protocol/types";
 import { Response } from "./response.js";
-import { requestDescriptorFromEvent, requestDescriptorFromResponse } from "./request.js";
+import { requestDescriptorFromEvent } from "./request.js";
 import {
   DEFAULT_IDLE_WAIT,
   IGNORED_RESOURCE_TYPES,
@@ -366,7 +366,7 @@ export class NetworkManager {
   private responseRequest(
     event: Protocol.Network.ResponseReceivedEvent,
     session: CDPSessionLike,
-  ): RequestDescriptor {
+  ): RequestDescriptor | null {
     const sid = this.sessionKey(session);
     let tracked = this.requestEvents.get(this.requestKey(sid, event.requestId));
     const childMainFrameId = this.sessions.get(sid)?.childMainFrameId;
@@ -381,9 +381,7 @@ export class NetworkManager {
       );
       if (candidates.length === 1) tracked = candidates[0];
     }
-    return tracked
-      ? requestDescriptorFromEvent(tracked.event)
-      : requestDescriptorFromResponse(event);
+    return tracked ? requestDescriptorFromEvent(tracked.event) : null;
   }
 
   private emitResponse(

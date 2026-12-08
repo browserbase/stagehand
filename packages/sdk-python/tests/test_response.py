@@ -1,16 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 from typing import cast
 
 import pytest
 
 from stagehand import Request, Response
-from stagehand._generated.models import (
-    NavigationResponseDescriptor,
-    RequestDescriptor,
-    ResponseIdParams,
-)
-from stagehand.rpc_client import RPCClient
+from stagehand._generated.models import NavigationResponseDescriptor, ResponseIdParams
+from stagehand.rpc_client import RPCClient, RPCError, _JSONRPCError
 
 from ._support import RecordingRPCClient
 
@@ -23,15 +20,6 @@ def descriptor() -> NavigationResponseDescriptor:
         status_text="Created",
         headers={"content-type": "application/json"},
         from_service_worker=True,
-        request=RequestDescriptor(
-            url="https://example.test/final",
-            method="POST",
-            headers={"content-type": "application/x-www-form-urlencoded"},
-            post_data="a=1&b=two+words&empty=",
-            resource_type="fetch",
-            is_navigation_request=False,
-            frame_id=None,
-        ),
     )
 
 
@@ -49,34 +37,6 @@ def test_response_exposes_immediate_metadata_with_defensive_header_copies() -> N
     headers["content-type"] = "mutated"
     assert response.headers == {"content-type": "application/json"}
     assert recording.calls == []
-
-
-def test_response_exposes_its_request_with_defensive_copies() -> None:
-    source = descriptor()
-    response = Response(cast(RPCClient, RecordingRPCClient()), source)
-    assert source.request is not None
-    source.request.method = "PUT"
-
-    request = response.request
-    assert isinstance(request, Request)
-    assert response.request is request
-    assert request.method == "POST"
-    assert request.url == "https://example.test/final"
-    assert request.post_data_json == {"a": "1", "b": "two words", "empty": ""}
-    assert request.resource_type == "fetch"
-    assert request.is_navigation_request is False
-    assert request.frame_id is None
-    headers = request.headers
-    headers["content-type"] = "mutated"
-    assert request.headers == {"content-type": "application/x-www-form-urlencoded"}
-
-
-def test_response_from_older_runtime_without_request_still_parses() -> None:
-    older = descriptor().model_copy(update={"request": None})
-    response = Response(cast(RPCClient, RecordingRPCClient()), older)
-    assert response.status == 201
-    with pytest.raises(RuntimeError, match="older than this SDK"):
-        _ = response.request
 
 
 @pytest.mark.asyncio
@@ -190,3 +150,55 @@ async def test_response_finished_returns_none_after_success() -> None:
     response = Response(cast(RPCClient, recording), descriptor())
 
     assert await response.finished() is None
+
+
+REQUEST = {
+    "url": "https://example.test/final",
+    "method": "POST",
+    "headers": {"content-type": "application/json"},
+    "post_data": '{"ok":true}',
+    "resource_type": "fetch",
+    "is_navigation_request": False,
+    "frame_id": "frame-1",
+}
+
+
+@pytest.mark.asyncio
+async def test_response_loads_its_request_lazily_and_caches_it() -> None:
+    recording = RecordingRPCClient({"response.request": {"request": REQUEST}})
+    response = Response(cast(RPCClient, recording), descriptor())
+    assert recording.calls == []
+
+    first, second = await asyncio.gather(response.request(), response.request())
+    assert isinstance(first, Request)
+    assert second is first
+    assert await response.request() is first
+    assert first.method == "POST"
+    assert first.post_data_json == {"ok": True}
+    assert [(method, params) for method, params, _ in recording.calls] == [
+        ("response.request", ResponseIdParams(response_id="response-1"))
+    ]
+
+
+@pytest.mark.asyncio
+async def test_response_request_is_none_when_the_browser_never_reported_it() -> None:
+    recording = RecordingRPCClient({"response.request": {"request": None}})
+    assert await Response(cast(RPCClient, recording), descriptor()).request() is None
+
+
+@pytest.mark.asyncio
+async def test_response_request_explains_older_runtimes_and_retries_other_failures() -> None:
+    recording = RecordingRPCClient({
+        "response.request": RPCError(_JSONRPCError(code=-32601, message="Method not found"))
+    })
+    response = Response(cast(RPCClient, recording), descriptor())
+    with pytest.raises(RuntimeError, match="older than this SDK"):
+        await response.request()
+
+    recording.responses["response.request"] = RuntimeError("transport closed")
+    with pytest.raises(RuntimeError, match="transport closed"):
+        await response.request()
+
+    recording.responses["response.request"] = {"request": None}
+    assert await response.request() is None
+    assert len(recording.calls) == 3

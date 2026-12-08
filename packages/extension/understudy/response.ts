@@ -65,7 +65,7 @@ export class Response {
   readonly loaderId?: string;
   readonly response: Protocol.Network.Response;
   readonly fromServiceWorkerFlag: boolean;
-  readonly request: RequestDescriptor;
+  readonly request: RequestDescriptor | null;
   readonly serverAddress?: ServerAddr | null;
 
   headersObject: Record<string, string>;
@@ -105,7 +105,7 @@ export class Response {
     loaderId?: string;
     response: Protocol.Network.Response;
     fromServiceWorker: boolean;
-    request: RequestDescriptor;
+    request: RequestDescriptor | null;
   }) {
     this.page = params.page;
     this._session = params.session;

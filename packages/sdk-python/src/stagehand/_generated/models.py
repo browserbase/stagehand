@@ -2089,8 +2089,6 @@ class NavigationResponseDescriptor(WireModel):
     status_text: StrictStr
     headers: dict[StrictStr, StrictStr]
     from_service_worker: StrictBool
-    request: Optional[RequestDescriptor] = None
-    """The request that produced this response; omitted by older runtimes"""
 
 
 class NavigationSecurityDetails(WireModel):
@@ -2944,6 +2942,15 @@ class ResponseIdParams(WireModel):
         validate_by_name=True,
     )
     response_id: Annotated[StrictStr, Field(min_length=1)]
+
+
+class ResponseRequestResult(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    request: Optional[RequestDescriptor]
+    """The request that produced this response, or null when the browser never reported it"""
 
 
 class ResponseSecurityDetailsResult(WireModel):

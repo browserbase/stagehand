@@ -37,16 +37,6 @@ import {
   createStagehandBrowserHandle,
 } from "../src/browser/index.js";
 
-const navigationRequest = {
-  url: "https://example.com/next",
-  method: "GET",
-  headers: { accept: "text/html" },
-  postData: null,
-  resourceType: "document",
-  isNavigationRequest: true,
-  frameId: "frame-1",
-};
-
 type ProtocolCall = { method: string; params: unknown };
 type CallbackBatchCall = {
   callbackSource: string;
@@ -523,7 +513,6 @@ describe("Stagehand TS object wrapper", () => {
         statusText: "OK",
         headers: { "content-type": "text/html" },
         fromServiceWorker: false,
-        request: navigationRequest,
       },
     });
     const page = new Page(client, { pageId: "page-1", url: "about:blank" });
@@ -535,9 +524,6 @@ describe("Stagehand TS object wrapper", () => {
 
     expect(response).toBeInstanceOf(Response);
     expect(response?.url()).toBe("https://example.com/next");
-    expect(response?.request()).toBeInstanceOf(Request);
-    expect(response?.request()).toBe(response?.request());
-    expect(response?.request().isNavigationRequest()).toBe(true);
     expect(client.calls).toStrictEqual([
       requestCall(StagehandMethods.pageGoto, {
         pageId: "page-1",
@@ -675,7 +661,6 @@ describe("Stagehand TS object wrapper", () => {
         statusText: "OK",
         headers: {},
         fromServiceWorker: false,
-        request: navigationRequest,
       },
     };
     client.emitNotification({
@@ -686,7 +671,6 @@ describe("Stagehand TS object wrapper", () => {
     expect(received).toHaveLength(0);
     client.emitNotification({ jsonrpc: "2.0", method: "page.event", params });
     expect(received[0]).toBeInstanceOf(Response);
-    expect(received[0]!.request().url()).toBe(navigationRequest.url);
     expect(client.calls).toHaveLength(1);
     await expect(received[0]!.json()).resolves.toEqual({ ok: true });
     expect(client.calls[1]!.params).toEqual({ responseId: "response-1" });
