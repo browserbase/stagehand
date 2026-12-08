@@ -219,21 +219,33 @@ describe("AI SDK decision model creation", () => {
     ).toThrow();
   });
 
-  it("calls the provider through the runtime's fetch, with the configured key & headers", async () => {
-    vi.mocked(boundFetch).mockRejectedValue(new Error("network disabled in tests"));
-    const model = createAiSdkDecisionModel({
-      modelName: "openai/gpt-6-luna",
-      apiKey: "test-key",
-      headers: { "X-Trace": "abc" },
-    });
-    await expect(decideWithAiSdk(model, request, new AbortController().signal)).rejects.toThrow();
-    expect(boundFetch).toHaveBeenCalledOnce();
-    const [url, init] = vi.mocked(boundFetch).mock.calls[0]!;
-    expect(typeof url === "string" ? url : "").toContain("api.openai.com");
-    const headers = new Headers(init?.headers);
-    expect(headers.get("authorization")).toBe("Bearer test-key");
-    expect(headers.get("x-trace")).toBe("abc");
-    // Stagehand's element IDs are sent as they are, with no translation layer.
-    expect(typeof init?.body === "string" ? init.body : "").toContain('"1"');
-  });
+  it.each([
+    ["openai/gpt-6-luna", "api.openai.com", "authorization", "Bearer test-key"],
+    ["google/gemini-decision-1", "generativelanguage.googleapis.com", "x-goog-api-key", "test-key"],
+    ["anthropic/claude-haiku-4-5-20251001", "api.anthropic.com", "x-api-key", "test-key"],
+    ["typesafe-ai/jev-latest", "typesafe", "authorization", "Bearer test-key"],
+  ] as const)(
+    "calls %s through the runtime's fetch, with the configured key & headers",
+    async (modelName, host, authHeader, authValue) => {
+      vi.mocked(boundFetch).mockReset();
+      vi.mocked(boundFetch).mockResolvedValue(new Response("{}", { status: 400 }));
+      const model = createAiSdkDecisionModel({
+        modelName,
+        apiKey: "test-key",
+        headers: { "X-Trace": "abc", "anthropic-dangerous-direct-browser-access": "false" },
+      });
+      await expect(decideWithAiSdk(model, request, new AbortController().signal)).rejects.toThrow();
+      expect(boundFetch).toHaveBeenCalledOnce();
+      const [url, init] = vi.mocked(boundFetch).mock.calls[0]!;
+      expect(typeof url === "string" ? url : "").toContain(host);
+      const headers = new Headers(init?.headers);
+      expect(headers.get(authHeader)).toBe(authValue);
+      expect(headers.get("x-trace")).toBe("abc");
+      // Anthropic rejects browser-origin requests without this, so a user header cannot unset it.
+      expect(headers.get("anthropic-dangerous-direct-browser-access")).toBe(
+        modelName.startsWith("anthropic/") ? "true" : "false",
+      );
+      expect(typeof init?.body === "string" ? init.body : "").toContain("Save billing");
+    },
+  );
 });
