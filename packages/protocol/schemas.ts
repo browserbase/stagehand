@@ -1705,6 +1705,26 @@ export const NavigationFinishedErrorSchema = z
   })
   .meta({ id: "NavigationFinishedError" });
 
+export const RequestDescriptorSchema = z
+  .strictObject({
+    url: z.string(),
+    method: z.string(),
+    headers: z.record(z.string(), z.string()).meta({
+      description:
+        "Request headers known when the request was issued, with lowercase names. Security-related headers such as cookie may be absent.",
+    }),
+    postData: z.string().nullable().meta({
+      description: "Request body decoded as UTF-8 text, or null when Chrome did not include one",
+    }),
+    resourceType: z.string().meta({
+      description:
+        "Lowercase resource type, such as document, stylesheet, image, script, xhr, fetch, websocket, or other",
+    }),
+    isNavigationRequest: z.boolean(),
+    frameId: z.string().min(1).nullable(),
+  })
+  .meta({ id: "RequestDescriptor" });
+
 export const NavigationResponseDescriptorSchema = z
   .strictObject({
     responseId: z.string().min(1),

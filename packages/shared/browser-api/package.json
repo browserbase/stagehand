@@ -17,6 +17,7 @@
     "./schemas": "./src/schemas.ts",
     "./page": "./src/page.ts",
     "./pageScripts": "./src/pageScripts.ts",
+    "./request": "./src/request.ts",
     "./response": "./src/response.ts",
     "./webmcp": "./src/webmcp.ts"
   },
