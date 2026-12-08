@@ -179,8 +179,8 @@ class Stagehand:
                 )
         resolved_decision_model: object = decision_model
         if isinstance(decision_model, str):
-            # Left as a dict, so a bad model name is reported under `decision_model`.
-            resolved_decision_model = {
+            # Validated on its own: the create config's errors would repeat the key & headers.
+            resolved_decision_model = _models.DecisionModelConfig.model_validate({
                 "model_name": decision_model,
                 **({} if decision_model_api_key is None else {"api_key": decision_model_api_key}),
                 **(
@@ -188,7 +188,7 @@ class Stagehand:
                     if decision_model_headers is None
                     else {"headers": dict(decision_model_headers)}
                 ),
-            }
+            })
 
         values: dict[str, object] = {
             name: value

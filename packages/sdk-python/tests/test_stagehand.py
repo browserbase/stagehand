@@ -952,8 +952,22 @@ async def test_decision_model_connection_options_need_a_model_name() -> None:
             decision_model={"decide": decide},
             decision_model_headers={"X-Trace": "abc"},
         )
-    with pytest.raises(ValidationError, match="decision_model"):
-        await Stagehand.create(browser=browser, decision_model="groq/some-model")
+
+
+@pytest.mark.parametrize("model_name", ["groq/some-model", "gpt-6-luna", ""])
+async def test_invalid_decision_model_name_does_not_reveal_connection_options(
+    model_name: str,
+) -> None:
+    browser, _ = _browser_handle()
+    with pytest.raises(ValidationError, match="model_name") as raised:
+        await Stagehand.create(
+            browser=browser,
+            decision_model=model_name,
+            decision_model_api_key="secret-key",
+            decision_model_headers={"X-Auth": "secret-header"},
+        )
+    assert "secret" not in str(raised.value)
+    assert "secret" not in repr(raised.value.errors())
 
 
 @pytest.mark.parametrize("outcome", ["answered", "refused", "unknown", "error"])
