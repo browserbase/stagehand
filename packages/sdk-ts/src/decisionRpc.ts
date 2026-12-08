@@ -8,19 +8,90 @@ import type {
   DecisionChooseParams,
   DecisionChooseResult,
 } from "@browserbasehq/stagehand-protocol/types";
-import type { RPCClient, RPCRequestContext } from "./rpcClient.js";
+import type { RPCClient } from "./rpcClient.js";
+
+export type DecisionChooseInput = Omit<DecisionChooseParams, "timeoutMs">;
+export type DecisionContext = {
+  readonly requestId: number;
+  readonly signal: AbortSignal;
+  /** Remaining milliseconds, or Infinity when the operation has no deadline. */
+  remainingMs(): number;
+};
+export type DecisionChooseCallback = (
+  input: DecisionChooseInput,
+  context: DecisionContext,
+) => DecisionChooseResult | Promise<DecisionChooseResult>;
 
 export function registerDecisionHandler(
   client: RPCClient,
-  choose: (
-    params: DecisionChooseParams,
-    context: RPCRequestContext,
-  ) => DecisionChooseResult | Promise<DecisionChooseResult>,
+  choose: DecisionChooseCallback,
 ): () => void {
-  return client.onRequest(StagehandMethods.decisionChoose, async (params, context) => {
-    const resultSchema = createDecisionChooseResultSchema(params);
-    return resultSchema.parse(await choose(params, context));
+  const pending = new Map<number, AbortController>();
+  const removeRequest = client.onRequest(
+    StagehandMethods.decisionChoose,
+    async (params, context) => {
+      if (pending.has(context.requestId)) throw new Error("Decision request ID is already in use");
+      const resultSchema = createDecisionChooseResultSchema(params);
+      const { timeoutMs, ...input } = params;
+      const deadline = timeoutMs === undefined ? Infinity : performance.now() + timeoutMs;
+      const remainingMs = () => Math.max(0, deadline - performance.now());
+      const controller = new AbortController();
+      const signal = AbortSignal.any([context.signal, controller.signal]);
+      pending.set(context.requestId, controller);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let onAbort: (() => void) | undefined;
+      const check = () => {
+        if (remainingMs() === 0)
+          controller.abort(new DOMException("Decision timed out", "TimeoutError"));
+        signal.throwIfAborted();
+      };
+      const expire = () => {
+        if (remainingMs() === 0)
+          controller.abort(new DOMException("Decision timed out", "TimeoutError"));
+        else if (deadline !== Infinity)
+          timer = setTimeout(expire, Math.min(2_147_483_647, Math.ceil(remainingMs())));
+      };
+      try {
+        expire();
+        check();
+        const stopped = new Promise<never>((_, reject) => {
+          onAbort = () => reject(signal.reason);
+          signal.addEventListener("abort", onAbort, { once: true });
+        });
+        const work = Promise.resolve().then(() => {
+          check();
+          return choose(input, { requestId: context.requestId, signal, remainingMs });
+        });
+        const result = await Promise.race([work, stopped]);
+        check();
+        return resultSchema.parse(result);
+      } catch (error) {
+        check();
+        throw error;
+      } finally {
+        clearTimeout(timer);
+        if (onAbort) signal.removeEventListener("abort", onAbort);
+        pending.delete(context.requestId);
+      }
+    },
+  );
+  const removeCancellation = registerDecisionCancellation(client, ({ requestId, reason }) => {
+    pending
+      .get(requestId)
+      ?.abort(
+        new DOMException(
+          reason === "timeout" ? "Decision timed out" : "Decision cancelled",
+          reason === "timeout" ? "TimeoutError" : "AbortError",
+        ),
+      );
   });
+  return () => {
+    removeRequest();
+    removeCancellation();
+    for (const controller of pending.values())
+      controller.abort(new DOMException("Decision handler removed", "AbortError"));
+    pending.clear();
+  };
 }
 
 export function registerDecisionCancellation(

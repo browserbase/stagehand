@@ -1,3 +1,4 @@
+import type { DecisionChooseCallback } from "./decisionRpc.js";
 import { z } from "zod/v4";
 import type Browserbase from "@browserbasehq/sdk";
 import type { ClientOptions } from "@browserbasehq/sdk";
@@ -274,6 +275,15 @@ export const ClientLLMSchema = z
   })
   .meta({ id: "ClientLLM" });
 
+export const ClientDecisionModelSchema = z
+  .strictObject({
+    choose: z.custom<DecisionChooseCallback>(
+      (value) => typeof value === "function",
+      "choose must be a function",
+    ),
+  })
+  .meta({ id: "ClientDecisionModel" });
+
 export const StagehandClientLogLevelSchema = z
   .union([StagehandLogLevelSchema, z.literal("off")])
   .meta({ id: "StagehandClientLogLevel" });
@@ -306,7 +316,6 @@ export const StagehandClientCreateConfigSchema = z
     browserCdpUrl: true,
     logLevel: true,
     browser: true,
-    decisionModel: true,
   })
   .extend({
     apiKey: z.string().min(1).optional().meta({
@@ -328,6 +337,7 @@ export const StagehandClientCreateConfigSchema = z
           "Stagehand API base URL override for managed services such as Model Gateway and server-side caching",
       }),
     model: z.union([ModelConfigSchema, ClientLLMSchema]).optional(),
+    decisionModel: ClientDecisionModelSchema.optional(),
     logging: StagehandClientLoggingConfigSchema.default({
       level: "info",
       format: "pretty",
@@ -347,6 +357,7 @@ export const StagehandCreateOptionsSchema = StagehandClientCreateConfigSchema.ex
   browser: StagehandBrowserSchema,
 }).meta({ id: "StagehandCreateOptions" });
 
+export type ClientDecisionModel = z.infer<typeof ClientDecisionModelSchema>;
 export type ClientLLM = z.infer<typeof ClientLLMSchema>;
 export type StagehandClientLoggingConfig = z.input<typeof StagehandClientLoggingConfigSchema>;
 export type ResolvedStagehandClientLoggingConfig = z.output<

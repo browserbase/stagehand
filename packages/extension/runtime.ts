@@ -1,3 +1,8 @@
+import {
+  chooseWithClientDecision,
+  DecisionModelNotConfiguredError,
+  type ClientDecisionRequest,
+} from "./clients/decisionClient.js";
 import { ChainLocatorDelegate } from "./understudy/chainLocator.js";
 import type { ClientBrowserbaseRequest } from "./clients/browserbaseClient.js";
 import { DEFAULT_LOCATOR_TIMEOUT_MS } from "@browserbasehq/stagehand-protocol/schemas";
@@ -29,6 +34,8 @@ import type {
   CookieFilter,
   CookieParam,
   DomainPolicy,
+  DecisionChooseParams,
+  DecisionChooseResult,
   LLMGenerateParams,
   LLMGenerateResult,
   LoadState,
@@ -298,6 +305,7 @@ export type StagehandBrowserSessionFactory = (
 export type StagehandRuntimeAdapters = {
   browserSessionFactory?: StagehandBrowserSessionFactory;
   emitLog?: StagehandLogEmitter;
+  clientDecisionChoose?: ClientDecisionRequest;
   clientLLMGenerate?: (params: LLMGenerateParams) => Promise<LLMGenerateResult>;
   clientBrowserbaseRequest?: ClientBrowserbaseRequest;
   emitPageCDPEvent?: (notification: PageCDPEventNotification) => void;
@@ -314,6 +322,9 @@ const discardPageCDPEvent = (): void => {};
 const unavailableClientBrowserbase = async (): Promise<never> => {
   throw new Error("The connected SDK did not register a Browserbase transport");
 };
+const unavailableClientDecision = async (): Promise<never> => {
+  throw new DecisionModelNotConfiguredError();
+};
 const unavailableClientLLM = async (): Promise<never> => {
   throw new Error("The connected SDK did not register a client-side LLM");
 };
@@ -326,6 +337,7 @@ export function createStagehandRuntime(
     {
       browserSessionFactory: adapters.browserSessionFactory ?? defaultBrowserSessionFactory,
       emitLog: adapters.emitLog ?? discardLog,
+      clientDecisionChoose: adapters.clientDecisionChoose ?? unavailableClientDecision,
       clientLLMGenerate: adapters.clientLLMGenerate ?? unavailableClientLLM,
       clientBrowserbaseRequest: adapters.clientBrowserbaseRequest ?? unavailableClientBrowserbase,
       emitPageCDPEvent: adapters.emitPageCDPEvent ?? discardPageCDPEvent,
@@ -358,6 +370,7 @@ export class StagehandRuntime {
   >();
   private browserConnectionGeneration = 0;
   private initializationInProgress = false;
+  private decisionController = new AbortController();
   private lifecycleTail = Promise.resolve();
   private stagehandInstanceClosing = false;
   private activeStagehandInstanceRequests = 0;
@@ -378,6 +391,7 @@ export class StagehandRuntime {
     params: { cdpUrl: string },
     bootstrapLogger?: StagehandLogger,
   ): Promise<void> {
+    this.decisionController.abort(new Error("Browser connection replaced"));
     const { cdpUrl } = params;
     const generation = ++this.browserConnectionGeneration;
     if (this.browserSession && !this.pendingBrowserSessionCleanup.has(this.browserSession)) {
@@ -403,6 +417,7 @@ export class StagehandRuntime {
   }
 
   async disconnectBrowser(): Promise<void> {
+    this.decisionController.abort(new Error("Browser disconnected"));
     this.browserConnectionGeneration += 1;
     if (this.browserSession && !this.pendingBrowserSessionCleanup.has(this.browserSession)) {
       this.pendingBrowserSessionCleanup.set(this.browserSession, undefined);
@@ -485,6 +500,7 @@ export class StagehandRuntime {
           },
         );
         await this.tracing.configure(params.telemetry, params.clientInfo);
+        this.decisionController = new AbortController();
         this.state.setState(
           StagehandRuntimeStateSchema.parse({
             status: "initialized",
@@ -511,6 +527,25 @@ export class StagehandRuntime {
     const browserSession = this.browserSession;
     if (!browserSession?.runWithTelemetryContext) return await run();
     return await browserSession.runWithTelemetryContext(scope, logger, run);
+  }
+
+  async chooseDecision(
+    input: Omit<DecisionChooseParams, "timeoutMs">,
+    progress: Progress,
+    signal?: AbortSignal,
+  ): Promise<DecisionChooseResult> {
+    const state = this.state.getState();
+    if (state.status !== "initialized" || !state.initParams.decisionModel) {
+      throw new DecisionModelNotConfiguredError();
+    }
+    return chooseWithClientDecision(
+      this.adapters.clientDecisionChoose,
+      input,
+      progress,
+      signal
+        ? AbortSignal.any([this.decisionController.signal, signal])
+        : this.decisionController.signal,
+    );
   }
 
   async generateLlm(input: LLMGenerateParams): Promise<LLMGenerateResult> {
@@ -1089,6 +1124,7 @@ export class StagehandRuntime {
   }
 
   async close(): Promise<void> {
+    this.decisionController.abort(new Error("Stagehand closed"));
     await this.enqueueLifecycle(async () => {
       this.clearStagehandInstance();
       await this.disconnectBrowser();
@@ -1100,6 +1136,7 @@ export class StagehandRuntime {
     if (this.stagehandInstanceDisposal) return await this.stagehandInstanceDisposal;
 
     this.stagehandInstanceClosing = true;
+    this.decisionController.abort(new Error("Stagehand instance disposed"));
     const disposal = this.enqueueLifecycle(async () => {
       this.disposeAllPageEventSubscriptions();
       await this.waitForStagehandInstanceRequests();
@@ -1133,6 +1170,7 @@ export class StagehandRuntime {
   }
 
   private clearStagehandInstance(): void {
+    this.decisionController.abort(new Error("Stagehand instance cleared"));
     this.disposeAllPageEventSubscriptions();
     this.pagesById.clear();
     this.responseHandles.clear();

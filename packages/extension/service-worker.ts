@@ -1,3 +1,4 @@
+import { requestDecision } from "./clients/decisionClient.js";
 import { requestBrowserbase } from "./clients/browserbaseClient.js";
 import {
   STAGEHAND_SEND_TO_HOST_BINDING,
@@ -104,6 +105,10 @@ export function startStagehandServiceWorker(
       clientBrowserbaseRequest: async (params, signal) => {
         if (!rpcClient) throw new Error("Stagehand RPC client is not connected");
         return await requestBrowserbase(rpcClient, params, signal);
+      },
+      clientDecisionChoose: async (params, signal) => {
+        if (!rpcClient) throw new Error("Stagehand RPC client is not connected");
+        return await requestDecision(rpcClient, params, signal);
       },
       clientLLMGenerate: async (params) => {
         if (!rpcClient) throw new Error("Stagehand RPC client is not connected");

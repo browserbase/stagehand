@@ -128,6 +128,7 @@ export {
   BrowserbaseSearchOptionsSchema,
   BrowserbaseSearchResultSchema,
   ClientLLMSchema,
+  ClientDecisionModelSchema,
   LocalBrowserConnectOptionsSchema,
   LocalBrowserLaunchOptionsSchema,
   StagehandClientLogFormatSchema,
@@ -140,6 +141,7 @@ export {
   WebMCPResultOptionsSchema,
   WebMCPToolsOptionsSchema,
   type ClientLLM,
+  type ClientDecisionModel,
   type ResolvedStagehandClientLoggingConfig,
   type StagehandClientActOptions,
   type StagehandClientExtractOptions,
@@ -154,3 +156,16 @@ export {
 } from "./clientSchemas.js";
 
 export { getExtensionArchive } from "./extensionAssets.js";
+
+export type {
+  DecisionChooseInput,
+  DecisionChooseCallback,
+  DecisionContext,
+} from "./decisionRpc.js";
+export type {
+  DecisionChoice,
+  DecisionChooseResult,
+  DecisionAnsweredResult,
+  DecisionRefusedResult,
+  DecisionUsage,
+} from "@browserbasehq/stagehand-protocol/types";

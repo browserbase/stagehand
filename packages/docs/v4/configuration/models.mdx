@@ -1688,6 +1688,118 @@ defer func() { err = errors.Join(err, client.Close(ctx)) }()
 
 ---
 
+## Decision model callbacks
+
+Configure `decisionModel: { choose }` in TypeScript or `decision_model={"choose": callback}`
+in Python to answer questions with one of the supplied choices.
+
+### Request and result
+
+Stagehand supplies the question. Your callback translates it into one provider request
+and translates the model's response back. Provider clients, model settings, and credentials
+stay in your application process.
+
+| Request field | Meaning |
+| --- | --- |
+| `input` | The user's request. |
+| `instructions` | The task the model should answer. |
+| `choices` | A nonempty collection of `{ id, description }` entries with unique IDs. |
+
+After calling your model, your `choose` callback returns one of two results:
+
+| Outcome | TypeScript | Python |
+| --- | --- | --- |
+| The model selected a choice | `{ status: "answered", id: "choice-1" }` | `DecisionAnsweredResult(status="answered", id="choice-1")` |
+| The model declined to answer | `{ status: "refused" }` | `DecisionRefusedResult(status="refused")` |
+
+For an `answered` result, set `id` to the selected entry's ID from `choices`.
+If the supplied choices include a “none of these” option and the model selects it,
+return `answered` with that option's ID. Use `refused` only when the model declines
+to answer the question.
+
+Either result can also include metadata from your provider:
+
+- `usage`: token counts, such as `inputTokens` and `outputTokens`. The other supported
+  fields are `totalTokens`, `reasoningTokens`, and `cachedInputTokens`. In Python,
+  use `DecisionUsage` with snake_case field names, such as `input_tokens`.
+- `diagnostics`: a JSON object for additional provider details. Stagehand preserves
+  its keys as supplied.
+
+Include only the metadata your provider supplies; omit unavailable fields.
+
+### Register a callback
+
+These examples assume you already have a `browser`. The `callProvider` / `call_provider`
+helper is your own code: it calls your model and returns an `answered` or `refused`
+result as described above.
+
+<Tabs>
+<Tab title="TypeScript">
+
+```typescript
+import { Stagehand } from "@browserbasehq/stagehand";
+
+const stagehand = await Stagehand.create({
+  browser,
+  decisionModel: {
+    async choose(request, context) {
+      return callProvider(request, { signal: context.signal });
+    },
+  },
+});
+```
+
+`choose` may return a result directly or a promise. Its `DecisionContext` supplies
+`requestId`, an `AbortSignal`, and `remainingMs()`. The latter returns the remaining
+budget in milliseconds, or `Infinity` when there is no deadline.
+
+</Tab>
+<Tab title="Python">
+
+```python
+from stagehand import Stagehand, DecisionChooseInput, DecisionContext
+
+async def choose(request: DecisionChooseInput, context: DecisionContext):
+    return await call_provider(request)
+
+stagehand = await Stagehand.create(
+    browser=browser,
+    decision_model={"choose": choose},
+)
+```
+
+`choose` may return a result directly or an awaitable. Its `DecisionContext` supplies
+`request_id` and `remaining_ms()`, which returns milliseconds or `float("inf")`.
+Cancellation is delivered to the callback task as `asyncio.CancelledError`. Allow it
+to propagate, and use `finally` for provider cleanup. Use an asynchronous provider
+client so a blocking call does not prevent cancellation or deadline handling.
+
+</Tab>
+</Tabs>
+
+Call `await stagehand.close()` when
+finished, and close the caller-owned browser separately.
+
+### Deadlines and failures
+
+The callback receives the remaining budget of the operation that requested the decision;
+starting inference does not give that operation a new timeout. Use `remainingMs()` /
+`remaining_ms()` to set your provider client's timeout, converting milliseconds to seconds
+if its API requires it. Cancellation, expiry, disconnect, or disposal stops waiting for the callback. Concurrent requests have separate
+identities and cancellation. A provider may continue working if it ignores cancellation,
+but its late result cannot resume the abandoned operation.
+
+Throw or raise provider, network, and malformed-response errors. Do not turn them into
+refusal or a “none of these” answer. Stagehand validates returned IDs and result shapes,
+and does not automatically retry inference or switch providers. An internal decision
+request without configured callback support fails with a missing-configuration error.
+
+Stagehand does not impose a fixed provider choice limit or split oversized questions
+into a tournament. If your provider cannot accept the supplied choices, raise a clear
+size-limit error without silently dropping choices or truncating descriptions.
+
+---
+
 ## Troubleshooting
 
 <AccordionGroup>

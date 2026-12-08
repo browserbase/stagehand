@@ -14,6 +14,7 @@ from ._generated.models import (
     LLMStructuredGenerateResult,
     StagehandLog,
 )
+from .decision import DecisionChooseCallback
 
 LLMGenerateInput = LLMStructuredGenerateParams | LLMMessageGenerateParams
 LLMGenerateOutput = LLMStructuredGenerateResult | LLMMessageGenerateResult
@@ -91,6 +92,10 @@ class BrowserbaseConnectOptions(TypedDict):
     """Deprecated and ignored. Omit this field; Stagehand discovers the extension automatically."""
 
 
+class ClientDecisionModel(TypedDict):
+    choose: DecisionChooseCallback
+
+
 class ClientLLM(TypedDict):
     generate: LLMGenerateCallback
 
@@ -105,6 +110,7 @@ class StagehandClientCreateConfig(TypedDict, total=False):
     api_key: str
     api_url: str
     model: ModelConfig | ClientLLM
+    decision_model: ClientDecisionModel
     telemetry: TelemetryConfig
     system_prompt: str
     self_heal: bool
@@ -119,6 +125,7 @@ __all__ = [
     "Cache",
     "CacheOptions",
     "ClientLLM",
+    "ClientDecisionModel",
     "LLMGenerateCallback",
     "LLMGenerateInput",
     "LLMGenerateOutput",
