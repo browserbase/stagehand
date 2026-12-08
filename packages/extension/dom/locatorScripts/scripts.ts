@@ -86,6 +86,130 @@ export function dispatchDomClick(this: Element, options?: ClickEventOptions): vo
   }
 }
 
+/**
+ * `fx` / `fy` are fractions (0–1) of the element's `getBoundingClientRect()`
+ * at the scroll position {@link findClickablePoint} left the page in.
+ */
+export type ClickablePointResult =
+  | { status: "ok"; fx: number; fy: number }
+  | { status: "covered"; coveredBy: string | null };
+
+/**
+ * Find a point on the element that a pointer click would actually reach,
+ * scrolling the element if something (a fixed header, a banner) covers it.
+ *
+ * Points come from the element's fragments (`getClientRects()`), not its
+ * bounding rect: a wrapped inline element has one fragment per line, and the
+ * center of its bounding rect can fall outside all of them.
+ *
+ * Centers are tried before off-center points because for sliders, canvases
+ * and maps the position matters. A hit on one of the element's `<label>`s
+ * counts, since custom checkboxes often hide the native input under its label.
+ *
+ * Returns null if the element can't be measured. Must stay self-contained: it
+ * is sent to the page as `toString()`.
+ */
+export function findClickablePoint(this: Element): ClickablePointResult | null {
+  try {
+    const el = this as Element;
+    if (!el.isConnected) return null;
+
+    const root = el.getRootNode() as Document | ShadowRoot;
+    if (typeof root.elementFromPoint !== "function") return null;
+
+    const labels: Element[] = Array.from((el as HTMLInputElement).labels ?? []);
+
+    const reaches = (hit: Element | null): boolean => {
+      if (!hit) return false;
+      for (let n: Node | null = hit; n;) {
+        if (n === el) return true;
+        n = n.parentNode ?? (n as ShadowRoot).host ?? null;
+      }
+      return labels.some((label) => label === hit || label.contains(hit));
+    };
+
+    type Layout = { bounds: DOMRect; fragments: DOMRect[] };
+    const measure = (): Layout | null => {
+      const bounds = el.getBoundingClientRect();
+      if (!(bounds.width > 0 && bounds.height > 0)) return null;
+      const fragments = Array.from(el.getClientRects()).filter(
+        (rect) => rect.width > 0 && rect.height > 0,
+      );
+      return { bounds, fragments: fragments.length > 0 ? fragments : [bounds] };
+    };
+
+    type Point = readonly [number, number];
+    const pointIn = (rect: DOMRect, fx: number, fy: number): Point => [
+      rect.left + rect.width * fx,
+      rect.top + rect.height * fy,
+    ];
+    const primaryPoint = (layout: Layout): Point => pointIn(layout.fragments[0], 0.5, 0.5);
+
+    const tryPoint = (layout: Layout, [x, y]: Point): ClickablePointResult | null =>
+      reaches(root.elementFromPoint(x, y))
+        ? {
+            status: "ok",
+            fx: (x - layout.bounds.left) / layout.bounds.width,
+            fy: (y - layout.bounds.top) / layout.bounds.height,
+          }
+        : null;
+
+    type Block = "center" | "end" | "start";
+    // Instant, so a smooth-scrolling page is measured after the scroll finishes.
+    const scrollTo = (block: Block) =>
+      el.scrollIntoView({ block, inline: block, behavior: "instant" });
+
+    const scrolls: Array<Block | null> = [null, "center", "end", "start"];
+    for (const block of scrolls) {
+      if (block) scrollTo(block);
+      const layout = measure();
+      if (!layout) return null;
+      const found = tryPoint(layout, primaryPoint(layout));
+      if (found) return found;
+    }
+
+    // The original scroll position is gone by now, so retry the alternatives only.
+    const offCenter: Array<readonly [number, number]> = [
+      [0.5, 0.25],
+      [0.5, 0.75],
+      [0.25, 0.5],
+      [0.75, 0.5],
+      [0.25, 0.25],
+      [0.75, 0.25],
+      [0.25, 0.75],
+      [0.75, 0.75],
+    ];
+    for (const block of ["center", "end", "start"] as const) {
+      scrollTo(block);
+      const layout = measure();
+      if (!layout) return null;
+      const [first, ...rest] = layout.fragments;
+      const points = [
+        ...offCenter.map(([fx, fy]) => pointIn(first, fx, fy)),
+        ...rest.map((fragment) => pointIn(fragment, 0.5, 0.5)),
+      ];
+      for (const point of points) {
+        const found = tryPoint(layout, point);
+        if (found) return found;
+      }
+    }
+
+    // Centered is the likeliest spot for the caller's fallback click to work.
+    scrollTo("center");
+    const layout = measure();
+    const top = layout ? root.elementFromPoint(...primaryPoint(layout)) : null;
+    let coveredBy: string | null = null;
+    if (top) {
+      const tag = top.tagName.toLowerCase();
+      const cls = typeof top.className === "string" ? top.className.trim().split(/\s+/)[0] : "";
+      coveredBy = top.id ? `${tag}#${top.id}` : cls ? `${tag}.${cls}` : tag;
+    }
+    return { status: "covered", coveredBy };
+  } catch {
+    return null;
+  }
+}
+
 export function scrollElementToPercent(this: Element, percent: number | string): boolean {
   const normalize = (value: unknown): number => {
     if (typeof value === "number" && Number.isFinite(value)) return value;
