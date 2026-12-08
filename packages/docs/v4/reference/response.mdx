@@ -77,7 +77,7 @@ Header lookup is case-insensitive. `headerValue()` joins duplicate values with `
 response.request(): Promise<Request | null>
 ```
 
-`request()` returns the [Request](#request) that produced this response. For a redirect chain, this is the final request in the chain. Stagehand fetches it once per response and returns the same object on later calls. It resolves to `null` when the browser never reported the request. Runtimes older than this SDK don't support `request()`; it rejects with an error that says so, while the rest of the response keeps working.
+`request()` returns the [Request](#request) that produced this response. For a redirect chain, this is the final request in the chain. Stagehand fetches it once per response and returns the same object on later calls. It resolves to `null` when the request is unavailable: the browser never reported it, Stagehand stopped tracking it because more than 5,000 requests were waiting for headers, or Stagehand could not match it to this response unambiguously. Runtimes older than this SDK don't support `request()`; it rejects with an error that says so, while the rest of the response keeps working.
 
 ## Body and completion
 
@@ -178,7 +178,7 @@ Header lookup is case-insensitive. `header_value()` joins duplicate values with 
 await response.request() -> Request | None
 ```
 
-`request()` returns the [Request](#request) that produced this response. For a redirect chain, this is the final request in the chain. Stagehand fetches it once per response and returns the same object on later calls. It returns `None` when the browser never reported the request. Runtimes older than this SDK don't support `request()`; it raises a `RuntimeError` that says so, while the rest of the response keeps working.
+`request()` returns the [Request](#request) that produced this response. For a redirect chain, this is the final request in the chain. Stagehand fetches it once per response and returns the same object on later calls. It returns `None` when the request is unavailable: the browser never reported it, Stagehand stopped tracking it because more than 5,000 requests were waiting for headers, or Stagehand could not match it to this response unambiguously. Runtimes older than this SDK don't support `request()`; it raises a `RuntimeError` that says so, while the rest of the response keeps working.
 
 ## Body and completion
 

@@ -2950,7 +2950,7 @@ class ResponseRequestResult(WireModel):
         validate_by_name=True,
     )
     request: Optional[RequestDescriptor]
-    """The request that produced this response, or null when the browser never reported it"""
+    """The request that produced this response, or null when it is unavailable: never reported, dropped after more than 5,000 requests were pending without headers, or not correlated unambiguously"""
 
 
 class ResponseSecurityDetailsResult(WireModel):

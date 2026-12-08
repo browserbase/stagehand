@@ -42,6 +42,7 @@ from stagehand._generated.models import (
     PageWebMCPInvokeToolParams,
     PageWebMCPToolsParams,
     PageWebMCPToolsResult,
+    ResponseIdParams,
     SnapshotResult,
     WebMCPInvocationDescriptor,
     WebMCPResultOptions,
@@ -83,6 +84,17 @@ async def test_page_navigation_uses_generated_wire_models_and_updates_the_page_r
             ),
         ),
         "page.title": "Example Domain",
+        "response.request": {
+            "request": {
+                "url": "https://example.com",
+                "method": "GET",
+                "headers": {"accept": "text/html"},
+                "post_data": None,
+                "resource_type": "document",
+                "is_navigation_request": True,
+                "frame_id": "frame-1",
+            }
+        },
     })
     page = Page(cast(RPCClient, recording), PageRef(page_id="page-1"))
 
@@ -105,6 +117,15 @@ async def test_page_navigation_uses_generated_wire_models_and_updates_the_page_r
         "options": {"wait_until": "domcontentloaded", "timeout": 5_000},
     })
     assert result_model is PageNavigationResult
+
+    request = await returned.request()
+    assert request is not None
+    assert request.url == returned.url
+    assert request.is_navigation_request is True
+    assert request.resource_type == "document"
+    assert await returned.request() is request
+    method, params, _ = recording.calls[-1]
+    assert (method, params) == ("response.request", ResponseIdParams(response_id="response-1"))
 
 
 @pytest.mark.parametrize(

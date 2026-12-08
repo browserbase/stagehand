@@ -270,6 +270,26 @@ describe("page request events", () => {
       response: { url: "https://child.test/next", status: 200, statusText: "OK", headers: {} },
     });
     expect(responses[1]!.request).toBeNull();
+
+    const sibling = new Session("sibling");
+    page.adoptOopifSession(sibling as unknown as CDPSessionLike, "sibling-frame");
+    for (const parent of [session, sibling]) {
+      request(parent, {
+        requestId: "ambiguous",
+        loaderId: "ambiguous",
+        frameId: "child-frame",
+        type: "Document",
+        request: { url: "https://child.test/ambiguous", method: "GET", postData: undefined },
+      });
+    }
+    child.emit("Network.responseReceived", {
+      requestId: "ambiguous",
+      loaderId: "ambiguous",
+      frameId: "child-frame",
+      type: "Document",
+      response: { url: "https://child.test/ambiguous", status: 200, statusText: "OK", headers: {} },
+    });
+    expect(responses[2]!.request).toBeNull();
     page.dispose();
   });
 
