@@ -390,6 +390,30 @@ await subscription.unsubscribe();
   A subscription handle whose `unsubscribe()` method stops delivery.
 </ResponseField>
 
+## onRequest()
+
+Subscribe to future network requests from this page and its child frames. The callback
+receives a [Request](/v4/reference/response#request) when the browser issues the request, once per
+request. Each redirect hop is delivered as a separate request. Subscriptions remain active
+across navigation and do not replay earlier requests. Callbacks observe requests and cannot
+modify or block them. Async callbacks may overlap.
+
+```typescript
+const subscription = await page.onRequest((request) => {
+  if (request.resourceType() === "fetch" && request.method() === "POST") {
+    console.log(request.url(), request.postDataJSON());
+  }
+});
+await subscription.unsubscribe();
+```
+
+<ParamField path="listener" type="RequestListener">
+  A callback with the signature `(request: Request) => unknown`.
+</ParamField>
+<ResponseField name="result" type="Promise<CDPSubscription>">
+  A subscription handle whose `unsubscribe()` method stops future callbacks.
+</ResponseField>
+
 ## onResponse()
 
 Subscribe to future network responses from this page and its child frames. The callback
@@ -1416,6 +1440,30 @@ await subscription.unsubscribe()
 
 <ResponseField name="result" type="CDPSubscription">
   A subscription handle whose `unsubscribe()` method stops delivery.
+</ResponseField>
+
+## on_request()
+
+Subscribe to future network requests from this page and its child frames. The callback
+receives a [Request](/v4/reference/response#request) when the browser issues the request, once per
+request. Each redirect hop is delivered as a separate request. Subscriptions remain active
+across navigation and do not replay previous requests. Callbacks observe requests and cannot
+modify or block them.
+
+```python
+def handle_request(request):
+    if request.resource_type == "fetch" and request.method == "POST":
+        print(request.url, request.post_data_json)
+
+subscription = await page.on_request(handle_request)
+await subscription.unsubscribe()
+```
+
+<ParamField path="listener" type="RequestListener">
+  A synchronous or asynchronous callback accepting a `Request`.
+</ParamField>
+<ResponseField name="result" type="CDPSubscription">
+  A subscription whose `unsubscribe()` method stops future callbacks.
 </ResponseField>
 
 ## on_response()
