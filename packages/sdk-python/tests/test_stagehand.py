@@ -5,7 +5,7 @@ import importlib
 import inspect
 import json
 from collections.abc import Awaitable, Callable
-from typing import TypeVar, assert_type, cast, overload
+from typing import Any, TypeVar, assert_type, cast, overload
 
 import pytest
 from pydantic import BaseModel, RootModel, StrictInt, ValidationError
@@ -952,6 +952,17 @@ async def test_decision_model_connection_options_need_a_model_name() -> None:
             decision_model={"decide": decide},
             decision_model_headers={"X-Trace": "abc"},
         )
+
+
+@pytest.mark.parametrize("model_name", ["openai/gpt-6-luna", "groq/some-model"])
+async def test_decision_model_config_dict_is_rejected_without_revealing_its_key(
+    model_name: str,
+) -> None:
+    browser, _ = _browser_handle()
+    config = {"model_name": model_name, "api_key": "secret-key"}
+    with pytest.raises(TypeError, match="takes a model name string") as raised:
+        await Stagehand.create(browser=browser, decision_model=cast(Any, config))
+    assert "secret" not in str(raised.value)
 
 
 @pytest.mark.parametrize("model_name", ["groq/some-model", "gpt-6-luna", ""])

@@ -169,6 +169,11 @@ class Stagehand:
         else:
             resolved_model = None
 
+        if isinstance(decision_model, Mapping) and "model_name" in decision_model:
+            raise TypeError(
+                "decision_model takes a model name string; pass its connection options as "
+                "decision_model_api_key & decision_model_headers"
+            )
         decision_connection_options = (decision_model_api_key, decision_model_headers)
         if any(value is not None for value in decision_connection_options):
             if decision_model is None:
