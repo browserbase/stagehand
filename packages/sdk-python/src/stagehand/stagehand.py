@@ -21,6 +21,7 @@ from ._generated.models import (
     CallbackBatchOptions,
     CallbackBatchParams,
     CallbackBatchResult,
+    ClientDecisionModelReference,
     ClientModelReference,
     EmptyParams,
     ExtractOptions,
@@ -61,7 +62,13 @@ from .client_models import (
     _ExtractWireResult,
     _model_config,
 )
-from .client_types import Cache, LLMGenerateCallback, StagehandClientLoggingConfig
+from .client_types import (
+    Cache,
+    ClientDecisionModel,
+    LLMGenerateCallback,
+    StagehandClientLoggingConfig,
+)
+from .decision_rpc import register_decision_handler
 from .locator import Locator
 from .page import Page
 from .rpc_client import RPCClient, RPCError
@@ -110,6 +117,7 @@ class Stagehand:
         self._create_config = create_config
         self._rpc_client: RPCClient | None = None
         self._remove_notification_listener: Callable[[], None] | None = None
+        self._remove_client_decision_handler: Callable[[], None] | None = None
         self._remove_client_llm_handler: Callable[[], None] | None = None
         self._initialized = False
         self._remove_browserbase_transport: Callable[[], Awaitable[None]] | None = None
@@ -124,6 +132,7 @@ class Stagehand:
         api_key: str | None = None,
         api_url: str | None = None,
         model: str | LLMGenerateCallback | None = None,
+        decision_model: ClientDecisionModel | None = None,
         model_api_key: str | None = None,
         model_headers: Mapping[str, str] | None = None,
         telemetry: TelemetryConfig | None = None,
@@ -162,6 +171,7 @@ class Stagehand:
             name: value
             for name, value in (
                 ("api_key", api_key),
+                ("decision_model", decision_model),
                 ("api_url", api_url),
                 ("system_prompt", system_prompt),
                 ("self_heal", self_heal),
@@ -282,6 +292,11 @@ class Stagehand:
                 LLMGenerateParams,
                 LLMGenerateResult,
                 generate,
+            )
+
+        if self._create_config.decision_model is not None:
+            self._remove_client_decision_handler = register_decision_handler(
+                rpc_client, self._create_config.decision_model.decide
             )
 
         init_params = self._worker_init_params(
@@ -511,13 +526,20 @@ class Stagehand:
         if browser_cdp_url is None:
             raise RuntimeError("The browser CDP WebSocket URL is unavailable")
         values = self._create_config.model_dump(
-            exclude={"logging", "model", "api_key", "api_url"},
+            exclude={"logging", "model", "decision_model", "api_key", "api_url"},
             exclude_unset=True,
         )
         if isinstance(self._create_config.model, _client_models.ClientLLM):
             values["model"] = ClientModelReference(source="client")
         elif self._create_config.model is not None:
             values["model"] = self._create_config.model
+        if self._create_config.decision_model is not None:
+            values["decision_model"] = ClientDecisionModelReference.model_validate({
+                "source": "client",
+                **self._create_config.decision_model.model_dump(
+                    exclude={"decide"}, exclude_unset=True
+                ),
+            })
         values["protocol_version"] = STAGEHAND_PROTOCOL_VERSION
         values["client_info"] = STAGEHAND_SDK_CLIENT_INFO
         values["browser_cdp_url"] = browser_cdp_url
@@ -550,6 +572,9 @@ class Stagehand:
             dispose = self._remove_browserbase_transport
             self._remove_browserbase_transport = None
             await dispose()
+        if self._remove_client_decision_handler is not None:
+            self._remove_client_decision_handler()
+            self._remove_client_decision_handler = None
         if self._remove_client_llm_handler is not None:
             self._remove_client_llm_handler()
             self._remove_client_llm_handler = None

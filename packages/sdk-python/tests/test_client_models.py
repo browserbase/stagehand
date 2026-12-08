@@ -83,6 +83,7 @@ def _normalized_type(annotation: object) -> object:
         ("BrowserbaseConnectOptions", "BrowserbaseConnectOptions"),
         ("CacheOptions", "CacheOptions"),
         ("ClientLLM", "ClientLLM"),
+        ("ClientDecisionModel", "ClientDecisionModel"),
         ("LocalBrowserConnectOptions", "LocalBrowserConnectOptions"),
         ("LocalBrowserLaunchOptions", "LocalBrowserLaunchOptions"),
         ("LocalProxyConfig", "LocalProxyConfig"),
@@ -203,3 +204,62 @@ def test_local_connect_model_preserves_valid_header_values(value: str) -> None:
     model = client_models.LocalBrowserConnectOptions(cdp_url="https://gateway", headers=headers)
     assert model.headers == {"X-Api-Key": value}
     assert headers == {"X-Api-Key": value}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"source": "client"},
+        {"choose": lambda *_: None},
+        {"decide": "invalid"},
+        {"decide": lambda *_: None, "api_key": "secret"},
+    ],
+)
+def test_invalid_decision_configuration_is_rejected(value: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        StagehandClientCreateConfig.model_validate({"decision_model": value})
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"supports": []},
+        {"supports": ["score"]},
+        {"supports": None},
+        {"limits": None},
+        {"limits": {"max_choices": 0}},
+        {"limits": {"max_choices": 1.5}},
+        {"limits": {"max_choices": True}},
+        {"limits": {"max_choices": None}},
+        {"limits": {"max_questions": -1}},
+        {"limits": {"max_questions": float("inf")}},
+        {"limits": {"max_tokens": 1000}},
+    ],
+)
+def test_invalid_decision_capabilities_are_rejected(fields: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        client_models.ClientDecisionModel.model_validate({"decide": lambda *_: None, **fields})
+
+
+def test_decision_capabilities_default_independently_and_preserve_declared_limits() -> None:
+    first = client_models.ClientDecisionModel.model_validate({"decide": lambda *_: None})
+    second = client_models.ClientDecisionModel.model_validate({"decide": lambda *_: None})
+    assert first.supports == ["choice", "boolean"]
+    assert first.model_dump(exclude={"decide"}, exclude_unset=True) == {
+        "supports": ["choice", "boolean"]
+    }
+    first.supports.pop()
+    assert second.supports == ["choice", "boolean"]
+    configured = client_models.ClientDecisionModel.model_validate({
+        "decide": lambda *_: None,
+        "supports": ["boolean"],
+        "limits": {"max_choices": 255, "max_questions": 400},
+    })
+    assert configured.model_dump(mode="json", exclude={"decide"}, exclude_unset=True) == {
+        "supports": ["boolean"],
+        "limits": {"max_choices": 255, "max_questions": 400},
+    }
+    with pytest.raises(ValidationError):
+        configured.limits = None
+    with pytest.raises(ValidationError):
+        configured.supports = []

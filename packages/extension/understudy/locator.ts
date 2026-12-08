@@ -52,6 +52,11 @@ export class Locator {
     this.nthIndex = normalized < 0 ? -1 : normalized;
   }
 
+  /** How this locator is named in error messages. */
+  protected get description(): string {
+    return this.selector;
+  }
+
   public getFrame(): Frame {
     return this.frame;
   }
@@ -179,7 +184,7 @@ export class Locator {
           objectId,
         }),
       );
-      if (!box.model) throw new Error(`Element not visible (no box model): ${this.selector}`);
+      if (!box.model) throw new Error(`Element not visible (no box model): ${this.description}`);
       const { cx, cy } = this.centerFromBoxContent(box.model.content);
       return { x: Math.round(cx), y: Math.round(cy) };
     } finally {
@@ -316,7 +321,7 @@ export class Locator {
           objectId,
         }),
       );
-      if (!box.model) throw new Error(`Element not visible (no box model): ${this.selector}`);
+      if (!box.model) throw new Error(`Element not visible (no box model): ${this.description}`);
       const { cx, cy } = this.centerFromBoxContent(box.model.content);
 
       await runLocatorStep(progress, "dispatching mouse events", () =>
@@ -364,12 +369,12 @@ export class Locator {
           }),
         );
         if (scroll.exceptionDetails) {
-          throw new Error(`Could not center click target: ${this.selector}`);
+          throw new Error(`Could not center click target: ${this.description}`);
         }
         point = await this.resolveClickPoint(objectId, target.node.backendNodeId, progress);
       }
       if (point.interceptor !== undefined) {
-        throw new Error(`${point.interceptor} intercepts pointer events for: ${this.selector}`);
+        throw new Error(`${point.interceptor} intercepts pointer events for: ${this.description}`);
       }
       const { cx, cy } = point;
 
@@ -434,7 +439,7 @@ export class Locator {
         session.send<Protocol.Page.GetLayoutMetricsResponse>("Page.getLayoutMetrics"),
       ),
     ]);
-    if (!box.model) throw new Error(`Element not visible (no box model): ${this.selector}`);
+    if (!box.model) throw new Error(`Element not visible (no box model): ${this.description}`);
     const center = this.centerFromBoxContent(box.model.content);
     const cx = Math.floor(center.cx);
     const cy = Math.floor(center.cy);
@@ -593,7 +598,9 @@ export class Locator {
           res.exceptionDetails.exception?.description ??
           res.exceptionDetails.text ??
           "Unknown exception during locator().fill()";
-        throw new Error(`Error Filling Element with selector: ${this.selector} Reason: ${message}`);
+        throw new Error(
+          `Error Filling Element with selector: ${this.description} Reason: ${message}`,
+        );
       }
 
       const result = res.result.value as
@@ -612,8 +619,10 @@ export class Locator {
         const valueToType = typeof result?.value === "string" ? result.value : value;
 
         let prepared = false;
+        let prepareError: unknown;
+        // A target that can no longer be resolved must fail here, not fall through to the keyboard.
+        const { objectId: prepObjectId } = await this.resolveNode(progress);
         try {
-          const { objectId: prepObjectId } = await this.resolveNode(progress);
           try {
             const prepRes = await runLocatorStep(progress, "preparing text input", () =>
               session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
@@ -635,6 +644,7 @@ export class Locator {
         } catch (error) {
           progress?.throwIfStopped();
           if (progress && isCdpClosedError(error)) throw error;
+          prepareError = error;
         }
 
         if (!prepared && valueToType.length > 0) {
@@ -643,6 +653,8 @@ export class Locator {
         }
 
         if (valueToType.length === 0) {
+          // Clearing sends a bare key press, so it needs the target to have been focused.
+          if (prepareError !== undefined) throw prepareError;
           await runLocatorStep(progress, "dispatching keyboard events", () =>
             session.send<never>("Input.dispatchKeyEvent", {
               type: "keyDown",

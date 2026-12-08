@@ -13,6 +13,9 @@ import {
   BrowserbaseRequestResultSchema,
   CallbackBatchParamsSchema,
   CallbackBatchResultSchema,
+  DecisionCancelParamsSchema,
+  DecisionRequestParamsSchema,
+  DecisionRequestResultSchema,
   ContextActivePageResultSchema,
   ContextAddCookiesParamsSchema,
   ContextAddInitScriptParamsSchema,
@@ -40,6 +43,7 @@ import {
   LocatorCentroidResultSchema,
   LocatorCountResultSchema,
   LocatorParamsSchema,
+  LocatorHoverParamsSchema,
   LocatorFillParamsSchema,
   LocatorFillResultSchema,
   LocatorHighlightParamsSchema,
@@ -186,6 +190,13 @@ export const StagehandMethods = {
       opaqueKeys: ["inputSchema", "outputSchema", "input", "structuredContent", "schema"],
     },
     resultWire: { opaqueKeys: ["structuredContent"] },
+  },
+  decisionRequest: {
+    name: "decision.request",
+    params: DecisionRequestParamsSchema,
+    result: DecisionRequestResultSchema,
+    paramsWire: { preserveMapKeys: ["questions"], opaqueKeys: ["criteria"] },
+    resultWire: { preserveMapKeys: ["answers"], opaqueKeys: ["probabilities", "diagnostics"] },
   },
   contextPages: {
     name: "context.pages",
@@ -431,7 +442,7 @@ export const StagehandMethods = {
   },
   locatorHover: {
     name: "locator.hover",
-    params: LocatorParamsSchema,
+    params: LocatorHoverParamsSchema,
     result: LocatorHoverResultSchema,
   },
   locatorCount: {
@@ -558,6 +569,11 @@ export const StagehandRpcRequestSchema = z
   .meta({ id: "StagehandRpcRuntimeRequest" });
 
 export const StagehandNotifications = {
+  decisionCancel: {
+    name: "decision.cancel",
+    params: DecisionCancelParamsSchema,
+    paramsWire: undefined,
+  },
   browserbaseCancel: {
     name: "browserbase.cancel",
     params: BrowserbaseCancelParamsSchema,

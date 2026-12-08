@@ -178,6 +178,26 @@ function deferred() {
   return { promise, resolve };
 }
 
+it("names the locator description when a native click has no box", async () => {
+  const { frame, send } = createLocator();
+  class DescribedLocator extends Locator {
+    protected override get description(): string {
+      return "Save the settings";
+    }
+  }
+  const locator = new DescribedLocator(frame, "button");
+  vi.spyOn(locator, "resolveNode").mockResolvedValue({ objectId: "node", nodeId: 1 });
+  const respond = send.getMockImplementation()!;
+  send.mockImplementation((method, params) =>
+    method === "DOM.getBoxModel" ? Promise.resolve({}) : respond(method, params),
+  );
+
+  await expect(locator.click()).rejects.toThrow(
+    "Element not visible (no box model): Save the settings",
+  );
+  expect(send.mock.calls.map(([method]) => method)).not.toContain("Input.dispatchMouseEvent");
+});
+
 describe("locator action deadlines", () => {
   const contexts: Progress[] = [];
   const createProgress = (timeout = 100, name = "action") => {
@@ -516,6 +536,37 @@ describe("locator action deadlines", () => {
     if (failure === "closed") await expect(pending).rejects.toBe(closed);
     else await expect(pending).rejects.toThrow(TimeoutError);
     expect(type).not.toHaveBeenCalled();
+    expect(send.mock.calls.some(([method]) => method.startsWith("Input."))).toBe(false);
+  });
+
+  it.each(["hello", ""])(
+    "fails %j without touching the keyboard when the target cannot be resolved again",
+    async (value) => {
+      const { locator, send, resolveNode } = createFillLocator();
+      const type = vi.spyOn(locator, "type");
+      resolveNode
+        .mockResolvedValueOnce({ objectId: "node-1", nodeId: 1 })
+        .mockRejectedValueOnce(
+          new Error("Selected prompt target is no longer attached to its document"),
+        );
+      await expect(locator.fill(value, createProgress())).rejects.toThrow("no longer attached");
+      expect(type).not.toHaveBeenCalled();
+      expect(send.mock.calls.some(([method]) => method.startsWith("Input."))).toBe(false);
+    },
+  );
+
+  it("does not clear with a bare key press when preparing the target failed", async () => {
+    const { locator, send } = createFillLocator();
+    const respond = send.getMockImplementation()!;
+    send.mockImplementation(async (method, params) => {
+      if (
+        (params as { functionDeclaration?: string })?.functionDeclaration ===
+        prepareElementForTyping.toString()
+      )
+        throw new Error("preparation failed");
+      return respond(method, params);
+    });
+    await expect(locator.fill("", createProgress())).rejects.toThrow("preparation failed");
     expect(send.mock.calls.some(([method]) => method.startsWith("Input."))).toBe(false);
   });
 

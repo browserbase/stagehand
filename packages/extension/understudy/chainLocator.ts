@@ -74,7 +74,7 @@ export class ChainLocatorDelegate extends DeepLocatorDelegate {
   }
 }
 
-class TargetLocator extends Locator {
+export class TargetLocator extends Locator {
   constructor(
     frame: Frame,
     private readonly targetId: Protocol.DOM.BackendNodeId,

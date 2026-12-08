@@ -1,3 +1,5 @@
+import { LocatorRequestDescriptorSchema } from "@browserbasehq/stagehand-protocol/schemas";
+import { PromptLocator } from "./promptLocator.js";
 import { browserPlatform, type BrowserApiPlatform } from "./platform.js";
 import type {
   LoadState,
@@ -409,7 +411,11 @@ export class Page {
       pageId: this.pageId,
       options: {
         ...screenshotOptions,
-        ...(mask ? { mask: mask.map((locator) => locator.descriptor) } : {}),
+        ...(mask
+          ? {
+              mask: mask.map((locator) => LocatorRequestDescriptorSchema.parse(locator.descriptor)),
+            }
+          : {}),
       },
     });
     return await decodeCaptureResult(result.data, "screenshot", path, this.rpcClient.platform);
@@ -466,6 +472,10 @@ export class Page {
       pageId: this.pageId,
       selector,
     });
+  }
+
+  getByPrompt(prompt: string): PromptLocator {
+    return new PromptLocator(this.rpcClient, this.pageId, prompt);
   }
 
   getByText(text: string, options?: GetByTextOptions): Locator {
