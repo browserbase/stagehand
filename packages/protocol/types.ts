@@ -8,6 +8,11 @@ import type {
 import type {
   ActionSchema,
   ClientDecisionModelReferenceSchema,
+  DecisionModelConfigSchema,
+  DecisionModelNameSchema,
+  DecisionModelProviderSchema,
+  TypeSafeAiModelIdSchema,
+  TypeSafeAiModelNameSchema,
   DecisionQuestionTypeSchema,
   DecisionModelLimitsSchema,
   DecisionTextStatePartSchema,
@@ -361,6 +366,11 @@ export type ClientModelReference = z.infer<typeof ClientModelReferenceSchema>;
 export type DecisionQuestionType = z.infer<typeof DecisionQuestionTypeSchema>;
 export type DecisionModelLimits = z.infer<typeof DecisionModelLimitsSchema>;
 export type ClientDecisionModelReference = z.infer<typeof ClientDecisionModelReferenceSchema>;
+export type TypeSafeAiModelId = z.infer<typeof TypeSafeAiModelIdSchema>;
+export type TypeSafeAiModelName = z.infer<typeof TypeSafeAiModelNameSchema>;
+export type DecisionModelProvider = z.infer<typeof DecisionModelProviderSchema>;
+export type DecisionModelName = z.infer<typeof DecisionModelNameSchema>;
+export type DecisionModelConfig = z.infer<typeof DecisionModelConfigSchema>;
 export type DecisionTextStatePart = z.infer<typeof DecisionTextStatePartSchema>;
 export type DecisionStatePart = z.infer<typeof DecisionStatePartSchema>;
 export type DecisionChoiceQuestion = z.infer<typeof DecisionChoiceQuestionSchema>;

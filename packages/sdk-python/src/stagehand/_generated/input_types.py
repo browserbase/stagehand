@@ -1539,13 +1539,25 @@ class TelemetryConfig(TypedDict):
     traces: TelemetryTraces
 
 
+TypeSafeAiModelName: TypeAlias = str
+
+
+DecisionModelName: TypeAlias = OpenAIModelName | GoogleModelName | AnthropicModelName | TypeSafeAiModelName
+
+
+class DecisionModelConfig(TypedDict):
+    api_key: NotRequired[str]
+    headers: NotRequired[dict[str, str]]
+    model_name: DecisionModelName
+
+
 class StagehandInitParams(TypedDict):
     protocol_version: str
     client_info: ImplementationInfo
     browser_cdp_url: NotRequired[str]
     browserbase: NotRequired[Literal["client"]]
     browser: NotRequired[BrowserSessionMetadata]
-    decision_model: NotRequired[ClientDecisionModelReference]
+    decision_model: NotRequired[DecisionModelConfig | ClientDecisionModelReference]
     model: NotRequired[ModelConfig | ClientModelReference]
     telemetry: NotRequired[TelemetryConfig]
     log_level: NotRequired[Literal["off", "error", "warn", "info", "debug"]]

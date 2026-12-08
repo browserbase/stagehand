@@ -238,7 +238,7 @@ class StagehandClientCreateConfig(WireModel):
     api_key: Annotated[str | None, Field(min_length=1)] = None
     api_url: Annotated[WireUrl | None, Field(min_length=1)] = None
     model: ModelConfig | ClientLLM | None = None
-    decision_model: ClientDecisionModel | None = None
+    decision_model: _models.DecisionModelConfig | ClientDecisionModel | None = None
     telemetry: TelemetryConfig | None = None
     system_prompt: str | None = None
     self_heal: bool | None = None

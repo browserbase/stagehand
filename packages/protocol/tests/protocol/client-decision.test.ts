@@ -13,6 +13,7 @@ import {
   DecisionRequestMetadataSchema,
   DecisionRequestParamsSchema,
   ClientDecisionModelReferenceSchema,
+  DecisionModelConfigSchema,
   DecisionRequestResultSchema,
   StagehandInitParamsSchema,
   STAGEHAND_PROTOCOL_VERSION,
@@ -340,6 +341,53 @@ describe("client decision protocol", () => {
     expect(
       DecisionRequestResultSchema.safeParse({ ...parseGenericResult(), ...fields }).success,
     ).toBe(false);
+  });
+});
+
+describe("decision model config", () => {
+  const base = {
+    protocolVersion: STAGEHAND_PROTOCOL_VERSION,
+    clientInfo: { name: "test", version: "1" },
+  };
+
+  it.each(fixture.modelConfigs.valid)("round-trips %j, alone and at initialization", (wire) => {
+    const parsed = wireSchema(DecisionModelConfigSchema).parse(wire);
+    expect(encodeWireValue(parsed)).toEqual(wire);
+    expect(
+      StagehandInitParamsSchema.parse({ ...base, decisionModel: parsed }).decisionModel,
+    ).toEqual(parsed);
+  });
+
+  it.each(fixture.modelConfigs.invalid)("rejects %j, alone and at initialization", (wire) => {
+    expect(wireSchema(DecisionModelConfigSchema).safeParse(wire).success).toBe(false);
+    expect(
+      wireSchema(StagehandInitParamsSchema).safeParse({
+        protocol_version: STAGEHAND_PROTOCOL_VERSION,
+        client_info: base.clientInfo,
+        decision_model: wire,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("keeps a config & a callback reference apart", () => {
+    const config = { modelName: "openai/gpt-6-luna", apiKey: "key" };
+    const reference = { source: "client", supports: ["choice", "boolean"] };
+    for (const decisionModel of [config, reference])
+      expect(StagehandInitParamsSchema.parse({ ...base, decisionModel }).decisionModel).toEqual(
+        decisionModel,
+      );
+    expect(
+      StagehandInitParamsSchema.safeParse({ ...base, decisionModel: { ...config, ...reference } })
+        .success,
+    ).toBe(false);
+    // The decision model is independent of the language model, whichever form each takes.
+    expect(
+      StagehandInitParamsSchema.parse({
+        ...base,
+        decisionModel: config,
+        model: { source: "client" },
+      }),
+    ).toMatchObject({ decisionModel: config, model: { source: "client" } });
   });
 });
 

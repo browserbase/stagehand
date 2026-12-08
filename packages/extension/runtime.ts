@@ -4,6 +4,12 @@ import {
   DecisionModelNotConfiguredError,
   type ClientDecisionRequest,
 } from "./clients/decisionClient.js";
+import {
+  createAiSdkDecisionModel,
+  decideWithAiSdk,
+  supportedDecisionQuestionTypes,
+  type AiSdkDecisionModel,
+} from "./llm/aiSdkDecisionClient.js";
 import { getStagehandMethod } from "@browserbasehq/stagehand-protocol/schema-registry";
 import { resolvePromptLocator } from "./understudy/promptLocator.js";
 import type { ApcLocatorOperation } from "./understudy/annotatedPageContent/query.js";
@@ -38,8 +44,10 @@ import type {
   CookieFilter,
   CookieParam,
   DomainPolicy,
-  ClientDecisionModelReference,
+  DecisionModelConfig,
+  DecisionModelLimits,
   DecisionQuestion,
+  DecisionQuestionType,
   DecisionRequestParams,
   DecisionRequestResult,
   LLMGenerateParams,
@@ -389,6 +397,11 @@ export class StagehandRuntime {
   private browserConnectionGeneration = 0;
   private initializationInProgress = false;
   private decisionController = new AbortController();
+  /** One model per configuration; building it makes no request. */
+  private readonly configuredDecisionModels = new WeakMap<
+    DecisionModelConfig,
+    AiSdkDecisionModel
+  >();
   private lifecycleTail = Promise.resolve();
   private stagehandInstanceClosing = false;
   private activeStagehandInstanceRequests = 0;
@@ -553,7 +566,7 @@ export class StagehandRuntime {
     progress: Progress,
     signal?: AbortSignal,
   ): Promise<DecisionRequestResult> {
-    const { limits } = this.requireDecisionCapabilities(input.questions);
+    const { limits, request } = this.requireDecisionCapabilities(input.questions);
     for (const [id, question] of Object.entries(input.questions)) {
       if (
         question.type === "choice" &&
@@ -566,7 +579,7 @@ export class StagehandRuntime {
       }
     }
     return decideWithClientDecision(
-      this.adapters.clientDecisionRequest,
+      request,
       input,
       progress,
       signal
@@ -575,14 +588,39 @@ export class StagehandRuntime {
     );
   }
 
-  private requireDecisionCapabilities(
-    questions: Readonly<Record<string, Pick<DecisionQuestion, "type">>>,
-  ): ClientDecisionModelReference {
+  private decisionModel(): {
+    supports: readonly DecisionQuestionType[];
+    limits?: DecisionModelLimits;
+    request: ClientDecisionRequest;
+  } {
     const state = this.state.getState();
     if (state.status !== "initialized" || !state.initParams.decisionModel) {
       throw new DecisionModelNotConfiguredError();
     }
-    const { supports, limits } = state.initParams.decisionModel;
+    const configured = state.initParams.decisionModel;
+    if ("source" in configured)
+      return {
+        supports: configured.supports,
+        limits: configured.limits,
+        request: this.adapters.clientDecisionRequest,
+      };
+    let model = this.configuredDecisionModels.get(configured);
+    if (!model) {
+      model = createAiSdkDecisionModel(configured);
+      this.configuredDecisionModels.set(configured, model);
+    }
+    const decisionModel = model;
+    return {
+      supports: supportedDecisionQuestionTypes(decisionModel),
+      request: (params, signal) => decideWithAiSdk(decisionModel, params, signal),
+    };
+  }
+
+  private requireDecisionCapabilities(
+    questions: Readonly<Record<string, Pick<DecisionQuestion, "type">>>,
+  ): ReturnType<StagehandRuntime["decisionModel"]> {
+    const decisionModel = this.decisionModel();
+    const { supports, limits } = decisionModel;
     if (limits?.maxQuestions !== undefined && Object.keys(questions).length > limits.maxQuestions) {
       throw new DecisionModelConfigurationError(
         `Decision request has ${Object.keys(questions).length} questions, exceeding the configured decision model maxQuestions limit of ${limits.maxQuestions}`,
@@ -595,7 +633,7 @@ export class StagehandRuntime {
         );
       }
     }
-    return state.initParams.decisionModel;
+    return decisionModel;
   }
 
   /**

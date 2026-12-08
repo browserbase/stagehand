@@ -5,7 +5,7 @@ import importlib
 import inspect
 import json
 from collections.abc import Awaitable, Callable
-from typing import TypeVar, assert_type, cast, overload
+from typing import Any, TypeVar, assert_type, cast, overload
 
 import pytest
 from pydantic import BaseModel, RootModel, StrictInt, ValidationError
@@ -913,6 +913,81 @@ async def test_stagehand_prints_logs_and_calls_structured_callback(
 
     assert capsys.readouterr().err == '[stagehand] INFO Page opened {"pageId":"page-1"}\n'
     assert received == [info]
+
+
+async def test_decision_model_config_is_sent_to_the_runtime_without_a_callback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recording = _recording()
+    _install_rpc_client(monkeypatch, recording)
+    browser, _ = _browser_handle()
+
+    stagehand = await Stagehand.create(
+        browser=browser,
+        decision_model="openai/gpt-6-luna",
+        decision_model_api_key="test-key",
+        decision_model_headers={"X-Trace": "abc"},
+    )
+    params = cast(StagehandInitParams, recording.calls[0][1])
+    assert params.model_dump(mode="json", exclude_unset=True)["decision_model"] == {
+        "model_name": "openai/gpt-6-luna",
+        "api_key": "test-key",
+        "headers": {"X-Trace": "abc"},
+    }
+    assert "decision.request" not in recording.requests
+    await stagehand.close()
+
+
+async def test_decision_model_connection_options_need_a_model_name() -> None:
+    browser, _ = _browser_handle()
+
+    def decide(_: DecisionRequest, __: DecisionContext) -> DecisionResult:
+        return DecisionResult.model_validate({"answers": {}})
+
+    with pytest.raises(TypeError, match="require a model name"):
+        await Stagehand.create(browser=browser, decision_model_api_key="test-key")
+    with pytest.raises(TypeError, match="cannot be used with a decision callback"):
+        await Stagehand.create(
+            browser=browser,
+            decision_model={"decide": decide},
+            decision_model_headers={"X-Trace": "abc"},
+        )
+
+
+@pytest.mark.parametrize(
+    ("config", "named"),
+    [
+        ({"model_name": "openai/gpt-6-luna", "api_key": "secret-key"}, "api_key, model_name"),
+        ({"model_name": "groq/some-model", "api_key": "secret-key"}, "api_key, model_name"),
+        ({"api_key": "secret-key"}, "api_key"),
+        ({"headers": {"X-Auth": "secret-header"}}, "headers"),
+        ({"decide": lambda *_: None, "api_key": "secret-key"}, "api_key"),
+        ({"decide": lambda *_: None, "suports": ["secret-value"]}, "suports"),
+    ],
+)
+async def test_unexpected_decision_model_keys_are_named_without_their_values(
+    config: dict[str, object], named: str
+) -> None:
+    browser, _ = _browser_handle()
+    with pytest.raises(TypeError, match=f"does not accept {named};") as raised:
+        await Stagehand.create(browser=browser, decision_model=cast(Any, config))
+    assert "secret" not in str(raised.value)
+
+
+@pytest.mark.parametrize("model_name", ["groq/some-model", "gpt-6-luna", ""])
+async def test_invalid_decision_model_name_does_not_reveal_connection_options(
+    model_name: str,
+) -> None:
+    browser, _ = _browser_handle()
+    with pytest.raises(ValidationError, match="model_name") as raised:
+        await Stagehand.create(
+            browser=browser,
+            decision_model=model_name,
+            decision_model_api_key="secret-key",
+            decision_model_headers={"X-Auth": "secret-header"},
+        )
+    assert "secret" not in str(raised.value)
+    assert "secret" not in repr(raised.value.errors())
 
 
 @pytest.mark.parametrize("outcome", ["answered", "refused", "unknown", "error"])
