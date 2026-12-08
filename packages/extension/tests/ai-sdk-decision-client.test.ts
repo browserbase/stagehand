@@ -1,4 +1,4 @@
-import { APICallError, Experimental_DecisionRefusalError } from "ai";
+import { APICallError } from "ai";
 import { Experimental_DecisionMockModelV4 } from "ai/test";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -114,112 +114,169 @@ describe("AI SDK decision client", () => {
 
   it.each([
     ["a missing criterion", { "1": 1 }],
-    ["a sum other than one", { "1": 0.9, "2": 0.9 }],
-    ["a choice that is not the most likely", { "1": 0.1, "2": 0.9 }],
-  ])("fails on a provider distribution with %s", async (_, probabilities) => {
-    const { model } = mockModel(async () =>
-      answered({
-        answers: {
-          target: { type: "choice", choice: "1", probabilities },
-          match: { type: "boolean", probability: 0.95 },
-        },
-      }),
-    );
-    await expect(decideWithAiSdk(model, request, new AbortController().signal)).rejects.toThrow();
-  });
-
-  it("leaves out a near-tie the ai sdk accepts but stagehand's result check does not", async () => {
-    const { model } = mockModel(async () =>
-      answered({
-        answers: {
-          target: {
-            type: "choice",
-            choice: "1",
-            probabilities: { "1": 0.4999996, "2": 0.5000004 },
+    ["a value above one", { "1": 1.5, "2": 0 }],
+    ["a choice that is not the most likely", { "1": 0.4999996, "2": 0.5000004 }],
+  ])(
+    "passes on a distribution with %s for the result check to reject",
+    async (_, probabilities) => {
+      const { model } = mockModel(async () =>
+        answered({
+          answers: {
+            target: { type: "choice", choice: "1", probabilities },
+            match: { type: "boolean", probability: 0.95 },
           },
-          match: { type: "boolean", probability: 0.95 },
-        },
-      }),
-    );
-    const result = await decideWithAiSdk(model, request, new AbortController().signal);
-    expect(result.answers.target).toEqual({ type: "choice", choice: "1" });
-    expect(createDecisionRequestResultSchema(request).parse(result)).toEqual(result);
-  });
+        }),
+      );
+      const result = await decideWithAiSdk(model, request, new AbortController().signal);
+      expect(result.answers.target).toEqual({ type: "choice", choice: "1", probabilities });
+      expect(createDecisionRequestResultSchema(request).safeParse(result).success).toBe(false);
+    },
+  );
 
-  it("answers every question with a refusal when the model refuses", async () => {
+  it("keeps the other answer when the model refuses one question", async () => {
     const { model, call } = mockModel(async () =>
       answered({
         answers: {
           target: { type: "refusal" },
-          match: { type: "boolean", probability: 0.2 },
+          match: { type: "boolean", probability: 0 },
         },
       }),
     );
     const result = await decideWithAiSdk(model, request, new AbortController().signal);
-    expect(result).toEqual({
-      answers: { target: { type: "refusal" }, match: { type: "refusal" } },
+    expect(result.answers).toEqual({
+      target: { type: "refusal" },
+      match: { type: "boolean", probability: 0 },
     });
+    expect(result.usage).toEqual({ inputTokens: 120, outputTokens: 0, totalTokens: 120 });
     expect(createDecisionRequestResultSchema(request).parse(result)).toEqual(result);
     expect(call).toHaveBeenCalledOnce();
   });
 
-  it("recognizes a refusal error raised by a provider", async () => {
-    const { model } = mockModel(async () => {
-      throw new Experimental_DecisionRefusalError({
-        questionIds: ["target"],
-        provider: "test-provider",
-        modelId: "test-model",
-      });
-    });
-    expect(await decideWithAiSdk(model, request, new AbortController().signal)).toEqual({
-      answers: { target: { type: "refusal" }, match: { type: "refusal" } },
-    });
+  it("returns a refusal for every question the model refuses", async () => {
+    const { model, call } = mockModel(async () =>
+      answered({ answers: { target: { type: "refusal" }, match: { type: "refusal" } } }),
+    );
+    const result = await decideWithAiSdk(model, request, new AbortController().signal);
+    expect(result.answers).toEqual({ target: { type: "refusal" }, match: { type: "refusal" } });
+    expect(call).toHaveBeenCalledOnce();
   });
 
-  const overloaded = () =>
+  it.each([
+    ["a missing answer", { target: { type: "choice", choice: "1" } }],
+    [
+      "an answer of the wrong type",
+      { target: { type: "boolean", probability: 1 }, match: { type: "boolean", probability: 1 } },
+    ],
+  ] as const)("fails on %s", async (_, answers) => {
+    const { model } = mockModel(async () => answered({ answers }));
+    await expect(decideWithAiSdk(model, request, new AbortController().signal)).rejects.toThrow(
+      "no usable answer",
+    );
+  });
+
+  const failure = (options: { isRetryable: boolean; responseHeaders?: Record<string, string> }) =>
     new APICallError({
       message: "overloaded",
       url: "https://provider.test/decisions",
       requestBodyValues: {},
-      statusCode: 503,
-      isRetryable: true,
+      statusCode: options.isRetryable ? 503 : 400,
+      ...options,
     });
 
-  it("retries a retryable provider failure, as language model calls do", async () => {
+  async function withFakeTimers(run: () => Promise<void>) {
     vi.useFakeTimers();
     try {
+      await run();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it("retries a retryable provider failure twice, waiting 2 then 4 seconds", () =>
+    withFakeTimers(async () => {
       let attempts = 0;
       const { model, call } = mockModel(async () => {
-        if (++attempts === 1) throw overloaded();
+        if (++attempts <= 2) throw failure({ isRetryable: true });
         return answered();
       });
       const pending = decideWithAiSdk(model, request, new AbortController().signal);
-      await vi.runAllTimersAsync();
-      expect((await pending).answers.target).toMatchObject({ choice: "1" });
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(call).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
       expect(call).toHaveBeenCalledTimes(2);
-    } finally {
-      vi.useRealTimers();
-    }
+      await vi.advanceTimersByTimeAsync(3999);
+      expect(call).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect((await pending).answers.target).toMatchObject({ choice: "1" });
+      expect(call).toHaveBeenCalledTimes(3);
+    }));
+
+  it("gives up after two retries with the provider's error", () =>
+    withFakeTimers(async () => {
+      const { model, call } = mockModel(async () => {
+        throw failure({ isRetryable: true });
+      });
+      const rejected = expect(
+        decideWithAiSdk(model, request, new AbortController().signal),
+      ).rejects.toThrow("overloaded");
+      await vi.runAllTimersAsync();
+      await rejected;
+      expect(call).toHaveBeenCalledTimes(3);
+    }));
+
+  it.each([
+    ["retry-after-ms", { "Retry-After-Ms": "250" }, 250],
+    ["retry-after", { "retry-after": "3" }, 3000],
+    ["a wait too long to honor", { "retry-after": "600" }, 2000],
+  ])("waits as %s asks before retrying", (_, responseHeaders, waitMs) =>
+    withFakeTimers(async () => {
+      let attempts = 0;
+      const { model, call } = mockModel(async () => {
+        if (++attempts === 1) throw failure({ isRetryable: true, responseHeaders });
+        return answered();
+      });
+      const pending = decideWithAiSdk(model, request, new AbortController().signal);
+      await vi.advanceTimersByTimeAsync(waitMs - 1);
+      expect(call).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(call).toHaveBeenCalledTimes(2);
+    }),
+  );
+
+  it("does not retry a failure the provider marks as final", async () => {
+    const { model, call } = mockModel(async () => {
+      throw failure({ isRetryable: false });
+    });
+    await expect(decideWithAiSdk(model, request, new AbortController().signal)).rejects.toThrow(
+      "overloaded",
+    );
+    expect(call).toHaveBeenCalledOnce();
   });
 
-  it("stops retrying when the caller's signal aborts", async () => {
-    vi.useFakeTimers();
-    try {
+  it("stops retrying when the caller's signal aborts", () =>
+    withFakeTimers(async () => {
       const controller = new AbortController();
       const { model, call } = mockModel(async () => {
-        throw overloaded();
+        throw failure({ isRetryable: true });
       });
-      const pending = decideWithAiSdk(model, request, controller.signal);
-      const rejected = expect(pending).rejects.toThrow();
+      const stopped = new DOMException("Decision timed out", "TimeoutError");
+      const rejected = expect(decideWithAiSdk(model, request, controller.signal)).rejects.toBe(
+        stopped,
+      );
       await vi.advanceTimersByTimeAsync(0);
       expect(call).toHaveBeenCalledOnce();
-      controller.abort(new DOMException("Decision timed out", "TimeoutError"));
+      controller.abort(stopped);
       await rejected;
       await vi.runAllTimersAsync();
       expect(call).toHaveBeenCalledOnce();
-    } finally {
-      vi.useRealTimers();
-    }
+    }));
+
+  it("does not call the model when the signal is already aborted", async () => {
+    const { model, call } = mockModel(async () => answered());
+    const stopped = new DOMException("Decision timed out", "TimeoutError");
+    await expect(decideWithAiSdk(model, request, AbortSignal.abort(stopped))).rejects.toBe(stopped);
+    expect(call).not.toHaveBeenCalled();
   });
 
   it("stops when the caller's signal aborts", async () => {
