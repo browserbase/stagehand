@@ -105,9 +105,7 @@ export async function decideWithAiSdk(
       answers[id] = {
         type: "choice",
         choice: answer.choice,
-        ...(isCompleteDistribution(question.criteria, answer.choice, answer.probabilities)
-          ? { probabilities: answer.probabilities }
-          : {}),
+        ...(answer.probabilities ? { probabilities: answer.probabilities } : {}),
         ...(confidence === undefined ? {} : { confidence }),
       };
     } else if (answer?.type === "boolean" && question.type === "boolean") {
@@ -128,27 +126,6 @@ export async function decideWithAiSdk(
     ...(Object.keys(usage).length ? { usage } : {}),
     diagnostics: { provider: model.provider, modelId: result.response.modelId },
   };
-}
-
-/**
- * A provider's distribution is passed on only when it would satisfy Stagehand's own checks.
- * A quirk in one provider's optional output should not fail the user's action.
- */
-function isCompleteDistribution(
-  criteria: Readonly<Record<string, unknown>>,
-  choice: string,
-  probabilities: Record<string, number> | undefined,
-): probabilities is Record<string, number> {
-  if (!probabilities) return false;
-  const ids = Object.keys(criteria);
-  const scores = Object.entries(probabilities);
-  return (
-    scores.length === ids.length &&
-    ids.every((id) => Object.hasOwn(probabilities, id)) &&
-    scores.every(([, value]) => typeof value === "number" && value >= 0 && value <= 1) &&
-    Object.hasOwn(probabilities, choice) &&
-    scores.every(([, value]) => value <= probabilities[choice]!)
-  );
 }
 
 /** Providers report confidence under their own metadata key, as a map from question ID. */

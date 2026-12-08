@@ -112,6 +112,22 @@ describe("AI SDK decision client", () => {
     expect(createDecisionRequestResultSchema(request).parse(result)).toEqual(result);
   });
 
+  it.each([
+    ["a missing criterion", { "1": 1 }],
+    ["a sum other than one", { "1": 0.9, "2": 0.9 }],
+    ["a choice that is not the most likely", { "1": 0.1, "2": 0.9 }],
+  ])("fails on a provider distribution with %s", async (_, probabilities) => {
+    const { model } = mockModel(async () =>
+      answered({
+        answers: {
+          target: { type: "choice", choice: "1", probabilities },
+          match: { type: "boolean", probability: 0.95 },
+        },
+      }),
+    );
+    await expect(decideWithAiSdk(model, request, new AbortController().signal)).rejects.toThrow();
+  });
+
   it("answers every question with a refusal when the model refuses", async () => {
     const { model, call } = mockModel(async () =>
       answered({
