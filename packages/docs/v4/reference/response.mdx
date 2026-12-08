@@ -1,6 +1,6 @@
 ---
 title: "response"
-description: "Inspect network responses and requests from page navigation and network callbacks"
+description: "Inspect network responses from page navigation and response callbacks"
 icon: "globe"
 ---
 
@@ -84,7 +84,7 @@ Body access is lazy. Each SDK call requests the body through the response handle
 
 ## Request
 
-A Request describes a network request as a snapshot taken when the request was issued. Reading it never makes an RPC call, and it stays readable after the session closes.
+A Request describes a network request. Stagehand captures it when the browser issues the request, so reading it never makes an RPC call, and it stays readable after the session closes.
 
 ```typescript
 request.url(): string
@@ -169,7 +169,7 @@ Body access is lazy. Each SDK call requests the body through the response handle
 
 ## Request
 
-A Request describes a network request as a snapshot taken when the request was issued. Reading it never makes an RPC call, and it stays readable after the session closes.
+A Request describes a network request. Stagehand captures it when the browser issues the request, so reading it never makes an RPC call, and it stays readable after the session closes.
 
 ```python
 request.url: str
