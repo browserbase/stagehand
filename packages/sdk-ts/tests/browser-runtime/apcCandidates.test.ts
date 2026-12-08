@@ -1,8 +1,13 @@
 import { trace } from "@opentelemetry/api";
+import type { LocatorChain } from "@browserbasehq/stagehand-protocol/types";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { StagehandLogger } from "../../../extension/logger.js";
+import {
+  chooseWithClientDecision,
+  type ClientDecisionRequest,
+} from "../../../extension/clients/decisionClient.js";
 import {
   queryAnnotatedPageContentCandidates,
   type ApcCandidateResult,
@@ -15,6 +20,12 @@ import type { ElementChainTarget } from "../../../extension/understudy/elementCh
 import { FrameChainResolver } from "../../../extension/understudy/frameChainResolver.js";
 import type { Page } from "../../../extension/understudy/page.js";
 import { runWithProgress } from "../../../extension/understudy/progress.js";
+import {
+  PromptTargetResolver,
+  type PromptDecision,
+  type PromptTargetRequest,
+  type PromptTargetResult,
+} from "../../../extension/understudy/promptTargetResolver.js";
 import { launchLocalBrowser } from "../../src/browser/localBrowser.js";
 import { startFixtureServer, type FixtureServer } from "../integration/_support.js";
 import { candidatePage, controlsPage, childPage, shadowPage } from "./fixtures/apcCandidates.js";
@@ -317,5 +328,272 @@ describe("scoped APC candidates in Chrome", () => {
     expect(
       result.candidates.some((candidate) => candidate.description.includes("Replacement")),
     ).toBe(false);
+  });
+
+  describe("prompt target resolution", () => {
+    const css = (value: string): LocatorChain => ({
+      steps: [{ type: "query", selector: { kind: "css", value } }],
+    });
+    const resolvePrompt = (
+      choose: PromptDecision,
+      request: Partial<PromptTargetRequest> = {},
+      timeout = 10_000,
+    ) =>
+      runWithProgress({ name: "resolve prompt target", timeout }, (progress) =>
+        new PromptTargetResolver(page, choose).resolve(
+          { prompt: "choose the requested control", operation: "click", ...request },
+          progress,
+        ),
+      );
+    const selected = (result: PromptTargetResult) => {
+      expect(result.status).toBe("selected");
+      if (result.status !== "selected") throw new Error("Expected a selected prompt target");
+      return result.target;
+    };
+    const chooseFirst = () =>
+      vi.fn<PromptDecision>(async ({ choices }) => ({ status: "answered", id: choices[0]!.id }));
+
+    it("offers all scoped matches & selects a live target under the later section", async () => {
+      const expected = await target("#third");
+      const capture = vi.spyOn(page, "captureAnnotatedPageContent");
+      const choose = vi.fn<PromptDecision>(async ({ choices }) => ({
+        status: "answered",
+        id: choices[2]!.id,
+      }));
+      const result = await resolvePrompt(choose, {
+        prompt: "save in the last section",
+        prefix: css("section"),
+      });
+      expect(selected(result)).toEqual(expected);
+      expect(
+        await callTarget(selected(result), "function() { return [this.id, this.isConnected]; }"),
+      ).toEqual(["third", true]);
+      expect(capture).toHaveBeenCalledOnce();
+      expect(choose).toHaveBeenCalledOnce();
+      const input = choose.mock.calls[0]![0];
+      expect(input.input).toBe("save in the last section");
+      expect(input.choices).toHaveLength(4);
+      expect(
+        input.choices.slice(0, -1).every(({ description }) => description.includes("Save")),
+      ).toBe(true);
+      expect(input.choices.some(({ description }) => description.includes("Outside"))).toBe(false);
+    });
+
+    it("applies deterministic filters & indices before selecting from one candidate", async () => {
+      const choose = chooseFirst();
+      const result = await resolvePrompt(choose, {
+        prefix: {
+          steps: [
+            ...css("section").steps,
+            { type: "filter", hasText: "Save" },
+            { type: "nth", index: 1 },
+          ],
+        },
+      });
+      expect(selected(result)).toEqual(await target("#third"));
+      expect(choose).toHaveBeenCalledOnce();
+      expect(choose.mock.calls[0]![0].choices).toHaveLength(2);
+    });
+
+    it("skips inference for empty prefixes & scopes without eligible descendants", async () => {
+      const choose = chooseFirst();
+      const capture = vi.spyOn(page, "captureAnnotatedPageContent");
+      expect(await resolvePrompt(choose, { prefix: css(".missing") })).toEqual({
+        status: "no_match",
+      });
+      expect(capture).not.toHaveBeenCalled();
+      expect(await resolvePrompt(choose, { prefix: css("#first") })).toEqual({
+        status: "no_match",
+      });
+      expect(capture).toHaveBeenCalledOnce();
+      expect(choose).not.toHaveBeenCalled();
+    });
+
+    it("keeps none-of-these & refusal distinct even with one eligible candidate", async () => {
+      const choose = vi.fn<PromptDecision>(async ({ choices }) => ({
+        status: "answered",
+        id: choices.at(-1)!.id,
+      }));
+      expect(await resolvePrompt(choose, { prefix: css("#b") })).toMatchObject({
+        status: "no_match",
+        decision: { status: "answered" },
+      });
+      expect(choose.mock.calls[0]![0].choices).toHaveLength(2);
+      choose.mockResolvedValue({ status: "refused" });
+      expect(await resolvePrompt(choose, { prefix: css("#b") })).toEqual({
+        status: "refused",
+        decision: { status: "refused" },
+      });
+    });
+
+    it("uses action eligibility before sending choices to the callback", async () => {
+      await page.goto(new URL("/controls", fixture.url).href);
+      const choose = chooseFirst();
+      const result = await resolvePrompt(choose, { prefix: css("#controls"), operation: "fill" });
+      expect(selected(result)).toEqual(await target("#email"));
+      expect(choose.mock.calls[0]![0].choices).toHaveLength(2);
+      expect(choose.mock.calls[0]![0].instructions).toContain("fill action");
+      expect(JSON.stringify(choose.mock.calls[0]![0])).not.toContain("secret-");
+    });
+
+    it.each(["open", "closed"] as const)(
+      "selects live nested & slotted targets within a %s shadow root scope",
+      async (mode) => {
+        await page.goto(new URL("/shadows", fixture.url).href);
+        const choose = vi.fn<PromptDecision>(async ({ choices }) => ({
+          status: "answered",
+          id: choices.find(({ description }) => description.includes("Nested action"))!.id,
+        }));
+        const result = await resolvePrompt(choose, { prefix: css(`#${mode}`) });
+        expect(choose.mock.calls[0]![0].choices).toHaveLength(4);
+        expect(
+          await callTarget(selected(result), "function() { return [this.id, this.isConnected]; }"),
+        ).toEqual([`${mode}-nested`, true]);
+        choose.mockImplementation(async ({ choices }) => ({
+          status: "answered",
+          id: choices.find(({ description }) => description.includes("Slotted action"))!.id,
+        }));
+        const slotted = await resolvePrompt(choose, { prefix: css(`#${mode}`) });
+        expect(
+          await callTarget(selected(slotted), "function() { return [this.id, this.isConnected]; }"),
+        ).toEqual([`${mode}-slotted`, true]);
+      },
+    );
+
+    it("requires explicit frame scopes & retains identity across same-origin & nested OOPIFs", async () => {
+      await page.goto(new URL("/frames", fixture.url).href, { waitUntil: "load" });
+      const choose = chooseFirst();
+      const unscoped = await resolvePrompt(choose);
+      expect(selected(unscoped)).toEqual(await target("#main-button"));
+      expect(choose.mock.calls[0]![0].choices).toHaveLength(2);
+      const frameTargets: ElementChainTarget[] = [];
+      for (const selector of ["#same-a", "#same-b", "#cross"]) {
+        const result = await resolvePrompt(choose, { prefix: css(selector) });
+        const resolved = selected(result);
+        expect(
+          await callTarget(resolved, "function() { return [this.id, this.isConnected]; }"),
+        ).toEqual(["child-button", true]);
+        expect(choose.mock.calls.at(-1)![0].choices).toHaveLength(2);
+        frameTargets.push(resolved);
+      }
+      const [a, b, cross] = frameTargets;
+      expect(a!.frameId).not.toBe(b!.frameId);
+      expect(a!.session).toBe(page.mainSession);
+      expect(b!.session).toBe(page.mainSession);
+      expect(cross!.session).not.toBe(page.mainSession);
+      const nested = selected(
+        await resolvePrompt(choose, {
+          prefix: { steps: [...css("#cross").steps, ...css("#inner-frame").steps] },
+        }),
+      );
+      expect(nested.session).not.toBe(cross!.session);
+      expect(nested.frameId).not.toBe(cross!.frameId);
+      expect(
+        await callTarget(nested, "function() { return [this.id, this.isConnected]; }"),
+      ).toEqual(["child-button", true]);
+    });
+
+    it("keeps the original target when its attributes & position change during the decision", async () => {
+      const original = await target("#first");
+      const capture = vi.spyOn(page, "captureAnnotatedPageContent");
+      const choose = vi.fn<PromptDecision>(async ({ choices }) => {
+        await page.evaluate(() => {
+          const element = document.getElementById("first")!;
+          element.id = "renamed";
+          document.body.append(element);
+        });
+        return { status: "answered", id: choices[0]!.id };
+      });
+      const result = await resolvePrompt(choose, { prefix: css("#a") });
+      expect(selected(result)).toEqual(original);
+      expect(
+        await callTarget(selected(result), "function() { return [this.id, this.isConnected]; }"),
+      ).toEqual(["renamed", true]);
+      expect(capture).toHaveBeenCalledOnce();
+      expect(choose).toHaveBeenCalledOnce();
+    });
+
+    it("does not replace a detached target with an identical new element", async () => {
+      const original = await target("#first");
+      const capture = vi.spyOn(page, "captureAnnotatedPageContent");
+      const choose = vi.fn<PromptDecision>(async ({ choices }) => {
+        await page.evaluate(() => {
+          const element = document.getElementById("first")!;
+          Reflect.set(window, "detachedPromptTarget", element);
+          element.replaceWith(element.cloneNode(true));
+        });
+        return { status: "answered", id: choices[0]!.id };
+      });
+      const result = await resolvePrompt(choose, { prefix: css("#a") });
+      expect(selected(result)).toEqual(original);
+      expect(await callTarget(selected(result), "function() { return this.isConnected; }")).toBe(
+        false,
+      );
+      const replacement = await target("#first");
+      expect(replacement.backendNodeId).not.toBe(original.backendNodeId);
+      expect(await callTarget(replacement, "function() { return this.isConnected; }")).toBe(true);
+      expect(capture).toHaveBeenCalledOnce();
+      expect(choose).toHaveBeenCalledOnce();
+    });
+
+    it("rejects navigation during the decision without recapturing", async () => {
+      const capture = vi.spyOn(page, "captureAnnotatedPageContent");
+      const choose = vi.fn<PromptDecision>(async ({ choices }) => {
+        await page.goto(new URL("/controls", fixture.url).href);
+        return { status: "answered", id: choices[0]!.id };
+      });
+      await expect(resolvePrompt(choose)).rejects.toThrow("APC frame changed");
+      expect(capture).toHaveBeenCalledOnce();
+      expect(choose).toHaveBeenCalledOnce();
+    });
+
+    it("cancels a pending decision & ignores its late answer", async () => {
+      const controller = new AbortController();
+      const started = Promise.withResolvers<void>();
+      const answer = Promise.withResolvers<Awaited<ReturnType<PromptDecision>>>();
+      const capture = vi.spyOn(page, "captureAnnotatedPageContent");
+      const provider = vi.fn<ClientDecisionRequest>(async () => {
+        started.resolve();
+        return answer.promise;
+      });
+      const choose = vi.fn<PromptDecision>((input, progress) =>
+        chooseWithClientDecision(provider, input, progress, controller.signal),
+      );
+      const pending = resolvePrompt(choose);
+      const error = new Error("cancelled prompt decision");
+      const stopped = expect(pending).rejects.toBe(error);
+      try {
+        await Promise.race([started.promise, pending]);
+        controller.abort(error);
+        await stopped;
+        expect(provider.mock.calls[0]![1].aborted).toBe(true);
+      } finally {
+        controller.abort(error);
+        answer.resolve({
+          status: "answered",
+          id: choose.mock.calls[0]?.[0].choices[0]?.id ?? "late",
+        });
+        await stopped;
+      }
+      expect(capture).toHaveBeenCalledOnce();
+      expect(choose).toHaveBeenCalledOnce();
+    });
+
+    it("expires the original operation budget while waiting for the decision", async () => {
+      const answer = Promise.withResolvers<Awaited<ReturnType<PromptDecision>>>();
+      const capture = vi.spyOn(page, "captureAnnotatedPageContent");
+      const choose = vi.fn<PromptDecision>(() => answer.promise);
+      try {
+        await expect(resolvePrompt(choose, {}, 5_000)).rejects.toThrow("timed out");
+        expect(choose).toHaveBeenCalledOnce();
+        expect(choose.mock.calls[0]![1].signal.aborted).toBe(true);
+      } finally {
+        answer.resolve({
+          status: "answered",
+          id: choose.mock.calls[0]?.[0].choices[0]?.id ?? "late",
+        });
+      }
+      expect(capture).toHaveBeenCalledOnce();
+    });
   });
 });
