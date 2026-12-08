@@ -370,12 +370,16 @@ export class NetworkManager {
     const sid = this.sessionKey(session);
     let tracked = this.requestEvents.get(this.requestKey(sid, event.requestId));
     const childMainFrameId = this.sessions.get(sid)?.childMainFrameId;
-    if (!tracked && childMainFrameId) {
+    if (!tracked && childMainFrameId && event.type === "Document") {
       // An OOPIF document can be issued on the parent session.
-      tracked = [...this.requestEvents.values()].find(
+      const candidates = [...this.requestEvents.values()].filter(
         ({ event: request }) =>
-          request.requestId === event.requestId && request.frameId === childMainFrameId,
+          request.type === "Document" &&
+          request.requestId === event.requestId &&
+          request.loaderId === event.requestId &&
+          request.frameId === childMainFrameId,
       );
+      if (candidates.length === 1) tracked = candidates[0];
     }
     return tracked
       ? requestDescriptorFromEvent(tracked.event)

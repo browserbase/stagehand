@@ -239,6 +239,48 @@ describe("page request events", () => {
     page.dispose();
   });
 
+  it("correlates OOPIF documents with the parent request only when unambiguous", async () => {
+    const { page, session } = setup();
+    const responses: Response[] = [];
+    await page.subscribeResponse((response) => responses.push(response));
+    const child = new Session("child");
+    page.adoptOopifSession(child as unknown as CDPSessionLike, "child-frame");
+
+    request(session, {
+      requestId: "doc",
+      loaderId: "doc",
+      frameId: "child-frame",
+      type: "Document",
+      request: { url: "https://child.test/", method: "GET", postData: undefined },
+    });
+    child.emit("Network.responseReceived", {
+      requestId: "doc",
+      loaderId: "doc",
+      frameId: "child-frame",
+      type: "Document",
+      response: { url: "https://child.test/", status: 200, statusText: "OK", headers: {} },
+    });
+    expect(responses[0]!.request).toMatchObject({
+      url: "https://child.test/",
+      isNavigationRequest: true,
+    });
+
+    request(session, {
+      requestId: "shared",
+      frameId: "child-frame",
+      request: { url: "https://parent.test/api" },
+    });
+    child.emit("Network.responseReceived", {
+      requestId: "shared",
+      loaderId: "shared",
+      frameId: "child-frame",
+      type: "Document",
+      response: { url: "https://child.test/next", status: 200, statusText: "OK", headers: {} },
+    });
+    expect(responses[1]!.request.url).toBe("https://child.test/next");
+    page.dispose();
+  });
+
   it("routes OOPIF requests over RPC without registering handles", async () => {
     const { page, session } = setup();
     const notifications: PageEventNotification[] = [];
