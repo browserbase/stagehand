@@ -128,6 +128,24 @@ describe("AI SDK decision client", () => {
     await expect(decideWithAiSdk(model, request, new AbortController().signal)).rejects.toThrow();
   });
 
+  it("leaves out a near-tie the ai sdk accepts but stagehand's result check does not", async () => {
+    const { model } = mockModel(async () =>
+      answered({
+        answers: {
+          target: {
+            type: "choice",
+            choice: "1",
+            probabilities: { "1": 0.4999996, "2": 0.5000004 },
+          },
+          match: { type: "boolean", probability: 0.95 },
+        },
+      }),
+    );
+    const result = await decideWithAiSdk(model, request, new AbortController().signal);
+    expect(result.answers.target).toEqual({ type: "choice", choice: "1" });
+    expect(createDecisionRequestResultSchema(request).parse(result)).toEqual(result);
+  });
+
   it("answers every question with a refusal when the model refuses", async () => {
     const { model, call } = mockModel(async () =>
       answered({

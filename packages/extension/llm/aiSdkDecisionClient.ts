@@ -103,7 +103,9 @@ export async function decideWithAiSdk(
       answers[id] = {
         type: "choice",
         choice: answer.choice,
-        ...(answer.probabilities ? { probabilities: answer.probabilities } : {}),
+        ...(isChoiceMostLikely(answer.choice, answer.probabilities)
+          ? { probabilities: answer.probabilities }
+          : {}),
         ...(confidence === undefined ? {} : { confidence }),
       };
     } else if (answer?.type === "boolean" && question.type === "boolean") {
@@ -124,6 +126,19 @@ export async function decideWithAiSdk(
     ...(Object.keys(usage).length ? { usage } : {}),
     diagnostics: { provider: model.provider, modelId: result.response.modelId },
   };
+}
+
+/**
+ * The AI SDK lets another option lead the choice by a small tolerance; Stagehand's result check
+ * does not. Such a distribution is left out so a near-tie does not fail the action.
+ */
+function isChoiceMostLikely(
+  choice: string,
+  probabilities: Record<string, number> | undefined,
+): probabilities is Record<string, number> {
+  if (!probabilities) return false;
+  const selected = probabilities[choice];
+  return selected !== undefined && Object.values(probabilities).every((value) => value <= selected);
 }
 
 /** Providers report confidence under their own metadata key, as a map from question ID. */
