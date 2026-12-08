@@ -15,6 +15,7 @@ import {
   Locator,
   Page,
   Request,
+  type RequestListener,
   Response,
   Stagehand,
   type StagehandMetrics,
@@ -673,6 +674,63 @@ describe("Stagehand TS object wrapper", () => {
     expect(client.calls).toHaveLength(1);
     await expect(received[0]!.json()).resolves.toEqual({ ok: true });
     expect(client.calls[1]!.params).toEqual({ responseId: "response-1" });
+    await subscription.unsubscribe();
+    client.emitNotification({ jsonrpc: "2.0", method: "page.event", params });
+    expect(received).toHaveLength(1);
+  });
+
+  it("delivers request wrappers and filters unrelated subscriptions", async () => {
+    expectTypeOf<Page["onRequest"]>().parameter(0).toEqualTypeOf<RequestListener>();
+    expectTypeOf<RequestListener>().parameter(0).toEqualTypeOf<Request>();
+    const client = new FakeProtocolClient();
+    client.queueResponse(StagehandMethods.pageOn, { ok: true });
+    client.queueResponse(StagehandMethods.pageOff, { ok: true });
+    const page = new Page(client, { pageId: "page-1" });
+    const received: Request[] = [];
+    const subscription = await page.onRequest((request) => received.push(request));
+    const { subscriptionId } = client.calls[0]!.params as { subscriptionId: string };
+    expect(client.calls[0]).toStrictEqual(
+      requestCall(StagehandMethods.pageOn, { pageId: "page-1", subscriptionId, event: "request" }),
+    );
+    const request = {
+      url: "https://example.test/api",
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      postData: '{"query":"x"}',
+      resourceType: "fetch",
+      isNavigationRequest: false,
+      frameId: "child-frame",
+    };
+    const params = {
+      subscriptionId,
+      event: "request" as const,
+      pageId: "page-1",
+      sessionId: "child",
+      targetId: "child",
+      request,
+    };
+    client.emitNotification({
+      jsonrpc: "2.0",
+      method: "page.event",
+      params: { ...params, subscriptionId: "other" },
+    });
+    expect(received).toHaveLength(0);
+    client.emitNotification({ jsonrpc: "2.0", method: "page.event", params });
+
+    const [delivered] = received;
+    expect(delivered).toBeInstanceOf(Request);
+    expect(delivered!.url()).toBe(request.url);
+    expect(delivered!.method()).toBe("POST");
+    expect(delivered!.postData()).toBe(request.postData);
+    expect(delivered!.postDataJSON()).toEqual({ query: "x" });
+    expect(delivered!.resourceType()).toBe("fetch");
+    expect(delivered!.isNavigationRequest()).toBe(false);
+    expect(delivered!.frameId()).toBe("child-frame");
+    const headers = delivered!.headers();
+    headers["content-type"] = "mutated";
+    expect(delivered!.headers()).toStrictEqual(request.headers);
+    expect(client.calls).toHaveLength(1);
+
     await subscription.unsubscribe();
     client.emitNotification({ jsonrpc: "2.0", method: "page.event", params });
     expect(received).toHaveLength(1);

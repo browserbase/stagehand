@@ -1,0 +1,198 @@
+import { describe, expect, it, vi } from "vitest";
+import { StagehandRpcRequestSchema } from "@browserbasehq/stagehand-protocol/schema-registry";
+import type {
+  PageEventNotification,
+  RequestDescriptor,
+} from "@browserbasehq/stagehand-protocol/types";
+import { RPCRouter } from "../rpcRouter.js";
+import type { StagehandLogger } from "../logger.js";
+import { createStagehandRuntime } from "../runtime.js";
+import type { CDPSessionLike, CdpConnection } from "../understudy/cdp.js";
+import { Page, type PageRequestEvent } from "../understudy/page.js";
+
+class Session implements CDPSessionLike {
+  readonly handlers = new Map<string, Set<(value: unknown) => void>>();
+  async send<R = unknown>(): Promise<R> {
+    return {} as R;
+  }
+  constructor(readonly id: string) {}
+  on<T>(event: string, handler: (value: T) => void) {
+    const handlers = this.handlers.get(event) ?? new Set();
+    handlers.add(handler as (value: unknown) => void);
+    this.handlers.set(event, handlers);
+  }
+  off<T>(event: string, handler: (value: T) => void) {
+    this.handlers.get(event)?.delete(handler as (value: unknown) => void);
+  }
+  emit(event: string, value: unknown) {
+    for (const listener of this.handlers.get(event) ?? []) listener(value);
+  }
+  listenerCount(): number {
+    return [...this.handlers.values()].reduce((total, handlers) => total + handlers.size, 0);
+  }
+  async close() {}
+}
+
+function setup() {
+  const session = new Session("main");
+  const page = new Page(
+    { targetIdForSession: (id?: string | null) => `${id}-target` } as unknown as CdpConnection,
+    session as unknown as CDPSessionLike,
+    "page",
+    "main-frame",
+    { error: vi.fn() } as unknown as StagehandLogger,
+  );
+  return { page, session };
+}
+
+type RequestOverrides = {
+  requestId?: string;
+  loaderId?: string;
+  frameId?: string;
+  type?: string;
+  request?: Record<string, unknown>;
+  redirectResponse?: Record<string, unknown>;
+};
+
+function request(session: Session, overrides: RequestOverrides = {}) {
+  session.emit("Network.requestWillBeSent", {
+    requestId: "request",
+    loaderId: "loader",
+    frameId: "frame",
+    type: "Fetch",
+    ...overrides,
+    request: {
+      url: "https://example.test/api",
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Trace": "abc" },
+      postData: '{"query":"x"}',
+      ...overrides.request,
+    },
+  });
+}
+
+describe("page request events", () => {
+  it("delivers one normalized descriptor per request without per-request listeners", async () => {
+    const { page, session } = setup();
+    const received: PageRequestEvent[] = [];
+    request(session, { requestId: "before" });
+    const unsubscribe = await page.subscribeRequest((event) => received.push(event));
+    const listenersAfterSubscribe = session.listenerCount();
+
+    request(session, { request: { urlFragment: "#section" } });
+    for (let index = 0; index < 20; index += 1) request(session, { requestId: `bulk-${index}` });
+
+    expect(received).toHaveLength(21);
+    expect(session.listenerCount()).toBe(listenersAfterSubscribe);
+    expect(received[0]).toStrictEqual({
+      sessionId: "main",
+      targetId: "main-target",
+      request: {
+        url: "https://example.test/api#section",
+        method: "POST",
+        headers: { "content-type": "application/json", "x-trace": "abc" },
+        postData: '{"query":"x"}',
+        resourceType: "fetch",
+        isNavigationRequest: false,
+        frameId: "frame",
+      },
+    });
+
+    unsubscribe();
+    request(session, { requestId: "after" });
+    expect(received).toHaveLength(21);
+    page.dispose();
+  });
+
+  it("marks navigation requests and decodes post data entries", async () => {
+    const { page, session } = setup();
+    const received: RequestDescriptor[] = [];
+    await page.subscribeRequest(({ request }) => received.push(request));
+    request(session, {
+      requestId: "loader",
+      loaderId: "loader",
+      type: "Document",
+      request: { method: "GET", postData: undefined, headers: {} },
+    });
+    request(session, {
+      requestId: "upload",
+      type: undefined,
+      request: {
+        postData: undefined,
+        postDataEntries: [{ bytes: btoa("a=1&") }, { bytes: btoa("b=2") }],
+      },
+    });
+
+    expect(received[0]).toMatchObject({
+      resourceType: "document",
+      isNavigationRequest: true,
+      postData: null,
+    });
+    expect(received[1]).toMatchObject({ resourceType: "other", postData: "a=1&b=2" });
+    page.dispose();
+  });
+
+  it("emits every redirect hop as its own request", async () => {
+    const { page, session } = setup();
+    const requests: RequestDescriptor[] = [];
+    await page.subscribeRequest(({ request }) => requests.push(request));
+
+    request(session, { request: { url: "https://example.test/start" } });
+    request(session, {
+      request: { url: "https://example.test/api", method: "GET", postData: undefined },
+      redirectResponse: { url: "https://example.test/start", status: 302, headers: {} },
+    });
+
+    expect(requests.map(({ url, method }) => `${method} ${url}`)).toStrictEqual([
+      "POST https://example.test/start",
+      "GET https://example.test/api",
+    ]);
+    page.dispose();
+  });
+
+  it("isolates listener failures from other observers", async () => {
+    const { page, session } = setup();
+    const received: RequestDescriptor[] = [];
+    await page.subscribeRequest(() => {
+      throw new Error("listener failed");
+    });
+    await page.subscribeRequest(({ request }) => received.push(request));
+    expect(() => request(session)).not.toThrow();
+    expect(received).toHaveLength(1);
+    page.dispose();
+  });
+
+  it("routes OOPIF requests over RPC without registering handles", async () => {
+    const { page, session } = setup();
+    const notifications: PageEventNotification[] = [];
+    const runtime = createStagehandRuntime({ emitPageEvent: (event) => notifications.push(event) });
+    runtime.registerPage(page);
+    const router = new RPCRouter(runtime);
+    const call = (method: string, params: object) =>
+      router.handle(StagehandRpcRequestSchema.parse({ jsonrpc: "2.0", id: 1, method, params }));
+    const child = new Session("child");
+    page.adoptOopifSession(child as unknown as CDPSessionLike, "child-frame");
+
+    await call("page.on", { page_id: "page", event: "request", subscription_id: "one" });
+    request(session);
+    request(child, { frameId: "child-frame" });
+
+    expect(notifications.map((notification) => notification.event)).toStrictEqual([
+      "request",
+      "request",
+    ]);
+    expect(notifications[1]).toMatchObject({
+      subscriptionId: "one",
+      pageId: "page",
+      sessionId: "child",
+      targetId: "child-target",
+      request: { frameId: "child-frame", method: "POST" },
+    });
+    expect(runtime.responseHandles.size).toBe(0);
+
+    await call("page.off", { subscription_id: "one" });
+    request(session, { requestId: "after" });
+    expect(notifications).toHaveLength(2);
+    page.dispose();
+  });
+});

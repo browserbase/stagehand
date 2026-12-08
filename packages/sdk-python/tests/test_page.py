@@ -10,7 +10,14 @@ import pytest
 from pydantic import BaseModel, RootModel, ValidationError
 from typing_extensions import override
 
-from stagehand import PagePDFMargin, Response, WebMCPInvocation, WebMCPTool, WebMCPToolResponse
+from stagehand import (
+    PagePDFMargin,
+    Request,
+    Response,
+    WebMCPInvocation,
+    WebMCPTool,
+    WebMCPToolResponse,
+)
 from stagehand._generated.models import (
     NavigationResponseDescriptor,
     PageCDPEventNotification,
@@ -412,7 +419,9 @@ async def test_tools_removed_delivers_identities_without_wrappers(tool_id: str |
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("method", ["on_tools_added", "on_tools_removed", "on_response"])
+@pytest.mark.parametrize(
+    "method", ["on_tools_added", "on_tools_removed", "on_response", "on_request"]
+)
 async def test_tool_hook_registration_failure_cleans_up(method: str) -> None:
     recording = RecordingRPCClient({
         "page.on": RuntimeError("registration failed"),
@@ -426,7 +435,8 @@ async def test_tool_hook_registration_failure_cleans_up(method: str) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "method", ["on", "on_console", "on_tools_added", "on_tools_removed", "on_response"]
+    "method",
+    ["on", "on_console", "on_tools_added", "on_tools_removed", "on_response", "on_request"],
 )
 @pytest.mark.parametrize("cleanup_fails", [False, True])
 @pytest.mark.parametrize("failure_kind", ["cancellation", "timeout", "remote_error"])
@@ -1059,5 +1069,49 @@ async def test_on_response_delivers_response_objects_and_filters_subscription_id
     assert isinstance(received[0], Response)
     assert received[0].status == 200
     assert await received[0].json() == {"ok": True}
+    await subscription.unsubscribe()
+    assert "page.event" not in recording.notifications
+
+
+@pytest.mark.asyncio
+async def test_on_request_delivers_request_objects_and_filters_subscription_ids() -> None:
+    recording = RecordingRPCClient({"page.on": {"ok": True}, "page.off": {"ok": True}})
+    page = Page(cast(RPCClient, recording), PageRef(page_id="page-1"))
+    received: list[Request] = []
+    subscription = await page.on_request(received.append)
+    params = recording.calls[0][1]
+    assert isinstance(params, PageOnParams)
+    assert params.event.value == "request"
+    _, raw_listener = recording.notifications["page.event"]
+    listener = cast(Callable[[PageEventNotification], Awaitable[None]], raw_listener)
+    payload = {
+        "event": "request",
+        "subscription_id": params.subscription_id,
+        "page_id": "page-1",
+        "session_id": "child",
+        "target_id": "child",
+        "request": {
+            "url": "https://example.test/api",
+            "method": "POST",
+            "headers": {"content-type": "application/json"},
+            "post_data": '{"query":"x"}',
+            "resource_type": "fetch",
+            "is_navigation_request": False,
+            "frame_id": "child-frame",
+        },
+    }
+    await listener(PageEventNotification.model_validate({**payload, "subscription_id": "other"}))
+    assert received == []
+    await listener(PageEventNotification.model_validate(payload))
+    assert len(received) == 1
+    request = received[0]
+    assert isinstance(request, Request)
+    assert request.url == "https://example.test/api"
+    assert request.method == "POST"
+    assert request.post_data_json == {"query": "x"}
+    assert request.resource_type == "fetch"
+    assert request.is_navigation_request is False
+    assert request.frame_id == "child-frame"
+    assert len(recording.calls) == 1
     await subscription.unsubscribe()
     assert "page.event" not in recording.notifications

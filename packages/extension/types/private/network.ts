@@ -1,4 +1,5 @@
 import type { Protocol } from "devtools-protocol";
+import type { RequestDescriptor } from "@browserbasehq/stagehand-protocol/types";
 import type { CDPSessionLike } from "../../understudy/cdp.js";
 import type { SessionNetworkCapture } from "../../understudy/sessionNetworkCapture.js";
 import type { Response } from "../../understudy/response.js";
@@ -41,6 +42,7 @@ export interface NetworkObserver {
   onRequestFinished?(info: NetworkRequestInfo): void;
   onRequestFailed?(info: NetworkRequestInfo): void;
   onResponse?(response: Response): void;
+  onRequest?(request: RequestDescriptor, session: CDPSessionLike): void;
 }
 
 export type WaitForIdleOptions = {
