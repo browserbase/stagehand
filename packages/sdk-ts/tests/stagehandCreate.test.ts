@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { JSONRPCMessage } from "@browserbasehq/stagehand-protocol/json-rpc/types";
 import type {
@@ -10,6 +11,8 @@ import {
   Stagehand,
   StagehandCreateOptionsSchema,
   type StagehandBrowser,
+  type ClientDecisionModel,
+  type DecisionResult,
 } from "../src/index.js";
 import { createBrowserFactoriesForTest } from "../src/browser/factories.js";
 import { CDPConnectionClosedError, type CDPClient } from "../src/cdpClient.js";
@@ -451,6 +454,177 @@ describe("Stagehand.create", () => {
     await browser.close();
   });
 
+  it.each([false, true])(
+    "owns decision registration through initialization (failure=%s)",
+    async (fail) => {
+      const cdp = new FakeCDPClient();
+      const decide = vi.fn<ClientDecisionModel["decide"]>(() => ({
+        answers: { target: { type: "choice", choice: "none" } },
+      }));
+      cdp.beforeInit = () =>
+        cdp.emit({
+          jsonrpc: "2.0",
+          id: 99,
+          method: "decision.request",
+          params: {
+            state: [{ type: "text", text: "Save" }],
+            questions: {
+              target: {
+                type: "choice",
+                instructions: "Choose one",
+                criteria: { none: "None of these" },
+              },
+            },
+          },
+        });
+      if (fail) cdp.initError = new Error("initialization failed");
+      const { localBrowser } = createBrowserFactoriesForTest({
+        connectCdp: async () => cdp as unknown as CDPClient,
+      });
+      const browser = await localBrowser.connect({ cdpUrl: cdp.webSocketDebuggerUrl });
+      const create = Stagehand.create({ browser, decisionModel: { decide } });
+      if (fail) await expect(create).rejects.toThrow("initialization failed");
+      else await (await create).close();
+      expect(decide).toHaveBeenCalledOnce();
+      expect(decide.mock.calls[0]![1].remainingMs()).toBe(Infinity);
+      expect(cdp.requests).toContainEqual({
+        jsonrpc: "2.0",
+        id: 99,
+        result: { answers: { target: { type: "choice", choice: "none" } } },
+      });
+      expect(cdp.requestsFor("stagehand.init")[0]).toMatchObject({
+        params: { decision_model: { source: "client", supports: ["choice", "boolean"] } },
+      });
+      cdp.beforeInit = undefined;
+      cdp.initError = undefined;
+      const next = await Stagehand.create({ browser });
+      await cdp.emit({
+        jsonrpc: "2.0",
+        id: 100,
+        method: "decision.request",
+        params: {
+          state: [{ type: "text", text: "Save" }],
+          questions: {
+            target: { type: "choice", instructions: "Choose one", criteria: { none: "None" } },
+          },
+        },
+      });
+      expect(decide).toHaveBeenCalledOnce();
+      expect(cdp.requests).toContainEqual(
+        expect.objectContaining({ id: 100, error: expect.objectContaining({ code: -32601 }) }),
+      );
+      await next.close();
+      await browser.close();
+    },
+  );
+
+  it("defaults decision capabilities without requiring them on the public input type", () => {
+    const decisionModel: ClientDecisionModel = {
+      decide: () => ({ answers: { target: { type: "refusal" } } }),
+    };
+    expect(StagehandCreateOptionsSchema.shape.decisionModel.parse(decisionModel)).toEqual({
+      decide: expect.any(Function),
+      supports: ["choice", "boolean"],
+    });
+  });
+
+  it("calls decide on the caller's own object, so a class keeps its fields & `this`", async () => {
+    class ProviderModel {
+      readonly client = { answer: "from-client" };
+      get limits() {
+        return { maxChoices: 3 };
+      }
+      decide(): DecisionResult {
+        return { answers: { target: { type: "choice", choice: this.client.answer } } };
+      }
+    }
+    const literal: ClientDecisionModel = {
+      supports: ["choice"],
+      decide() {
+        return { answers: { target: { type: "choice", choice: this.supports!.join() } } };
+      },
+    };
+    const context = { requestId: 1, signal: new AbortController().signal, remainingMs: () => 1 };
+    const request = { state: [{ type: "text" as const, text: "tree" }], questions: {} };
+    const fromClass = StagehandCreateOptionsSchema.shape.decisionModel.parse(new ProviderModel())!;
+    expect(fromClass).toEqual({
+      decide: expect.any(Function),
+      supports: ["choice", "boolean"],
+      limits: { maxChoices: 3 },
+    });
+    expect(await fromClass.decide(request, context)).toEqual({
+      answers: { target: { type: "choice", choice: "from-client" } },
+    });
+    const fromLiteral = StagehandCreateOptionsSchema.shape.decisionModel.parse(literal)!;
+    expect(await fromLiteral.decide(request, context)).toEqual({
+      answers: { target: { type: "choice", choice: "choice" } },
+    });
+  });
+
+  it.each([
+    { supports: ["choice"] },
+    { limits: { maxChoices: 255 } },
+    { limits: { maxQuestions: 400 } },
+    { limits: {} },
+  ])("accepts optional capabilities and limits: %j", (fields) => {
+    const decisionModel = { decide: () => ({ answers: {} }), ...fields };
+    expect(StagehandCreateOptionsSchema.shape.decisionModel.safeParse(decisionModel).success).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    { supports: [] },
+    { supports: ["score"] },
+    { supports: null },
+    { limits: null },
+    { limits: { maxChoices: 0 } },
+    { limits: { maxQuestions: -1 } },
+    { limits: { maxChoices: 1.5 } },
+    { limits: { maxQuestions: Infinity } },
+    { limits: { maxChoices: null } },
+    { limits: { maxTokens: 1000 } },
+  ])("rejects invalid capability declarations: %j", (fields) => {
+    expect(
+      StagehandCreateOptionsSchema.shape.decisionModel.safeParse({
+        decide: () => ({ answers: {} }),
+        ...fields,
+      }).success,
+    ).toBe(false);
+  });
+
+  it.each([
+    { choose: () => ({ status: "refused" }) },
+    { source: "client" },
+    { decide: "invalid" },
+    { decide: () => ({ answers: { target: { type: "refusal" } } }), apiKey: "secret" },
+  ])("rejects invalid decision configuration: %j", (decisionModel) => {
+    expect(StagehandCreateOptionsSchema.shape.decisionModel.safeParse(decisionModel).success).toBe(
+      false,
+    );
+  });
+
+  it.each(["another realm", "no prototype"])(
+    "checks unknown options on a plain object from %s",
+    (kind) => {
+      const fields = { decide: () => ({ answers: {} }), suports: ["choice"] };
+      const model: object =
+        kind === "another realm"
+          ? Object.assign(runInNewContext("({})") as object, fields)
+          : Object.assign(Object.create(null) as object, fields);
+      expect(Object.getPrototypeOf(model)).not.toBe(Object.prototype);
+      expect(StagehandCreateOptionsSchema.shape.decisionModel.safeParse(model).success).toBe(false);
+      const { suports: _, ...valid } = fields;
+      expect(
+        StagehandCreateOptionsSchema.shape.decisionModel.safeParse(
+          kind === "another realm"
+            ? Object.assign(runInNewContext("({})") as object, valid)
+            : Object.assign(Object.create(null) as object, valid),
+        ).success,
+      ).toBe(true);
+    },
+  );
+
   it("registers a client LLM handler and sends its serializable model reference", async () => {
     const cdp = new FakeCDPClient();
     const generate = vi.fn(async (_params: LLMGenerateParams): Promise<LLMGenerateResult> => ({
@@ -463,10 +637,17 @@ describe("Stagehand.create", () => {
     });
     const browser = await localBrowser.connect({ cdpUrl: cdp.webSocketDebuggerUrl });
 
-    const stagehand = await Stagehand.create({ browser, model: { generate } });
+    const stagehand = await Stagehand.create({
+      browser,
+      model: { generate },
+      decisionModel: { decide: () => ({ answers: { target: { type: "refusal" } } }) },
+    });
 
     expect(cdp.requestsFor("stagehand.init")[0]).toMatchObject({
-      params: { model: { source: "client" } },
+      params: {
+        model: { source: "client" },
+        decision_model: { source: "client", supports: ["choice", "boolean"] },
+      },
     });
     await cdp.emit({
       jsonrpc: "2.0",

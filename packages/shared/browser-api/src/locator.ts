@@ -9,7 +9,6 @@ import {
 } from "@browserbasehq/stagehand-protocol/locatorSelectors";
 import { StagehandMethods } from "@browserbasehq/stagehand-protocol/schema-registry";
 import type {
-  LocatorClickParams,
   LocatorCentroidResult,
   LocatorChain,
   LocatorStep,
@@ -19,14 +18,19 @@ import type {
   AriaRole,
   LocatorRequestDescriptor,
   LocatorOptions,
-  LocatorHighlightParams,
   LocatorScrollToParams,
   LocatorSelectOptionParams,
-  LocatorSendClickEventParams,
-  LocatorTypeParams,
 } from "@browserbasehq/stagehand-protocol/types";
 import type { StagehandCommandClient } from "./commandClient.js";
-import { normalizeFileInput, type FileInput } from "./fileUpload.js";
+import type { FileInput } from "./fileUpload.js";
+import {
+  LocatorActions,
+  type LocatorClickOptions,
+  type LocatorHighlightOptions,
+  type LocatorSendClickEventOptions,
+  type LocatorTypeOptions,
+} from "./locatorActions.js";
+import { PromptLocator } from "./promptLocator.js";
 
 export type {
   LocatorOptions,
@@ -36,38 +40,33 @@ export type {
   AriaRole,
 } from "@browserbasehq/stagehand-protocol/types";
 
-export type LocatorClickOptions = NonNullable<LocatorClickParams["options"]>;
-export type LocatorClickPosition = NonNullable<LocatorClickOptions["position"]>;
-export type LocatorHighlightOptions = NonNullable<LocatorHighlightParams["options"]>;
-export type LocatorSendClickEventOptions = NonNullable<LocatorSendClickEventParams["options"]>;
-export type LocatorTypeOptions = NonNullable<LocatorTypeParams["options"]>;
+export type {
+  LocatorClickOptions,
+  LocatorClickPosition,
+  LocatorHighlightOptions,
+  LocatorSendClickEventOptions,
+  LocatorTypeOptions,
+} from "./locatorActions.js";
 
 export class Locator {
+  readonly #actions: LocatorActions;
   constructor(
     readonly rpcClient: StagehandCommandClient,
     readonly descriptor: LocatorRequestDescriptor,
-  ) {}
+  ) {
+    this.#actions = new LocatorActions(rpcClient, () => this.descriptor);
+  }
 
   async click(options?: LocatorClickOptions): Promise<void> {
-    await this.rpcClient.send(StagehandMethods.locatorClick, {
-      ...this.descriptor,
-      ...(options ? { options } : {}),
-    });
+    return await this.#actions.click(options);
   }
 
   async hover(options?: LocatorOptions): Promise<void> {
-    await this.rpcClient.send(StagehandMethods.locatorHover, {
-      ...this.descriptor,
-      ...(options ? { options } : {}),
-    });
+    return await this.#actions.hover(options);
   }
 
   async fill(value: string, options?: LocatorOptions): Promise<void> {
-    await this.rpcClient.send(StagehandMethods.locatorFill, {
-      ...this.descriptor,
-      value,
-      ...(options ? { options } : {}),
-    });
+    return await this.#actions.fill(value, options);
   }
 
   async count(options?: LocatorOptions): Promise<number> {
@@ -123,11 +122,7 @@ export class Locator {
     percent: LocatorScrollToParams["percent"],
     options?: LocatorOptions,
   ): Promise<void> {
-    await this.rpcClient.send(StagehandMethods.locatorScrollTo, {
-      ...this.descriptor,
-      percent,
-      ...(options ? { options } : {}),
-    });
+    return await this.#actions.scrollTo(percent, options);
   }
 
   async centroid(options?: LocatorOptions): Promise<LocatorCentroidResult> {
@@ -145,37 +140,22 @@ export class Locator {
   }
 
   async sendClickEvent(options?: LocatorSendClickEventOptions): Promise<void> {
-    await this.rpcClient.send(StagehandMethods.locatorSendClickEvent, {
-      ...this.descriptor,
-      ...(options ? { options } : {}),
-    });
+    return await this.#actions.sendClickEvent(options);
   }
 
   async type(text: string, options?: LocatorTypeOptions): Promise<void> {
-    await this.rpcClient.send(StagehandMethods.locatorType, {
-      ...this.descriptor,
-      text,
-      ...(options ? { options } : {}),
-    });
+    return await this.#actions.type(text, options);
   }
 
   async selectOption(
     values: LocatorSelectOptionParams["values"],
     options?: LocatorOptions,
   ): Promise<string[]> {
-    return await this.rpcClient.send(StagehandMethods.locatorSelectOption, {
-      ...this.descriptor,
-      values,
-      ...(options ? { options } : {}),
-    });
+    return await this.#actions.selectOption(values, options);
   }
 
   async setInputFiles(files: FileInput, options?: LocatorOptions): Promise<void> {
-    await this.rpcClient.send(StagehandMethods.locatorSetInputFiles, {
-      ...this.descriptor,
-      files: await normalizeFileInput(files, this.rpcClient.platform),
-      ...(options ? { options } : {}),
-    });
+    return await this.#actions.setInputFiles(files, options);
   }
 
   first(): Locator {
@@ -209,6 +189,12 @@ export class Locator {
 
   getByRole(role: AriaRole, options?: GetByRoleOptions): Locator {
     return this.appendSteps([roleQueryStep(role, options)]);
+  }
+
+  getByPrompt(prompt: string): PromptLocator {
+    const descriptor = this.appendSteps([]).descriptor;
+    if (!("chain" in descriptor)) throw new Error("Expected a locator chain");
+    return new PromptLocator(this.rpcClient, this.descriptor.pageId, prompt, descriptor.chain);
   }
 
   filter(options: LocatorFilterOptions = {}): Locator {

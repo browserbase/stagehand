@@ -591,6 +591,22 @@ Results retain DOM scope and order even when accessibility ownership differs. An
   A new role locator.
 </ResponseField>
 
+## getByPrompt()
+
+Create a lazy [prompt locator](/v4/reference/prompt-locator) that selects one described element when an action runs. Requires a configured [decision callback](/v4/configuration/models#decision-model-callbacks).
+
+```typescript
+await locator.getByPrompt("save billing settings").click();
+```
+
+<ParamField path="prompt" type="string">
+  A nonempty description of the element to act on.
+</ParamField>
+
+<ResponseField name="result" type="PromptLocator">
+  An action-only prompt locator. Reads, filters, further queries, & indices are not supported.
+</ResponseField>
+
 ## getByText()
 
 Find the smallest elements matching text in the current matches themselves and their descendants, or each matched iframe’s document, including open and closed shadow roots. Returns a lazy locator supporting chaining, `count()`, `first()`, and `nth()`.
@@ -1184,6 +1200,22 @@ Use `None` to omit a name or state filter; `exact` must be a `bool`.
 
 <ResponseField name="result" type="Self">
   A new role locator.
+</ResponseField>
+
+## get_by_prompt()
+
+Create a lazy [prompt locator](/v4/reference/prompt-locator) that selects one described element when an action runs. Requires a configured [decision callback](/v4/configuration/models#decision-model-callbacks).
+
+```python
+await locator.get_by_prompt("save billing settings").click()
+```
+
+<ParamField path="prompt" type="str">
+  A nonempty description of the element to act on.
+</ParamField>
+
+<ResponseField name="result" type="PromptLocator">
+  An action-only prompt locator. Reads, filters, further queries, & indices are not supported.
 </ResponseField>
 
 ## get_by_text()

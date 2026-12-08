@@ -47,6 +47,7 @@ class WebMCPTool:
         self._name = descriptor.name
         self._description = descriptor.description
         self._input_schema = cast(dict[str, JsonValue] | None, data.get("input_schema"))
+        self._output_schema = cast(dict[str, JsonValue] | None, data.get("output_schema"))
         self._annotations = descriptor.annotations
         self._frame_id = descriptor.frame_id
         self._backend_node_id = descriptor.backend_node_id
@@ -66,6 +67,10 @@ class WebMCPTool:
     @property
     def input_schema(self) -> dict[str, JsonValue] | None:
         return self._input_schema
+
+    @property
+    def output_schema(self) -> dict[str, JsonValue] | None:
+        return self._output_schema
 
     @property
     def annotations(self) -> WebMCPAnnotation | None:

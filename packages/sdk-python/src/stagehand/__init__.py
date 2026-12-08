@@ -6,6 +6,8 @@ from ._generated.input_types import (
     BrowserbaseBrowserSettings,
     BrowserbaseProxyConfig,
     CookieParam,
+    DecisionModelLimits,
+    DecisionQuestionType,
     ExternalProxyConfig,
     ModelConfig,
     PageDragAndDropRoutePoint,
@@ -31,6 +33,15 @@ from ._generated.models import (
     CacheTokenSavings,
     Caret,
     Cookie,
+    DecisionAnswer,
+    DecisionBooleanAnswer,
+    DecisionBooleanQuestion,
+    DecisionChoiceAnswer,
+    DecisionChoiceQuestion,
+    DecisionRefusalAnswer,
+    DecisionRequestMetadata,
+    DecisionTextStatePart,
+    DecisionUsage,
     DomainPolicy,
     LLMImageContent,
     LLMMessageGenerateParams,
@@ -69,10 +80,20 @@ from .client_models import (
 from .client_types import (
     BrowserbaseClientOptions,
     CacheOptions,
+    ClientDecisionModel,
     LLMGenerateCallback,
     LLMGenerateInput,
     LLMGenerateOutput,
     StagehandClientLoggingConfig,
+)
+from .decision import (
+    DecisionCallback,
+    DecisionContext,
+    DecisionQuestion,
+    DecisionRequest,
+    DecisionResult,
+    DecisionResultInput,
+    DecisionStatePart,
 )
 from .extension_assets import get_extension_archive
 from .file_upload import FileInput, FilePayload
@@ -87,6 +108,7 @@ from .page import (
     ToolsRemovedListener,
     WebMCPToolIdentity,
 )
+from .prompt_locator import PromptLocator
 from .response import Response
 from .stagehand import Stagehand
 from .webmcp import (
@@ -123,6 +145,25 @@ __all__ = [
     "DomainPolicy",
     "DomainPolicyInput",
     "DefaultExtract",
+    "ClientDecisionModel",
+    "DecisionAnswer",
+    "DecisionBooleanAnswer",
+    "DecisionBooleanQuestion",
+    "DecisionChoiceAnswer",
+    "DecisionChoiceQuestion",
+    "DecisionQuestion",
+    "DecisionRefusalAnswer",
+    "DecisionRequestMetadata",
+    "DecisionStatePart",
+    "DecisionTextStatePart",
+    "DecisionModelLimits",
+    "DecisionQuestionType",
+    "DecisionUsage",
+    "DecisionRequest",
+    "DecisionResult",
+    "DecisionResultInput",
+    "DecisionCallback",
+    "DecisionContext",
     "ExternalProxyConfig",
     "ExtractResult",
     "FileInput",
@@ -140,6 +181,7 @@ __all__ = [
     "LLMUsage",
     "LoadState",
     "Locator",
+    "PromptLocator",
     "ModelConfig",
     "MouseButton",
     "NavigationSecurityDetails",

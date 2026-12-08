@@ -1,0 +1,134 @@
+import type { Locator } from "../locator.js";
+import type { ElementChainTarget } from "../elementChainResolver.js";
+import type { Page } from "../page.js";
+import type { Progress } from "../progress.js";
+import { formatApcCandidateTree } from "./tree.js";
+import type { ApcAction } from "./actions.js";
+import {
+  prepareAnnotatedPageContent,
+  type PreparedApcDocument,
+  type PreparedApcNode,
+} from "./candidates.js";
+import {
+  resolveApcScopes,
+  readApcScopeMembership,
+  type ApcScope,
+  type ApcScopeMembership,
+} from "./scopes.js";
+import { ApcFrameSnapshot, mapApcDocumentsToFrames } from "./documents.js";
+
+export const operationActions = {
+  click: "click",
+  sendClickEvent: "click",
+  fill: "fill",
+  type: "type",
+  selectOption: "select",
+  setInputFiles: "upload",
+  hover: "hover",
+  scrollTo: "scroll",
+} as const satisfies Partial<Record<keyof Locator, ApcAction>>;
+
+export type ApcLocatorOperation = keyof typeof operationActions;
+
+export type ApcCandidateResult = {
+  tree: string;
+  candidates: readonly { id: string; description: string }[];
+  targetsById: ReadonlyMap<string, ElementChainTarget>;
+};
+
+export async function queryAnnotatedPageContentCandidates(
+  page: Page,
+  options: { operation: ApcLocatorOperation; scopes: readonly ApcScope[] },
+  progress: Progress,
+): Promise<ApcCandidateResult> {
+  progress.throwIfStopped();
+  if (!Array.isArray(options.scopes))
+    throw new Error("APC candidates require an explicit scope list");
+  if (typeof options.operation !== "string" || !Object.hasOwn(operationActions, options.operation))
+    throw new Error("Unsupported APC action operation");
+  if (!options.scopes.length) return { tree: "", candidates: [], targetsById: new Map() };
+
+  const frames = new ApcFrameSnapshot(page, progress);
+  const content = await page.captureAnnotatedPageContent(progress);
+  frames.assertUnchanged();
+
+  const prepared = prepareAnnotatedPageContent(content, progress);
+  const frameIdsByDocument = await mapApcDocumentsToFrames(prepared.documents, frames, progress);
+  const scopes = await resolveApcScopes(options.scopes, frames);
+  const membership = await readApcScopeMembership(scopes, frames, progress);
+
+  const action = operationActions[options.operation];
+  const eligibleNodes = prepared.nodes.filter((node) => node.actions.includes(action));
+  const { idsByNode, ...result } = buildCandidateResult(
+    eligibleNodes,
+    frameIdsByDocument,
+    membership,
+    frames,
+    progress,
+  );
+  frames.assertUnchanged();
+  return {
+    ...result,
+    tree: formatApcCandidateTree(
+      prepared.nodes,
+      frameIdsByDocument,
+      membership,
+      idsByNode,
+      progress,
+    ),
+  };
+}
+
+function buildCandidateResult(
+  eligibleNodes: readonly PreparedApcNode[],
+  frameIdsByDocument: ReadonlyMap<PreparedApcDocument, string>,
+  membership: ApcScopeMembership,
+  frames: ApcFrameSnapshot,
+  progress: Progress,
+): Omit<ApcCandidateResult, "tree"> & { idsByNode: ReadonlyMap<PreparedApcNode, string> } {
+  const resolvedCandidates: { node: PreparedApcNode; target: ElementChainTarget }[] = [];
+  for (const node of eligibleNodes) {
+    progress.throwIfStopped();
+    const frameId = frameIdsByDocument.get(node.document);
+    const backendNodeId = node.source.contentAttributes?.commonAncestorDomNodeId;
+    if (
+      !frameId ||
+      !frames.hasFrame(frameId) ||
+      backendNodeId === undefined ||
+      !Number.isSafeInteger(backendNodeId) ||
+      backendNodeId <= 0
+    )
+      continue;
+    if (!membership.liveNodeIdsByFrame.get(frameId)?.has(backendNodeId)) continue;
+    resolvedCandidates.push({
+      node,
+      target: { frameId, session: frames.getSession(frameId), backendNodeId },
+    });
+  }
+
+  const included: typeof resolvedCandidates = [];
+  const includedTargets = new Set<string>();
+  for (const scope of membership.scopes) {
+    for (const { node, target } of resolvedCandidates) {
+      progress.throwIfStopped();
+      if (target.frameId !== scope.frameId || !scope.nodeIds.has(target.backendNodeId)) continue;
+      const identity = `${target.frameId}:${target.backendNodeId}`;
+      if (includedTargets.has(identity)) continue;
+      includedTargets.add(identity);
+      included.push({ node, target });
+    }
+  }
+  // Number only the targets, in page order, so the IDs in the tree read 1, 2, 3 from the top.
+  const chosen = new Set(included.map(({ node }) => node));
+  const idsByNode = new Map<PreparedApcNode, string>();
+  for (const { node } of resolvedCandidates)
+    if (chosen.has(node)) idsByNode.set(node, String(idsByNode.size + 1));
+  return {
+    candidates: included.map(({ node }) => ({
+      id: idsByNode.get(node)!,
+      description: node.description,
+    })),
+    targetsById: new Map(included.map(({ node, target }) => [idsByNode.get(node)!, target])),
+    idsByNode,
+  };
+}
