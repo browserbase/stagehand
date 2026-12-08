@@ -915,6 +915,47 @@ async def test_stagehand_prints_logs_and_calls_structured_callback(
     assert received == [info]
 
 
+async def test_decision_model_config_is_sent_to_the_runtime_without_a_callback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recording = _recording()
+    _install_rpc_client(monkeypatch, recording)
+    browser, _ = _browser_handle()
+
+    stagehand = await Stagehand.create(
+        browser=browser,
+        decision_model="openai/gpt-6-luna",
+        decision_model_api_key="test-key",
+        decision_model_headers={"X-Trace": "abc"},
+    )
+    params = cast(StagehandInitParams, recording.calls[0][1])
+    assert params.model_dump(mode="json", exclude_unset=True)["decision_model"] == {
+        "model_name": "openai/gpt-6-luna",
+        "api_key": "test-key",
+        "headers": {"X-Trace": "abc"},
+    }
+    assert "decision.request" not in recording.requests
+    await stagehand.close()
+
+
+async def test_decision_model_connection_options_need_a_model_name() -> None:
+    browser, _ = _browser_handle()
+
+    def decide(_: DecisionRequest, __: DecisionContext) -> DecisionResult:
+        return DecisionResult.model_validate({"answers": {}})
+
+    with pytest.raises(TypeError, match="require a model name"):
+        await Stagehand.create(browser=browser, decision_model_api_key="test-key")
+    with pytest.raises(TypeError, match="cannot be used with a decision callback"):
+        await Stagehand.create(
+            browser=browser,
+            decision_model={"decide": decide},
+            decision_model_headers={"X-Trace": "abc"},
+        )
+    with pytest.raises(ValidationError, match="decision_model"):
+        await Stagehand.create(browser=browser, decision_model="groq/some-model")
+
+
 @pytest.mark.parametrize("outcome", ["answered", "refused", "unknown", "error"])
 async def test_client_decision_configuration_and_answers(
     monkeypatch: pytest.MonkeyPatch,

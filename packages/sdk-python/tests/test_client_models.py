@@ -19,6 +19,7 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from stagehand import client_models, client_types
+from stagehand._generated.models import DecisionModelConfig
 from stagehand.client_models import (
     BrowserbaseConnectOptions,
     StagehandClientCreateConfig,
@@ -216,6 +217,34 @@ def test_local_connect_model_preserves_valid_header_values(value: str) -> None:
     ],
 )
 def test_invalid_decision_configuration_is_rejected(value: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        StagehandClientCreateConfig.model_validate({"decision_model": value})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"model_name": "typesafe-ai/jev-latest"},
+        {"model_name": "anthropic/claude-haiku-4-5-20251001", "api_key": "test-key"},
+    ],
+)
+def test_decision_model_config_is_accepted(value: dict[str, object]) -> None:
+    config = StagehandClientCreateConfig.model_validate({"decision_model": value})
+    assert isinstance(config.decision_model, DecisionModelConfig)
+    assert config.decision_model.model_dump(exclude_unset=True) == value
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"model_name": "groq/some-model"},
+        {"model_name": "gpt-6-luna"},
+        {"api_key": "test-key"},
+        {"model_name": "openai/gpt-6-luna", "supports": ["choice"]},
+        {"model_name": "openai/gpt-6-luna", "decide": lambda *_: None},
+    ],
+)
+def test_invalid_decision_model_config_is_rejected(value: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         StagehandClientCreateConfig.model_validate({"decision_model": value})
 

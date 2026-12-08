@@ -137,6 +137,8 @@ describe("SDK-owned schemas remain one TypeScript/Python contract", () => {
       pythonMethodParameters("stagehand.py", "Stagehand", "create", [
         "model_api_key",
         "model_headers",
+        "decision_model_api_key",
+        "decision_model_headers",
       ]),
     ]);
 

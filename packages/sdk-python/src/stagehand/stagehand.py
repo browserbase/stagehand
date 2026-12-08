@@ -132,9 +132,11 @@ class Stagehand:
         api_key: str | None = None,
         api_url: str | None = None,
         model: str | LLMGenerateCallback | None = None,
-        decision_model: ClientDecisionModel | None = None,
+        decision_model: str | ClientDecisionModel | None = None,
         model_api_key: str | None = None,
         model_headers: Mapping[str, str] | None = None,
+        decision_model_api_key: str | None = None,
+        decision_model_headers: Mapping[str, str] | None = None,
         telemetry: TelemetryConfig | None = None,
         system_prompt: str | None = None,
         self_heal: bool | None = None,
@@ -167,11 +169,32 @@ class Stagehand:
         else:
             resolved_model = None
 
+        decision_connection_options = (decision_model_api_key, decision_model_headers)
+        if any(value is not None for value in decision_connection_options):
+            if decision_model is None:
+                raise TypeError("decision model connection options require a model name")
+            if not isinstance(decision_model, str):
+                raise TypeError(
+                    "decision model connection options cannot be used with a decision callback"
+                )
+        resolved_decision_model: object = decision_model
+        if isinstance(decision_model, str):
+            # Left as a dict, so a bad model name is reported under `decision_model`.
+            resolved_decision_model = {
+                "model_name": decision_model,
+                **({} if decision_model_api_key is None else {"api_key": decision_model_api_key}),
+                **(
+                    {}
+                    if decision_model_headers is None
+                    else {"headers": dict(decision_model_headers)}
+                ),
+            }
+
         values: dict[str, object] = {
             name: value
             for name, value in (
                 ("api_key", api_key),
-                ("decision_model", decision_model),
+                ("decision_model", resolved_decision_model),
                 ("api_url", api_url),
                 ("system_prompt", system_prompt),
                 ("self_heal", self_heal),
@@ -294,9 +317,10 @@ class Stagehand:
                 generate,
             )
 
-        if self._create_config.decision_model is not None:
+        decision_model = self._create_config.decision_model
+        if isinstance(decision_model, _client_models.ClientDecisionModel):
             self._remove_client_decision_handler = register_decision_handler(
-                rpc_client, self._create_config.decision_model.decide
+                rpc_client, decision_model.decide
             )
 
         init_params = self._worker_init_params(
@@ -533,13 +557,15 @@ class Stagehand:
             values["model"] = ClientModelReference(source="client")
         elif self._create_config.model is not None:
             values["model"] = self._create_config.model
-        if self._create_config.decision_model is not None:
+        decision_model = self._create_config.decision_model
+        if isinstance(decision_model, _client_models.ClientDecisionModel):
             values["decision_model"] = ClientDecisionModelReference.model_validate({
                 "source": "client",
-                **self._create_config.decision_model.model_dump(
-                    exclude={"decide"}, exclude_unset=True
-                ),
+                **decision_model.model_dump(exclude={"decide"}, exclude_unset=True),
             })
+        elif decision_model is not None:
+            # A model config is sent as it is, for the runtime to call.
+            values["decision_model"] = decision_model
         values["protocol_version"] = STAGEHAND_PROTOCOL_VERSION
         values["client_info"] = STAGEHAND_SDK_CLIENT_INFO
         values["browser_cdp_url"] = browser_cdp_url

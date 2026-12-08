@@ -928,6 +928,14 @@ stagehand = await Stagehand.create(browser=browser)
   Custom provider headers for the model named by `model`. They cannot be used with a generation callback.
 </ParamField>
 
+<ParamField path="decision_model_api_key" type="str" optional>
+  Provider API key for the model named by `decision_model`. It cannot be used with a decision callback.
+</ParamField>
+
+<ParamField path="decision_model_headers" type="Mapping[str, str]" optional>
+  Custom provider headers for the model named by `decision_model`. They cannot be used with a decision callback.
+</ParamField>
+
 <ParamField path="telemetry" type="TelemetryConfig" optional>
   OpenTelemetry trace export configuration.
 </ParamField>
