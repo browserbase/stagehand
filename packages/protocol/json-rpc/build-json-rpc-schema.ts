@@ -5,6 +5,7 @@ import {
   BrowserbaseSessionCreateParamsSchema,
   PageEventNameSchema,
   PromptLocatorDescriptorSchema,
+  RequestDescriptorSchema,
 } from "../schemas.ts";
 import {
   JSONRPCErrorResponseSchema,
@@ -58,7 +59,10 @@ const StagehandProtocolDocumentSchema = z
       .optional(),
     // Models SDKs build before adding per-action fields; no method takes them on their own.
     clientModels: z
-      .strictObject({ promptLocatorDescriptor: PromptLocatorDescriptorSchema })
+      .strictObject({
+        promptLocatorDescriptor: PromptLocatorDescriptorSchema,
+        requestDescriptor: RequestDescriptorSchema,
+      })
       .optional(),
     jsonrpc: z.strictObject({
       request: z

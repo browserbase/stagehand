@@ -208,6 +208,7 @@ import type {
   PageToolsAddedNotificationSchema,
   PageToolsRemovedNotificationSchema,
   PageResponseNotificationSchema,
+  RequestDescriptorSchema,
   WebMCPToolIdentitySchema,
   PageLocatorSchema,
   PageNavigationResultSchema,
@@ -392,6 +393,7 @@ export type PageSubscriptionEventName = z.infer<typeof PageSubscriptionEventName
 export type PageEventNotification = z.infer<typeof PageEventNotificationSchema>;
 export type PageToolsAddedNotification = z.infer<typeof PageToolsAddedNotificationSchema>;
 export type PageResponseNotification = z.infer<typeof PageResponseNotificationSchema>;
+export type RequestDescriptor = z.infer<typeof RequestDescriptorSchema>;
 export type PageToolsRemovedNotification = z.infer<typeof PageToolsRemovedNotificationSchema>;
 export type WebMCPToolIdentity = z.infer<typeof WebMCPToolIdentitySchema>;
 export type PageCDPEventParams = z.infer<typeof PageCDPEventParamsSchema>;

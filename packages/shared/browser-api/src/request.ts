@@ -1,0 +1,54 @@
+import type { RequestDescriptor } from "@browserbasehq/stagehand-protocol/types";
+
+export class Request {
+  readonly #descriptor: RequestDescriptor;
+
+  constructor(descriptor: RequestDescriptor) {
+    this.#descriptor = {
+      ...descriptor,
+      headers: { ...descriptor.headers },
+    };
+  }
+
+  url(): string {
+    return this.#descriptor.url;
+  }
+
+  method(): string {
+    return this.#descriptor.method;
+  }
+
+  headers(): Record<string, string> {
+    return { ...this.#descriptor.headers };
+  }
+
+  postData(): string | null {
+    return this.#descriptor.postData;
+  }
+
+  postDataJSON(): unknown {
+    const postData = this.postData();
+    if (postData === null) return null;
+    const contentType = this.#descriptor.headers["content-type"] ?? "";
+    if (contentType.includes("application/x-www-form-urlencoded")) {
+      const fields: Record<string, string> = {};
+      new URLSearchParams(postData).forEach((value, name) => {
+        fields[name] = value;
+      });
+      return fields;
+    }
+    return JSON.parse(postData) as unknown;
+  }
+
+  resourceType(): string {
+    return this.#descriptor.resourceType;
+  }
+
+  isNavigationRequest(): boolean {
+    return this.#descriptor.isNavigationRequest;
+  }
+
+  frameId(): string | null {
+    return this.#descriptor.frameId;
+  }
+}

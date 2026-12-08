@@ -1212,9 +1212,12 @@
       "properties": {
         "prompt_locator_descriptor": {
           "$ref": "#/$defs/PromptLocatorDescriptor"
+        },
+        "request_descriptor": {
+          "$ref": "#/$defs/RequestDescriptor"
         }
       },
-      "required": ["prompt_locator_descriptor"],
+      "required": ["prompt_locator_descriptor", "request_descriptor"],
       "additionalProperties": false
     },
     "jsonrpc": {
@@ -7038,6 +7041,59 @@
         }
       },
       "required": ["page_id", "prompt"],
+      "additionalProperties": false
+    },
+    "RequestDescriptor": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "headers": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Request headers known when the request was issued, with lowercase names. Security-related headers such as cookie may be absent."
+        },
+        "post_data": {
+          "description": "Request body decoded as UTF-8 text, or null when Chrome did not include one",
+          "type": ["string", "null"]
+        },
+        "resource_type": {
+          "type": "string",
+          "description": "Lowercase resource type, such as document, stylesheet, image, script, xhr, fetch, websocket, or other"
+        },
+        "is_navigation_request": {
+          "type": "boolean"
+        },
+        "frame_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "url",
+        "method",
+        "headers",
+        "post_data",
+        "resource_type",
+        "is_navigation_request",
+        "frame_id"
+      ],
       "additionalProperties": false
     },
     "StagehandRpcRequest": {
