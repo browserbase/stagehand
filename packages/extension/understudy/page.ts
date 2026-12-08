@@ -30,6 +30,7 @@ import type {
   PageCDPEvent,
   PageToolsAddedNotification,
   PageToolsRemovedNotification,
+  RequestDescriptor,
   WebMCPToolIdentity,
   PageSnapshotOptions,
   PagePDFOptions,
@@ -79,6 +80,11 @@ const MAX_WEBMCP_TOOLS_QUIET_WINDOW_MS = 100;
 export type WebMCPToolsEvent =
   | Omit<PageToolsAddedNotification, "subscriptionId">
   | Omit<PageToolsRemovedNotification, "subscriptionId">;
+export type PageRequestEvent = {
+  request: RequestDescriptor;
+  sessionId: string | undefined;
+  targetId: string | undefined;
+};
 type WebMCPToolsChange =
   | Pick<PageToolsAddedNotification, "event" | "tools">
   | Pick<PageToolsRemovedNotification, "event" | "tools">;
@@ -556,6 +562,24 @@ export class Page {
     return this.subscribeWhenReady(
       undefined,
       () => this.networkManager.subscribeResponse(listener),
+      signal,
+    );
+  }
+
+  public async subscribeRequest(
+    listener: (event: PageRequestEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<() => void> {
+    return this.subscribeWhenReady(
+      undefined,
+      () =>
+        this.networkManager.subscribeRequest((request, session) =>
+          listener({
+            request,
+            sessionId: session.id ?? undefined,
+            targetId: this.conn.targetIdForSession(session.id) ?? undefined,
+          }),
+        ),
       signal,
     );
   }

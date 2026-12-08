@@ -4604,7 +4604,7 @@
     },
     "PageSubscriptionEventName": {
       "type": "string",
-      "enum": ["console", "toolsadded", "toolsremoved", "response"]
+      "enum": ["console", "toolsadded", "toolsremoved", "response", "request"]
     },
     "PageOffParams": {
       "type": "object",
@@ -6669,6 +6669,9 @@
         },
         {
           "$ref": "#/$defs/PageResponseNotification"
+        },
+        {
+          "$ref": "#/$defs/PageRequestNotification"
         }
       ]
     },
@@ -6785,6 +6788,89 @@
         }
       },
       "required": ["subscription_id", "page_id", "session_id", "target_id", "event", "response"],
+      "additionalProperties": false
+    },
+    "PageRequestNotification": {
+      "type": "object",
+      "properties": {
+        "subscription_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "page_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "event": {
+          "type": "string",
+          "const": "request"
+        },
+        "request": {
+          "$ref": "#/$defs/RequestDescriptor"
+        }
+      },
+      "required": ["subscription_id", "page_id", "session_id", "target_id", "event", "request"],
+      "additionalProperties": false
+    },
+    "RequestDescriptor": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "headers": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Request headers known when the request was issued, with lowercase names. Security-related headers such as cookie may be absent."
+        },
+        "post_data": {
+          "description": "Request body decoded as UTF-8 text, or null when Chrome did not include one",
+          "type": ["string", "null"]
+        },
+        "resource_type": {
+          "type": "string",
+          "description": "Lowercase resource type, such as document, stylesheet, image, script, xhr, fetch, websocket, or other"
+        },
+        "is_navigation_request": {
+          "type": "boolean"
+        },
+        "frame_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "url",
+        "method",
+        "headers",
+        "post_data",
+        "resource_type",
+        "is_navigation_request",
+        "frame_id"
+      ],
       "additionalProperties": false
     },
     "BrowserbaseSessionCreateParams": {

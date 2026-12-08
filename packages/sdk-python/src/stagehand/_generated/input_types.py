@@ -1068,7 +1068,7 @@ class PageSnapshotParams(TypedDict):
     options: NotRequired[PageSnapshotOptions]
 
 
-PageSubscriptionEventName: TypeAlias = Literal["console", "toolsadded", "toolsremoved", "response"]
+PageSubscriptionEventName: TypeAlias = Literal["console", "toolsadded", "toolsremoved", "response", "request"]
 
 
 class PageOnParams(TypedDict):
@@ -1157,6 +1157,25 @@ class BrowserbaseSessionCreateParams(TypedDict):
     region: NotRequired[BrowserbaseRegion]
     timeout: NotRequired[float]
     user_metadata: NotRequired[dict[str, Any]]
+
+
+class RequestDescriptor(TypedDict):
+    url: str
+    method: str
+    headers: dict[str, str]
+    post_data: str | None
+    resource_type: str
+    is_navigation_request: bool
+    frame_id: str | None
+
+
+class PageRequestNotification(TypedDict):
+    subscription_id: str
+    page_id: str
+    session_id: str
+    target_id: str
+    event: Literal["request"]
+    request: RequestDescriptor
 
 
 class ResponseAllHeadersResult(TypedDict):
@@ -1680,7 +1699,7 @@ class PageToolsRemovedNotification(TypedDict):
     tools: list[WebMCPToolIdentity]
 
 
-PageEventNotification: TypeAlias = PageToolsAddedNotification | PageToolsRemovedNotification | PageResponseNotification
+PageEventNotification: TypeAlias = PageToolsAddedNotification | PageToolsRemovedNotification | PageResponseNotification | PageRequestNotification
 
 
 class WebMCPToolResponse(TypedDict):

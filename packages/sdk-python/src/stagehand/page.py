@@ -53,6 +53,7 @@ from ._generated.models import (
     PageRef,
     PageReloadOptions,
     PageReloadParams,
+    PageRequestNotification,
     PageResponseNotification,
     PageScreenshotOptions,
     PageScreenshotParams,
@@ -92,6 +93,7 @@ from ._generated.models import (
 from ._locator_selectors import role_query_step
 from .locator import Locator
 from .prompt_locator import PromptLocator
+from .request import Request
 from .response import Response
 from .rpc_client import RPCClient
 from .webmcp import WebMCPTool
@@ -99,6 +101,7 @@ from .webmcp import WebMCPTool
 EvaluateResult = TypeVar("EvaluateResult")
 PageEventListener = Callable[[PageCDPEvent], object | Awaitable[object]]
 ConsoleListener = PageEventListener
+RequestListener = Callable[[Request], object | Awaitable[object]]
 ResponseListener = Callable[[Response], object | Awaitable[object]]
 ToolsAddedListener = Callable[[list[WebMCPTool]], object | Awaitable[object]]
 ToolsRemovedListener = Callable[[list[WebMCPToolIdentity]], object | Awaitable[object]]
@@ -431,6 +434,16 @@ class Page:
             PageCDPEventNotification,
             lambda notification: listener(notification.event),
         )
+
+    async def on_request(self, listener: RequestListener) -> CDPSubscription:
+        """Observe future requests from this page and its child frames, including redirect hops."""
+
+        def deliver(notification: PageEventNotification) -> object | Awaitable[object]:
+            if isinstance(notification.root, PageRequestNotification):
+                return listener(Request(notification.root.request))
+            return None
+
+        return await self._subscribe("request", "page.event", PageEventNotification, deliver)
 
     async def on_response(self, listener: ResponseListener) -> CDPSubscription:
         """Observe future response headers; body methods wait for completion."""

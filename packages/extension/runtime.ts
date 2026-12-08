@@ -148,7 +148,7 @@ import { StagehandRuntimeStateSchema, type StagehandRuntimeState } from "./runti
 import { createStagehandTracing, type StagehandTracing } from "./tracing.js";
 import type { HybridSnapshot, SnapshotOptions } from "./types/private/snapshot.js";
 import type { SetInputFilesArgument } from "./types/private/fileUpload.js";
-import { Page, type WebMCPToolsEvent } from "./understudy/page.js";
+import { Page, type PageRequestEvent, type WebMCPToolsEvent } from "./understudy/page.js";
 import { Response } from "./understudy/response.js";
 import { StagehandMetricsAccumulator } from "./metrics.js";
 import { ResponseHandleTable } from "./responseHandleTable.js";
@@ -228,6 +228,10 @@ export type UnderstudyRuntimePage = {
   ): Promise<() => void>;
   subscribeResponse(
     listener: (response: Response) => void,
+    signal?: AbortSignal,
+  ): Promise<() => void>;
+  subscribeRequest(
+    listener: (event: PageRequestEvent) => void,
     signal?: AbortSignal,
   ): Promise<() => void>;
   subscribeWebMCPToolsChanged(
@@ -999,6 +1003,19 @@ export class StagehandRuntime {
               sessionId: response.session.id ?? params.pageId,
               targetId: response.page.conn.targetIdForSession(response.session.id) ?? params.pageId,
               response: this.responseDescriptor(params.pageId, response),
+            });
+          }, subscription.controller.signal);
+          break;
+        case "request":
+          subscription.dispose = await page.subscribeRequest((event) => {
+            if (!isActive()) return;
+            this.adapters.emitPageEvent({
+              subscriptionId: params.subscriptionId,
+              event: "request",
+              pageId: params.pageId,
+              sessionId: event.sessionId ?? params.pageId,
+              targetId: event.targetId ?? params.pageId,
+              request: event.request,
             });
           }, subscription.controller.signal);
           break;

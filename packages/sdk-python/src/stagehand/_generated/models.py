@@ -1058,6 +1058,10 @@ class FieldSchema9(
     root: Optional[Union[StrictStr, StrictInt, StrictFloat, StrictBool, list[Optional["FieldSchema9"]], dict[StrictStr, Optional["FieldSchema9"]]]]
 
 
+class FrameId(RootModel[StrictStr]):
+    root: Annotated[StrictStr, Field(min_length=1)]
+
+
 class GoogleModelName(RootModel[StrictStr]):
     root: Annotated[StrictStr, Field(pattern="^google\\/\\S+$")]
 
@@ -2500,6 +2504,19 @@ class PageReloadParams(WireModel):
     options: Optional[PageReloadOptions] = None
 
 
+class PageRequestNotification(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    subscription_id: Annotated[StrictStr, Field(min_length=1)]
+    page_id: Annotated[StrictStr, Field(min_length=1)]
+    session_id: Annotated[StrictStr, Field(min_length=1)]
+    target_id: Annotated[StrictStr, Field(min_length=1)]
+    event: Literal["request"]
+    request: RequestDescriptor
+
+
 class PageResponseNotification(WireModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -2630,6 +2647,7 @@ class PageSubscriptionEventName(StrEnum):
     toolsadded = "toolsadded"
     toolsremoved = "toolsremoved"
     response = "response"
+    request = "request"
 
 
 class PageTitleResult(RootModel[StrictStr]):
@@ -2663,9 +2681,9 @@ class PageToolsRemovedNotification(WireModel):
 
 
 class PageEventNotification(
-    RootModel[Union[PageToolsAddedNotification, PageToolsRemovedNotification, PageResponseNotification]]
+    RootModel[Union[PageToolsAddedNotification, PageToolsRemovedNotification, PageResponseNotification, PageRequestNotification]]
 ):
-    root: Union[PageToolsAddedNotification, PageToolsRemovedNotification, PageResponseNotification]
+    root: Union[PageToolsAddedNotification, PageToolsRemovedNotification, PageResponseNotification, PageRequestNotification]
 
 
 class PageTypeOptions(WireModel):
@@ -2866,6 +2884,23 @@ class Reason(StrEnum):
 class Reason1(StrEnum):
     cancelled = "cancelled"
     timeout = "timeout"
+
+
+class RequestDescriptor(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    url: StrictStr
+    method: StrictStr
+    headers: dict[StrictStr, StrictStr]
+    """Request headers known when the request was issued, with lowercase names. Security-related headers such as cookie may be absent."""
+    post_data: Optional[StrictStr]
+    """Request body decoded as UTF-8 text, or null when Chrome did not include one"""
+    resource_type: StrictStr
+    """Lowercase resource type, such as document, stylesheet, image, script, xhr, fetch, websocket, or other"""
+    is_navigation_request: StrictBool
+    frame_id: Optional[FrameId]
 
 
 class ResponseAllHeadersResult(WireModel):

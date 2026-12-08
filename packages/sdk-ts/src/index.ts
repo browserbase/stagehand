@@ -31,6 +31,7 @@ export {
   type PageDragAndDropOptions,
   type ConsoleListener,
   type PageEventListener,
+  type RequestListener,
   type ResponseListener,
   type ToolsAddedListener,
   type ToolsRemovedListener,

@@ -12,7 +12,7 @@ import {
   StagehandSendToHostBindingSchema,
 } from "@browserbasehq/stagehand-protocol/schema-registry";
 import { startStagehandServiceWorker } from "../service-worker.ts";
-import type { WebMCPToolsEvent } from "../understudy/page.js";
+import type { PageRequestEvent, WebMCPToolsEvent } from "../understudy/page.js";
 import type { Response } from "../understudy/response.js";
 import { STAGEHAND_RUNTIME_VERSION } from "../version.ts";
 import type {
@@ -483,6 +483,15 @@ class FakeUnderstudyRuntimePage implements UnderstudyRuntimePage {
     this.responseListeners.add(listener);
     return () => {
       this.responseListeners.delete(listener);
+    };
+  }
+
+  readonly requestListeners = new Set<(event: PageRequestEvent) => void>();
+
+  async subscribeRequest(listener: (event: PageRequestEvent) => void): Promise<() => void> {
+    this.requestListeners.add(listener);
+    return () => {
+      this.requestListeners.delete(listener);
     };
   }
 
