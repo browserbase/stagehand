@@ -1,5 +1,14 @@
-import type { DeepLocatorDelegate } from "./understudy/deepLocator.js";
+import {
+  decideWithClientDecision,
+  DecisionModelConfigurationError,
+  DecisionModelNotConfiguredError,
+  type ClientDecisionRequest,
+} from "./clients/decisionClient.js";
+import { getStagehandMethod } from "@browserbasehq/stagehand-protocol/schema-registry";
+import { resolvePromptLocator } from "./understudy/promptLocator.js";
+import type { ApcLocatorOperation } from "./understudy/annotatedPageContent/query.js";
 import { ChainLocatorDelegate } from "./understudy/chainLocator.js";
+import type { DeepLocatorDelegate } from "./understudy/deepLocator.js";
 import type { ClientBrowserbaseRequest } from "./clients/browserbaseClient.js";
 import { DEFAULT_LOCATOR_TIMEOUT_MS } from "@browserbasehq/stagehand-protocol/schemas";
 import { runWithProgress, type Progress } from "./understudy/progress.js";
@@ -30,6 +39,10 @@ import type {
   CookieFilter,
   CookieParam,
   DomainPolicy,
+  ClientDecisionModelReference,
+  DecisionQuestion,
+  DecisionRequestParams,
+  DecisionRequestResult,
   LLMGenerateParams,
   LLMGenerateResult,
   LoadState,
@@ -44,6 +57,7 @@ import type {
   LocatorHighlightParams,
   LocatorHighlightResult,
   LocatorHoverResult,
+  LocatorHoverParams,
   LocatorInnerHtmlResult,
   LocatorInnerTextResult,
   LocatorInputValueResult,
@@ -140,6 +154,17 @@ import { Response } from "./understudy/response.js";
 import { StagehandMetricsAccumulator } from "./metrics.js";
 import { ResponseHandleTable } from "./responseHandleTable.js";
 import { DuplicatePageEventSubscriptionError } from "./errors.js";
+
+const promptActionOperations = {
+  "locator.click": "click",
+  "locator.hover": "hover",
+  "locator.fill": "fill",
+  "locator.scroll_to": "scrollTo",
+  "locator.send_click_event": "sendClickEvent",
+  "locator.type": "type",
+  "locator.select_option": "selectOption",
+  "locator.set_input_files": "setInputFiles",
+} as const satisfies Record<string, ApcLocatorOperation>;
 
 export type UnderstudyRuntimePage = {
   targetId(): string;
@@ -301,6 +326,7 @@ export type StagehandBrowserSessionFactory = (
 export type StagehandRuntimeAdapters = {
   browserSessionFactory?: StagehandBrowserSessionFactory;
   emitLog?: StagehandLogEmitter;
+  clientDecisionRequest?: ClientDecisionRequest;
   clientLLMGenerate?: (params: LLMGenerateParams) => Promise<LLMGenerateResult>;
   clientBrowserbaseRequest?: ClientBrowserbaseRequest;
   emitPageCDPEvent?: (notification: PageCDPEventNotification) => void;
@@ -317,6 +343,9 @@ const discardPageCDPEvent = (): void => {};
 const unavailableClientBrowserbase = async (): Promise<never> => {
   throw new Error("The connected SDK did not register a Browserbase transport");
 };
+const unavailableClientDecision = async (): Promise<never> => {
+  throw new DecisionModelNotConfiguredError();
+};
 const unavailableClientLLM = async (): Promise<never> => {
   throw new Error("The connected SDK did not register a client-side LLM");
 };
@@ -329,6 +358,7 @@ export function createStagehandRuntime(
     {
       browserSessionFactory: adapters.browserSessionFactory ?? defaultBrowserSessionFactory,
       emitLog: adapters.emitLog ?? discardLog,
+      clientDecisionRequest: adapters.clientDecisionRequest ?? unavailableClientDecision,
       clientLLMGenerate: adapters.clientLLMGenerate ?? unavailableClientLLM,
       clientBrowserbaseRequest: adapters.clientBrowserbaseRequest ?? unavailableClientBrowserbase,
       emitPageCDPEvent: adapters.emitPageCDPEvent ?? discardPageCDPEvent,
@@ -361,6 +391,7 @@ export class StagehandRuntime {
   >();
   private browserConnectionGeneration = 0;
   private initializationInProgress = false;
+  private decisionController = new AbortController();
   private lifecycleTail = Promise.resolve();
   private stagehandInstanceClosing = false;
   private activeStagehandInstanceRequests = 0;
@@ -381,6 +412,7 @@ export class StagehandRuntime {
     params: { cdpUrl: string },
     bootstrapLogger?: StagehandLogger,
   ): Promise<void> {
+    this.cancelDecisions("Browser connection replaced");
     const { cdpUrl } = params;
     const generation = ++this.browserConnectionGeneration;
     if (this.browserSession && !this.pendingBrowserSessionCleanup.has(this.browserSession)) {
@@ -403,9 +435,11 @@ export class StagehandRuntime {
     }
     this.browserSession = session;
     this.browserSessionCdpUrl = cdpUrl;
+    this.decisionController = new AbortController();
   }
 
   async disconnectBrowser(): Promise<void> {
+    this.cancelDecisions("Browser disconnected");
     this.browserConnectionGeneration += 1;
     if (this.browserSession && !this.pendingBrowserSessionCleanup.has(this.browserSession)) {
       this.pendingBrowserSessionCleanup.set(this.browserSession, undefined);
@@ -488,6 +522,7 @@ export class StagehandRuntime {
           },
         );
         await this.tracing.configure(params.telemetry, params.clientInfo);
+        this.decisionController = new AbortController();
         this.state.setState(
           StagehandRuntimeStateSchema.parse({
             status: "initialized",
@@ -514,6 +549,64 @@ export class StagehandRuntime {
     const browserSession = this.browserSession;
     if (!browserSession?.runWithTelemetryContext) return await run();
     return await browserSession.runWithTelemetryContext(scope, logger, run);
+  }
+
+  async decide(
+    input: Omit<DecisionRequestParams, "remainingTimeoutMs">,
+    progress: Progress,
+    signal?: AbortSignal,
+  ): Promise<DecisionRequestResult> {
+    const { limits } = this.requireDecisionCapabilities(input.questions);
+    for (const [id, question] of Object.entries(input.questions)) {
+      if (
+        question.type === "choice" &&
+        limits?.maxChoices !== undefined &&
+        Object.keys(question.criteria).length > limits.maxChoices
+      ) {
+        throw new DecisionModelConfigurationError(
+          `Decision question "${id}" has ${Object.keys(question.criteria).length} choices, exceeding the configured decision model maxChoices limit of ${limits.maxChoices}`,
+        );
+      }
+    }
+    return decideWithClientDecision(
+      this.adapters.clientDecisionRequest,
+      input,
+      progress,
+      signal
+        ? AbortSignal.any([this.decisionController.signal, signal])
+        : this.decisionController.signal,
+    );
+  }
+
+  private requireDecisionCapabilities(
+    questions: Readonly<Record<string, Pick<DecisionQuestion, "type">>>,
+  ): ClientDecisionModelReference {
+    const state = this.state.getState();
+    if (state.status !== "initialized" || !state.initParams.decisionModel) {
+      throw new DecisionModelNotConfiguredError();
+    }
+    const { supports, limits } = state.initParams.decisionModel;
+    if (limits?.maxQuestions !== undefined && Object.keys(questions).length > limits.maxQuestions) {
+      throw new DecisionModelConfigurationError(
+        `Decision request has ${Object.keys(questions).length} questions, exceeding the configured decision model maxQuestions limit of ${limits.maxQuestions}`,
+      );
+    }
+    for (const [id, question] of Object.entries(questions)) {
+      if (!supports.includes(question.type)) {
+        throw new DecisionModelConfigurationError(
+          `Decision question "${id}" requires type "${question.type}", which is not in the configured decision model supports list: ${supports.join(", ")}`,
+        );
+      }
+    }
+    return state.initParams.decisionModel;
+  }
+
+  /**
+   * Stops pending decisions. The signal stays aborted, so a request still in flight cannot
+   * start one; only initializing or connecting a browser makes decisions valid again.
+   */
+  private cancelDecisions(reason: string): void {
+    this.decisionController.abort(new Error(reason));
   }
 
   async generateLlm(input: LLMGenerateParams): Promise<LLMGenerateResult> {
@@ -968,7 +1061,7 @@ export class StagehandRuntime {
     return { clicked: true };
   }
 
-  async locatorHover(params: LocatorParams): Promise<LocatorHoverResult> {
+  async locatorHover(params: LocatorHoverParams): Promise<LocatorHoverResult> {
     await this.runLocator("locator.hover", params, (locator, progress) => locator.hover(progress));
     return { hovered: true };
   }
@@ -1091,16 +1184,39 @@ export class StagehandRuntime {
 
   private runLocator<T>(
     name: string,
-    params: LocatorParams,
+    params: LocatorParams | LocatorHoverParams,
     action: (locator: UnderstudyRuntimeLocator, progress: Progress) => Promise<T> | T,
   ): Promise<T> {
     return runWithProgress(
       { name, timeout: params.options?.timeout ?? DEFAULT_LOCATOR_TIMEOUT_MS },
-      async (progress) => action(this.resolveLocator(params), progress),
+      async (progress) => {
+        if (!("prompt" in params)) return action(this.resolveLocator(params), progress);
+        params = getStagehandMethod(name)!.params.parse(params) as typeof params;
+        const operation = promptActionOperations[name as keyof typeof promptActionOperations];
+        if (!operation) throw new Error("Prompt locators only support terminal actions");
+        // These requirements are known before scope resolution or page capture.
+        // Candidate counts are checked against maxChoices when the request is ready.
+        this.requireDecisionCapabilities({
+          target: { type: "choice" },
+          match: { type: "boolean" },
+        });
+        // Bound to the signal this action started with, so a later reconnect cannot revive it.
+        const started = this.decisionController.signal;
+        const locator = await resolvePromptLocator(
+          this.resolveUnderstudyPage(params.pageId),
+          params,
+          operation,
+          (input, context) => this.decide(input, context, started),
+          progress,
+        );
+        progress.throwIfStopped();
+        return action(locator, progress);
+      },
     );
   }
 
   async close(): Promise<void> {
+    this.cancelDecisions("Stagehand closed");
     await this.enqueueLifecycle(async () => {
       this.clearStagehandInstance();
       await this.disconnectBrowser();
@@ -1112,6 +1228,7 @@ export class StagehandRuntime {
     if (this.stagehandInstanceDisposal) return await this.stagehandInstanceDisposal;
 
     this.stagehandInstanceClosing = true;
+    this.cancelDecisions("Stagehand instance disposed");
     const disposal = this.enqueueLifecycle(async () => {
       this.disposeAllPageEventSubscriptions();
       await this.waitForStagehandInstanceRequests();
@@ -1145,6 +1262,7 @@ export class StagehandRuntime {
   }
 
   private clearStagehandInstance(): void {
+    this.cancelDecisions("Stagehand instance cleared");
     this.disposeAllPageEventSubscriptions();
     this.pagesById.clear();
     this.responseHandles.clear();
@@ -1197,6 +1315,7 @@ export class StagehandRuntime {
   }
 
   resolveLocator(params: LocatorRequestDescriptor): UnderstudyRuntimeLocator {
+    if ("prompt" in params) throw new Error("Prompt locators only support terminal actions");
     if ("chain" in params)
       return new ChainLocatorDelegate(this.resolveUnderstudyPage(params.pageId), params.chain);
     const locator = this.resolvePage(params.pageId).deepLocator(params.selector);

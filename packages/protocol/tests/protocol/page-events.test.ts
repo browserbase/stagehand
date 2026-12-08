@@ -115,10 +115,18 @@ describe("typed page events", () => {
     },
     required: ["queryText"],
   };
+  const outputSchema = {
+    type: "object",
+    properties: {
+      resultCount: { type: "number" },
+      nested_output: { properties: { pageURL: { type: "string" } } },
+    },
+  };
   const descriptor = {
     ...identity,
     description: "Search the page",
     inputSchema,
+    outputSchema,
     annotations: { readOnly: true, untrustedContent: true },
     backendNodeId: 42,
   };
@@ -178,6 +186,7 @@ describe("typed page events", () => {
           frame_id: identity.frameId,
           description: descriptor.description,
           input_schema: inputSchema,
+          output_schema: outputSchema,
           annotations: { read_only: true, untrusted_content: true },
           backend_node_id: 42,
         },
