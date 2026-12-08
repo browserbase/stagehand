@@ -328,7 +328,7 @@ defer func() { err = errors.Join(err, client.Close(ctx)) }()
 </Tabs>
 
 <Note>
-Model names for the providers below carry a `provider/` prefix, and the provider must be one of the five. Stagehand ships a list of known model IDs per provider and validates the full name when you call `Stagehand.create()` or pass a per-call override, so a name it does not recognize fails before any request reaches the provider. Upgrade the SDK to pick up newly released models. The prefix is never optional: to reach an Azure OpenAI deployment, a self-hosted model, or anything else outside those five providers, use the [bring-your-own-LLM callback](#custom-models).
+Use `openai/`, `anthropic/`, or `google/` followed by a model ID. Stagehand checks the prefix and passes the ID through, so you can use a newly released model as soon as your provider makes it available. To keep using Groq or Cerebras, pass a [bring-your-own-LLM callback](#custom-models).
 </Note>
 
 
@@ -536,136 +536,6 @@ OpenAI models are called through the Responses API.
 </Note>
 
 [View all supported OpenAI models →](https://platform.openai.com/docs/models)
-</Tab>
-
-<Tab title="Groq">
-
-<Tabs>
-<Tab title="TypeScript">
-```typescript
-import { browserbase, Stagehand } from "@browserbasehq/stagehand";
-
-const stagehand = await Stagehand.create({
-  browser: await browserbase.launch({ apiKey: process.env.BROWSERBASE_API_KEY }),
-  model: {
-    modelName: "groq/llama-3.3-70b-versatile",
-  },
-});
-```
-</Tab>
-
-<Tab title="Python">
-```python
-import os
-
-from stagehand import Stagehand, browserbase
-
-browser = await browserbase.launch(api_key=os.environ["BROWSERBASE_API_KEY"])
-
-stagehand = await Stagehand.create(
-    browser=browser,
-    model="groq/llama-3.3-70b-versatile",
-    model_api_key=os.environ["GROQ_API_KEY"],
-)
-```
-</Tab>
-
-<Tab title="Go">
-```go
-apiKey := os.Getenv("BROWSERBASE_API_KEY")
-modelAPIKey := os.Getenv("GROQ_API_KEY")
-model := stagehand.ModelConfig{
-	ModelName: "groq/llama-3.3-70b-versatile",
-	APIKey:    &modelAPIKey,
-}
-
-browser, err := stagehand.LaunchBrowserbase(ctx, stagehand.BrowserbaseLaunchOptions{
-	APIKey: apiKey,
-})
-if err != nil {
-	return err
-}
-
-client, err := stagehand.Create(ctx, stagehand.CreateOptions{
-	Browser: browser,
-	Model:   &model,
-})
-if err != nil {
-	return err
-}
-defer func() { err = errors.Join(err, client.Close(ctx)) }()
-```
-</Tab>
-</Tabs>
-
-Commonly used: `groq/llama-3.3-70b-versatile`, `groq/openai/gpt-oss-120b`, `groq/moonshotai/kimi-k2-instruct-0905`, `groq/qwen/qwen3-32b`.
-
-[View all supported Groq models →](https://console.groq.com/docs/models)
-</Tab>
-
-<Tab title="Cerebras">
-
-<Tabs>
-<Tab title="TypeScript">
-```typescript
-import { browserbase, Stagehand } from "@browserbasehq/stagehand";
-
-const stagehand = await Stagehand.create({
-  browser: await browserbase.launch({ apiKey: process.env.BROWSERBASE_API_KEY }),
-  model: {
-    modelName: "cerebras/gpt-oss-120b",
-  },
-});
-```
-</Tab>
-
-<Tab title="Python">
-```python
-import os
-
-from stagehand import Stagehand, browserbase
-
-browser = await browserbase.launch(api_key=os.environ["BROWSERBASE_API_KEY"])
-
-stagehand = await Stagehand.create(
-    browser=browser,
-    model="cerebras/gpt-oss-120b",
-    model_api_key=os.environ["CEREBRAS_API_KEY"],
-)
-```
-</Tab>
-
-<Tab title="Go">
-```go
-apiKey := os.Getenv("BROWSERBASE_API_KEY")
-modelAPIKey := os.Getenv("CEREBRAS_API_KEY")
-model := stagehand.ModelConfig{
-	ModelName: "cerebras/gpt-oss-120b",
-	APIKey:    &modelAPIKey,
-}
-
-browser, err := stagehand.LaunchBrowserbase(ctx, stagehand.BrowserbaseLaunchOptions{
-	APIKey: apiKey,
-})
-if err != nil {
-	return err
-}
-
-client, err := stagehand.Create(ctx, stagehand.CreateOptions{
-	Browser: browser,
-	Model:   &model,
-})
-if err != nil {
-	return err
-}
-defer func() { err = errors.Join(err, client.Close(ctx)) }()
-```
-</Tab>
-</Tabs>
-
-Commonly used: `cerebras/gpt-oss-120b`, `cerebras/qwen-3-235b-a22b-instruct-2507`, `cerebras/zai-glm-4.7`, `cerebras/llama3.1-8b`.
-
-[View all supported Cerebras models →](https://inference-docs.cerebras.ai/models/overview)
 </Tab>
 
 </Tabs>
@@ -1570,7 +1440,7 @@ defer func() { err = errors.Join(err, client.Close(ctx)) }()
 </Tabs>
 
 <Note>
-There is no base URL option. A model configuration always names one of the five supported providers, so Azure OpenAI deployments, self-hosted models, and any other custom endpoint go through the [bring-your-own-LLM callback](#custom-models) instead, where you own the client, the transport, and the credentials.
+For Azure OpenAI deployments, self-hosted models, or other custom endpoints, set the base URL and credentials in your [bring-your-own-LLM callback](#custom-models).
 </Note>
 
 ---
@@ -1982,8 +1852,6 @@ You pinned a `model` but gave it no `apiKey`, and the browser is not a Browserba
 | Google     | `GOOGLE_GENERATIVE_AI_API_KEY` or `GEMINI_API_KEY` |
 | Anthropic  | `ANTHROPIC_API_KEY`            |
 | OpenAI     | `OPENAI_API_KEY`               |
-| Groq       | `GROQ_API_KEY`                 |
-| Cerebras   | `CEREBRAS_API_KEY`             |
 | Bring your own LLM | None; your callback owns its credentials |
 
 </Accordion>
@@ -1994,9 +1862,8 @@ You pinned a `model` but gave it no `apiKey`, and the browser is not a Browserba
 **Solutions:**
 
 - Use the `provider/model` format: `openai/gpt-5.6-sol`. The prefix is required; bare model names are rejected
-- Use one of the five supported providers: `openai`, `anthropic`, `google`, `groq`, `cerebras`
-- Check the model ID against the lists on this page. Stagehand validates the whole name, so a typo fails at `Stagehand.create()` rather than on the first inference
-- Upgrade the SDK if the model shipped after your installed version
+- Use one of the three supported providers: `openai`, `anthropic`, `google`
+- Check that the model ID after the prefix is nonempty and contains no whitespace
 - For a provider outside that list, use the [bring-your-own-LLM callback](#custom-models)
 
 A model that passes validation can still fail at request time if your model API key cannot reach it. That surfaces as the provider's own error, usually a `400`.
