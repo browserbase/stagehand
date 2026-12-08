@@ -1159,6 +1159,16 @@ class BrowserbaseSessionCreateParams(TypedDict):
     user_metadata: NotRequired[dict[str, Any]]
 
 
+class RequestDescriptor(TypedDict):
+    url: str
+    method: str
+    headers: dict[str, str]
+    post_data: str | None
+    resource_type: str
+    is_navigation_request: bool
+    frame_id: str | None
+
+
 class ResponseAllHeadersResult(TypedDict):
     headers: dict[str, str]
 

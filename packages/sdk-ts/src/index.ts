@@ -43,6 +43,7 @@ export {
   type PageWaitForFunctionOptions,
   type ScreenshotOptions,
 } from "@browserbasehq/stagehand-browser-api/page";
+export { Request } from "@browserbasehq/stagehand-browser-api/request";
 export {
   Response,
   type ResponseHeader,
