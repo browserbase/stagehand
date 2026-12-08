@@ -222,6 +222,9 @@ describe("gateway inference end to end", () => {
           properties: { city: { type: "string" } },
           required: ["city"],
         },
+        // The OpenAI provider now always states this. Tool schemas come from callers & may not
+        // meet strict mode's rules, so they stay best-effort.
+        strict: false,
       },
     ]);
     expect(request.body.tool_choice).toBe("required");
