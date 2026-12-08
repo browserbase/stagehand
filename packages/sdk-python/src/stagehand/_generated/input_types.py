@@ -804,15 +804,6 @@ class NavigationHeader(TypedDict):
     value: str
 
 
-class NavigationResponseDescriptor(TypedDict):
-    response_id: str
-    url: str
-    status: int
-    status_text: str
-    headers: dict[str, str]
-    from_service_worker: bool
-
-
 class NavigationSecurityDetails(TypedDict):
     issuer: str
     protocol: str
@@ -998,11 +989,6 @@ ContextActivePageResult: TypeAlias = PageRef | None
 ContextPagesResult: TypeAlias = list[PageRef]
 
 
-class PageNavigationResult(TypedDict):
-    page: PageRef
-    response: NavigationResponseDescriptor | None
-
-
 class PageReloadOptions(TypedDict):
     wait_until: NotRequired[LoadState]
     timeout: NotRequired[int]
@@ -1012,15 +998,6 @@ class PageReloadOptions(TypedDict):
 class PageReloadParams(TypedDict):
     page_id: str
     options: NotRequired[PageReloadOptions]
-
-
-class PageResponseNotification(TypedDict):
-    subscription_id: str
-    page_id: str
-    session_id: str
-    target_id: str
-    event: Literal["response"]
-    response: NavigationResponseDescriptor
 
 
 class PageScreenshotClip(TypedDict):
@@ -1169,6 +1146,21 @@ class RequestDescriptor(TypedDict):
     frame_id: str | None
 
 
+class NavigationResponseDescriptor(TypedDict):
+    response_id: str
+    url: str
+    status: int
+    status_text: str
+    headers: dict[str, str]
+    from_service_worker: bool
+    request: NotRequired[RequestDescriptor]
+
+
+class PageNavigationResult(TypedDict):
+    page: PageRef
+    response: NavigationResponseDescriptor | None
+
+
 class PageRequestNotification(TypedDict):
     subscription_id: str
     page_id: str
@@ -1176,6 +1168,15 @@ class PageRequestNotification(TypedDict):
     target_id: str
     event: Literal["request"]
     request: RequestDescriptor
+
+
+class PageResponseNotification(TypedDict):
+    subscription_id: str
+    page_id: str
+    session_id: str
+    target_id: str
+    event: Literal["response"]
+    response: NavigationResponseDescriptor
 
 
 class ResponseAllHeadersResult(TypedDict):

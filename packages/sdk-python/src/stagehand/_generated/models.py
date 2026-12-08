@@ -2089,6 +2089,8 @@ class NavigationResponseDescriptor(WireModel):
     status_text: StrictStr
     headers: dict[StrictStr, StrictStr]
     from_service_worker: StrictBool
+    request: Optional[RequestDescriptor] = None
+    """The request that produced this response; omitted by older runtimes"""
 
 
 class NavigationSecurityDetails(WireModel):

@@ -42,3 +42,19 @@ export function requestDescriptorFromEvent(
     frameId: event.frameId || null,
   };
 }
+
+// Used only when the matching requestWillBeSent was never observed, so the
+// method and body are unknown.
+export function requestDescriptorFromResponse(
+  event: Protocol.Network.ResponseReceivedEvent,
+): RequestDescriptor {
+  return {
+    url: event.response.url,
+    method: "GET",
+    headers: normaliseHeaders(event.response.requestHeaders),
+    postData: null,
+    resourceType: resourceType(event.type),
+    isNavigationRequest: event.type === "Document" && event.requestId === event.loaderId,
+    frameId: event.frameId || null,
+  };
+}

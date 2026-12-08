@@ -19,6 +19,7 @@ from ._generated.models import (
     ResponseSecurityDetailsResult,
     ResponseServerAddrResult,
 )
+from .request import Request
 from .rpc_client import RPCClient
 
 
@@ -26,6 +27,17 @@ class Response:
     def __init__(self, rpc_client: RPCClient, descriptor: NavigationResponseDescriptor) -> None:
         self._rpc_client = rpc_client
         self._descriptor = descriptor.model_copy(deep=True)
+        request = self._descriptor.request
+        self._request = Request(request) if request is not None else None
+
+    @property
+    def request(self) -> Request:
+        if self._request is None:
+            raise RuntimeError(
+                "response.request is unavailable because the connected Stagehand runtime "
+                "is older than this SDK"
+            )
+        return self._request
 
     @property
     def url(self) -> str:

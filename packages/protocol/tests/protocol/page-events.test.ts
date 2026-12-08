@@ -241,6 +241,7 @@ it("roundtrips response notifications without rewriting HTTP header names", () =
       statusText: "OK",
       headers: { "X-Request-ID": "abc", customHeader: "preserved" },
       fromServiceWorker: false,
+      request,
     },
   };
   expect(PageSubscriptionEventNameSchema.parse("response")).toBe("response");
@@ -253,6 +254,11 @@ it("roundtrips response notifications without rewriting HTTP header names", () =
   expect(() =>
     PageEventNotificationSchema.parse({ ...event, response: { status: 200 } }),
   ).toThrow();
+  const { request: _request, ...withoutRequest } = event.response;
+  expect(PageEventNotificationSchema.parse({ ...event, response: withoutRequest })).toEqual({
+    ...event,
+    response: withoutRequest,
+  });
 });
 
 it("roundtrips request notifications without rewriting header names or post data", () => {

@@ -42,6 +42,7 @@ from stagehand._generated.models import (
     PageWebMCPInvokeToolParams,
     PageWebMCPToolsParams,
     PageWebMCPToolsResult,
+    RequestDescriptor,
     SnapshotResult,
     WebMCPInvocationDescriptor,
     WebMCPResultOptions,
@@ -65,6 +66,15 @@ class EvaluationResult(BaseModel):
 
 
 ResultT = TypeVar("ResultT", bound=BaseModel)
+NAVIGATION_REQUEST = RequestDescriptor(
+    url="https://example.com",
+    method="GET",
+    headers={"accept": "text/html"},
+    post_data=None,
+    resource_type="document",
+    is_navigation_request=True,
+    frame_id="frame-1",
+)
 RootResultT = TypeVar("RootResultT")
 
 
@@ -80,6 +90,7 @@ async def test_page_navigation_uses_generated_wire_models_and_updates_the_page_r
                 status_text="OK",
                 headers={"content-type": "text/html"},
                 from_service_worker=False,
+                request=NAVIGATION_REQUEST,
             ),
         ),
         "page.title": "Example Domain",
@@ -95,6 +106,9 @@ async def test_page_navigation_uses_generated_wire_models_and_updates_the_page_r
 
     assert isinstance(returned, Response)
     assert returned.url == "https://example.com"
+    assert isinstance(returned.request, Request)
+    assert returned.request is returned.request
+    assert returned.request.is_navigation_request is True
     assert page.page_id == "page-2"
     assert title == "Example Domain"
     method, params, result_model = recording.calls[0]
@@ -130,6 +144,7 @@ async def test_page_navigation_methods_wrap_non_null_responses(
                 status_text="Created",
                 headers={"content-type": "text/html"},
                 from_service_worker=True,
+                request=NAVIGATION_REQUEST,
             ),
         )
     })
@@ -1060,6 +1075,7 @@ async def test_on_response_delivers_response_objects_and_filters_subscription_id
             "status_text": "OK",
             "headers": {},
             "from_service_worker": False,
+            "request": NAVIGATION_REQUEST.model_dump(),
         },
     }
     await listener(PageEventNotification.model_validate({**payload, "subscription_id": "other"}))

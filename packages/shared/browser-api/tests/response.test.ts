@@ -2,7 +2,10 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 import { z } from "zod/v4";
 import type { RPCMethod } from "@browserbasehq/stagehand-protocol/json-rpc/schemas";
 import { StagehandMethods } from "@browserbasehq/stagehand-protocol/schema-registry";
-import type { NavigationResponseDescriptor } from "@browserbasehq/stagehand-protocol/types";
+import type {
+  NavigationResponseDescriptor,
+  RequestDescriptor,
+} from "@browserbasehq/stagehand-protocol/types";
 import { Page } from "../src/page.js";
 import { Response } from "../src/response.js";
 import type { StagehandCommandClient } from "../src/commandClient.js";
@@ -44,6 +47,16 @@ class FakeResponseClient implements StagehandCommandClient {
   }
 }
 
+const request: RequestDescriptor = {
+  url: "https://example.test/final",
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  postData: '{"ok":true}',
+  resourceType: "fetch",
+  isNavigationRequest: false,
+  frameId: "frame-1",
+};
+
 const descriptor: NavigationResponseDescriptor = {
   responseId: "response-1",
   url: "https://example.test/final",
@@ -51,14 +64,17 @@ const descriptor: NavigationResponseDescriptor = {
   statusText: "Created",
   headers: { "content-type": "application/json" },
   fromServiceWorker: true,
+  request,
 };
 
 describe("TypeScript Response", () => {
   it("copies its input descriptor", async () => {
     const client = new FakeResponseClient();
+    const inputRequest: RequestDescriptor = { ...request, headers: { ...request.headers } };
     const input: NavigationResponseDescriptor = {
       ...descriptor,
       headers: { ...descriptor.headers },
+      request: inputRequest,
     };
     const response = new Response(client, input);
     client.queue(StagehandMethods.responseFinished, { error: null });
@@ -69,16 +85,29 @@ describe("TypeScript Response", () => {
     input.statusText = "Mutated";
     input.headers["content-type"] = "mutated";
     input.fromServiceWorker = false;
+    inputRequest.method = "PUT";
+    inputRequest.headers["content-type"] = "mutated";
 
     expect(response.url()).toBe("https://example.test/final");
     expect(response.status()).toBe(201);
     expect(response.statusText()).toBe("Created");
     expect(response.headers()).toStrictEqual({ "content-type": "application/json" });
     expect(response.fromServiceWorker()).toBe(true);
+    expect(response.request()).toBe(response.request());
+    expect(response.request().method()).toBe("POST");
+    expect(response.request().headers()).toStrictEqual({ "content-type": "application/json" });
+    expect(response.request().postDataJSON()).toStrictEqual({ ok: true });
     await expect(response.finished()).resolves.toBeNull();
     expect(client.calls).toStrictEqual([
       { method: "response.finished", params: { responseId: "response-1" } },
     ]);
+  });
+
+  it("accepts responses from older runtimes that omit the request", () => {
+    const { request: _request, ...olderDescriptor } = descriptor;
+    const response = new Response(new FakeResponseClient(), olderDescriptor);
+    expect(response.status()).toBe(201);
+    expect(() => response.request()).toThrow("older than this SDK");
   });
 
   it("exposes immediate metadata locally with defensive header copies", () => {

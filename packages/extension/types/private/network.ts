@@ -45,6 +45,11 @@ export interface NetworkObserver {
   onRequest?(request: RequestDescriptor, session: CDPSessionLike): void;
 }
 
+export type TrackedRequestEvent = {
+  sessionId: string;
+  event: Protocol.Network.RequestWillBeSentEvent;
+};
+
 export type WaitForIdleOptions = {
   startTime?: number;
   timeout: number;

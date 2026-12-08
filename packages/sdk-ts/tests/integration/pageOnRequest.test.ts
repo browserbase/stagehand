@@ -32,7 +32,7 @@ describe("dedicated request callbacks", () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
-  it("delivers each request once, including redirect hops", async () => {
+  it("delivers each request once, including redirect hops, and links responses to requests", async () => {
     const page = await firstPage(stagehand);
     const requests: Request[] = [];
     const responses: Response[] = [];
@@ -44,7 +44,9 @@ describe("dedicated request callbacks", () => {
       responses.push(response);
     });
     try {
-      await page.goto(`${origin}/#top`, { waitUntil: "load" });
+      const navigation = await page.goto(`${origin}/#top`, { waitUntil: "load" });
+      expect(navigation?.request().isNavigationRequest()).toBe(true);
+      expect(navigation?.request().resourceType()).toBe("document");
 
       await page.evaluate(
         'fetch("/api", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query: "x" }) }).then(r => r.text())',
@@ -57,7 +59,6 @@ describe("dedicated request callbacks", () => {
       const document = requests.find((request) => request.isNavigationRequest());
       expect(document?.url()).toBe(`${origin}/#top`);
       expect(document?.method()).toBe("GET");
-      expect(document?.resourceType()).toBe("document");
 
       const posts = requests.filter((request) => request.method() === "POST");
       expect(posts).toHaveLength(1);
@@ -72,6 +73,12 @@ describe("dedicated request callbacks", () => {
       expect(redirectHops.map((request) => new URL(request.url()).pathname)).toEqual([
         "/start",
         "/api",
+      ]);
+
+      const apiResponses = responses.filter((response) => response.url().endsWith("/api"));
+      expect(apiResponses.map((response) => response.request().method()).sort()).toEqual([
+        "GET",
+        "POST",
       ]);
 
       await subscription.unsubscribe();

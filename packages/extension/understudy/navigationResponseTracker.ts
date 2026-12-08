@@ -1,6 +1,8 @@
 import type { Protocol } from "devtools-protocol";
 import type { CDPSessionLike } from "./cdp.js";
+import type { RequestDescriptor } from "@browserbasehq/stagehand-protocol/types";
 import type { Page } from "./page.js";
+import { requestDescriptorFromEvent, requestDescriptorFromResponse } from "./request.js";
 import { Response } from "./response.js";
 
 export class NavigationResponseTracker {
@@ -19,6 +21,7 @@ export class NavigationResponseTracker {
 
   readonly pendingResponsesByLoader = new Map<string, Protocol.Network.ResponseReceivedEvent>();
   readonly pendingExtraInfo = new Map<string, Protocol.Network.ResponseReceivedExtraInfoEvent>();
+  readonly documentRequests = new Map<string, Protocol.Network.RequestWillBeSentEvent>();
 
   readonly listeners: Array<{
     event: string;
@@ -48,6 +51,7 @@ export class NavigationResponseTracker {
     this.listeners.length = 0;
     this.pendingResponsesByLoader.clear();
     this.pendingExtraInfo.clear();
+    this.documentRequests.clear();
   }
 
   /**
@@ -96,6 +100,12 @@ export class NavigationResponseTracker {
   }
 
   installListeners(): void {
+    this.addListener("Network.requestWillBeSent", (event) => {
+      const request = event as Protocol.Network.RequestWillBeSentEvent;
+      if (request?.requestId && request.type === "Document") {
+        this.documentRequests.set(request.requestId, request);
+      }
+    });
     this.addListener("Network.responseReceived", (event) => {
       this.onResponseReceived(event as Protocol.Network.ResponseReceivedEvent);
     });
@@ -174,6 +184,7 @@ export class NavigationResponseTracker {
       loaderId: event.loaderId,
       response: event.response,
       fromServiceWorker: Boolean(event.response?.fromServiceWorker),
+      request: this.requestDescriptor(event),
     });
 
     this.selectedRequestId = event.requestId;
@@ -186,5 +197,10 @@ export class NavigationResponseTracker {
     }
 
     this.resolveResponse(response);
+  }
+
+  requestDescriptor(event: Protocol.Network.ResponseReceivedEvent): RequestDescriptor {
+    const request = this.documentRequests.get(event.requestId);
+    return request ? requestDescriptorFromEvent(request) : requestDescriptorFromResponse(event);
   }
 }

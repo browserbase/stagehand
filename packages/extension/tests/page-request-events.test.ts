@@ -8,7 +8,9 @@ import { RPCRouter } from "../rpcRouter.js";
 import type { StagehandLogger } from "../logger.js";
 import { createStagehandRuntime } from "../runtime.js";
 import type { CDPSessionLike, CdpConnection } from "../understudy/cdp.js";
+import { NavigationResponseTracker } from "../understudy/navigationResponseTracker.js";
 import { Page, type PageRequestEvent } from "../understudy/page.js";
+import type { Response } from "../understudy/response.js";
 
 class Session implements CDPSessionLike {
   readonly handlers = new Map<string, Set<(value: unknown) => void>>();
@@ -69,6 +71,26 @@ function request(session: Session, overrides: RequestOverrides = {}) {
       ...overrides.request,
     },
   });
+}
+
+function headers(session: Session, requestId = "request", type = "Fetch") {
+  session.emit("Network.responseReceived", {
+    requestId,
+    loaderId: "loader",
+    frameId: "frame",
+    type,
+    response: {
+      url: "https://example.test/api",
+      status: 200,
+      statusText: "OK",
+      headers: {},
+      fromServiceWorker: false,
+    },
+  });
+}
+
+function trackedRequestCount(page: Page): number {
+  return page.networkManager["requestEvents"].size;
 }
 
 describe("page request events", () => {
@@ -132,22 +154,77 @@ describe("page request events", () => {
     page.dispose();
   });
 
-  it("emits every redirect hop as its own request", async () => {
+  it("emits every redirect hop and attaches the final hop to the response", async () => {
     const { page, session } = setup();
     const requests: RequestDescriptor[] = [];
+    const responses: Response[] = [];
     await page.subscribeRequest(({ request }) => requests.push(request));
+    await page.subscribeResponse((response) => responses.push(response));
 
     request(session, { request: { url: "https://example.test/start" } });
     request(session, {
       request: { url: "https://example.test/api", method: "GET", postData: undefined },
       redirectResponse: { url: "https://example.test/start", status: 302, headers: {} },
     });
+    headers(session);
 
     expect(requests.map(({ url, method }) => `${method} ${url}`)).toStrictEqual([
       "POST https://example.test/start",
       "GET https://example.test/api",
     ]);
+    expect(responses).toHaveLength(1);
+    expect(responses[0]!.request).toMatchObject({
+      url: "https://example.test/api",
+      method: "GET",
+      postData: null,
+    });
     page.dispose();
+  });
+
+  it("falls back to response metadata when the request was never observed", async () => {
+    const { page, session } = setup();
+    const responses: Response[] = [];
+    await page.subscribeResponse((response) => responses.push(response));
+    headers(session, "unseen", "XHR");
+    expect(responses[0]!.request).toStrictEqual({
+      url: "https://example.test/api",
+      method: "GET",
+      headers: {},
+      postData: null,
+      resourceType: "xhr",
+      isNavigationRequest: false,
+      frameId: "frame",
+    });
+    page.dispose();
+  });
+
+  it("releases request metadata on headers, completion, replacement, detach, and overflow", async () => {
+    const { page, session } = setup();
+    request(session, { requestId: "answered" });
+    headers(session, "answered");
+    request(session, { requestId: "finished" });
+    session.emit("Network.loadingFinished", { requestId: "finished" });
+    request(session, { requestId: "failed" });
+    session.emit("Network.loadingFailed", { requestId: "failed", errorText: "net::ERR_FAILED" });
+    expect(trackedRequestCount(page)).toBe(0);
+
+    request(session, { requestId: "abandoned", loaderId: "old-loader" });
+    session.emit("Page.frameNavigated", {
+      frame: { id: "frame", loaderId: "new-loader", url: "https://example.test/" },
+    });
+    expect(trackedRequestCount(page)).toBe(0);
+
+    const child = new Session("child");
+    page.adoptOopifSession(child as unknown as CDPSessionLike, "child-frame");
+    request(child, { requestId: "child-request", frameId: "child-frame" });
+    expect(trackedRequestCount(page)).toBe(1);
+    page.networkManager.untrackSession("child");
+    expect(trackedRequestCount(page)).toBe(0);
+
+    for (let index = 0; index < 5_010; index += 1) request(session, { requestId: `hung-${index}` });
+    expect(trackedRequestCount(page)).toBe(5_000);
+    page.dispose();
+    expect(trackedRequestCount(page)).toBe(0);
   });
 
   it("isolates listener failures from other observers", async () => {
@@ -194,5 +271,36 @@ describe("page request events", () => {
     request(session, { requestId: "after" });
     expect(notifications).toHaveLength(2);
     page.dispose();
+  });
+
+  it("includes the issuing request in navigation response descriptors", async () => {
+    const session = new Session("main");
+    const tracker = new NavigationResponseTracker({
+      page: {
+        isCurrentNavigationCommand: () => true,
+        mainFrameId: () => "frame",
+      } as unknown as Page,
+      session: session as unknown as CDPSessionLike,
+      navigationCommandId: 1,
+    });
+    request(session, {
+      requestId: "loader",
+      loaderId: "loader",
+      type: "Document",
+      request: { url: "https://example.test/", method: "GET", postData: undefined },
+    });
+    headers(session, "loader", "Document");
+    tracker.setExpectedLoaderId("loader");
+
+    const response = await tracker.response();
+    expect(response?.request).toMatchObject({
+      url: "https://example.test/",
+      method: "GET",
+      isNavigationRequest: true,
+      resourceType: "document",
+    });
+    session.emit("Network.loadingFinished", { requestId: "loader" });
+    tracker.dispose();
+    expect(session.listenerCount()).toBe(0);
   });
 });

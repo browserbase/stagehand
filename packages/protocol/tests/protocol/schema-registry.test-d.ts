@@ -66,6 +66,15 @@ expectTypeOf<z.output<typeof StagehandMethods.pageGoto.result>>().toEqualTypeOf<
     statusText: string;
     headers: Record<string, string>;
     fromServiceWorker: boolean;
+    request?: {
+      url: string;
+      method: string;
+      headers: Record<string, string>;
+      postData: string | null;
+      resourceType: string;
+      isNavigationRequest: boolean;
+      frameId: string | null;
+    };
   } | null;
 }>();
 expectTypeOf(StagehandMethods.pageReload.name).toEqualTypeOf<"page.reload">();

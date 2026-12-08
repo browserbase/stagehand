@@ -1703,6 +1703,9 @@ export const NavigationResponseDescriptorSchema = z
     statusText: z.string(),
     headers: z.record(z.string(), z.string()),
     fromServiceWorker: z.boolean(),
+    request: RequestDescriptorSchema.optional().meta({
+      description: "The request that produced this response; omitted by older runtimes",
+    }),
   })
   .meta({ id: "NavigationResponseDescriptor" });
 

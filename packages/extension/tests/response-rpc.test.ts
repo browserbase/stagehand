@@ -66,8 +66,19 @@ function createResponse(
       } as Protocol.Network.SecurityDetails,
     },
     fromServiceWorker: true,
+    request: navigationRequest,
   });
 }
+
+const navigationRequest = {
+  url: "https://example.test/final",
+  method: "GET",
+  headers: { accept: "text/html" },
+  postData: null,
+  resourceType: "document",
+  isNavigationRequest: true,
+  frameId: "frame-1",
+};
 
 function createPage(response: Response | null): UnderstudyRuntimePage {
   return {
@@ -107,6 +118,7 @@ describe("navigation response runtime", () => {
         statusText: "Created",
         headers: { "content-type": "application/octet-stream" },
         fromServiceWorker: true,
+        request: navigationRequest,
       });
       expect(result.response?.responseId).toBeTruthy();
       expect(result.response).not.toHaveProperty("requestId");

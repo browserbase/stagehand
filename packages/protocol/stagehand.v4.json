@@ -4223,9 +4223,66 @@
         },
         "from_service_worker": {
           "type": "boolean"
+        },
+        "request": {
+          "description": "The request that produced this response; omitted by older runtimes",
+          "$ref": "#/$defs/RequestDescriptor"
         }
       },
       "required": ["response_id", "url", "status", "status_text", "headers", "from_service_worker"],
+      "additionalProperties": false
+    },
+    "RequestDescriptor": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "headers": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Request headers known when the request was issued, with lowercase names. Security-related headers such as cookie may be absent."
+        },
+        "post_data": {
+          "description": "Request body decoded as UTF-8 text, or null when Chrome did not include one",
+          "type": ["string", "null"]
+        },
+        "resource_type": {
+          "type": "string",
+          "description": "Lowercase resource type, such as document, stylesheet, image, script, xhr, fetch, websocket, or other"
+        },
+        "is_navigation_request": {
+          "type": "boolean"
+        },
+        "frame_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "url",
+        "method",
+        "headers",
+        "post_data",
+        "resource_type",
+        "is_navigation_request",
+        "frame_id"
+      ],
       "additionalProperties": false
     },
     "PageIdParams": {
@@ -6818,59 +6875,6 @@
         }
       },
       "required": ["subscription_id", "page_id", "session_id", "target_id", "event", "request"],
-      "additionalProperties": false
-    },
-    "RequestDescriptor": {
-      "type": "object",
-      "properties": {
-        "url": {
-          "type": "string"
-        },
-        "method": {
-          "type": "string"
-        },
-        "headers": {
-          "type": "object",
-          "propertyNames": {
-            "type": "string"
-          },
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "Request headers known when the request was issued, with lowercase names. Security-related headers such as cookie may be absent."
-        },
-        "post_data": {
-          "description": "Request body decoded as UTF-8 text, or null when Chrome did not include one",
-          "type": ["string", "null"]
-        },
-        "resource_type": {
-          "type": "string",
-          "description": "Lowercase resource type, such as document, stylesheet, image, script, xhr, fetch, websocket, or other"
-        },
-        "is_navigation_request": {
-          "type": "boolean"
-        },
-        "frame_id": {
-          "anyOf": [
-            {
-              "type": "string",
-              "minLength": 1
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "url",
-        "method",
-        "headers",
-        "post_data",
-        "resource_type",
-        "is_navigation_request",
-        "frame_id"
-      ],
       "additionalProperties": false
     },
     "BrowserbaseSessionCreateParams": {

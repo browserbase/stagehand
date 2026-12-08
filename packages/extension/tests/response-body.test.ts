@@ -63,6 +63,15 @@ function createResponse(session: ResponseCDPSession): Response {
       securityState: "secure",
     },
     fromServiceWorker: false,
+    request: {
+      url: "https://example.test/",
+      method: "GET",
+      headers: {},
+      postData: null,
+      resourceType: "document",
+      isNavigationRequest: true,
+      frameId: "frame-1",
+    },
   });
 }
 

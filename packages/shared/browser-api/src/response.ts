@@ -7,6 +7,7 @@ import type {
 import { StagehandMethods } from "@browserbasehq/stagehand-protocol/schema-registry";
 import { decodeBase64 } from "./base64.js";
 import type { StagehandCommandClient } from "./commandClient.js";
+import { Request } from "./request.js";
 
 export type ResponseHeader = NavigationHeader;
 export type ResponseSecurityDetails = NavigationSecurityDetails;
@@ -15,6 +16,7 @@ export type ResponseServerAddr = NavigationServerAddr;
 export class Response {
   readonly #rpcClient: StagehandCommandClient;
   readonly #descriptor: NavigationResponseDescriptor;
+  readonly #request: Request | undefined;
 
   constructor(rpcClient: StagehandCommandClient, descriptor: NavigationResponseDescriptor) {
     this.#rpcClient = rpcClient;
@@ -22,6 +24,16 @@ export class Response {
       ...descriptor,
       headers: { ...descriptor.headers },
     };
+    this.#request = descriptor.request ? new Request(descriptor.request) : undefined;
+  }
+
+  request(): Request {
+    if (!this.#request) {
+      throw new Error(
+        "response.request() is unavailable because the connected Stagehand runtime is older than this SDK",
+      );
+    }
+    return this.#request;
   }
 
   url(): string {

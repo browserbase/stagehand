@@ -19,6 +19,15 @@ const descriptor = {
     "X-Custom-Header": "value",
   },
   fromServiceWorker: false,
+  request: {
+    url: "https://example.test/final",
+    method: "GET",
+    headers: { "X-Request-Header": "value" },
+    postData: null,
+    resourceType: "document",
+    isNavigationRequest: true,
+    frameId: "frame-1",
+  },
 };
 
 describe("navigation response protocol", () => {
@@ -80,6 +89,11 @@ describe("navigation response protocol", () => {
         headers: {
           "content-type": "text/html",
           "X-Custom-Header": "value",
+        },
+        request: {
+          resource_type: "document",
+          is_navigation_request: true,
+          headers: { "X-Request-Header": "value" },
         },
       },
     });

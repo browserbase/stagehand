@@ -1375,6 +1375,7 @@ export class StagehandRuntime {
       statusText: response.statusText(),
       headers: response.headers(),
       fromServiceWorker: response.fromServiceWorker(),
+      request: response.request,
     };
   }
 
