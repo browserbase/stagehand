@@ -56,7 +56,6 @@ export function createAiSdkDecisionModel(config: DecisionModelConfig): AiSdkDeci
   }
 }
 
-/** The question types Stagehand can ask that this model can answer. */
 export function supportedDecisionQuestionTypes(model: AiSdkDecisionModel): DecisionQuestionType[] {
   return DecisionQuestionTypeSchema.options.filter((type) =>
     model.supportedQuestionTypes.includes(type),

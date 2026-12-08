@@ -393,7 +393,6 @@ function stagehandCreateParamsForWorker(
     ...protocolParams
   } = createConfig;
   const protocolModel = model && "generate" in model ? { source: "client" as const } : model;
-  // A model config is sent as it is, for the runtime to call; a callback stays in this process.
   const protocolDecisionModel =
     decisionModel && "decide" in decisionModel
       ? {

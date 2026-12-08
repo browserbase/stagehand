@@ -588,10 +588,6 @@ export class StagehandRuntime {
     );
   }
 
-  /**
-   * The configured decision model: a callback in the connected client, which declares what it
-   * supports, or a model this runtime calls itself, which reports its own question types.
-   */
   private decisionModel(): {
     supports: readonly DecisionQuestionType[];
     limits?: DecisionModelLimits;

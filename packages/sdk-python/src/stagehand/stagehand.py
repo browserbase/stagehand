@@ -564,7 +564,6 @@ class Stagehand:
                 **decision_model.model_dump(exclude={"decide"}, exclude_unset=True),
             })
         elif decision_model is not None:
-            # A model config is sent as it is, for the runtime to call.
             values["decision_model"] = decision_model
         values["protocol_version"] = STAGEHAND_PROTOCOL_VERSION
         values["client_info"] = STAGEHAND_SDK_CLIENT_INFO
