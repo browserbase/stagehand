@@ -1,0 +1,119 @@
+{
+  "params": {
+    "state": [
+      {
+        "type": "text",
+        "text": "<Billing_Save-1>Save billing settings</Billing_Save-1>"
+      },
+      {
+        "type": "text",
+        "text": "<Profile_Save-2>Save profile settings</Profile_Save-2>"
+      }
+    ],
+    "questions": {
+      "Target_ID-1": {
+        "type": "choice",
+        "instructions": "Which element should receive the click to save billing settings?",
+        "criteria": {
+          "Billing_Save-1": null,
+          "Profile_Save-2": "Save button in profile settings"
+        }
+      },
+      "Match_Exists-2": {
+        "type": "boolean",
+        "instructions": "Does any element match the request to save billing settings?"
+      }
+    },
+    "metadata": {
+      "source": "getByPrompt",
+      "operation": "click"
+    },
+    "remaining_timeout_ms": 1500
+  },
+  "results": [
+    {
+      "answers": {
+        "Target_ID-1": {
+          "type": "choice",
+          "choice": "Billing_Save-1",
+          "probabilities": {
+            "Billing_Save-1": 0.9,
+            "Profile_Save-2": 0.1
+          },
+          "confidence": 0.9
+        },
+        "Match_Exists-2": {
+          "type": "boolean",
+          "probability": 0.95
+        }
+      },
+      "usage": {
+        "input_tokens": 12
+      },
+      "diagnostics": {
+        "providerRequestID": "request_1",
+        "choice_scores": {
+          "Billing_Save-1": 0.9,
+          "Profile_Save-2": 0.1
+        },
+        "nestedData": {
+          "keep_this_key": true
+        }
+      }
+    },
+    {
+      "answers": {
+        "Match_Exists-2": {
+          "type": "boolean",
+          "probability": 0
+        },
+        "Target_ID-1": {
+          "type": "refusal"
+        }
+      }
+    },
+    {
+      "answers": {
+        "Target_ID-1": {
+          "type": "refusal"
+        },
+        "Match_Exists-2": {
+          "type": "refusal"
+        }
+      }
+    }
+  ],
+  "cancellations": [
+    {
+      "request_id": 0,
+      "reason": "cancelled"
+    },
+    {
+      "request_id": 42,
+      "reason": "timeout"
+    }
+  ],
+  "criteriaSets": [
+    {
+      "name": "described",
+      "criteria": {
+        "Billing_Save-1": "Save button in billing settings",
+        "Profile_Save-2": "Save button in profile settings"
+      }
+    },
+    {
+      "name": "ID-only",
+      "criteria": {
+        "Billing_Save-1": null,
+        "Profile_Save-2": null
+      }
+    },
+    {
+      "name": "mixed",
+      "criteria": {
+        "Billing_Save-1": null,
+        "Profile_Save-2": "Save button in profile settings"
+      }
+    }
+  ]
+}

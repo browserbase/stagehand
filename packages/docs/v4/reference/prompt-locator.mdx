@@ -1,0 +1,552 @@
+---
+title: 'PromptLocator'
+description: 'Select one described element for an action.'
+---
+
+Create a prompt locator with `page.getByPrompt()` or `locator.getByPrompt()` in TypeScript,
+or `get_by_prompt()` in Python. Configure a [decision callback](/v4/configuration/models#decision-model-callbacks)
+on your Stagehand instance before using it. The callback selects the element; your code
+chooses the action and supplies its arguments.
+
+Construction is lazy, apart from checking the prompt itself: a blank or non-string prompt
+throws as soon as you call `getByPrompt()` / `get_by_prompt()`. Each action prepares eligible candidates in the scope & asks your
+callback which candidate to select and whether any candidate matches. With no prefix,
+the scope is the current document. A deterministic prefix considers every matched
+container; a matched iframe scopes the prompt to its child
+document. Prompt locators do not search child iframe documents automatically; chain a
+locator for the iframe first. Captured candidates can include open & closed shadow roots.
+Stagehand checks that the callback is configured, supports both question types, and allows
+at least two questions before resolving the scope or capturing the page. The callback is
+invoked even when only one eligible candidate exists. With valid configuration and no
+eligible candidates, the action fails without calling the model.
+
+An element is eligible when it supports the action. A styled replacement can hide a file
+input or select, but both remain eligible for `setInputFiles` / `set_input_files` and
+`selectOption` / `select_option`. Other controls a pointer cannot reach are not eligible,
+including a visually hidden checkbox or radio and its styled label. A readonly input can be clicked but not filled. A password
+field that already holds a value stays eligible.
+
+The model receives a scoped page tree, the requested action, & your element description.
+The tree is page content. Stagehand leaves out link URLs, password values, the contents of
+fields and editable regions that are not candidates for this action, and text the page marks
+`aria-hidden`. Text hidden in other ways, such as zero opacity, can still appear.
+The request has a `target` choice question containing only eligible element IDs and a
+`match` boolean question asking whether any candidate matches. For a valid result without
+refusals, a match probability below Stagehand's match threshold means no match, even if the
+model selected a target with high confidence. At or above the threshold, Stagehand uses
+the selected target. Refusal on either question fails the action as a refusal. See the
+[callback contract](/v4/configuration/models#request-and-result).
+
+A prompt locator supports only the actions below. It has no reads, `count()`, `first()`,
+`nth()`, filters, further queries, or use as a screenshot mask or act/observe/extract scope.
+Use `click`, `hover`, `fill`, `type`, `scrollTo` / `scroll_to`,
+`sendClickEvent` / `send_click_event`, `selectOption` / `select_option`, or
+`setInputFiles` / `set_input_files`. Narrow the scope with ordinary locator queries,
+filters, or indices before calling `getByPrompt()` / `get_by_prompt()`.
+
+The default 20-second timeout covers scope resolution, capture, the callback, & the action.
+There is no automatic inference retry or action replay. Stagehand retains the selected
+element's identity and does not automatically select a replacement. Before dispatching the
+action, it checks that the element is still attached and its frame has not navigated; if
+either check fails, the action fails. A detach that happens while the action is already
+running is not detected.
+
+Each action makes a fresh selection; reusing a prompt locator does not cache a chosen
+element. File reading in the SDK happens before this budget starts, and uploaded file
+contents are not included in the decision request.
+
+| Situation | Result |
+| --- | --- |
+| Valid configuration with no eligible candidates, or a valid result without refusals has match probability below Stagehand's threshold | The action fails with “No element matched the prompt”, followed by the reason: the scope matched nothing, the scope has no elements that support the action, or the match probability the model gave. |
+| The model returns `type: "refusal"` for either question | The action fails because the model declined to select a target. |
+| No decision callback is configured, either required question type is unsupported, or a declared limit is exceeded | The action fails with a configuration error before the callback runs. |
+| The callback throws, returns an invalid result, or selects an unknown ID | The action fails; Stagehand does not turn the failure into “no match.” |
+| The operation times out during selection | No action is dispatched; a late model answer is ignored. |
+| The chosen element detached or its frame changed before the action was dispatched | The action fails without selecting a replacement. |
+
+The callback's [request, result, and cancellation contract](/v4/configuration/models#decision-model-callbacks)
+also explains `supports` and provider limits. Prompt locators require both `choice` and
+`boolean` support, the default; a callback declaring only `choice` cannot handle them.
+
+<Tabs>
+<Tab title="TypeScript">
+
+## Quick start
+
+These examples assume `page` belongs to a browser with a
+[configured decision callback](/v4/configuration/models#register-a-callback).
+
+```typescript
+const save = page.locator("#settings").getByPrompt("save billing settings");
+await save.click({ timeout: 30_000 });
+```
+
+Combine ordinary queries and text filters before describing the target:
+
+```typescript
+await page
+  .locator(".card")
+  .filter({ hasText: "Billing" })
+  .getByPrompt("email address")
+  .fill("billing@example.com");
+```
+
+To act inside an iframe, scope the prompt to that iframe:
+
+```typescript
+await page.locator("iframe#checkout").getByPrompt("confirm payment").click();
+```
+
+## click()
+
+Click the element matched by this locator.
+
+```typescript
+await locator.click();
+```
+
+<ParamField path="options" type="LocatorClickOptions" optional>
+  Options that configure this operation.
+
+  <ParamField path="options.timeout" type="number" optional>
+    The timeout for the whole call in milliseconds. Defaults to 20,000. Set to `0` to disable it.
+  </ParamField>
+
+<ParamField path="options.button" type="MouseButton" optional>
+  The mouse button to use: `"left"`, `"middle"`, or `"right"`.
+</ParamField>
+
+  <ParamField path="options.clickCount" type="number" optional>
+    The number of clicks to dispatch.
+  </ParamField>
+</ParamField>
+
+<ResponseField name="result" type="Promise<void>">
+  Resolves after the operation completes.
+</ResponseField>
+
+## hover()
+
+Move the pointer over the matched element.
+
+```typescript
+await locator.hover();
+```
+
+<ParamField path="options" type="LocatorOptions" optional>
+  Options that configure this operation.
+
+  <ParamField path="options.timeout" type="number" optional>
+    The timeout for the whole call in milliseconds. Defaults to 20,000. Set to `0` to disable it.
+  </ParamField>
+</ParamField>
+
+<ResponseField name="result" type="Promise<void>">
+  Resolves after the operation completes.
+</ResponseField>
+
+## fill()
+
+Replace the matched input's value.
+
+```typescript
+await locator.fill("Browserbase");
+```
+
+<ParamField path="value" type="string">
+  The value to set.
+</ParamField>
+
+<ParamField path="options" type="LocatorOptions" optional>
+  Options that configure this operation.
+
+  <ParamField path="options.timeout" type="number" optional>
+    The timeout for the whole call in milliseconds. Defaults to 20,000. Set to `0` to disable it.
+  </ParamField>
+</ParamField>
+
+<ResponseField name="result" type="Promise<void>">
+  Resolves after the operation completes.
+</ResponseField>
+
+## scrollTo()
+
+Scroll the matched element to a percentage of its range.
+
+```typescript
+await locator.scrollTo(50);
+```
+
+<ParamField path="percent" type="number | string">
+  A percentage from 0 to 100, optionally expressed as a percentage string.
+</ParamField>
+
+<ParamField path="options" type="LocatorOptions" optional>
+  Options that configure this operation.
+
+  <ParamField path="options.timeout" type="number" optional>
+    The timeout for the whole call in milliseconds. Defaults to 20,000. Set to `0` to disable it.
+  </ParamField>
+</ParamField>
+
+<ResponseField name="result" type="Promise<void>">
+  Resolves after the operation completes.
+</ResponseField>
+
+## sendClickEvent()
+
+Dispatch a DOM click event on the matched element.
+
+```typescript
+await locator.sendClickEvent();
+```
+
+<ParamField path="options" type="LocatorSendClickEventOptions" optional>
+  Options that configure this operation.
+
+  <ParamField path="options.timeout" type="number" optional>
+    The timeout for the whole call in milliseconds. Defaults to 20,000. Set to `0` to disable it.
+  </ParamField>
+
+<ParamField path="options.bubbles" type="boolean" optional>
+  Whether the event bubbles.
+</ParamField>
+
+<ParamField path="options.cancelable" type="boolean" optional>
+  Whether the event can be canceled.
+</ParamField>
+
+<ParamField path="options.composed" type="boolean" optional>
+  Whether the event crosses shadow DOM boundaries.
+</ParamField>
+
+  <ParamField path="options.detail" type="number" optional>
+    The event-specific click detail.
+  </ParamField>
+</ParamField>
+
+<ResponseField name="result" type="Promise<void>">
+  Resolves after the operation completes.
+</ResponseField>
+
+## type()
+
+Type text into the matched element.
+
+```typescript
+await locator.type("Browserbase");
+```
+
+<ParamField path="text" type="string">
+  The text to type.
+</ParamField>
+
+<ParamField path="options" type="LocatorTypeOptions" optional>
+  Options that configure this operation.
+
+  <ParamField path="options.timeout" type="number" optional>
+    The timeout for the whole call in milliseconds. Defaults to 20,000. Set to `0` to disable it.
+  </ParamField>
+
+  <ParamField path="options.delay" type="number" optional>
+    The input delay in milliseconds.
+  </ParamField>
+</ParamField>
+
+<ResponseField name="result" type="Promise<void>">
+  Resolves after the operation completes.
+</ResponseField>
+
+## selectOption()
+
+Select one or more values in the matched select element.
+
+```typescript
+const values = await locator.selectOption("us");
+```
+
+<ParamField path="values" type="string | string[]">
+  The value or values to select.
+</ParamField>
+
+<ParamField path="options" type="LocatorOptions" optional>
+  Options that configure this operation.
+
+  <ParamField path="options.timeout" type="number" optional>
+    The timeout for the whole call in milliseconds. Defaults to 20,000. Set to `0` to disable it.
+  </ParamField>
+</ParamField>
+
+<ResponseField name="result" type="Promise<string[]>">
+  The operation result.
+</ResponseField>
+
+## setInputFiles()
+
+Set one or more local files or in-memory payloads on the matched `<input type="file">`. The SDK resolves relative paths on the caller's machine. Pass an empty array to clear the selection.
+
+```typescript
+await page.locator('input[type="file"]').setInputFiles("./resume.pdf");
+```
+
+<ParamField path="files" type="FileInput">
+  Local file path(s) or in-memory payload(s) to upload. The SDK serializes each file in memory and limits it to 50 MiB.
+
+  <ParamField path="files.name" type="string">
+    The filename exposed to the page.
+  </ParamField>
+
+  <ParamField path="files.mimeType" type="string" optional>
+    The file's MIME type.
+  </ParamField>
+
+  <ParamField path="files.buffer" type="ArrayBuffer | Uint8Array | string">
+    The in-memory file content to upload. The SDK base64-encodes it for transport.
+  </ParamField>
+
+  <ParamField path="files.lastModified" type="number" optional>
+    The file's last-modified time in Unix milliseconds.
+  </ParamField>
+</ParamField>
+
+<ParamField path="options" type="LocatorOptions" optional>
+  Options that configure this operation.
+
+  <ParamField path="options.timeout" type="number" optional>
+    The timeout for the whole call in milliseconds. Defaults to 20,000. Set to `0` to disable it.
+  </ParamField>
+</ParamField>
+
+<ResponseField name="result" type="Promise<void>">
+  Resolves after the files are attached.
+</ResponseField>
+
+</Tab>
+
+<Tab title="Python">
+
+## Quick start
+
+These examples assume `page` belongs to a browser with a
+[configured decision callback](/v4/configuration/models#register-a-callback).
+
+```python
+save = page.locator("#settings").get_by_prompt("save billing settings")
+await save.click(timeout=30_000)
+```
+
+Combine ordinary queries and text filters before describing the target:
+
+```python
+await (
+    page.locator(".card")
+    .filter(has_text="Billing")
+    .get_by_prompt("email address")
+    .fill("billing@example.com")
+)
+```
+
+To act inside an iframe, scope the prompt to that iframe:
+
+```python
+await (
+    page.locator("iframe#checkout")
+    .get_by_prompt("confirm payment")
+    .click()
+)
+```
+
+## click()
+
+Click the element matched by this locator.
+
+```python
+await locator.click()
+```
+
+<ParamField path="button" type="MouseButton | Literal['left', 'right', 'middle']" optional>
+  The mouse button to use: `"left"`, `"middle"`, or `"right"`.
+</ParamField>
+
+<ParamField path="click_count" type="int | None" optional>
+  The number of clicks to dispatch.
+</ParamField>
+
+<ParamField path="timeout" type="float | None" optional>
+  The timeout for the whole call in milliseconds. Omit it or pass `None` for the 20,000 ms default. Set to `0` to disable it.
+</ParamField>
+
+<ResponseField name="result" type="None">
+  Resolves after the operation completes.
+</ResponseField>
+
+## hover()
+
+Move the pointer over the matched element.
+
+```python
+await locator.hover()
+```
+
+<ParamField path="timeout" type="float | None" optional>
+  The timeout for the whole call in milliseconds. Omit it or pass `None` for the 20,000 ms default. Set to `0` to disable it.
+</ParamField>
+
+<ResponseField name="result" type="None">
+  Resolves after the operation completes.
+</ResponseField>
+
+## fill()
+
+Replace the matched input's value.
+
+```python
+await locator.fill("Browserbase")
+```
+
+<ParamField path="value" type="str">
+  The value to set.
+</ParamField>
+
+<ParamField path="timeout" type="float | None" optional>
+  The timeout for the whole call in milliseconds. Omit it or pass `None` for the 20,000 ms default. Set to `0` to disable it.
+</ParamField>
+
+<ResponseField name="result" type="None">
+  Resolves after the operation completes.
+</ResponseField>
+
+## scroll_to()
+
+Scroll the matched element to a percentage of its range.
+
+```python
+await locator.scroll_to(50)
+```
+
+<ParamField path="percent" type="float | str">
+  A percentage from 0 to 100, optionally expressed as a percentage string.
+</ParamField>
+
+<ParamField path="timeout" type="float | None" optional>
+  The timeout for the whole call in milliseconds. Omit it or pass `None` for the 20,000 ms default. Set to `0` to disable it.
+</ParamField>
+
+<ResponseField name="result" type="None">
+  Resolves after the operation completes.
+</ResponseField>
+
+## send_click_event()
+
+Dispatch a DOM click event on the matched element.
+
+```python
+await locator.send_click_event()
+```
+
+<ParamField path="bubbles" type="bool | None" optional>
+  Whether the event bubbles.
+</ParamField>
+
+<ParamField path="cancelable" type="bool | None" optional>
+  Whether the event can be canceled.
+</ParamField>
+
+<ParamField path="composed" type="bool | None" optional>
+  Whether the event crosses shadow DOM boundaries.
+</ParamField>
+
+<ParamField path="detail" type="float | None" optional>
+  Event-specific click detail.
+</ParamField>
+
+<ParamField path="timeout" type="float | None" optional>
+  The timeout for the whole call in milliseconds. Omit it or pass `None` for the 20,000 ms default. Set to `0` to disable it.
+</ParamField>
+
+<ResponseField name="result" type="None">
+  Resolves after the operation completes.
+</ResponseField>
+
+## type()
+
+Type text into the matched element.
+
+```python
+await locator.type("Browserbase")
+```
+
+<ParamField path="text" type="str">
+  The text to type.
+</ParamField>
+
+<ParamField path="delay" type="float | None" optional>
+  Delay between keystrokes, in milliseconds.
+</ParamField>
+
+<ParamField path="timeout" type="float | None" optional>
+  The timeout for the whole call in milliseconds. Omit it or pass `None` for the 20,000 ms default. Set to `0` to disable it.
+</ParamField>
+
+<ResponseField name="result" type="None">
+  Resolves after the operation completes.
+</ResponseField>
+
+## select_option()
+
+Select one or more values in the matched select element.
+
+```python
+values = await locator.select_option("us")
+```
+
+<ParamField path="values" type="str | Sequence[str]">
+  The value or values to select.
+</ParamField>
+
+<ParamField path="timeout" type="float | None" optional>
+  The timeout for the whole call in milliseconds. Omit it or pass `None` for the 20,000 ms default. Set to `0` to disable it.
+</ParamField>
+
+<ResponseField name="result" type="list[str]">
+  The operation result.
+</ResponseField>
+
+## set_input_files()
+
+Set one or more local files or in-memory payloads on the matched `<input type="file">`. The SDK resolves relative paths on the caller's machine. Pass an empty sequence to clear the selection.
+
+```python
+await page.locator('input[type="file"]').set_input_files("./resume.pdf")
+```
+
+<ParamField path="files" type="str | Path | FilePayload | Sequence[str | Path | FilePayload]">
+  Local file path(s) or in-memory payload(s) to upload. The SDK serializes each file in memory and limits it to 50 MiB.
+
+  <ParamField path="files.name" type="str">
+    The filename exposed to the page.
+  </ParamField>
+
+  <ParamField path="files.mime_type" type="str" optional>
+    The file's MIME type.
+  </ParamField>
+
+  <ParamField path="files.buffer" type="bytes | bytearray | memoryview | str">
+    The in-memory file content to upload. The SDK base64-encodes it for transport.
+  </ParamField>
+
+  <ParamField path="files.last_modified" type="int" optional>
+    The file's last-modified time in Unix milliseconds.
+  </ParamField>
+</ParamField>
+
+<ParamField path="timeout" type="float | None" optional>
+  The timeout for the whole call in milliseconds. Omit it or pass `None` for the 20,000 ms default. Set to `0` to disable it.
+</ParamField>
+
+<ResponseField name="result" type="None">
+  Resolves after the files are attached.
+</ResponseField>
+
+</Tab>
+</Tabs>
