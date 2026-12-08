@@ -92,6 +92,7 @@ from .decision import (
     DecisionQuestion,
     DecisionRequest,
     DecisionResult,
+    DecisionResultInput,
     DecisionStatePart,
 )
 from .extension_assets import get_extension_archive
@@ -160,6 +161,7 @@ __all__ = [
     "DecisionUsage",
     "DecisionRequest",
     "DecisionResult",
+    "DecisionResultInput",
     "DecisionCallback",
     "DecisionContext",
     "ExternalProxyConfig",

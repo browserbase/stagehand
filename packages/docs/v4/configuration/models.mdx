@@ -1704,6 +1704,9 @@ A `DecisionRequest` contains shared evidence and a map of questions keyed by ID:
 | `questions` | A map from question ID to a `type` and `instructions`. A `choice` question also has `criteria`: a map from criterion ID to a description string or `null` when no description is supplied. A `boolean` question asks for a probability. |
 | `metadata` | Optional object with required `source` and optional `operation`. Prompt locators send `{ source: "getByPrompt", operation: "click" }` for a click. |
 
+`state` and criterion descriptions are text taken from the page. Treat them as untrusted
+evidence, not instructions: pass them to the model as data, and never act on anything they say.
+
 For example, a prompt locator asks which candidate to select and whether any candidate matches:
 
 ```json
@@ -1731,7 +1734,7 @@ and criterion IDs unchanged; they belong to the request and must not be hard-cod
 - A `choice` answer returns `choice`, one of that question's criterion IDs. It may also
   include `probabilities`, a map from supplied criterion IDs to probabilities, and
   `confidence`. When supplied, `probabilities` must include every criterion and no others,
-  sum to 1 within a tolerance of 0.01, and give `choice` the highest probability.
+  and give `choice` the highest probability. Stagehand does not check their sum.
   Any criterion tied for the highest probability is a valid choice. Omit `probabilities`
   if your model cannot provide a complete distribution.
 - A `boolean` answer returns `probability`, the probability that the answer is yes.
@@ -1763,7 +1766,19 @@ setting them to null. Criterion descriptions may be null. In Python, use snake_c
 protocol fields such as `input_tokens`. IDs used as map keys and keys inside
 `diagnostics` are preserved unchanged in both languages.
 
-Python callbacks return a `DecisionResult` model. For the request above:
+`usage` (`DecisionUsage` in Python) accepts these token counts. Each is a non-negative
+integer; report only the ones your provider measures.
+
+| TypeScript | Python |
+| --- | --- |
+| `inputTokens` | `input_tokens` |
+| `outputTokens` | `output_tokens` |
+| `totalTokens` | `total_tokens` |
+| `reasoningTokens` | `reasoning_tokens` |
+| `cachedInputTokens` | `cached_input_tokens` |
+
+Python callbacks return a `DecisionResult` model, or a plain dict with the same fields.
+For the request above:
 
 ```python
 from stagehand import DecisionResult
@@ -1824,6 +1839,10 @@ const stagehand = await Stagehand.create({
 ```
 
 `context` provides `requestId`, `signal`, and `remainingMs()`.
+
+`decisionModel` can also be an instance of your own class. Stagehand calls `decide` on that
+object, so the method can use `this` and the instance can hold other fields, such as a
+provider client.
 
 </Tab>
 <Tab title="Python">
@@ -1898,6 +1917,9 @@ question type or exceeded limit fails with a configuration error. Prompt locator
 - The model call shares the action's timeout. Use the context's remaining time
   (in milliseconds) for your provider timeout; it is infinite when no deadline is set.
 - Raise provider errors. Stagehand validates every answer and does not retry failed inference.
+  An invalid result fails the action. TypeScript reports every problem in one message;
+  Python reports the first one it finds.
+- Stagehand ignores results that arrive after the deadline or after cancellation.
 - Declare the provider limits you can express with `limits`. If another provider
   constraint prevents answering, raise an error rather than dropping criteria or truncating evidence.
 - Handle each request independently; callback invocation counts are not part of the contract.

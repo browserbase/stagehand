@@ -10,6 +10,7 @@ import {
   PageScreenshotOptionsSchema,
 } from "../../schemas.js";
 import fixtures from "../fixtures/prompt-locators.json" with { type: "json" };
+import protocol from "../../stagehand.v4.json" with { type: "json" };
 
 const actions = [
   StagehandMethods.locatorClick,
@@ -85,5 +86,15 @@ describe("terminal prompt requests", () => {
         ],
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("prompt locator descriptor", () => {
+  it("is published as its own definition for SDKs to build", () => {
+    expect(protocol.$defs.PromptLocatorDescriptor).toMatchObject({
+      required: ["page_id", "prompt"],
+      properties: { prompt: { $ref: "#/$defs/PromptLocatorQuery" } },
+      additionalProperties: false,
+    });
   });
 });

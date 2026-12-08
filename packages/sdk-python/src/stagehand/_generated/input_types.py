@@ -299,7 +299,7 @@ class DecisionRequestParams(TypedDict):
     state: list[DecisionStatePart]
     questions: dict[str, DecisionQuestion]
     metadata: NotRequired[DecisionRequestMetadata]
-    timeout_ms: NotRequired[float]
+    remaining_timeout_ms: NotRequired[float]
 
 
 class DecisionUsage(TypedDict):
@@ -1437,6 +1437,11 @@ class LocatorTypeParams3(TypedDict):
 
 
 LocatorTypeParams: TypeAlias = LocatorTypeParams1 | LocatorTypeParams2 | LocatorTypeParams3
+
+
+class PromptLocatorDescriptor(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
 
 
 class SnapshotResult(TypedDict):

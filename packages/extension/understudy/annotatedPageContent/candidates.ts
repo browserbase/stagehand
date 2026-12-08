@@ -1,7 +1,16 @@
 import type { Progress } from "../progress.js";
-import { classifyActions, isDisabled, isRedacted, type ApcAction } from "./actions.js";
+import {
+  classifyActions,
+  isDisabled,
+  isHiddenFromView,
+  isLeafControl,
+  isPointerBlocked,
+  ownsContent,
+  isRedacted,
+  type ApcAction,
+} from "./actions.js";
 import type { AnnotatedPageContent } from "./decode.js";
-import { describeApcNode } from "./describe.js";
+import { collapseWhitespace, describeApcNode } from "./describe.js";
 import type { ApcContentNode, ApcFrameData } from "./types.js";
 
 export type PreparedApcDocument = {
@@ -13,17 +22,19 @@ export type PreparedApcDocument = {
 };
 
 export type PreparedApcNode = {
-  id: string;
   source: ApcContentNode;
   document: PreparedApcDocument;
   parent?: PreparedApcNode;
   internal: boolean;
+  /** Left out of another target's context, along with its descendants. */
+  ownsContent: boolean;
   actions: readonly ApcAction[];
   description: string;
+  /** The ancestor whose description already contains this node's text. */
+  labelSource?: PreparedApcNode;
 };
 
 export type PreparedApcContent = {
-  /** Includes context nodes with no actions; none are verified executable choices yet. */
   nodes: readonly PreparedApcNode[];
   documents: readonly PreparedApcDocument[];
 };
@@ -38,7 +49,6 @@ const textBoundaries = new Set<string | number>([
   "CONTENT_ATTRIBUTE_UNORDERED_LIST",
 ]);
 
-/** Prepare one capture without recapturing, resolving live nodes, or applying caller scopes. */
 export function prepareAnnotatedPageContent(
   content: AnnotatedPageContent,
   progress: Progress,
@@ -63,19 +73,20 @@ export function prepareAnnotatedPageContent(
     progress.throwIfStopped();
     const item = pending.pop()!;
     const attributes = item.source.contentAttributes;
+    const redacted = isRedacted(attributes);
     if (
-      isRedacted(attributes) ||
+      (redacted && !isLeafControl(attributes)) ||
       attributes?.iframeData?.redactedFrameMetadata ||
       attributes?.annotatedRoles?.includes("ANNOTATED_ROLE_CONTENT_HIDDEN")
     )
       continue;
     const index = nodes.length;
     const node: PreparedApcNode = {
-      id: String(index + 1),
       source: item.source,
       document: item.document,
       parent: item.parent === undefined ? undefined : nodes[item.parent],
       internal: item.internal,
+      ownsContent: ownsContent(attributes),
       actions: item.internal ? [] : classifyActions(attributes),
       description: "",
     };
@@ -96,40 +107,43 @@ export function prepareAnnotatedPageContent(
       };
       documents.push(childDocument);
     }
-    const type = attributes?.formControlData?.formControlType;
-    const internal =
-      item.internal ||
-      (type !== undefined &&
-        type !== "FORM_CONTROL_TYPE_UNSPECIFIED" &&
-        type !== "FORM_CONTROL_TYPE_CONTENT_EDITABLE");
-    const children = item.source.childrenNodes ?? [];
+    const internal = item.internal || isLeafControl(attributes);
+    // A redacted control's descendants render its value.
+    const children = redacted ? [] : (item.source.childrenNodes ?? []);
     for (let i = children.length - 1; i >= 0; i--)
       pending.push({ source: children[i]!, document: childDocument, parent: index, internal });
   }
 
   const text: string[] = [];
   const childText: string[][] = nodes.map(() => []);
+  // Whether a node's text came from its children, & whether it passed that text to its parent.
+  const fromChildren: boolean[] = [];
+  const contributed: boolean[] = [];
   for (let i = nodes.length - 1; i >= 0; i--) {
     progress.throwIfStopped();
     const node = nodes[i]!;
     const attributes = node.source.contentAttributes;
-    text[i] =
+    const ownText =
       attributes?.label ||
       attributes?.textData?.textContent ||
       attributes?.svgRootData?.innerText ||
-      attributes?.imageData?.imageCaption ||
-      childText[i]!.reverse().join(" ");
+      attributes?.imageData?.imageCaption;
+    text[i] = ownText || childText[i]!.reverse().join(" ");
+    fromChildren[i] = !ownText;
     const parent = parents[i];
-    if (
+    contributed[i] =
       parent !== undefined &&
       nodes[parent]!.document === node.document &&
       node.actions.length === 0 &&
       !textBoundaries.has(attributes?.attributeType ?? "") &&
-      !(attributes && isDisabled(attributes)) &&
-      text[i]
-    )
-      childText[parent]!.push(text[i]!);
+      !(
+        attributes &&
+        (isDisabled(attributes) || isPointerBlocked(attributes) || isHiddenFromView(attributes))
+      ) &&
+      !!text[i];
+    if (contributed[i]) childText[parent!]!.push(text[i]!);
   }
+  const usesChildText: boolean[] = [];
   for (let i = 0; i < nodes.length; i++) {
     progress.throwIfStopped();
     const node = nodes[i]!;
@@ -142,11 +156,23 @@ export function prepareAnnotatedPageContent(
       .join(" ");
     // Scroll containers must not inherit an entire document as their label.
     const ownsText =
-      node.actions.some((action) => action !== "scroll") || !!attributes.formControlData;
-    const label = (attributes.label || associated || (ownsText ? text[i] : ""))
-      ?.replace(/\s+/gu, " ")
-      .trim();
+      node.actions.some((action) => action !== "scroll") ||
+      (!!attributes.formControlData &&
+        attributes.formControlData.formControlType !== "FORM_CONTROL_TYPE_FIELDSET");
+    const own = ownsText && !isRedacted(attributes) ? collapseWhitespace(text[i]) : "";
+    // A text control renders its value as content, & the value is already described.
+    const fallback = own === collapseWhitespace(attributes.formControlData?.fieldValue) ? "" : own;
+    const label =
+      collapseWhitespace(attributes.label) || collapseWhitespace(associated) || fallback;
     node.description = describeApcNode(attributes, label, progress);
+    usesChildText[i] = fromChildren[i]! && !!fallback && label === fallback;
+    const parent = parents[i];
+    if (parent !== undefined && contributed[i])
+      node.labelSource = usesChildText[parent]
+        ? nodes[parent]
+        : fromChildren[parent]
+          ? nodes[parent]!.labelSource
+          : undefined;
   }
   progress.throwIfStopped();
   return { nodes, documents };

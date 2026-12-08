@@ -409,7 +409,7 @@ export class StagehandRuntime {
     params: { cdpUrl: string },
     bootstrapLogger?: StagehandLogger,
   ): Promise<void> {
-    this.decisionController.abort(new Error("Browser connection replaced"));
+    this.cancelDecisions("Browser connection replaced");
     const { cdpUrl } = params;
     const generation = ++this.browserConnectionGeneration;
     if (this.browserSession && !this.pendingBrowserSessionCleanup.has(this.browserSession)) {
@@ -432,10 +432,11 @@ export class StagehandRuntime {
     }
     this.browserSession = session;
     this.browserSessionCdpUrl = cdpUrl;
+    this.decisionController = new AbortController();
   }
 
   async disconnectBrowser(): Promise<void> {
-    this.decisionController.abort(new Error("Browser disconnected"));
+    this.cancelDecisions("Browser disconnected");
     this.browserConnectionGeneration += 1;
     if (this.browserSession && !this.pendingBrowserSessionCleanup.has(this.browserSession)) {
       this.pendingBrowserSessionCleanup.set(this.browserSession, undefined);
@@ -548,7 +549,7 @@ export class StagehandRuntime {
   }
 
   async decide(
-    input: Omit<DecisionRequestParams, "timeoutMs">,
+    input: Omit<DecisionRequestParams, "remainingTimeoutMs">,
     progress: Progress,
     signal?: AbortSignal,
   ): Promise<DecisionRequestResult> {
@@ -595,6 +596,14 @@ export class StagehandRuntime {
       }
     }
     return state.initParams.decisionModel;
+  }
+
+  /**
+   * Stops pending decisions. The signal stays aborted, so a request still in flight cannot
+   * start one; only initializing or connecting a browser makes decisions valid again.
+   */
+  private cancelDecisions(reason: string): void {
+    this.decisionController.abort(new Error(reason));
   }
 
   async generateLlm(input: LLMGenerateParams): Promise<LLMGenerateResult> {
@@ -1179,11 +1188,13 @@ export class StagehandRuntime {
           target: { type: "choice" },
           match: { type: "boolean" },
         });
+        // Bound to the signal this action started with, so a later reconnect cannot revive it.
+        const started = this.decisionController.signal;
         const locator = await resolvePromptLocator(
           this.resolveUnderstudyPage(params.pageId),
           params,
           operation,
-          (input, context) => this.decide(input, context),
+          (input, context) => this.decide(input, context, started),
           progress,
         );
         progress.throwIfStopped();
@@ -1193,7 +1204,7 @@ export class StagehandRuntime {
   }
 
   async close(): Promise<void> {
-    this.decisionController.abort(new Error("Stagehand closed"));
+    this.cancelDecisions("Stagehand closed");
     await this.enqueueLifecycle(async () => {
       this.clearStagehandInstance();
       await this.disconnectBrowser();
@@ -1205,7 +1216,7 @@ export class StagehandRuntime {
     if (this.stagehandInstanceDisposal) return await this.stagehandInstanceDisposal;
 
     this.stagehandInstanceClosing = true;
-    this.decisionController.abort(new Error("Stagehand instance disposed"));
+    this.cancelDecisions("Stagehand instance disposed");
     const disposal = this.enqueueLifecycle(async () => {
       this.disposeAllPageEventSubscriptions();
       await this.waitForStagehandInstanceRequests();
@@ -1239,7 +1250,7 @@ export class StagehandRuntime {
   }
 
   private clearStagehandInstance(): void {
-    this.decisionController.abort(new Error("Stagehand instance cleared"));
+    this.cancelDecisions("Stagehand instance cleared");
     this.disposeAllPageEventSubscriptions();
     this.pagesById.clear();
     this.responseHandles.clear();

@@ -17,7 +17,7 @@ from typing_extensions import override
 
 from stagehand import rpc_client
 from stagehand._generated import models
-from stagehand.decision import DecisionContext, DecisionRequest, DecisionResult
+from stagehand.decision import DecisionCallback, DecisionContext, DecisionRequest, DecisionResult
 from stagehand.decision_rpc import register_decision_cancellation, register_decision_handler
 from stagehand.file_upload import FilePayload, normalize_file_input
 from stagehand.rpc_client import RPCClient, RPCError
@@ -1041,7 +1041,7 @@ async def test_decision_registration_validates_original_choices_and_unregisters(
                 ),
             }
         },
-        "timeout_ms": params["timeout_ms"],
+        "remaining_timeout_ms": params["remaining_timeout_ms"],
     }
     transport = QueueTransport()
     client = RPCClient(transport)
@@ -1059,7 +1059,7 @@ async def test_decision_registration_validates_original_choices_and_unregisters(
         assert isinstance(question, models.DecisionChoiceQuestion)
         assert question.instructions == fixture["params"]["questions"]["target"]["instructions"]
         assert question.criteria == fixture["params"]["questions"]["target"]["criteria"]
-        assert 0 < context.remaining_ms() <= fixture["params"]["timeout_ms"]
+        assert 0 < context.remaining_ms() <= fixture["params"]["remaining_timeout_ms"]
         question.criteria["injected"] = None
         return DecisionResult.model_validate({
             "answers": {"target": {"type": "choice", "choice": answered_id}},
@@ -1157,7 +1157,7 @@ async def test_decision_stops_without_waiting_for_uncooperative_provider(
         },
     }
     if stop == "deadline":
-        params["timeout_ms"] = 20
+        params["remaining_timeout_ms"] = 20
     await transport.incoming.put({
         "jsonrpc": "2.0",
         "id": 0,
@@ -1288,7 +1288,7 @@ async def test_decision_expiry_and_provider_self_cancellation_return_errors(
         },
     }
     if timeout is not None:
-        params["timeout_ms"] = timeout
+        params["remaining_timeout_ms"] = timeout
     try:
         await transport.incoming.put({
             "jsonrpc": "2.0",
@@ -1299,6 +1299,8 @@ async def test_decision_expiry_and_provider_self_cancellation_return_errors(
         response = await asyncio.wait_for(transport.outgoing.get(), 1)
         error = cast(JSON, response["error"])
         assert error["data"] == {"name": "TimeoutError" if timeout == 0 else "RuntimeError"}
+        if timeout == 0:
+            assert error["message"] == "Decision timed out after its 0ms budget"
         assert called is (timeout is None)
     finally:
         remove()
@@ -1373,7 +1375,7 @@ async def test_generic_decision_round_trips_mixed_questions_and_answers(
 
     def decide(request: DecisionRequest, context: DecisionContext) -> DecisionResult:
         assert context.request_id == 42
-        assert not hasattr(request, "timeout_ms")
+        assert not hasattr(request, "remaining_timeout_ms")
         assert isinstance(request.state[0], models.DecisionTextStatePart)
         assert request.state[0].type == "text"
         assert isinstance(request.questions["Target_ID-1"], models.DecisionChoiceQuestion)
@@ -1492,6 +1494,116 @@ async def test_generic_decision_validates_answers_against_each_original_question
         })
         response = await asyncio.wait_for(transport.outgoing.get(), 1)
         assert message in cast(str, cast(JSON, response["error"])["message"])
+    finally:
+        remove()
+        await client.close()
+
+
+async def test_decision_deadline_is_readable_from_a_worker_thread() -> None:
+    transport = QueueTransport()
+    client = RPCClient(transport)
+    remaining: list[float] = []
+
+    async def decide(request: DecisionRequest, context: DecisionContext) -> DecisionResult:
+        remaining.append(await asyncio.to_thread(context.remaining_ms))
+        return DecisionResult.model_validate(GENERIC_DECISION_FIXTURE["results"][0])
+
+    remove = register_decision_handler(client, decide)
+    try:
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "decision.request",
+            "params": GENERIC_DECISION_FIXTURE["params"],
+        })
+        response = await asyncio.wait_for(transport.outgoing.get(), 1)
+        assert "result" in response
+        assert 0 < remaining[0] <= GENERIC_DECISION_FIXTURE["params"]["remaining_timeout_ms"]
+    finally:
+        remove()
+        await client.close()
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+async def test_failing_decision_cancellation_listener_keeps_the_connection_open(
+    asynchronous: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    transport = QueueTransport()
+    client = RPCClient(transport)
+    called = asyncio.Event()
+
+    def cancel(params: models.DecisionCancelParams) -> None:
+        called.set()
+        raise RuntimeError("listener failed")
+
+    async def async_cancel(params: models.DecisionCancelParams) -> None:
+        cancel(params)
+
+    remove_cancellation = register_decision_cancellation(
+        client, async_cancel if asynchronous else cancel
+    )
+    remove = register_decision_handler(
+        client, lambda *_: DecisionResult.model_validate(GENERIC_DECISION_FIXTURE["results"][0])
+    )
+    try:
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "method": "decision.cancel",
+            "params": {"request_id": 7, "reason": "cancelled"},
+        })
+        await asyncio.wait_for(called.wait(), 1)
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "decision.request",
+            "params": GENERIC_DECISION_FIXTURE["params"],
+        })
+        response = await asyncio.wait_for(transport.outgoing.get(), 1)
+        assert "result" in response
+        assert "Decision cancellation listener failed" in caplog.text
+    finally:
+        remove()
+        remove_cancellation()
+        await client.close()
+
+
+async def test_generic_decision_accepts_a_plain_dict_result() -> None:
+    transport = QueueTransport()
+    client = RPCClient(transport)
+    wire_result = GENERIC_DECISION_FIXTURE["results"][0]
+    remove = register_decision_handler(client, lambda *_: wire_result)
+    try:
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "decision.request",
+            "params": GENERIC_DECISION_FIXTURE["params"],
+        })
+        response = await asyncio.wait_for(transport.outgoing.get(), 1)
+        assert response == {"jsonrpc": "2.0", "id": 1, "result": wire_result}
+    finally:
+        remove()
+        await client.close()
+
+
+@pytest.mark.parametrize(("returned", "name"), [(None, "NoneType"), ("answer", "str")])
+async def test_generic_decision_names_an_unusable_callback_result(
+    returned: object, name: str
+) -> None:
+    transport = QueueTransport()
+    client = RPCClient(transport)
+    remove = register_decision_handler(client, cast(DecisionCallback, lambda *_: returned))
+    try:
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "decision.request",
+            "params": GENERIC_DECISION_FIXTURE["params"],
+        })
+        response = await asyncio.wait_for(transport.outgoing.get(), 1)
+        assert (
+            f"Decision callback must return a DecisionResult or a dict of its fields, not {name}"
+        ) in cast(str, cast(JSON, response["error"])["message"])
     finally:
         remove()
         await client.close()

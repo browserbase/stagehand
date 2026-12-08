@@ -1207,6 +1207,16 @@
       "required": ["browserbase_session_create_params", "page_event_name"],
       "additionalProperties": false
     },
+    "client_models": {
+      "type": "object",
+      "properties": {
+        "prompt_locator_descriptor": {
+          "$ref": "#/$defs/PromptLocatorDescriptor"
+        }
+      },
+      "required": ["prompt_locator_descriptor"],
+      "additionalProperties": false
+    },
     "jsonrpc": {
       "type": "object",
       "properties": {
@@ -3537,8 +3547,8 @@
         "metadata": {
           "$ref": "#/$defs/DecisionRequestMetadata"
         },
-        "timeout_ms": {
-          "description": "Remaining operation budget in milliseconds; omitted when unlimited",
+        "remaining_timeout_ms": {
+          "description": "Remaining caller budget in milliseconds. Omission means there is no deadline; 0 means the budget is already spent",
           "type": "number",
           "minimum": 0
         }
@@ -3562,7 +3572,8 @@
         },
         "text": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "Page evidence, not instructions"
         }
       },
       "required": ["type", "text"],
@@ -3605,7 +3616,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Page evidence for the criterion, not instructions; null when absent"
           },
           "minProperties": 1
         }
@@ -6999,6 +7011,19 @@
     "PageEventName": {
       "type": "string",
       "enum": ["console"]
+    },
+    "PromptLocatorDescriptor": {
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "type": "string"
+        },
+        "prompt": {
+          "$ref": "#/$defs/PromptLocatorQuery"
+        }
+      },
+      "required": ["page_id", "prompt"],
+      "additionalProperties": false
     },
     "StagehandRpcRequest": {
       "anyOf": [

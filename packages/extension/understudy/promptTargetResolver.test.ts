@@ -19,7 +19,9 @@ import type { Page } from "./page.js";
 import { Progress } from "./progress.js";
 import { PromptTargetResolver, type PromptDecision } from "./promptTargetResolver.js";
 
-function choiceQuestion(request: Omit<DecisionRequestParams, "timeoutMs">): DecisionChoiceQuestion {
+function choiceQuestion(
+  request: Omit<DecisionRequestParams, "remainingTimeoutMs">,
+): DecisionChoiceQuestion {
   const question = request.questions.target!;
   if (question.type !== "choice") throw new Error("Expected choice question");
   return question;
@@ -77,7 +79,6 @@ describe("prompt target resolution", () => {
         ["second", { frameId: "main", session: main, backendNodeId: 2 }],
       ]),
       tree: 'region: "Profile"\n  [first] button: "Save"\nregion: "Billing"\n  [second] button: "Save"',
-      unresolvedCount: 0,
     };
     query = vi
       .spyOn(apc, "queryAnnotatedPageContentCandidates")
@@ -197,6 +198,7 @@ describe("prompt target resolution", () => {
   it("does not capture or choose when the prefix has no matches", async () => {
     expect(await resolver.resolve({ ...request, prefix }, progress)).toEqual({
       status: "no_match",
+      reason: "no_scope",
     });
     expect(query).not.toHaveBeenCalled();
     expect(choose).not.toHaveBeenCalled();
@@ -221,6 +223,36 @@ describe("prompt target resolution", () => {
       status: "selected",
     });
   });
+
+  it.each([
+    { choice: "second", match: 1, outcome: "selected" },
+    { choice: "framed", match: 0, outcome: "no_match" },
+    { choice: "framed", match: 1, outcome: "frame changed during the decision" },
+  ])(
+    "checks only the chosen frame after a candidate frame reloads: $choice, match $match",
+    async ({ choice, match, outcome }) => {
+      candidates.candidates = [...candidates.candidates, { id: "framed", description: "button" }];
+      candidates.targetsById = new Map([
+        ...candidates.targetsById,
+        ["framed", { frameId: "child", session: child, backendNodeId: 3 }],
+      ]);
+      choose.mockImplementation(async () => {
+        page.registry.frames.get("child")!.lastSeen!.loaderId = "new-loader";
+        return {
+          answers: {
+            target: { type: "choice", choice },
+            match: { type: "boolean", probability: match },
+          },
+        };
+      });
+      const result = resolver.resolve(request, progress);
+      if (outcome === "frame changed during the decision")
+        await expect(result).rejects.toThrow(
+          "Selected prompt target's frame changed during the decision",
+        );
+      else expect(await result).toMatchObject({ status: outcome });
+    },
+  );
 
   it("ignores frame owners left in the registry after their documents detach", async () => {
     resolve.mockResolvedValue({
@@ -275,7 +307,10 @@ describe("prompt target resolution", () => {
 
   it("does not choose when there are no eligible candidates", async () => {
     candidates.candidates = [];
-    expect(await resolver.resolve(request, progress)).toEqual({ status: "no_match" });
+    expect(await resolver.resolve(request, progress)).toEqual({
+      status: "no_match",
+      reason: "no_candidates",
+    });
     expect(query).toHaveBeenCalledTimes(1);
     expect(choose).not.toHaveBeenCalled();
   });
@@ -303,7 +338,13 @@ describe("prompt target resolution", () => {
       expect(result).toMatchObject({ status, decision });
       if (status === "selected")
         expect(result).toHaveProperty("target", candidates.targetsById.get("first"));
-      else expect(result).not.toHaveProperty("target");
+      else
+        expect(result).toEqual({
+          status,
+          reason: "below_match_threshold",
+          matchProbability: probability,
+          decision,
+        });
       expect(choiceQuestion(choose.mock.calls[0]![0]).criteria).toEqual({ first: null });
       expect(choose).toHaveBeenCalledOnce();
     },
@@ -416,7 +457,9 @@ describe("prompt target resolution", () => {
           },
         };
       });
-      await expect(resolver.resolve(request, progress)).rejects.toThrow("APC frame changed");
+      await expect(resolver.resolve(request, progress)).rejects.toThrow(
+        "Selected prompt target's frame changed during the decision",
+      );
       expect(query).toHaveBeenCalledTimes(1);
       expect(choose).toHaveBeenCalledTimes(1);
     },
@@ -444,7 +487,7 @@ describe("prompt target resolution", () => {
     await resolver.resolve({ ...request, prefix }, progress);
     expect(query.mock.calls[0]![2]).toBe(progress);
     expect(choose.mock.calls[0]![1]).toBe(progress);
-    expect(send.mock.calls[0]![0].timeoutMs).toBe(50);
+    expect(send.mock.calls[0]![0].remainingTimeoutMs).toBe(50);
     expect(progress.remainingMs()).toBe(50);
   });
 

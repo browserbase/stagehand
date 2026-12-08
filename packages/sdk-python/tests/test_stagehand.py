@@ -930,7 +930,7 @@ async def test_client_decision_configuration_and_answers(
         assert isinstance(question, DecisionChoiceQuestion)
         assert question.instructions == "Choose the matching option"
         assert question.criteria == {"none": "None of these"}
-        assert not hasattr(request, "timeout_ms")
+        assert not hasattr(request, "remaining_timeout_ms")
         assert context.request_id == 42
         assert 0 < context.remaining_ms() <= 1500
         if outcome == "error":
@@ -967,7 +967,7 @@ async def test_client_decision_configuration_and_answers(
                 "criteria": {"none": "None of these"},
             }
         },
-        "timeout_ms": 1500,
+        "remaining_timeout_ms": 1500,
     })
     try:
         if outcome in {"error", "unknown"}:

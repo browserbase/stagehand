@@ -5,4 +5,4 @@
 "@browserbasehq/stagehand": minor
 ---
 
-Add client-side decision model callbacks.
+Add `decisionModel` / `decision_model` callbacks for running decision models in your own process.

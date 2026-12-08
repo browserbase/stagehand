@@ -50,64 +50,6 @@
     "error": "Probability ID"
   },
   {
-    "name": "sum below tolerance",
-    "criteria": ["firstName", "Billing_Save"],
-    "choice": "firstName",
-    "probabilities": {
-      "firstName": 0.7,
-      "Billing_Save": 0.28
-    },
-    "error": "sum to 1"
-  },
-  {
-    "name": "sum above tolerance",
-    "criteria": ["firstName", "Billing_Save"],
-    "choice": "firstName",
-    "probabilities": {
-      "firstName": 0.7,
-      "Billing_Save": 0.32
-    },
-    "error": "sum to 1"
-  },
-  {
-    "name": "lower tolerance boundary",
-    "criteria": ["firstName", "Billing_Save"],
-    "choice": "firstName",
-    "probabilities": {
-      "firstName": 0.7,
-      "Billing_Save": 0.29
-    }
-  },
-  {
-    "name": "upper tolerance boundary",
-    "criteria": ["firstName", "Billing_Save"],
-    "choice": "firstName",
-    "probabilities": {
-      "firstName": 0.7,
-      "Billing_Save": 0.31
-    }
-  },
-  {
-    "name": "just below tolerance",
-    "criteria": ["firstName", "Billing_Save"],
-    "choice": "firstName",
-    "probabilities": {
-      "firstName": 0.7,
-      "Billing_Save": 0.289999
-    },
-    "error": "sum to 1"
-  },
-  {
-    "name": "just above tolerance",
-    "criteria": ["firstName", "Billing_Save"],
-    "choice": "firstName",
-    "probabilities": {
-      "firstName": 0.7,
-      "Billing_Save": 0.310001
-    },
-    "error": "sum to 1"
-  },
-  {
     "name": "rounded thirds",
     "criteria": ["firstName", "Billing_Save", "third"],
     "choice": "firstName",
@@ -184,12 +126,34 @@
     }
   },
   {
-    "name": "single criterion below tolerance",
-    "criteria": ["firstName"],
+    "name": "six rounded sixths",
+    "criteria": ["a", "b", "c", "d", "e", "f"],
+    "choice": "a",
+    "probabilities": {
+      "a": 0.17,
+      "b": 0.17,
+      "c": 0.17,
+      "d": 0.17,
+      "e": 0.17,
+      "f": 0.17
+    }
+  },
+  {
+    "name": "sum below one is not checked",
+    "criteria": ["firstName", "Billing_Save"],
     "choice": "firstName",
     "probabilities": {
-      "firstName": 0.98
-    },
-    "error": "sum to 1"
+      "firstName": 0.5,
+      "Billing_Save": 0.2
+    }
+  },
+  {
+    "name": "sum above one is not checked",
+    "criteria": ["firstName", "Billing_Save"],
+    "choice": "firstName",
+    "probabilities": {
+      "firstName": 0.9,
+      "Billing_Save": 0.8
+    }
   }
 ]

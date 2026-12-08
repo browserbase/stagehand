@@ -1,6 +1,19 @@
 import type { Progress } from "../progress.js";
-import { isDisabled } from "./actions.js";
+import { isDisabled, isRedacted } from "./actions.js";
 import type { ApcAttributes } from "./types.js";
+
+/** `\s` does not cover U+0085, which some consumers still read as a line break. */
+export function collapseWhitespace(value: string | undefined): string {
+  return value?.replace(/[\s\u0085]+/gu, " ").trim() ?? "";
+}
+
+/** JSON leaves these line separators raw; escape them so a value cannot start a new tree line. */
+function quote(value: string): string {
+  return JSON.stringify(value).replace(
+    /[\u0085\u2028\u2029]/gu,
+    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
 
 export function describeApcNode(
   attributes: ApcAttributes,
@@ -21,12 +34,11 @@ export function describeApcNode(
     .toLowerCase();
   const details: string[] = [];
   const add = (key: string, value: string | undefined) => {
-    if (value !== undefined) details.push(`${key}=${JSON.stringify(value)}`);
+    if (value !== undefined) details.push(`${key}=${quote(value)}`);
   };
   add("name", control?.fieldName);
-  add("value", control?.fieldValue);
+  if (!isRedacted(attributes)) add("value", control?.fieldValue);
   add("placeholder", control?.placeholder);
-  add("url", attributes.anchorData?.url);
   if (
     control?.isChecked !== undefined &&
     (control.formControlType === "FORM_CONTROL_TYPE_INPUT_CHECKBOX" ||
@@ -40,16 +52,16 @@ export function describeApcNode(
   if (reasons?.includes("CLICKABILITY_REASON_ARIA_EXPANDED_TRUE")) details.push("expanded");
   if (reasons?.includes("CLICKABILITY_REASON_ARIA_EXPANDED_FALSE")) details.push("collapsed");
   const lines = [
-    `${name}${label ? `: ${JSON.stringify(label)}` : ""}${details.length ? ` [${details.join("; ")}]` : ""}`,
+    `${name}${label ? `: ${quote(label)}` : ""}${details.length ? ` [${details.join("; ")}]` : ""}`,
   ];
   for (const option of control?.selectOptions ?? []) {
     progress.throwIfStopped();
     const states: string[] = [];
-    if (option.value !== undefined) states.push(`value=${JSON.stringify(option.value)}`);
+    if (option.value !== undefined) states.push(`value=${quote(option.value)}`);
     if (option.isSelected !== undefined) states.push(option.isSelected ? "selected" : "unselected");
     if (option.isDisabled !== undefined) states.push(option.isDisabled ? "disabled" : "enabled");
     lines.push(
-      `  option${option.text !== undefined ? `: ${JSON.stringify(option.text)}` : ""}${states.length ? ` [${states.join("; ")}]` : ""}`,
+      `  option${option.text !== undefined ? `: ${quote(option.text)}` : ""}${states.length ? ` [${states.join("; ")}]` : ""}`,
     );
   }
   return lines.join("\n");

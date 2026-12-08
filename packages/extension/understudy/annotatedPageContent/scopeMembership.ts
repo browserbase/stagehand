@@ -8,7 +8,6 @@ export type FrameScopeMembership = {
   nodeIdsByScope: readonly ReadonlySet<number>[];
 };
 
-/** Export identities only. Descriptions & eligible candidates still come exclusively from APC. */
 export async function readFrameScopeMembership(
   session: CDPSessionLike,
   frameId: string,
@@ -97,7 +96,6 @@ export async function readFrameScopeMembership(
             const matches = root === null ? nodes : query({ kind: "css", value: "*" }, [root]);
             return matches.map(node => nodeIndices.get(node));
           });
-          // Serialize each element once, even when scopes overlap.
           return [nodes, indicesByScope];
         }`,
         serializationOptions: {

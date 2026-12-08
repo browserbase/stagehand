@@ -1,7 +1,7 @@
-import type { ElementChainTarget } from "../elementChainResolver.js";
 import type { Progress } from "../progress.js";
 import type { PreparedApcDocument, PreparedApcNode } from "./candidates.js";
-import { describeApcNode } from "./describe.js";
+import { isHiddenFromView } from "./actions.js";
+import { collapseWhitespace, describeApcNode } from "./describe.js";
 import type { ApcScopeMembership } from "./scopes.js";
 
 /** Only resolved action targets receive IDs; other nodes provide scoped page context. */
@@ -9,11 +9,11 @@ export function formatApcCandidateTree(
   nodes: readonly PreparedApcNode[],
   frameIdsByDocument: ReadonlyMap<PreparedApcDocument, string>,
   membership: ApcScopeMembership,
-  targetsById: ReadonlyMap<string, ElementChainTarget>,
+  idsByNode: ReadonlyMap<PreparedApcNode, string>,
   progress: Progress,
 ): string {
   progress.throwIfStopped();
-  if (!targetsById.size) return "";
+  if (!idsByNode.size) return "";
   const scopesByFrame = new Map<string, { wholeDocument: boolean; nodeIds: Set<number> }>();
   for (const scope of membership.scopes) {
     const group = scopesByFrame.get(scope.frameId) ?? {
@@ -30,7 +30,9 @@ export function formatApcCandidateTree(
     scopesByFrame.set(scope.frameId, group);
   }
 
-  const framesWithTargets = new Set([...targetsById.values()].map((target) => target.frameId));
+  const framesWithTargets = new Set(
+    [...idsByNode.keys()].flatMap((node) => frameIdsByDocument.get(node.document) ?? []),
+  );
   const linesByFrame = new Map<string, string[]>();
   const inScope = new Map<PreparedApcNode, boolean>();
   const depths = new Map<PreparedApcNode, number>();
@@ -52,16 +54,21 @@ export function formatApcCandidateTree(
       (inheritsScope && (parent ? inScope.get(parent) === true : scope.wholeDocument));
     inScope.set(node, included);
 
-    const selectable = targetsById.has(node.id);
-    const control =
-      !!attributes.formControlData || attributes.attributeType === "CONTENT_ATTRIBUTE_ANCHOR";
-    // Excluded controls can have descendants containing their entered values.
+    const id = idsByNode.get(node);
+    const selectable = id !== undefined;
+    // Excluded controls can have descendants containing their entered values, & text a user
+    // cannot see is not evidence about the page.
     const omitted =
-      !selectable && (control || (parent !== undefined && omittedControls.has(parent)));
+      !selectable &&
+      (node.ownsContent ||
+        isHiddenFromView(attributes) ||
+        (parent !== undefined && omittedControls.has(parent)));
     if (omitted) omittedControls.add(node);
     const depth = parent ? (depths.get(parent) ?? 0) : 0;
     depths.set(node, depth);
-    if (!included || node.internal || omitted) continue;
+    // A selectable ancestor's description already carries this text.
+    const repeated = node.labelSource !== undefined && idsByNode.has(node.labelSource);
+    if (!included || node.internal || omitted || repeated) continue;
 
     const text =
       attributes.label ||
@@ -70,11 +77,11 @@ export function formatApcCandidateTree(
       attributes.imageData?.imageCaption;
     const description = selectable
       ? node.description
-      : describeApcNode(attributes, text?.replace(/\s+/gu, " ").trim(), progress);
+      : describeApcNode(attributes, collapseWhitespace(text), progress);
     const lines = linesByFrame.get(frameId) ?? [];
     const prefix = "  ".repeat(depth);
     description.split("\n").forEach((line, index) => {
-      lines.push(`${prefix}${selectable && index === 0 ? `[${node.id}] ` : ""}${line}`);
+      lines.push(`${prefix}${selectable && index === 0 ? `[${id}] ` : ""}${line}`);
     });
     linesByFrame.set(frameId, lines);
     depths.set(node, depth + 1);

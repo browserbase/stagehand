@@ -35,7 +35,9 @@ def test_cancellation_preserves_request_ids(params: dict[str, object]) -> None:
 
 
 def test_request_has_no_provider_choice_cap_or_required_timeout() -> None:
-    params = {key: value for key, value in FIXTURE["params"].items() if key != "timeout_ms"}
+    params = {
+        key: value for key, value in FIXTURE["params"].items() if key != "remaining_timeout_ms"
+    }
     params["questions"] = {
         "target": {
             **FIXTURE["params"]["questions"]["Target_ID-1"],
@@ -63,7 +65,7 @@ def test_invalid_result_fields_are_rejected(fields: dict[str, object]) -> None:
 def test_assignment_cannot_introduce_null_options() -> None:
     params = models.DecisionRequestParams.model_validate(FIXTURE["params"])
     with pytest.raises(ValidationError):
-        params.timeout_ms = None
+        params.remaining_timeout_ms = None
     result = models.DecisionRequestResult.model_validate(FIXTURE["results"][2])
     with pytest.raises(ValidationError):
         result.usage = None
@@ -109,8 +111,8 @@ def test_generic_answers_preserve_ids_usage_and_diagnostics(result: dict[str, ob
         {"state": [{"type": "text", "text": ""}]},
         {"questions": {}},
         {"metadata": None},
-        {"timeout_ms": None},
-        {"timeout_ms": -1},
+        {"remaining_timeout_ms": None},
+        {"remaining_timeout_ms": -1},
         {"input": "old input"},
     ],
 )

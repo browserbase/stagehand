@@ -43,7 +43,7 @@ const fixture = {
         criteria: wireFixture.params.questions["Target_ID-1"]!.criteria,
       },
     },
-    timeout_ms: wireFixture.params.timeout_ms,
+    remaining_timeout_ms: wireFixture.params.remaining_timeout_ms,
   },
   results: wireFixture.results.map((result) => ({
     ...result,
@@ -162,7 +162,7 @@ describe("client decision requests", () => {
           state: input().state,
           questions: input().questions,
         });
-        expect(request).not.toHaveProperty("timeoutMs");
+        expect(request).not.toHaveProperty("remainingTimeoutMs");
         expect(context.requestId).toEqual(expect.any(Number));
         expect(context.signal.aborted).toBe(false);
         expect(context.remainingMs()).toBeGreaterThan(0);
@@ -209,7 +209,7 @@ describe("client decision requests", () => {
         },
       });
       await expect(bridge.decide(undefined, undefined, params)).resolves.toEqual(result);
-      const { timeoutMs: _, ...expected } = params;
+      const { remainingTimeoutMs: _, ...expected } = params;
       expect(decide.mock.calls[0]![0]).toEqual(expected);
       expect(
         bridge.workerMessages.find(
@@ -386,7 +386,6 @@ describe("client decision requests", () => {
         candidates: [{ id: "7", description: "Save button" }],
         targetsById: new Map([["7", { frameId: "main", session, backendNodeId: 42 }]]),
         tree: 'region: "Settings"\n  [7] button: "Save"',
-        unresolvedCount: 0,
       });
       const action = vi.spyOn(Locator.prototype, "click").mockResolvedValue();
       const run = async () => {
@@ -516,7 +515,7 @@ describe("client decision requests", () => {
       const request = bridge.workerMessages.find(
         (message) => "method" in message && message.method === "decision.request",
       );
-      expect(request).toMatchObject({ params: { timeout_ms: 60 } });
+      expect(request).toMatchObject({ params: { remaining_timeout_ms: 60 } });
       await vi.advanceTimersByTimeAsync(60);
       await rejected;
       expect(context.signal.aborted).toBe(true);
@@ -565,10 +564,102 @@ describe("client decision requests", () => {
         await rejected;
         expect(context.signal.aborted).toBe(true);
         expect(bridge.rpc.pending.size).toBe(0);
+        expect(
+          bridge.workerMessages.filter(
+            (message) => "method" in message && message.method === "decision.cancel",
+          ),
+        ).toEqual([
+          expect.objectContaining({
+            params: { request_id: context.requestId, reason: "cancelled" },
+          }),
+        ]);
         late.reject(new Error("late provider error"));
         await Promise.resolve();
       } finally {
         progress.dispose();
+        await bridge.close();
+      }
+    },
+  );
+
+  it.each(["replaced", "reconnected"])(
+    "accepts decisions again after the browser connection is %s",
+    async (change) => {
+      const result: DecisionRequestResult = { answers: { target: { type: "refusal" } } };
+      const bridge = await connect({ decide: () => result });
+      try {
+        if (change === "reconnected") await bridge.runtime.disconnectBrowser();
+        await bridge.runtime.replaceBrowserConnection({ cdpUrl: "ws://browser.example" });
+        await expect(bridge.decide()).resolves.toEqual(result);
+      } finally {
+        await bridge.close();
+      }
+    },
+  );
+
+  it("does not start a decision for a prompt action that began before a reconnect", async () => {
+    const decide = vi.fn<ClientDecisionModel["decide"]>(() => ({
+      answers: {
+        target: { type: "choice", choice: "7" },
+        match: { type: "boolean", probability: 1 },
+      },
+    }));
+    const bridge = await connect({ decide });
+    try {
+      const session = { id: "main-session" } as CDPSessionLike;
+      const page = {
+        pageId: "p",
+        browserIsRemote: false,
+        logger: bridge.runtime.logger,
+        mainFrameId: () => "main",
+        mainFrame: () => new Frame(session, "main", "p", false, bridge.runtime.logger),
+        getSessionForFrame: () => session,
+        registry: { frames: new Map([["main", { lastSeen: { loaderId: "loader" } }]]) },
+      } as unknown as Page;
+      vi.spyOn(bridge.runtime, "contextActivePage").mockResolvedValue({ pageId: "p" });
+      vi.spyOn(bridge.runtime, "resolveUnderstudyPage").mockReturnValue(page);
+      vi.spyOn(apc, "queryAnnotatedPageContentCandidates").mockImplementation(async () => {
+        // The connection is replaced while this action is still capturing the page.
+        await bridge.runtime.replaceBrowserConnection({ cdpUrl: "ws://browser.example" });
+        return {
+          candidates: [{ id: "7", description: "Save button" }],
+          targetsById: new Map([["7", { frameId: "main", session, backendNodeId: 42 }]]),
+          tree: '[7] button: "Save"',
+        };
+      });
+      const action = vi.spyOn(Locator.prototype, "click").mockResolvedValue();
+      const publicPage = await bridge.stagehand.browser.context.activePage();
+      await expect(publicPage!.getByPrompt("save").click({ timeout: 1000 })).rejects.toThrow(
+        "Browser connection replaced",
+      );
+      expect(decide).not.toHaveBeenCalled();
+      expect(action).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+      await bridge.close();
+    }
+  });
+
+  it.each(["dispose", "close"])(
+    "does not start a decision for a request still in flight during %s",
+    async (stop) => {
+      const decide = vi.fn<ClientDecisionModel["decide"]>(() => ({
+        answers: { target: { type: "refusal" } },
+      }));
+      const bridge = await connect({ decide });
+      // A request that began before shutdown, such as one still capturing the page.
+      const release = bridge.runtime.acquireStagehandInstanceRequest();
+      const stopping =
+        stop === "dispose" ? bridge.runtime.disposeStagehandInstance() : bridge.runtime.close();
+      try {
+        // Closing also clears the instance at once, so the request finds no decision model.
+        await expect(bridge.decide()).rejects.toThrow(
+          stop === "dispose" ? "Stagehand instance disposed" : "decision model was not configured",
+        );
+        expect(decide).not.toHaveBeenCalled();
+      } finally {
+        release();
+        await stopping;
         await bridge.close();
       }
     },
@@ -594,7 +685,7 @@ describe("client decision requests", () => {
       const request = bridge.workerMessages.find(
         (message) => "method" in message && message.method === "decision.request",
       );
-      expect(request).not.toHaveProperty("params.timeout_ms");
+      expect(request).not.toHaveProperty("params.remaining_timeout_ms");
     } finally {
       progress.dispose();
       await bridge.close();

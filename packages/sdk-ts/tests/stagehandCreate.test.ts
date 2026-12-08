@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { JSONRPCMessage } from "@browserbasehq/stagehand-protocol/json-rpc/types";
 import type {
@@ -11,6 +12,7 @@ import {
   StagehandCreateOptionsSchema,
   type StagehandBrowser,
   type ClientDecisionModel,
+  type DecisionResult,
 } from "../src/index.js";
 import { createBrowserFactoriesForTest } from "../src/browser/factories.js";
 import { CDPConnectionClosedError, type CDPClient } from "../src/cdpClient.js";
@@ -521,8 +523,41 @@ describe("Stagehand.create", () => {
       decide: () => ({ answers: { target: { type: "refusal" } } }),
     };
     expect(StagehandCreateOptionsSchema.shape.decisionModel.parse(decisionModel)).toEqual({
-      ...decisionModel,
+      decide: expect.any(Function),
       supports: ["choice", "boolean"],
+    });
+  });
+
+  it("calls decide on the caller's own object, so a class keeps its fields & `this`", async () => {
+    class ProviderModel {
+      readonly client = { answer: "from-client" };
+      get limits() {
+        return { maxChoices: 3 };
+      }
+      decide(): DecisionResult {
+        return { answers: { target: { type: "choice", choice: this.client.answer } } };
+      }
+    }
+    const literal: ClientDecisionModel = {
+      supports: ["choice"],
+      decide() {
+        return { answers: { target: { type: "choice", choice: this.supports!.join() } } };
+      },
+    };
+    const context = { requestId: 1, signal: new AbortController().signal, remainingMs: () => 1 };
+    const request = { state: [{ type: "text" as const, text: "tree" }], questions: {} };
+    const fromClass = StagehandCreateOptionsSchema.shape.decisionModel.parse(new ProviderModel())!;
+    expect(fromClass).toEqual({
+      decide: expect.any(Function),
+      supports: ["choice", "boolean"],
+      limits: { maxChoices: 3 },
+    });
+    expect(await fromClass.decide(request, context)).toEqual({
+      answers: { target: { type: "choice", choice: "from-client" } },
+    });
+    const fromLiteral = StagehandCreateOptionsSchema.shape.decisionModel.parse(literal)!;
+    expect(await fromLiteral.decide(request, context)).toEqual({
+      answers: { target: { type: "choice", choice: "choice" } },
     });
   });
 
@@ -568,6 +603,27 @@ describe("Stagehand.create", () => {
       false,
     );
   });
+
+  it.each(["another realm", "no prototype"])(
+    "checks unknown options on a plain object from %s",
+    (kind) => {
+      const fields = { decide: () => ({ answers: {} }), suports: ["choice"] };
+      const model: object =
+        kind === "another realm"
+          ? Object.assign(runInNewContext("({})") as object, fields)
+          : Object.assign(Object.create(null) as object, fields);
+      expect(Object.getPrototypeOf(model)).not.toBe(Object.prototype);
+      expect(StagehandCreateOptionsSchema.shape.decisionModel.safeParse(model).success).toBe(false);
+      const { suports: _, ...valid } = fields;
+      expect(
+        StagehandCreateOptionsSchema.shape.decisionModel.safeParse(
+          kind === "another realm"
+            ? Object.assign(runInNewContext("({})") as object, valid)
+            : Object.assign(Object.create(null) as object, valid),
+        ).success,
+      ).toBe(true);
+    },
+  );
 
   it("registers a client LLM handler and sends its serializable model reference", async () => {
     const cdp = new FakeCDPClient();

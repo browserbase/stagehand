@@ -41,12 +41,50 @@ describe("APC action facts", () => {
     const attributes = control("FORM_CONTROL_TYPE_INPUT_TEXT");
     attributes.formControlData!.isReadonly = true;
     expect(classifyActions(attributes)).toEqual(["click"]);
+    // Chrome reports a readonly control as disabled, with no reason.
     attributes.interactionInfo = { isDisabled: true };
-    expect(classifyActions(attributes)).toEqual([]);
-    attributes.interactionInfo = {
-      interactionDisabledReasons: ["INTERACTION_DISABLED_REASON_ARIA_DISABLED"],
-    };
-    expect(classifyActions(attributes)).toEqual([]);
+    expect(classifyActions(attributes)).toEqual(["click"]);
+    for (const reason of [
+      "INTERACTION_DISABLED_REASON_DISABLED",
+      "INTERACTION_DISABLED_REASON_ARIA_DISABLED",
+    ] as const) {
+      attributes.interactionInfo = { isDisabled: true, interactionDisabledReasons: [reason] };
+      expect(classifyActions(attributes)).toEqual([]);
+    }
+    const editable = control("FORM_CONTROL_TYPE_INPUT_TEXT");
+    editable.interactionInfo = { isDisabled: true };
+    expect(classifyActions(editable)).toEqual([]);
+  });
+
+  it.each([
+    ["FORM_CONTROL_TYPE_INPUT_TEXT", []],
+    ["FORM_CONTROL_TYPE_INPUT_DATE", []],
+    ["FORM_CONTROL_TYPE_SELECT_ONE", ["select"]],
+    ["FORM_CONTROL_TYPE_INPUT_FILE", ["upload"]],
+    ["FORM_CONTROL_TYPE_INPUT_CHECKBOX", []],
+    ["FORM_CONTROL_TYPE_BUTTON_BUTTON", []],
+  ] as const)("keeps only selecting & uploading for an unreachable %s", (type, actions) => {
+    const unreachable: ApcAttributes["interactionInfo"][] = [
+      undefined,
+      { interactionDisabledReasons: ["INTERACTION_DISABLED_REASON_VISUALLY_UNREACHABLE"] },
+      {
+        interactionDisabledReasons: ["INTERACTION_DISABLED_REASON_POINTER_EVENTS_NONE"],
+        clickabilityReasons: ["CLICKABILITY_REASON_MOUSE_HOVER"],
+        scrollerInfo: { userScrollableVertical: true },
+      },
+    ];
+    for (const interactionInfo of unreachable)
+      expect(
+        classifyActions({ formControlData: { formControlType: type }, interactionInfo }),
+      ).toEqual(actions);
+    expect(
+      classifyActions({
+        interactionInfo: {
+          clickabilityReasons: ["CLICKABILITY_REASON_CLICK_HANDLER"],
+          interactionDisabledReasons: ["INTERACTION_DISABLED_REASON_VISUALLY_UNREACHABLE"],
+        },
+      }),
+    ).toEqual([]);
   });
 
   it("uses current click, hover & scroll signals, not focusability or legacy flags", () => {
@@ -77,14 +115,20 @@ describe("APC action facts", () => {
     ).toEqual([]);
   });
 
-  it("fails closed on redaction metadata, including unknown future decisions", () => {
+  it("keeps redacted controls as targets & drops other redacted content, including unknown decisions", () => {
     for (const redactionDecision of [
       "REDACTION_DECISION_REDACTED_HAS_BEEN_PASSWORD",
       99,
     ] as const) {
       const attributes = { ...control("FORM_CONTROL_TYPE_INPUT_PASSWORD"), redactionDecision };
       expect(isRedacted(attributes)).toBe(true);
-      expect(classifyActions(attributes)).toEqual([]);
+      expect(classifyActions(attributes)).toEqual(["click", "fill", "type"]);
+      expect(
+        classifyActions({
+          redactionDecision,
+          interactionInfo: { clickabilityReasons: ["CLICKABILITY_REASON_CLICK_HANDLER"] },
+        }),
+      ).toEqual([]);
     }
     expect(
       isRedacted({

@@ -41,7 +41,16 @@ import {
 } from "../../../extension/understudy/promptTargetResolver.js";
 import { launchLocalBrowser } from "../../src/browser/localBrowser.js";
 import { startFixtureServer, type FixtureServer } from "../integration/_support.js";
-import { candidatePage, controlsPage, childPage, shadowPage } from "./fixtures/apcCandidates.js";
+import {
+  candidatePage,
+  controlsPage,
+  childPage,
+  editablePage,
+  fieldsetPage,
+  modalPage,
+  shadowPage,
+  styledControlsPage,
+} from "./fixtures/apcCandidates.js";
 
 describe("scoped APC candidates in Chrome", () => {
   let chrome: Awaited<ReturnType<typeof launchLocalBrowser>> | undefined;
@@ -58,6 +67,10 @@ describe("scoped APC candidates in Chrome", () => {
     fixture = await startFixtureServer({
       "/": candidatePage,
       "/controls": controlsPage,
+      "/fieldset": fieldsetPage,
+      "/editable": editablePage,
+      "/styled": styledControlsPage,
+      "/modal": modalPage,
       "/child": childPage,
       "/shadows": shadowPage,
       "/nested": () =>
@@ -193,7 +206,7 @@ describe("scoped APC candidates in Chrome", () => {
   }
 
   function choiceQuestion(
-    request: Omit<DecisionRequestParams, "timeoutMs">,
+    request: Omit<DecisionRequestParams, "remainingTimeoutMs">,
   ): DecisionChoiceQuestion {
     const question = request.questions.target!;
     if (question.type !== "choice") throw new Error("Expected choice question");
@@ -218,7 +231,6 @@ describe("scoped APC candidates in Chrome", () => {
     const result = await query([elementScope(b), elementScope(a), elementScope(inner)]);
     expect(capture).toHaveBeenCalledOnce();
     expect(await ids(result)).toEqual(["third", "first", "second"]);
-    expect(result.unresolvedCount).toBe(0);
     expect(new Set(result.candidates.map((candidate) => candidate.id)).size).toBe(3);
     const profile = result.tree.indexOf("Profile settings");
     const billing = result.tree.indexOf("Billing settings");
@@ -261,7 +273,6 @@ describe("scoped APC candidates in Chrome", () => {
       expect((await ids(result)).sort()).toEqual(
         [`${mode}-button`, `${mode}-nested`, `${mode}-slotted`].sort(),
       );
-      expect(result.unresolvedCount).toBe(0);
       expect(result.tree).not.toContain("Outside");
       expect(result.tree).toContain("Shadow action");
       expect(result.tree).toContain("Nested action");
@@ -311,10 +322,20 @@ describe("scoped APC candidates in Chrome", () => {
     await page.goto(new URL("/controls", fixture.url).href);
     const controls = elementScope(await target("#controls"));
     const fill = await query([controls], "fill");
-    expect(await ids(fill)).toEqual(["email"]);
+    // Filled password fields stay targets; only their values are withheld.
+    expect(await ids(fill)).toEqual(["email", "password", "revealed"]);
+    expect(fill.tree).toMatch(/\[\d+\] input_password: "Password" \[name="password"\]$/m);
     const click = await query([controls]);
-    // Chrome's capture marks readonly inputs as disabled too.
-    expect(await ids(click)).toEqual(["email", "single", "multiple", "upload"]);
+    // A readonly input can be clicked, but not filled.
+    expect(await ids(click)).toEqual([
+      "email",
+      "readonly",
+      "password",
+      "revealed",
+      "single",
+      "multiple",
+      "upload",
+    ]);
     expect(JSON.stringify([fill.candidates, click.candidates])).not.toContain("secret-");
     expect(fill.tree + click.tree).not.toContain("secret-");
     expect(fill.tree).not.toMatch(/Fixed|Basic|Pro|Closed|Blue/);
@@ -345,13 +366,63 @@ describe("scoped APC candidates in Chrome", () => {
     ).toBeGreaterThan(0);
   });
 
+  it("offers controls inside a fieldset & keeps their labels as context", async () => {
+    await page.goto(new URL("/fieldset", fixture.url).href);
+    const click = await query([documentScope()]);
+    expect(await ids(click)).toEqual(["city", "fast", "country", "apply", "help"]);
+    expect(click.tree).toMatch(/\[\d+\] anchor: "Help"$/m);
+    expect(click.tree).not.toContain("/child");
+    expect(click.tree.match(/Help/g)).toHaveLength(1);
+    expect(await ids(await query([documentScope()], "fill"))).toEqual(["city"]);
+    const selects = await query([documentScope()], "selectOption");
+    expect(await ids(selects)).toEqual(["country"]);
+    expect(selects.tree).toContain("Shipping");
+    expect(selects.tree).toMatch(/\[\d+\] select_one: "Country"/);
+    expect(selects.tree).toContain('option: "Canada" [value="ca"');
+  });
+
+  it("leaves contenteditable & aria-hidden text out of another target's context", async () => {
+    await page.goto(new URL("/editable", fixture.url).href);
+    const selects = await query([documentScope()], "selectOption");
+    expect(await ids(selects)).toEqual(["folder"]);
+    expect(selects.tree).toContain("Compose");
+    expect(selects.tree).not.toContain("SECRET");
+    expect(selects.tree).not.toContain("bold");
+    expect(selects.tree).toContain("VISIBLE-NOTE");
+    expect(selects.tree).not.toContain("ARIA-HIDDEN-NOTE");
+    const fill = await query([documentScope()], "fill");
+    expect((await ids(fill))[0]).toBe("draft");
+    expect(fill.tree).toContain("DRAFT-SECRET");
+    expect(fill.tree).not.toContain("LOCKED-SECRET");
+  });
+
+  it("does not offer text fields behind an open modal for filling or typing", async () => {
+    await page.goto(new URL("/modal", fixture.url).href);
+    const scope = [documentScope()];
+    for (const operation of ["fill", "type", "click"] as const)
+      expect(await ids(await query(scope, operation))).toEqual(["in-dialog"]);
+  });
+
+  it("keeps selecting & uploading for controls a pointer cannot reach", async () => {
+    await page.goto(new URL("/styled", fixture.url).href);
+    const scope = [documentScope()];
+    // Clicking needs a reachable position; readonly inputs are reachable & often open a picker.
+    expect(await ids(await query(scope))).toEqual(["readonly-picker"]);
+    // An unreachable text field looks the same as one behind a modal, so it is not offered.
+    expect((await query(scope, "fill")).candidates).toEqual([]);
+    expect(await ids(await query(scope, "selectOption"))).toEqual(["off-select"]);
+    const uploads = await query(scope, "setInputFiles");
+    expect(await ids(uploads)).toEqual(["off-file"]);
+    expect(uploads.tree).toMatch(/\[\d+\] input_file: "Resume" \[name=""\]$/m);
+    expect(uploads.tree).not.toContain("disabled");
+  });
+
   it("offers captured file controls while leaving omitted hidden inputs undiscovered", async () => {
     await page.goto(new URL("/controls", fixture.url).href);
     expect(await ids(await query([documentScope()], "setInputFiles"))).toEqual(["upload"]);
     expect(
       (await query([elementScope(await target("#hidden-uploads"))], "setInputFiles")).candidates,
     ).toEqual([]);
-    // Hidden inputs remain usable by deterministic locators even when APC omits them.
     for (const id of ["hidden-upload", "display-none-upload"]) {
       await page.locator(`#${id}`).setInputFiles({
         name: "test.txt",
@@ -384,7 +455,6 @@ describe("scoped APC candidates in Chrome", () => {
     const result = await query([documentScope()]);
     expect(spy).toHaveBeenCalledOnce();
     expect(await ids(result)).toEqual(["renamed", "third", "outside"]);
-    expect(result.unresolvedCount).toBe(1);
     expect(
       result.candidates.some((candidate) => candidate.description.includes("Replacement")),
     ).toBe(false);
@@ -521,6 +591,30 @@ describe("scoped APC candidates in Chrome", () => {
       expect(await page.evaluate(() => document.body.dataset.clicked)).toBeUndefined();
       expect(choose).toHaveBeenCalledOnce();
       expect(capture).toHaveBeenCalledOnce();
+    });
+
+    it("fails on a selection that was moved into another document while still connected", async () => {
+      const { sdkPage, choose } = publicPage();
+      choose.mockImplementation(async (input) => {
+        const moved = await page.evaluate(() => {
+          const button = document.getElementById("first")!;
+          const frame = document.body.appendChild(document.createElement("iframe"));
+          frame.contentDocument!.body.append(button);
+          return [button.isConnected, button.ownerDocument === document];
+        });
+        expect(moved).toEqual([true, false]);
+        return {
+          answers: {
+            target: { type: "choice", choice: Object.keys(choiceQuestion(input).criteria)[0]! },
+            match: { type: "boolean", probability: 1 },
+          },
+        };
+      });
+      await expect(
+        sdkPage.locator("#a").getByPrompt("save").click({ timeout: 10_000 }),
+      ).rejects.toThrow("no longer attached");
+      expect(await page.evaluate(() => document.body.dataset.clicked)).toBeUndefined();
+      expect(choose).toHaveBeenCalledOnce();
     });
 
     it.each(["open", "closed"] as const)(
@@ -701,10 +795,12 @@ describe("scoped APC candidates in Chrome", () => {
       const capture = vi.spyOn(page, "captureAnnotatedPageContent");
       expect(await resolvePrompt(choose, { prefix: css(".missing") })).toEqual({
         status: "no_match",
+        reason: "no_scope",
       });
       expect(capture).not.toHaveBeenCalled();
       expect(await resolvePrompt(choose, { prefix: css("#first") })).toEqual({
         status: "no_match",
+        reason: "no_candidates",
       });
       expect(capture).toHaveBeenCalledOnce();
       expect(choose).not.toHaveBeenCalled();
@@ -719,6 +815,8 @@ describe("scoped APC candidates in Chrome", () => {
       }));
       expect(await resolvePrompt(choose, { prefix: css("#b") })).toMatchObject({
         status: "no_match",
+        reason: "below_match_threshold",
+        matchProbability: 0,
         decision: {
           answers: {
             target: { type: "choice" },
@@ -743,7 +841,7 @@ describe("scoped APC candidates in Chrome", () => {
       const choose = chooseFirst();
       const result = await resolvePrompt(choose, { prefix: css("#controls"), operation: "fill" });
       expect(selected(result)).toEqual(await target("#email"));
-      expect(Object.keys(choiceQuestion(choose.mock.calls[0]![0]).criteria)).toHaveLength(1);
+      expect(Object.keys(choiceQuestion(choose.mock.calls[0]![0]).criteria)).toHaveLength(3);
       expect(choose.mock.calls[0]![0].questions.target!.instructions).toContain("fill action");
       expect(JSON.stringify(choose.mock.calls[0]![0])).not.toContain("secret-");
     });
@@ -873,7 +971,9 @@ describe("scoped APC candidates in Chrome", () => {
           },
         };
       });
-      await expect(resolvePrompt(choose)).rejects.toThrow("APC frame changed");
+      await expect(resolvePrompt(choose)).rejects.toThrow(
+        "Selected prompt target's frame changed during the decision",
+      );
       expect(capture).toHaveBeenCalledOnce();
       expect(choose).toHaveBeenCalledOnce();
     });

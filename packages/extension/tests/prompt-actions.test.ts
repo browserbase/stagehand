@@ -13,6 +13,7 @@ import { createStagehandRuntime } from "../runtime.js";
 import { RPCRouter } from "../rpcRouter.js";
 import * as apc from "../understudy/annotatedPageContent/query.js";
 import type { CDPSessionLike } from "../understudy/cdp.js";
+import { executionContexts } from "../understudy/executionContextRegistry.js";
 import { Frame } from "../understudy/frame.js";
 import { FrameChainResolver } from "../understudy/frameChainResolver.js";
 import { Locator } from "../understudy/locator.js";
@@ -37,7 +38,11 @@ function setup(
     },
   });
   const send = vi.fn(async (method: string, params?: Record<string, unknown>): Promise<unknown> => {
-    if (method === "DOM.resolveNode") return { object: { objectId: "selected-node" } };
+    // The attachment check resolves the same node again, in the selected frame's own world.
+    if (method === "DOM.resolveNode")
+      return {
+        object: { objectId: params?.executionContextId === 7 ? "frame-view" : "selected-node" },
+      };
     if (method === "Runtime.callFunctionOn") {
       return {
         result: {
@@ -64,11 +69,11 @@ function setup(
     registry: { frames: new Map([["main", { lastSeen: { loaderId: "loader" } }]]) },
   } as unknown as Page;
   vi.spyOn(runtime, "resolveUnderstudyPage").mockReturnValue(page);
+  vi.spyOn(executionContexts, "waitForMainWorld").mockResolvedValue(7);
   const query = vi.spyOn(apc, "queryAnnotatedPageContentCandidates").mockResolvedValue({
     candidates: [{ id: "save", description: "Save button" }],
     targetsById: new Map([["save", { frameId: "main", session, backendNodeId: 42 }]]),
     tree: 'region: "Settings"\n  [save] button: "Save"',
-    unresolvedCount: 0,
   });
   const choose = vi.spyOn(runtime, "decide").mockResolvedValue({
     answers: {
@@ -214,7 +219,6 @@ describe("terminal prompt action dispatch", () => {
         tree: "",
         candidates: [],
         targetsById: new Map(),
-        unresolvedCount: 0,
       });
       for (const prompt of [
         { value: "save" },
@@ -277,7 +281,12 @@ describe("terminal prompt action dispatch", () => {
     },
   );
 
-  it.each<{ status: string; answers: DecisionRequestResult["answers"]; error: string }>([
+  it.each<{
+    status: string;
+    answers: DecisionRequestResult["answers"];
+    error: string;
+    message?: string;
+  }>([
     {
       status: "no_match",
       answers: {
@@ -285,6 +294,7 @@ describe("terminal prompt action dispatch", () => {
         match: { type: "boolean", probability: 0.49 },
       },
       error: "PromptLocatorNoMatchError",
+      message: "No element matched the prompt: the decision model gave a match probability of 0.49",
     },
     {
       status: "target refused",
@@ -296,10 +306,13 @@ describe("terminal prompt action dispatch", () => {
       answers: { target: { type: "choice", choice: "save" }, match: { type: "refusal" } },
       error: "PromptLocatorRefusedError",
     },
-  ])("reports $status without acting", async ({ answers, error }) => {
+  ])("reports $status without acting", async ({ answers, error, message }) => {
     const { dispatch, choose, send } = setup();
     choose.mockResolvedValue({ answers });
-    await expect(dispatch()).rejects.toMatchObject({ name: error });
+    await expect(dispatch()).rejects.toMatchObject({
+      name: error,
+      ...(message ? { message, reason: "below_match_threshold", matchProbability: 0.49 } : {}),
+    });
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -322,9 +335,12 @@ describe("terminal prompt action dispatch", () => {
       tree: "",
       candidates: [],
       targetsById: new Map(),
-      unresolvedCount: 0,
     });
-    await expect(dispatch()).rejects.toMatchObject({ name: "PromptLocatorNoMatchError" });
+    await expect(dispatch()).rejects.toMatchObject({
+      name: "PromptLocatorNoMatchError",
+      reason: "no_candidates",
+      message: "No element matched the prompt: the scope has no elements that support this action",
+    });
     expect(choose).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
@@ -413,15 +429,16 @@ describe("terminal prompt action dispatch", () => {
 
   it("refuses to dispatch an event to a detached node & releases its handle", async () => {
     const { dispatch, send } = setup();
-    send.mockImplementation(async (method) =>
+    send.mockImplementation(async (method, params) =>
       method === "DOM.resolveNode"
-        ? { object: { objectId: "detached" } }
+        ? { object: { objectId: params?.executionContextId === 7 ? "frame-view" : "detached" } }
         : { result: { value: false } },
     );
     await expect(dispatch("locator.send_click_event")).rejects.toThrow("no longer attached");
-    expect(send.mock.calls.filter(([method]) => method === "Runtime.callFunctionOn")).toHaveLength(
-      1,
-    );
+    expect(send.mock.calls.filter(([method]) => method === "Runtime.callFunctionOn")).toEqual([
+      ["Runtime.callFunctionOn", expect.objectContaining({ objectId: "frame-view" })],
+    ]);
+    expect(send).toHaveBeenCalledWith("Runtime.releaseObject", { objectId: "frame-view" });
     expect(send).toHaveBeenCalledWith("Runtime.releaseObject", { objectId: "detached" });
     expect(send.mock.calls.some(([method]) => method === "DOM.scrollIntoViewIfNeeded")).toBe(false);
   });
@@ -437,6 +454,27 @@ describe("terminal prompt action dispatch", () => {
       ),
     ).toHaveLength(1);
     expect(send).toHaveBeenCalledWith("Runtime.releaseObject", { objectId: "selected-node" });
+    expect(send).toHaveBeenCalledWith("Runtime.releaseObject", { objectId: "frame-view" });
+  });
+
+  it("treats a node the selected frame can no longer reach as detached", async () => {
+    const { dispatch, send } = setup();
+    const respond = send.getMockImplementation()!;
+    send.mockImplementation(async (method, params) => {
+      if (method === "DOM.resolveNode" && params?.executionContextId === 7)
+        throw new Error("Node belongs to another origin");
+      return respond(method, params);
+    });
+    await expect(dispatch("locator.send_click_event")).rejects.toThrow("no longer attached");
+    expect(send.mock.calls.some(([method]) => method === "Runtime.callFunctionOn")).toBe(false);
+    expect(send).toHaveBeenCalledWith("Runtime.releaseObject", { objectId: "selected-node" });
+  });
+
+  it("names the prompt, not a placeholder selector, when the target cannot be acted on", async () => {
+    const { sdkPage } = setup();
+    await expect(sdkPage.getByPrompt("save settings").hover()).rejects.toThrow(
+      'Element not visible (no box model): prompt "save settings"',
+    );
   });
 
   it("does not repeat selection or replay a failing action", async () => {
@@ -518,8 +556,11 @@ describe("prompt action budget", () => {
   it("releases the selected handle when its attachment check times out", async () => {
     const { sdkPage, send } = setup();
     const check = Promise.withResolvers<unknown>();
-    send.mockImplementation(async (method) => {
-      if (method === "DOM.resolveNode") return { object: { objectId: "selected-node" } };
+    send.mockImplementation(async (method, params) => {
+      if (method === "DOM.resolveNode")
+        return {
+          object: { objectId: params?.executionContextId === 7 ? "frame-view" : "selected-node" },
+        };
       if (method === "Runtime.callFunctionOn") return check.promise;
       return {};
     });
@@ -529,6 +570,7 @@ describe("prompt action budget", () => {
     await vi.advanceTimersByTimeAsync(100);
     await stopped;
     expect(send).toHaveBeenCalledWith("Runtime.releaseObject", { objectId: "selected-node" });
+    expect(send).toHaveBeenCalledWith("Runtime.releaseObject", { objectId: "frame-view" });
     check.resolve({ result: { value: true } });
     await vi.advanceTimersByTimeAsync(0);
     expect(send.mock.calls.some(([method]) => method === "DOM.scrollIntoViewIfNeeded")).toBe(false);

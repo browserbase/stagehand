@@ -11,7 +11,6 @@ type ResolvedApcScope = { frameId: string; rootNodeId?: number };
 
 export type ApcScopeMembership = {
   liveNodeIdsByFrame: ReadonlyMap<string, ReadonlySet<number>>;
-  /** Matches in the caller's scope order. */
   scopes: readonly { frameId: string; rootNodeId?: number; nodeIds: ReadonlySet<number> }[];
 };
 

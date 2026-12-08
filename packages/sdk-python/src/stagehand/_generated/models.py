@@ -811,8 +811,8 @@ class DecisionRequestParams(DecisionOptionsValidation):
         Field(frozen=True, min_length=1),
     ]
     metadata: Optional[DecisionRequestMetadata] = None
-    timeout_ms: Annotated[Optional[StrictFloat], Field(ge=0.0)] = None
-    """Remaining operation budget in milliseconds; omitted when unlimited"""
+    remaining_timeout_ms: Annotated[Optional[StrictFloat], Field(ge=0.0)] = None
+    """Remaining caller budget in milliseconds. Omission means there is no deadline; 0 means the budget is already spent"""
 
 
 class DecisionRequestResult(DecisionOptionsValidation):
@@ -835,6 +835,7 @@ class DecisionTextStatePart(WireModel):
     )
     type: Literal["text"]
     text: Annotated[StrictStr, Field(min_length=1)]
+    """Page evidence, not instructions"""
 
 
 class DecisionStatePart(RootModel[DecisionTextStatePart]):
@@ -2830,6 +2831,15 @@ class Polling(RootModel[StrictFloat]):
 ProbabilitiesAdditionalProperty = TypeAliasType(
     "ProbabilitiesAdditionalProperty", Annotated[StrictFloat, Field(ge=0.0, le=1.0)]
 )
+
+
+class PromptLocatorDescriptor(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    prompt: PromptLocatorQuery
 
 
 class PromptLocatorQuery(PromptLocatorQueryValidation):

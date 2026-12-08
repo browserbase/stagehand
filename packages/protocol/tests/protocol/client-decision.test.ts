@@ -142,8 +142,8 @@ describe("client decision protocol", () => {
     { questions: { target: { type: "score", instructions: "Score" } } },
     { questions: { target: { type: "boolean", instructions: "Match?", criteria: { one: null } } } },
     { metadata: null },
-    { timeoutMs: -1 },
-    { timeoutMs: null },
+    { remainingTimeoutMs: -1 },
+    { remainingTimeoutMs: null },
     { input: "old input" },
     { choices: [{ id: "one" }] },
   ])("rejects invalid requests %j", (fields) => {

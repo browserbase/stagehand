@@ -45,7 +45,7 @@ const decisionFixture = {
         criteria: wireFixture.params.questions["Target_ID-1"]!.criteria,
       },
     },
-    timeout_ms: wireFixture.params.timeout_ms,
+    remaining_timeout_ms: wireFixture.params.remaining_timeout_ms,
   },
 };
 
@@ -222,7 +222,10 @@ describe("decision callback lifecycle", () => {
       expect(transport.sent[0]).toMatchObject({
         id: 42,
         error: {
-          message: expect.stringContaining("Probability ID must belong"),
+          // One readable line, not a serialized list of validation issues.
+          message: expect.stringMatching(
+            /^Invalid decision result: answers\.target\.probabilities\.unknown: Probability ID must belong[^\n{[]*$/,
+          ),
         },
       });
     } finally {
@@ -236,7 +239,7 @@ describe("decision callback lifecycle", () => {
   function setup(timeoutMs?: number) {
     const transport = new ManualCDPTransport();
     const client = new RPCClient(transport);
-    const { timeout_ms: _timeout, ...params } = decisionFixture.params;
+    const { remaining_timeout_ms: _timeout, ...params } = decisionFixture.params;
     const send = (id: number) =>
       transport.receive({
         jsonrpc: "2.0",
@@ -244,7 +247,7 @@ describe("decision callback lifecycle", () => {
         method: "decision.request",
         params: z.record(z.string(), z.json()).parse({
           ...params,
-          ...(timeoutMs === undefined ? {} : { timeout_ms: timeoutMs }),
+          ...(timeoutMs === undefined ? {} : { remaining_timeout_ms: timeoutMs }),
         }),
       });
     const cancel = (id: number, reason: "cancelled" | "timeout" = "cancelled") =>
@@ -274,7 +277,10 @@ describe("decision callback lifecycle", () => {
     expect(transport.sent).toEqual([
       expect.objectContaining({
         id: 0,
-        error: expect.objectContaining({ data: { name: "TimeoutError" } }),
+        error: expect.objectContaining({
+          message: "Decision timed out after its 50ms budget",
+          data: { name: "TimeoutError" },
+        }),
       }),
     ]);
     if (late === "resolve")
@@ -323,7 +329,11 @@ describe("decision callback lifecycle", () => {
       expect(transport.sent).toHaveLength(2);
       expect(transport.sent[0]).toMatchObject({
         id: 0,
-        error: { data: { name: reason === "timeout" ? "TimeoutError" : "AbortError" } },
+        error: {
+          // These requests arrived without a budget, so the message cannot name one.
+          message: reason === "timeout" ? "Decision timed out" : "Decision cancelled",
+          data: { name: reason === "timeout" ? "TimeoutError" : "AbortError" },
+        },
       });
       expect(transport.sent[1]).toMatchObject({
         id: 1,
@@ -368,7 +378,9 @@ describe("decision callback lifecycle", () => {
     registerDecisionHandler(expired.client, choose);
     await expired.send(1);
     expect(choose).not.toHaveBeenCalled();
-    expect(expired.transport.sent[0]).toMatchObject({ error: { data: { name: "TimeoutError" } } });
+    expect(expired.transport.sent[0]).toMatchObject({
+      error: { message: "Decision timed out after its 0ms budget", data: { name: "TimeoutError" } },
+    });
     expired.client.close();
     const long = setup(2_147_483_648);
     const started = Promise.withResolvers<void>();
