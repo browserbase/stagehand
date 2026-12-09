@@ -809,6 +809,45 @@ describe("StagehandFacadeTools keeper tab", () => {
     });
   });
 
+  it("deduplicates reusable keeper tabs created by concurrent first requests", async () => {
+    const page = createFakePage("https://example.com");
+    const keeperA = {
+      ...createFakePage(FACADE_REUSABLE_KEEPER_PAGE_URL),
+      pageId: "keeper-a",
+    };
+    const keeperB = {
+      ...createFakePage(FACADE_REUSABLE_KEEPER_PAGE_URL),
+      pageId: "keeper-b",
+    };
+    const { stagehand, context, experimentalBatch } = createFakeStagehand(page);
+    const openPages: Array<typeof page> = [page];
+    context.pages.mockImplementation(async () => [...openPages]);
+    let created = 0;
+    context.newPage.mockImplementation(async () => {
+      created += 1;
+      const createdKeeper = created === 1 ? keeperA : keeperB;
+      openPages.push(createdKeeper);
+      return createdKeeper;
+    });
+    for (const keeper of [keeperA, keeperB]) {
+      keeper.close.mockImplementation(async () => {
+        const idx = openPages.indexOf(keeper);
+        if (idx >= 0) openPages.splice(idx, 1);
+      });
+    }
+
+    const podA = new StagehandFacadeTools(stagehand, { keeperPage: "reuse" });
+    const podB = new StagehandFacadeTools(stagehand, { keeperPage: "reuse" });
+    await Promise.all([podA.run(`return "a";`), podB.run(`return "b";`)]);
+
+    expect(keeperA.close).not.toHaveBeenCalled();
+    expect(keeperB.close).toHaveBeenCalled();
+    expect(openPages.map((p) => p.pageId)).toEqual([page.pageId, "keeper-a"]);
+    for (const call of experimentalBatch.mock.calls) {
+      expect(call[1]).toStrictEqual({ hiddenPageIds: ["keeper-a"] });
+    }
+  });
+
   it("hands validated screenshot artifacts to onScreenshotArtifacts without touching disk", async () => {
     const page = createFakePage("https://example.com");
     const { stagehand } = createFakeStagehand(page);
@@ -859,6 +898,11 @@ describe("StagehandFacadeTools keeper tab", () => {
         `runtime.artifacts = () => ${JSON.stringify([{ path: "bad\0.png", base64: png }])}; return "ok";`,
       ),
     ).rejects.toThrow(SCREENSHOT_ARTIFACT_PATH_ERROR);
+    await expect(
+      tools.run(
+        `runtime.artifacts = () => ${JSON.stringify([{ path: "evil.js", base64: png }])}; return "ok";`,
+      ),
+    ).rejects.toThrow(SCREENSHOT_ARTIFACT_TYPE_ERROR);
     expect(onScreenshotArtifacts).not.toHaveBeenCalled();
   });
 });

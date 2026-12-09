@@ -447,6 +447,9 @@ export class StagehandFacadeTools {
         if (!artifact.path || artifact.path.includes("\0")) {
           throw new StagehandFacadeInputError(SCREENSHOT_ARTIFACT_PATH_ERROR);
         }
+        if (!ARTIFACT_EXTENSION.test(artifact.path)) {
+          throw new StagehandFacadeInputError(SCREENSHOT_ARTIFACT_TYPE_ERROR);
+        }
         const mimeType = detectImageMimeType(Buffer.from(artifact.base64, "base64"));
         if (!mimeType) {
           throw new StagehandFacadeInputError(SCREENSHOT_ARTIFACT_CONTENT_ERROR);
@@ -578,21 +581,38 @@ export class StagehandFacadeTools {
     }
   }
 
+  private async findReusableKeeperPages(): Promise<Page[]> {
+    const pages = await this.stagehand.browser.context.pages();
+    const matches: Page[] = [];
+    for (const candidate of pages) {
+      const url = await candidate.url().catch(() => undefined);
+      if (url === FACADE_REUSABLE_KEEPER_PAGE_URL) {
+        matches.push(candidate);
+      }
+    }
+    return matches.sort((left, right) => left.pageId.localeCompare(right.pageId));
+  }
+
   private async openKeeperPage(): Promise<string | undefined> {
     if (this.options.keeperPage === false) return undefined;
     const context = this.stagehand.browser.context;
     if (this.options.keeperPage === "reuse") {
-      const pages = await context.pages();
-      for (const candidate of pages) {
-        const url = await candidate.url().catch(() => undefined);
-        if (url === FACADE_REUSABLE_KEEPER_PAGE_URL) {
-          return candidate.pageId;
+      const existing = await this.findReusableKeeperPages();
+      if (existing.length > 0) {
+        for (const duplicate of existing.slice(1)) {
+          await duplicate.close().catch(() => undefined);
         }
+        return existing[0]!.pageId;
       }
       const before = await context.activePage();
       const keeper = await context.newPage(FACADE_REUSABLE_KEEPER_PAGE_URL);
-      if (before) await context.setActivePage(before);
-      return keeper.pageId;
+      const after = await this.findReusableKeeperPages();
+      const canonical = after[0] ?? keeper;
+      for (const duplicate of after.slice(1)) {
+        await duplicate.close().catch(() => undefined);
+      }
+      if (before) await context.setActivePage(before).catch(() => undefined);
+      return canonical.pageId;
     }
     const before = await context.activePage();
     const keeper = await context.newPage(FACADE_KEEPER_PAGE_URL);
