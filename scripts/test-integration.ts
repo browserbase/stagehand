@@ -41,6 +41,7 @@ export const integrationTestGroups = {
     "iframeNetworkCapture",
     "locatorChaining",
     "nestedDiv",
+    "userAgentShadowXPaths",
   ],
   "local/input": ["clipboard", "keyboard"],
   "local/locators-read": [
