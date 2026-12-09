@@ -3,6 +3,7 @@ import type {
   CallbackBatchOptions,
   StagehandRpcRequest,
 } from "@browserbasehq/stagehand-protocol/types";
+import { assertBridgeAllows } from "../bridgePolicy.js";
 import {
   createCallbackBatchController,
   type CallbackBatchExecutor,
@@ -10,6 +11,12 @@ import {
 } from "../callbackBatch.js";
 import { inProcessCallbackExecutor } from "./helpers/inProcessCallbackExecutor.js";
 import type { HandlerContext, RPCRouter } from "../rpcRouter.js";
+
+// Wraps the real policy check so tests can see which method a bridge call was gated on.
+vi.mock("../bridgePolicy.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../bridgePolicy.js")>();
+  return { ...actual, assertBridgeAllows: vi.fn(actual.assertBridgeAllows) };
+});
 
 const traceparent = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01";
 const zeroMetadata = {
@@ -160,27 +167,80 @@ describe("callback batch runner", () => {
         input: { a: 1 },
         options: { timeout: 1_000 },
       }),
+      undefined,
     );
   });
 
-  it.each(["stagehand.callback_batch", "stagehand.init", "stagehand.close"])(
-    "does not let a batch call %s through its bridge",
-    async (method) => {
-      const handle = vi.fn();
-      const router = { handle } as unknown as RPCRouter;
-      const executor: CallbackBatchExecutor = async ({ bridge }) => {
-        await bridge.request({ jsonrpc: "2.0", id: 1, method, params: {} });
-        return {};
-      };
-      await expect(
-        createCallbackBatchController(router, executor).run(
-          { callbackSource: "async () => 1", options: { timeout: 1_000 } },
-          {} as HandlerContext,
-        ),
-      ).rejects.toThrow("not available inside callback batches");
-      expect(handle).not.toHaveBeenCalled();
-    },
-  );
+  it.each([
+    "stagehand.callback_batch",
+    "stagehand.init",
+    "stagehand.close",
+    "browserbase.request",
+    "llm.generate",
+    "decision.request",
+    "page.on",
+    "page.off",
+    "page.event",
+    "not.a_method",
+  ])("does not let a batch call %s through its bridge", async (method) => {
+    const handle = vi.fn();
+    const router = { handle } as unknown as RPCRouter;
+    const executor: CallbackBatchExecutor = async ({ bridge }) => {
+      await bridge.request({ jsonrpc: "2.0", id: 1, method, params: {} });
+      return {};
+    };
+    await expect(
+      createCallbackBatchController(router, executor).run(
+        { callbackSource: "async () => 1", options: { timeout: 1_000 } },
+        {} as HandlerContext,
+      ),
+    ).rejects.toThrow("not available inside callback batches");
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it("routes allowed methods through the bridge", async () => {
+    const handle = vi.fn(async () => ({ pageId: "page-1", url: "about:blank" }));
+    const router = { handle } as unknown as RPCRouter;
+    const executor: CallbackBatchExecutor = async ({ bridge }) => ({
+      value: (await bridge.request({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "context.active_page",
+        params: {},
+      })) as never,
+    });
+    await expect(
+      createCallbackBatchController(router, executor).run(
+        { callbackSource: "async () => 1", options: { timeout: 1_000 } },
+        {} as HandlerContext,
+      ),
+    ).resolves.toEqual({ value: { page_id: "page-1", url: "about:blank" } });
+    expect(handle).toHaveBeenCalledWith(expect.objectContaining({ method: "context.active_page" }));
+  });
+
+  it("gates shadow-root evaluation on the page.evaluate policy", async () => {
+    const evaluateWithShadowRoots = vi.fn(async () => 3);
+    const router = { runtime: { evaluateWithShadowRoots } } as unknown as RPCRouter;
+    const executor: CallbackBatchExecutor = async ({ bridge }) => ({
+      value: (await bridge.evaluateWithShadowRoots("page-1", "roots => roots.length")) as never,
+    });
+    const run = () =>
+      createCallbackBatchController(router, executor).run(
+        { callbackSource: "async () => 1", options: { timeout: 1_000 } },
+        {} as HandlerContext,
+      );
+    const gate = vi.mocked(assertBridgeAllows);
+    gate.mockClear();
+    await expect(run()).resolves.toEqual({ value: 3 });
+    expect(gate).toHaveBeenCalledWith("page.evaluate");
+    // Were page.evaluate denied, shadow-root evaluation would be denied with it.
+    gate.mockImplementationOnce(() => {
+      throw new Error("page.evaluate is not available inside callback batches");
+    });
+    evaluateWithShadowRoots.mockClear();
+    await expect(run()).rejects.toThrow("page.evaluate is not available");
+    expect(evaluateWithShadowRoots).not.toHaveBeenCalled();
+  });
 
   it("rejects bridge calls once the batch has finished", async () => {
     const handle = vi.fn(async () => ({ pageId: "page-1", url: "about:blank" }));

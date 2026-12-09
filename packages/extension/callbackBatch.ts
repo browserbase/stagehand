@@ -12,6 +12,7 @@ import type {
   CallbackBatchParams,
   CallbackBatchResult,
 } from "@browserbasehq/stagehand-protocol/types";
+import { assertBridgeAllows } from "./bridgePolicy.js";
 import type { HandlerContext, RPCRouter } from "./rpcRouter.js";
 
 export type { CallbackBatchFunction, CallbackStagehand } from "./callbackRealm.js";
@@ -29,25 +30,20 @@ export type CallbackBatchBridge = {
 
 export type CallbackBatchJob = {
   source: string;
-  /**
-   * The callback the host compiled into this realm. Production executors ignore it; it exists
-   * so unit tests can run batches in-process.
-   */
-  callback?: unknown;
   input: unknown;
   options: CallbackBatchOptions;
   signal: AbortSignal;
   bridge: CallbackBatchBridge;
 };
 
-export type CallbackBatchExecutor = (job: CallbackBatchJob) => Promise<CallbackBatchResult>;
-
-// Methods a batch may never call on itself: nesting batches, or managing the client's lifecycle.
-const BRIDGE_DENIED_METHODS = new Set<string>([
-  StagehandMethods.stagehandCallbackBatch.name,
-  StagehandMethods.stagehandInit.name,
-  StagehandMethods.stagehandClose.name,
-]);
+/**
+ * Runs a batch's source in an isolated realm. `attachments` carry a callback the host compiled in
+ * this realm; production executors ignore them, and only in-process test executors read them.
+ */
+export type CallbackBatchExecutor = (
+  job: CallbackBatchJob,
+  attachments?: CallbackBatchRuntimeAttachments,
+) => Promise<CallbackBatchResult>;
 
 export const missingCallbackBatchExecutor: CallbackBatchExecutor = async () => {
   throw new Error("Stagehand callback batches are not available: no isolated run host is set up");
@@ -78,10 +74,7 @@ export function createCallbackBatchController(
     const bridge: CallbackBatchBridge = {
       async request(raw) {
         throwIfAborted();
-        const methodName = (raw as { method?: unknown } | null)?.method;
-        if (typeof methodName === "string" && BRIDGE_DENIED_METHODS.has(methodName)) {
-          throw new Error(`${methodName} is not available inside callback batches`);
-        }
+        assertBridgeAllows((raw as { method?: unknown } | null)?.method);
         const request = StagehandRpcRequestSchema.parse(raw);
         const method = getStagehandMethod(request.method);
         if (!method) throw new Error(`Unknown Stagehand method: ${request.method}`);
@@ -91,6 +84,8 @@ export function createCallbackBatchController(
       },
       async evaluateWithShadowRoots(pageId, functionSource) {
         throwIfAborted();
+        // Runs page code with the same reach as page.evaluate, so it follows that method's policy.
+        assertBridgeAllows(StagehandMethods.pageEvaluate.name);
         if (typeof pageId !== "string" || typeof functionSource !== "string") {
           throw new TypeError("evaluateWithShadowRoots expects a page id and a function source");
         }
@@ -101,14 +96,10 @@ export function createCallbackBatchController(
     };
 
     try {
-      const execution = executor({
-        source: params.callbackSource,
-        callback: runtimeAttachments?.callback,
-        input,
-        options,
-        signal,
-        bridge,
-      });
+      const execution = executor(
+        { source: params.callbackSource, input, options, signal, bridge },
+        runtimeAttachments,
+      );
       return await Promise.race([
         execution,
         new Promise<never>((_, reject) => {

@@ -9,12 +9,19 @@ import type {
   CallbackBatchOptions,
   CallbackBatchResult,
 } from "@browserbasehq/stagehand-protocol/types";
+import { z } from "zod/v4";
 
 export const RUN_HOST_PORT_NAME = "StagehandRunHost";
 export const RUN_PAGE_PATH = "sandbox/run.html";
 export const RUN_PAGE_PORT_MESSAGE = "StagehandRunPagePort";
 
-export type SerializedError = { name: string; message: string; stack?: string };
+export type SerializedError = {
+  name: string;
+  message: string;
+  stack?: string;
+  /** Validation issues, kept so a ZodError still reaches the SDK as invalid params. */
+  issues?: z.core.$ZodIssue[];
+};
 
 export type RunCall =
   | { kind: "request"; request: unknown }
@@ -55,19 +62,30 @@ export type HostToWorkerMessage =
   | (RunDone & { runId: string })
   | { type: "ready" };
 
+// Issues cross two postMessage hops, so they are copied as plain JSON; if they cannot be,
+// the error still crosses with its name and message.
+function copyIssues(issues: z.core.$ZodIssue[]): Pick<SerializedError, "issues"> {
+  try {
+    return { issues: JSON.parse(JSON.stringify(issues)) as z.core.$ZodIssue[] };
+  } catch {
+    return {};
+  }
+}
+
 export function serializeError(error: unknown): SerializedError {
   if (error instanceof Error) {
     return {
       name: error.name,
       message: error.message,
       ...(error.stack === undefined ? {} : { stack: error.stack }),
+      ...(error instanceof z.ZodError ? copyIssues(error.issues) : {}),
     };
   }
   return { name: "Error", message: String(error) };
 }
 
 export function deserializeError(error: SerializedError): Error {
-  const result = new Error(error.message);
+  const result = error.issues ? new z.ZodError(error.issues) : new Error(error.message);
   result.name = error.name;
   if (error.stack !== undefined) result.stack = error.stack;
   return result;

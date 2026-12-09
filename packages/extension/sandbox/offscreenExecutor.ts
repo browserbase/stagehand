@@ -93,23 +93,47 @@ export function createOffscreenCallbackExecutor(
 
   async function connectedHost(signal: AbortSignal): Promise<RunHostPort> {
     if (host) return host;
+    let settle: (() => void) | undefined;
     const ready = new Promise<RunHostPort>((resolve, reject) => {
-      const timer = setTimeout(
-        () => reject(new Error("Stagehand run host did not start")),
-        RUN_HOST_CONNECT_TIMEOUT_MS,
-      );
-      hostWaiters.push((port) => {
-        clearTimeout(timer);
+      const waiter = (port: RunHostPort) => {
+        settle?.();
         resolve(port);
-      });
-      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      };
+      const onAbort = () => {
+        settle?.();
+        reject(signal.reason);
+      };
+      const timer = setTimeout(() => {
+        settle?.();
+        reject(new Error("Stagehand run host did not start"));
+      }, RUN_HOST_CONNECT_TIMEOUT_MS);
+      // Whichever way the wait ends, it leaves no timer, waiter or abort listener behind.
+      settle = () => {
+        clearTimeout(timer);
+        hostWaiters = hostWaiters.filter((pending) => pending !== waiter);
+        signal.removeEventListener("abort", onAbort);
+      };
+      hostWaiters.push(waiter);
+      signal.addEventListener("abort", onAbort, { once: true });
+      if (signal.aborted) onAbort();
     });
-    await dependencies.ensureDocument();
-    return host ?? (await ready);
+    // The wait can end while the document is still opening, before anything awaits it.
+    ready.catch(() => {});
+    try {
+      await dependencies.ensureDocument();
+    } catch (error) {
+      settle?.();
+      throw error;
+    }
+    // The wait may have ended while the document was opening, by abort, timeout, or the host
+    // announcing itself; whichever came first decides.
+    return await ready;
   }
 
   return async (job) => {
     const port = await connectedHost(job.signal);
+    // An abort listener added after the abort never fires, so a canceled job must not start.
+    job.signal.throwIfAborted();
     const runId = crypto.randomUUID();
     return await new Promise<CallbackBatchResult>((resolve, reject) => {
       runs.set(runId, { bridge: job.bridge, resolve, reject });

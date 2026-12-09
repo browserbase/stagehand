@@ -19,6 +19,14 @@ const artifactsDir = path.join(root, "artifacts");
 const extensionArchivePath = path.join(artifactsDir, "stagehand-extension.zip");
 const deterministicZipModifiedAt = new Date(1980, 0, 1);
 
+// `build.minify` turns minification on and this object adds keepNames, so stack traces and logs
+// stay readable. To turn minification off, set `build.minify: false` and drop this object from
+// each build; either one alone still minifies.
+const minifyKeepingNames = {
+  compress: { keepNames: { function: true, class: true } },
+  mangle: { keepNames: { function: true, class: true } },
+};
+
 // Content scripts are classic scripts, so they cannot import chunks shared with the module
 // service worker. The sandboxed run page has an opaque origin, so it loads one classic script
 // too, and so does its offscreen host, which keeps the service worker free of shared chunks.
@@ -39,6 +47,8 @@ function standaloneScript(options: { entry: string; fileName: string; name: stri
             name: options.name,
             fileName: () => options.fileName,
           },
+          // Callback source runs in these bundles, so their stack traces need names too.
+          rolldownOptions: { output: { minify: minifyKeepingNames } },
         },
       });
       for (const output of Array.isArray(result) ? result : [result]) {
@@ -216,13 +226,7 @@ export default defineConfig({
       },
       output: {
         entryFileNames: "[name].js",
-        // `build.minify` turns minification on and this object adds keepNames, so stack traces
-        // and logs stay readable. To turn minification off, set `build.minify: false` and remove
-        // this object; either one alone still minifies.
-        minify: {
-          compress: { keepNames: { function: true, class: true } },
-          mangle: { keepNames: { function: true, class: true } },
-        },
+        minify: minifyKeepingNames,
       },
     },
   },
