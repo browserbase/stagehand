@@ -378,7 +378,7 @@ export async function createPlaywrightCompatRuntime(
       const target = normalize(expected.value);
       return expected.exact
         ? normalized === target
-        : normalized.toLocaleLowerCase().includes(target.toLocaleLowerCase());
+        : normalized.toLowerCase().includes(target.toLowerCase());
     };
     const visible = (element: Element): boolean => {
       const style = getComputedStyle(element);
