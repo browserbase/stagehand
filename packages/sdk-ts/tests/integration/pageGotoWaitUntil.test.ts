@@ -1,3 +1,6 @@
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Stagehand } from "../../src/index.js";
 import {
@@ -173,6 +176,7 @@ describe("Page navigation waitUntil", () => {
       await page.goto(`${fixtureServer.url}page-navigation-source`);
       await requested;
       await page.locator("button").click();
+      // Chrome can cancel the command before the watcher can identify its loader.
       await expect(
         page.goto(`${fixtureServer.url}pending-document`, {
           waitUntil: "load",
@@ -185,6 +189,147 @@ describe("Page navigation waitUntil", () => {
       releasePageNavigation?.();
       releasePageNavigation = undefined;
       onPageNavigationReady = undefined;
+    }
+  });
+});
+
+describe("Page navigation after the requested document appears", () => {
+  let fixtureServer: FixtureServer;
+  let stagehand: Stagehand;
+  let downloadsPath: string;
+  let downloadSequence = 0;
+  let releaseImage: (() => void) | undefined;
+
+  beforeAll(async () => {
+    downloadsPath = await mkdtemp(path.join(tmpdir(), "stagehand-navigation-downloads-"));
+    fixtureServer = await startFixtureServer({
+      "/interactive": `<!doctype html><title>interactive</title>
+        <a id="link" href="/replacement">Navigate</a>
+        <form method="GET" action="/replacement"><button id="get">Submit GET</button></form>
+        <form method="POST" action="/replacement"><button id="post">Submit POST</button></form>
+        <a id="download" href="/attachment">Download</a>
+        <a id="explicit-download" href="/attachment" download>Download with attribute</a>
+        <img src="/pending-image">`,
+      "/pending-image": async () => {
+        await new Promise<void>((resolve) => {
+          releaseImage = resolve;
+        });
+        return {
+          headers: { "content-type": "image/svg+xml" },
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>',
+        };
+      },
+      "/replacement": "<!doctype html><title>replacement</title>",
+      "/attachment": () => ({
+        headers: {
+          "content-type": "application/octet-stream",
+          "content-disposition": `attachment; filename="navigation-${++downloadSequence}.txt"`,
+        },
+        body: "Local navigation fixture",
+      }),
+      "/script": '<!doctype html><script>location.replace("/replacement")</script>',
+      "/meta": '<!doctype html><meta http-equiv="refresh" content="0;url=/replacement">',
+      "/header": {
+        headers: { refresh: "0;url=/replacement" },
+        body: "<!doctype html><title>redirect</title>",
+      },
+    });
+    stagehand = await createStagehand({ browser: { acceptDownloads: true, downloadsPath } });
+  });
+
+  afterAll(async () => {
+    releaseImage?.();
+    await closeStagehand(stagehand);
+    await fixtureServer?.close();
+    if (downloadsPath) await rm(downloadsPath, { recursive: true, force: true });
+  });
+
+  async function startPendingNavigation(waitUntil: "load" | "networkidle") {
+    const page = await stagehand.browser.context.newPage();
+    let settled = false;
+    const completion = page
+      .goto(`${fixtureServer.url}interactive`, { waitUntil, timeout: 10_000 })
+      .then(
+        (response) => ({ response, error: undefined }),
+        (error: unknown) => ({
+          response: null,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      )
+      .finally(() => {
+        settled = true;
+      });
+    try {
+      await page.waitForFunction(
+        'document.title === "interactive" && document.readyState === "interactive"',
+      );
+      await expect.poll(() => releaseImage !== undefined).toBe(true);
+      expect(settled).toBe(false);
+      return { page, completion };
+    } catch (error) {
+      releaseImage?.();
+      releaseImage = undefined;
+      await page.close();
+      throw error;
+    }
+  }
+
+  describe.each(["load", "networkidle"] as const)("while waiting for %s", (waitUntil) => {
+    it.each(["link", "get", "post"])("rejects a later %s replacement", async (selector) => {
+      const { page, completion } = await startPendingNavigation(waitUntil);
+      try {
+        await page.locator(`#${selector}`).click();
+
+        expect((await completion).error).toBe("Navigation was interrupted by another navigation");
+        await page.waitForFunction('document.title === "replacement"');
+        expect(new URL(await page.url()).pathname).toBe("/replacement");
+      } finally {
+        releaseImage?.();
+        releaseImage = undefined;
+        await page.close();
+      }
+    });
+
+    it.each(["download", "explicit-download"])(
+      "keeps waiting when a %s leaves the document in place",
+      async (selector) => {
+        const existingFiles = new Set(await readdir(downloadsPath));
+        const { page, completion } = await startPendingNavigation(waitUntil);
+        try {
+          await page.locator(`#${selector}`).click();
+          await expect
+            .poll(
+              async () =>
+                (await readdir(downloadsPath)).some(
+                  (file) => !existingFiles.has(file) && file.endsWith(".txt"),
+                ),
+              { timeout: 5_000 },
+            )
+            .toBe(true);
+          await expect(page.title()).resolves.toBe("interactive");
+          releaseImage?.();
+
+          const result = await completion;
+          expect(result.error).toBeUndefined();
+          expect(result.response?.url()).toBe(`${fixtureServer.url}interactive`);
+          await expect(page.evaluate("document.readyState")).resolves.toBe("complete");
+        } finally {
+          releaseImage?.();
+          releaseImage = undefined;
+          await page.close();
+        }
+      },
+    );
+  });
+
+  it.each(["script", "meta", "header"])("allows an automatic %s redirect", async (kind) => {
+    const page = await stagehand.browser.context.newPage();
+    try {
+      await page.goto(`${fixtureServer.url}${kind}`, { waitUntil: "networkidle" });
+      await expect(page.url()).resolves.toBe(`${fixtureServer.url}replacement`);
+      await expect(page.title()).resolves.toBe("replacement");
+    } finally {
+      await page.close();
     }
   });
 });

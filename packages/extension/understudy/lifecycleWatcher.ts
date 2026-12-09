@@ -37,7 +37,7 @@ export class LifecycleWatcher {
   expectLoaderFromNavigationStart = false;
   expectedNavigationType: "reload" | "history" | undefined;
   commandResponsePending = true;
-  rendererNavigationRequested = false;
+  rendererNavigationReason: Protocol.Page.ClientNavigationReason | undefined;
   navigationEventSequence = 0;
   readonly crossDocumentStarts = new Map<string, number>();
   readonly loaderCommits = new Map<string, number>();
@@ -110,7 +110,7 @@ export class LifecycleWatcher {
     this.abortIfInterrupted(commitSequence);
     if (commitSequence !== undefined) {
       this.commandedLoaderCommitted = true;
-      this.rendererNavigationRequested = false;
+      this.rendererNavigationReason = undefined;
       this.resolveNavigationStart(false);
     }
   }
@@ -174,7 +174,7 @@ export class LifecycleWatcher {
       if (evt?.frameId !== this.page.mainFrameId()) return;
       // Requests targeting another tab, window, or a download cannot explain this frame's next start.
       if (evt.disposition !== "currentTab") return;
-      this.rendererNavigationRequested = true;
+      this.rendererNavigationReason = evt.reason;
     };
 
     const onFrameStartedNavigating = (evt: Protocol.Page.FrameStartedNavigatingEvent) => {
@@ -184,8 +184,8 @@ export class LifecycleWatcher {
         return;
       }
 
-      const requestedByDocument = this.rendererNavigationRequested;
-      this.rendererNavigationRequested = false;
+      const requestReason = this.rendererNavigationReason;
+      this.rendererNavigationReason = undefined;
       const matchesCommandType =
         this.expectedNavigationType === "reload"
           ? evt.navigationType === "reload" || evt.navigationType === "reloadBypassingCache"
@@ -193,7 +193,7 @@ export class LifecycleWatcher {
             evt.navigationType === "historySameDocument";
 
       if (evt.navigationType === "sameDocument" || evt.navigationType === "historySameDocument") {
-        if (this.expectLoaderFromNavigationStart && matchesCommandType && !requestedByDocument) {
+        if (this.expectLoaderFromNavigationStart && matchesCommandType && !requestReason) {
           this.expectLoaderFromNavigationStart = false;
         }
         return;
@@ -218,12 +218,15 @@ export class LifecycleWatcher {
         return;
       }
 
-      if (requestedByDocument) {
+      if (
+        requestReason === "scriptInitiated" ||
+        requestReason === "metaTagRefresh" ||
+        requestReason === "httpHeaderRefresh"
+      ) {
         this.allowedFollowupLoaders.add(loaderId);
-        return;
       }
-
-      this.triggerAbort(new Error("Navigation was interrupted by another navigation"));
+      // A link or form can produce a download without replacing the document.
+      // Classify other follow-ups as interruptions only if their document commits.
     };
 
     const onFrameNavigated = (evt: Protocol.Page.FrameNavigatedEvent) => {
@@ -274,7 +277,7 @@ export class LifecycleWatcher {
         evt.type === "BackForwardCacheRestore";
       if (loaderId === this.commandedLoaderId || restoresCommandedHistory) {
         this.commandedLoaderCommitted = true;
-        this.rendererNavigationRequested = false;
+        this.rendererNavigationReason = undefined;
         this.expectedLoaderId = loaderId;
         this.currentLoaderId = loaderId;
         this.idleStartTime = Date.now();
@@ -287,7 +290,10 @@ export class LifecycleWatcher {
       if (this.abortError) return;
 
       const startWasObserved = this.crossDocumentStarts.has(loaderId);
-      if (startWasObserved && !this.allowedFollowupLoaders.has(loaderId)) return;
+      if (startWasObserved && !this.allowedFollowupLoaders.has(loaderId)) {
+        this.triggerAbort(new Error("Navigation was interrupted by another navigation"));
+        return;
+      }
       this.allowedFollowupLoaders.delete(loaderId);
       this.adoptNewMainLoader(loaderId);
     };
@@ -417,8 +423,8 @@ export class LifecycleWatcher {
     const commandedLoaderId = this.commandedLoaderId;
     if (!commandedLoaderId) return;
     const commandedStartSequence = this.crossDocumentStarts.get(commandedLoaderId);
-    // The command reply can precede its start event. Until that event arrives,
-    // recorded starts cannot be classified as earlier or later than the command.
+    // Until the commanded start is known, recorded starts cannot be classified
+    // as earlier or later than the command.
     if (commandedStartSequence === undefined) return;
 
     for (const [loaderId, startSequence] of this.crossDocumentStarts) {

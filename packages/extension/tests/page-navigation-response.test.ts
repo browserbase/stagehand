@@ -14,6 +14,8 @@ type NavigationOptions = {
   finishAfterLifecycle?: boolean;
   followupUrl?: string;
   followupRequested?: boolean;
+  followupReason?: Protocol.Page.ClientNavigationReason;
+  skipFollowupCommit?: boolean;
   historyRewriteBeforeCommit?: boolean;
   navigationError?: string;
   navigationType?: Protocol.Page.FrameStartedNavigatingEvent["navigationType"];
@@ -152,10 +154,11 @@ class NavigationCDPSession implements CDPSessionLike {
     const emitFrameRequested = (
       requestedUrl: string,
       disposition: Protocol.Page.ClientNavigationDisposition = "currentTab",
+      reason: Protocol.Page.ClientNavigationReason = "scriptInitiated",
     ) => {
       this.emit<Protocol.Page.FrameRequestedNavigationEvent>("Page.frameRequestedNavigation", {
         frameId: MAIN_FRAME_ID,
-        reason: "scriptInitiated",
+        reason,
         url: requestedUrl,
         disposition,
       });
@@ -264,16 +267,18 @@ class NavigationCDPSession implements CDPSessionLike {
       let lifecycleUrl = finalUrl;
       let lifecycleLoaderId = committedLoaderId;
       if (options.followupUrl && options.followupRequested !== false) {
-        emitFrameRequested(options.followupUrl);
+        emitFrameRequested(options.followupUrl, "currentTab", options.followupReason);
       }
       if (options.unrelatedRequestDisposition) {
         emitFrameRequested("https://example.test/separate", options.unrelatedRequestDisposition);
       }
       if (options.followupUrl) {
         emitFrameStarted(options.followupUrl, followupLoaderId, "differentDocument");
-        emitFrameNavigated(options.followupUrl, followupLoaderId);
-        lifecycleUrl = options.followupUrl;
-        lifecycleLoaderId = followupLoaderId;
+        if (!options.skipFollowupCommit) {
+          emitFrameNavigated(options.followupUrl, followupLoaderId);
+          lifecycleUrl = options.followupUrl;
+          lifecycleLoaderId = followupLoaderId;
+        }
       } else if (options.replacementUrl) {
         emitFrameNavigated(options.replacementUrl, replacementLoaderId);
         lifecycleUrl = options.replacementUrl;
@@ -532,21 +537,61 @@ describe("Page navigation responses", () => {
     },
   );
 
-  it("follows a navigation requested by the commanded document after it commits", async () => {
-    const session = new NavigationCDPSession();
-    session.navigationOptions = {
-      followupUrl: "https://example.test/followup",
-    };
-    const page = createPage(session);
+  it.each(["scriptInitiated", "metaTagRefresh", "httpHeaderRefresh"] as const)(
+    "follows a %s redirect requested after the commanded document commits",
+    async (followupReason) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = {
+        followupUrl: "https://example.test/followup",
+        followupReason,
+      };
+      const page = createPage(session);
 
-    const response = await page.goto("https://example.test/destination");
+      const response = await page.goto("https://example.test/destination");
 
-    expect(response?.url()).toBe("https://example.test/destination");
-    expect(session.committedUrls).toStrictEqual([
-      "https://example.test/destination",
-      "https://example.test/followup",
-    ]);
+      expect(response?.url()).toBe("https://example.test/destination");
+      expect(session.committedUrls).toStrictEqual([
+        "https://example.test/destination",
+        "https://example.test/followup",
+      ]);
+    },
+  );
+
+  describe.each(navigationMethods)("%s after the commanded document commits", (method) => {
+    it.each(["anchorClick", "formSubmissionGet", "formSubmissionPost"] as const)(
+      "rejects a replacement caused by %s",
+      async (followupReason) => {
+        const session = new NavigationCDPSession();
+        session.navigationOptions = {
+          followupUrl: "https://example.test/replacement",
+          followupReason,
+        };
+        const page = createPage(session);
+
+        await expect(runNavigation(page, session, method)).rejects.toThrow(
+          "Navigation was interrupted by another navigation",
+        );
+      },
+    );
   });
+
+  it.each(["anchorClick", "formSubmissionGet", "formSubmissionPost"] as const)(
+    "does not reject a %s request that never replaces the document",
+    async (followupReason) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = {
+        followupUrl: "https://example.test/download",
+        followupReason,
+        skipFollowupCommit: true,
+      };
+      const page = createPage(session);
+
+      const response = await page.goto("https://example.test/destination");
+
+      expect(response?.url()).toBe("https://example.test/destination");
+      expect(session.committedUrls).toStrictEqual(["https://example.test/destination"]);
+    },
+  );
 
   it.each(["newTab", "newWindow", "download"] as const)(
     "does not let a %s request excuse a later current-tab interruption",
