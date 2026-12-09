@@ -2,12 +2,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createTypeSafeAi } from "@ai-sdk/typesafe-ai";
-import {
-  experimental_decide,
-  Experimental_DecisionRefusalError,
-  type Experimental_DecisionModel,
-  type Experimental_DecisionQuestion,
-} from "ai";
+import { APICallError, type Experimental_DecisionModel } from "ai";
 import {
   DecisionModelProviderSchema,
   DecisionQuestionTypeSchema,
@@ -62,50 +57,48 @@ export function supportedDecisionQuestionTypes(model: AiSdkDecisionModel): Decis
   );
 }
 
+type DecideOptions = Parameters<AiSdkDecisionModel["doDecide"]>[0];
+type Questions = {
+  -readonly [Id in keyof DecideOptions["questions"]]: DecideOptions["questions"][Id];
+};
+
+/**
+ * Calls the model's `doDecide`, not `experimental_decide`: the wrapper throws when any question
+ * is refused & discards the other answers, & a prompt with no match needs the one that remains.
+ */
 export async function decideWithAiSdk(
   model: AiSdkDecisionModel,
   request: DecisionRequest,
   signal: AbortSignal,
 ): Promise<DecisionRequestResult> {
-  const questions: Record<string, Experimental_DecisionQuestion> = {};
+  const questions: Questions = {};
   for (const [id, question] of Object.entries(request.questions))
     questions[id] =
       question.type === "choice"
         ? { type: "choice", instructions: question.instructions, criteria: question.criteria }
         : { type: "boolean", instructions: question.instructions };
 
-  let result: Awaited<ReturnType<typeof experimental_decide>>;
-  try {
-    result = await experimental_decide({
-      model,
-      state: request.state.map((part) => ({ type: "text" as const, text: part.text })),
-      questions,
-      abortSignal: signal,
-    });
-  } catch (error) {
-    if (!Experimental_DecisionRefusalError.isInstance(error)) throw error;
-    // The AI SDK reports a refusal for the whole call & discards the other answers.
-    return {
-      answers: Object.fromEntries(
-        Object.keys(request.questions).map((id) => [id, { type: "refusal" as const }]),
-      ),
-    };
-  }
+  const result = await retryProviderCall(
+    () =>
+      model.doDecide({
+        state: request.state.map((part) => ({ type: "text" as const, text: part.text })),
+        questions,
+        abortSignal: signal,
+      }),
+    signal,
+  );
 
   const answers: Record<string, DecisionAnswer> = {};
   for (const [id, question] of Object.entries(request.questions)) {
-    const answer = (result.answers as Record<string, unknown>)[id] as
-      | { type: "choice"; choice: string; probabilities?: Record<string, number> }
-      | { type: "boolean"; probability: number }
-      | undefined;
-    if (answer?.type === "choice" && question.type === "choice") {
+    const answer = result.answers[id];
+    if (answer?.type === "refusal") {
+      answers[id] = { type: "refusal" };
+    } else if (answer?.type === "choice" && question.type === "choice") {
       const confidence = providerConfidence(result.providerMetadata, id);
       answers[id] = {
         type: "choice",
         choice: answer.choice,
-        ...(isChoiceMostLikely(answer.choice, answer.probabilities)
-          ? { probabilities: answer.probabilities }
-          : {}),
+        ...(answer.probabilities ? { probabilities: answer.probabilities } : {}),
         ...(confidence === undefined ? {} : { confidence }),
       };
     } else if (answer?.type === "boolean" && question.type === "boolean") {
@@ -115,30 +108,77 @@ export async function decideWithAiSdk(
     }
   }
 
+  const { inputTokens, outputTokens } = result.usage ?? {};
   const usage = Object.fromEntries(
-    (["inputTokens", "outputTokens", "totalTokens"] as const).flatMap((field) => {
-      const count = result.usage[field];
-      return Number.isSafeInteger(count) && count! >= 0 ? [[field, count!]] : [];
-    }),
+    Object.entries({
+      inputTokens,
+      outputTokens,
+      totalTokens:
+        inputTokens === undefined || outputTokens === undefined
+          ? undefined
+          : inputTokens + outputTokens,
+    }).filter(([, count]) => Number.isSafeInteger(count) && count! >= 0),
   );
   return {
     answers,
     ...(Object.keys(usage).length ? { usage } : {}),
-    diagnostics: { provider: model.provider, modelId: result.response.modelId },
+    diagnostics: { provider: model.provider, modelId: result.response?.modelId ?? model.modelId },
   };
 }
 
-/**
- * The AI SDK lets another option lead the choice by a small tolerance; Stagehand's result check
- * does not. Such a distribution is left out so a near-tie does not fail the action.
- */
-function isChoiceMostLikely(
-  choice: string,
-  probabilities: Record<string, number> | undefined,
-): probabilities is Record<string, number> {
-  if (!probabilities) return false;
-  const selected = probabilities[choice];
-  return selected !== undefined && Object.values(probabilities).every((value) => value <= selected);
+// The AI SDK's own defaults, which language model calls get from its wrappers.
+const MAX_RETRIES = 2;
+const INITIAL_RETRY_DELAY_MS = 2000;
+const RETRY_BACKOFF_FACTOR = 2;
+const MAX_RETRY_AFTER_MS = 60_000;
+
+async function retryProviderCall<Result>(
+  call: () => PromiseLike<Result>,
+  signal: AbortSignal,
+): Promise<Result> {
+  let backoffMs = INITIAL_RETRY_DELAY_MS;
+  for (let attempt = 0; ; attempt += 1) {
+    signal.throwIfAborted();
+    try {
+      return await call();
+    } catch (error) {
+      const retryable = APICallError.isInstance(error) && error.isRetryable;
+      if (!retryable || attempt >= MAX_RETRIES || signal.aborted) throw error;
+      await waitUnlessAborted(retryDelayMs(error.responseHeaders, backoffMs), signal);
+      backoffMs *= RETRY_BACKOFF_FACTOR;
+    }
+  }
+}
+
+/** A provider's `retry-after-ms` or `retry-after` header is used when it asks for a short wait. */
+function retryDelayMs(headers: Record<string, string> | undefined, backoffMs: number): number {
+  const header = (name: string) =>
+    Object.entries(headers ?? {}).find(([key]) => key.toLowerCase() === name)?.[1];
+  let requestedMs = Number.parseFloat(header("retry-after-ms") ?? "");
+  if (Number.isNaN(requestedMs)) {
+    const retryAfter = header("retry-after");
+    if (retryAfter) {
+      const seconds = Number.parseFloat(retryAfter);
+      requestedMs = Number.isNaN(seconds) ? Date.parse(retryAfter) - Date.now() : seconds * 1000;
+    }
+  }
+  return requestedMs >= 0 && (requestedMs < MAX_RETRY_AFTER_MS || requestedMs < backoffMs)
+    ? requestedMs
+    : backoffMs;
+}
+
+function waitUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", stop, { once: true });
+  });
 }
 
 /** Providers report confidence under their own metadata key, as a map from question ID. */

@@ -160,6 +160,32 @@ describe("a decision model the runtime calls itself", () => {
     expect(click).not.toHaveBeenCalled();
   });
 
+  it("reports no match when the model refuses the target & finds no match", async () => {
+    const { dispatch, click, model } = setup(async () =>
+      answered({
+        target: { type: "refusal" },
+        match: { type: "boolean", probability: 0 },
+      }),
+    );
+    await expect(dispatch()).rejects.toMatchObject({
+      name: "PromptLocatorNoMatchError",
+      message: "No element matched the prompt: the decision model gave a match probability of 0",
+    });
+    expect(model).toHaveBeenCalledOnce();
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it("rejects a malformed provider distribution without acting", async () => {
+    const { dispatch, click } = setup(async () =>
+      answered({
+        target: { type: "choice", choice: "2", probabilities: { "2": 1 } },
+        match: { type: "boolean", probability: 1 },
+      }),
+    );
+    await expect(dispatch()).rejects.toThrow();
+    expect(click).not.toHaveBeenCalled();
+  });
+
   it("rejects an answer outside the supplied criteria without acting", async () => {
     const { dispatch, click } = setup(async () =>
       answered({

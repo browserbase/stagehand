@@ -109,17 +109,19 @@ export class PromptTargetResolver {
       progress.throwIfStopped();
       const targetAnswer = decision.answers.target;
       const matchAnswer = decision.answers.match;
-      if (targetAnswer?.type === "refusal" || matchAnswer?.type === "refusal")
-        return { status: "refused", decision };
-      if (targetAnswer?.type !== "choice" || matchAnswer?.type !== "boolean")
-        throw new Error("Expected choice and boolean answers for the prompt target");
-      if (matchAnswer.probability < MATCH_PROBABILITY_THRESHOLD)
+      // A model with nothing to pick may refuse the target yet still say that nothing matches,
+      // so the match answer is read first.
+      if (matchAnswer?.type === "boolean" && matchAnswer.probability < MATCH_PROBABILITY_THRESHOLD)
         return {
           status: "no_match",
           reason: "below_match_threshold",
           matchProbability: matchAnswer.probability,
           decision,
         };
+      if (targetAnswer?.type === "refusal" || matchAnswer?.type === "refusal")
+        return { status: "refused", decision };
+      if (targetAnswer?.type !== "choice" || matchAnswer?.type !== "boolean")
+        throw new Error("Expected choice and boolean answers for the prompt target");
       const target = originalTargets.get(targetAnswer.choice);
       if (!target) throw new Error("Decision did not select an original prompt candidate");
       // Other candidate frames may have reloaded while the model decided; only this one matters.
