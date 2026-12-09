@@ -12,6 +12,9 @@ describe("protocol SemVer compatibility", () => {
     ["3.0.0", "3.0.0"],
     ["1.2.4", "1.9.0"],
     ["1.3.0-beta.1", "1.3.0-beta.1"],
+    // Build metadata must not affect precedence (SemVer 2.0.0 section 10).
+    ["1.3.0-beta.1+build.1", "1.3.0-beta.1+build.2"],
+    ["1.3.0-beta.1", "1.3.0-beta.1+build.9"],
   ])("accepts client %s with server %s", (client, server) => {
     expect(checkProtocolCompatibility(client, server)).toStrictEqual({ compatible: true });
   });
