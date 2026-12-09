@@ -194,7 +194,7 @@ describe("facade DOM compatibility against native Playwright", () => {
   it("matches labels case-insensitively with Turkish casing", async () => {
     const page = await browser.newPage();
     try {
-      await page.setContent('<label for="age">Child 1 age</label><input id="age">');
+      await page.setContent('<label for="age">Child 1 age</label><input id="age"><input type="RADIO">');
       await page.evaluate(() => {
         const original = Reflect.get(
           String.prototype,
@@ -210,10 +210,12 @@ describe("facade DOM compatibility against native Playwright", () => {
         page,
         context: { pages: async () => [page], activePage: async () => page },
       } as unknown as Parameters<typeof createPlaywrightCompatRuntime>[0]);
-      const facade = runtime.page as Pick<Page, "getByLabel">;
+      const facade = runtime.page as Pick<Page, "getByLabel"| "getByRole">;
       const nativeCount = await page.getByLabel("CHILD 1").count();
       assert.equal(nativeCount, 1);
       assert.equal(await facade.getByLabel("CHILD 1").count(), nativeCount);
+      assert.equal(await page.getByRole("radio").count(), 1);
+      assert.equal(await facade.getByRole("radio").count(), 1);
     } finally {
       await page.close();
     }
