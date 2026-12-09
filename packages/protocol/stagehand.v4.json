@@ -5019,6 +5019,14 @@
         "device_scale_factor": {
           "type": "number",
           "exclusiveMinimum": 0
+        },
+        "is_mobile": {
+          "description": "Emulate a mobile device (meta viewport and overlay scrollbars). Defaults to false on every call.",
+          "type": "boolean"
+        },
+        "has_touch": {
+          "description": "Enable or disable touch emulation. When omitted, the page's current touch state is left unchanged.",
+          "type": "boolean"
         }
       },
       "additionalProperties": false

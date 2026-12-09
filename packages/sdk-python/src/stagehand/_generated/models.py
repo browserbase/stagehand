@@ -2612,6 +2612,10 @@ class PageSetViewportSizeOptions(WireModel):
         validate_by_name=True,
     )
     device_scale_factor: Annotated[Optional[StrictFloat], Field(gt=0.0)] = None
+    is_mobile: Optional[StrictBool] = None
+    """Emulate a mobile device (meta viewport and overlay scrollbars). Defaults to false on every call."""
+    has_touch: Optional[StrictBool] = None
+    """Enable or disable touch emulation. When omitted, the page's current touch state is left unchanged."""
 
 
 class PageSetViewportSizeParams(WireModel):

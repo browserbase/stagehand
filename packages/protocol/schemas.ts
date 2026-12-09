@@ -2400,6 +2400,18 @@ export const PageSetViewportSizeParamsSchema = PageIdParamsSchema.extend({
   options: z
     .strictObject({
       deviceScaleFactor: z.number().positive().optional(),
+      isMobile: z
+        .boolean()
+        .optional()
+        .describe(
+          "Emulate a mobile device (meta viewport and overlay scrollbars). Defaults to false on every call.",
+        ),
+      hasTouch: z
+        .boolean()
+        .optional()
+        .describe(
+          "Enable or disable touch emulation. When omitted, the page's current touch state is left unchanged.",
+        ),
     })
     .meta({ id: "PageSetViewportSizeOptions" })
     .optional(),

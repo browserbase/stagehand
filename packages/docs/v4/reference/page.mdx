@@ -521,10 +521,11 @@ await page.setExtraHTTPHeaders({ "x-test": "true" });
 
 ## setViewportSize()
 
-Set the page viewport dimensions.
+Set the page viewport dimensions. Enable mobile layout to honor the page's viewport meta tag.
+Pages without this tag use Chrome's wider default mobile layout.
 
 ```typescript
-await page.setViewportSize(1440, 900);
+await page.setViewportSize(390, 844, { deviceScaleFactor: 3, isMobile: true, hasTouch: true });
 ```
 
 <ParamField path="width" type="number">
@@ -540,6 +541,14 @@ await page.setViewportSize(1440, 900);
 
   <ParamField path="options.deviceScaleFactor" type="number" optional>
     The device scale factor.
+  </ParamField>
+
+  <ParamField path="options.isMobile" type="boolean" optional>
+    Enable mobile layout. Defaults to `false` on each resize.
+  </ParamField>
+
+  <ParamField path="options.hasTouch" type="boolean" optional>
+    Enable (`true`) or disable (`false`) touch emulation. Omit this option to keep the current touch setting.
   </ParamField>
 </ParamField>
 
@@ -1540,10 +1549,11 @@ await page.set_extra_http_headers({"x-test": "true"})
 
 ## set_viewport_size()
 
-Set the page viewport dimensions.
+Set the page viewport dimensions. Enable mobile layout to honor the page's viewport meta tag.
+Pages without this tag use Chrome's wider default mobile layout.
 
 ```python
-await page.set_viewport_size(1440, 900)
+await page.set_viewport_size(390, 844, device_scale_factor=3, is_mobile=True, has_touch=True)
 ```
 
 <ParamField path="width" type="int">
@@ -1556,6 +1566,14 @@ await page.set_viewport_size(1440, 900)
 
 <ParamField path="device_scale_factor" type="float | None" optional>
   The device scale factor.
+</ParamField>
+
+<ParamField path="is_mobile" type="bool | None" optional>
+  Enable mobile layout. Defaults to `False` on each resize.
+</ParamField>
+
+<ParamField path="has_touch" type="bool | None" optional>
+  Enable (`True`) or disable (`False`) touch emulation. Omit this option to keep the current touch setting.
 </ParamField>
 
 <ResponseField name="result" type="None">
