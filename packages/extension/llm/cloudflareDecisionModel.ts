@@ -99,8 +99,10 @@ export function createCloudflareDecisionModel(
       const keyOf = new Map<string, string>();
       const optionOf = new Map<string, Map<string, string>>();
       const wire: Record<string, WireQuestion> = {};
-      Object.entries(options.questions).forEach(([key, question]: [string, Question], index) => {
-        const wireKey = PLAIN_ID.test(key) ? key : `q${index}`;
+      const asked = options.questions;
+      Object.entries(asked).forEach(([key, question]: [string, Question], index) => {
+        let wireKey = PLAIN_ID.test(key) ? key : `q${index}`;
+        while (wireKey !== key && wireKey in asked) wireKey = `_${wireKey}`;
         keyOf.set(wireKey, key);
         if (question.type === "boolean") {
           const { criteria } = question;
