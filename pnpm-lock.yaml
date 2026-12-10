@@ -1156,6 +1156,9 @@ importers:
       '@browserbasehq/stagehand':
         specifier: workspace:*
         version: link:../../sdk-ts
+      acorn:
+        specifier: 'catalog:'
+        version: 8.18.0
       zod:
         specifier: 'catalog:'
         version: 4.6.6

@@ -78,6 +78,7 @@ function createBrowserFactories(dependencies: BrowserFactoryDependencies = {}): 
         if (options.acceptDownloads === true && options.downloadsPath === undefined) {
           throw new Error("downloadsPath is required when acceptDownloads is true");
         }
+        const extensionDir = resolveStagehandExtensionDirectoryPath();
         return await withStagehandInitDeadline(async (signal) => {
           const launchPromise = launchLocal(options, signal);
           let launched: Awaited<typeof launchPromise>;
@@ -99,7 +100,7 @@ function createBrowserFactories(dependencies: BrowserFactoryDependencies = {}): 
             origin: "launched",
             source,
             connectCdp,
-            extension: { extensionDir: resolveStagehandExtensionDirectoryPath() },
+            extension: { extensionDir },
             signal,
             afterConnect:
               options.acceptDownloads === undefined && options.downloadsPath === undefined
