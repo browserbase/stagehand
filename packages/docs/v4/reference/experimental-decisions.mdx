@@ -14,38 +14,31 @@ probabilities. It does not generate text, and it answers in a few hundred millis
 and hands over to the ordinary LLM pipeline whenever the model is not confident, so results have the
 same shape as the regular methods and are usually faster.
 
-The namespace is opt-in twice: configure a provider when you create Stagehand, then call the methods
-on the namespace. `act()`, `observe()`, and `extract()` on the Stagehand instance itself never use
-the decision model. Calling a namespace method without the configuration fails with an error.
+The namespace is opt-in twice: pass a `decisionModel` and `experimentalDecisions` when you create
+Stagehand, then call the methods on the namespace. `act()`, `observe()`, and `extract()` on the
+Stagehand instance itself never use the decision model. Calling a namespace method without both
+options fails with an error.
 
-## Providers
+## Decision model
 
-| `provider` | Model (default) | Needs |
-| --- | --- | --- |
-| `"typesafe"` (default) | TypeSafe Jev (`jev-latest`) | `apiKey` |
-| `"cloudflare"` | Cloudflare Clef (`clef`, or `clef-flash`) | `apiKey`, plus `accountId` or `apiUrl` |
-| `"perplexity"` | Perplexity Decider (`pplx-decider-v1-27b`) | `apiKey` |
-| `"openai"` | OpenAI Decisions API (`gpt-6-luna`) | `apiKey` with access to the Decisions preview |
+The namespace asks the model you configure as [`decisionModel`](/v4/reference/stagehand), the same
+option prompt locators use: a provider-prefixed model name with its API key, or a callback your
+application answers.
 
-Browserbase tuned the acceptance thresholds on TypeSafe Jev. Other providers answer the same
-questions through the same validation, but calibrate their probabilities differently; measure on
-your own pages before relying on them.
+Browserbase tuned the acceptance thresholds on TypeSafe Jev (`typesafe-ai/jev-latest`). Other models
+answer the same questions, but calibrate their probabilities differently; measure on your own pages
+before relying on them.
 
-Stagehand sends the provider the instruction, descriptions of candidate elements built from the
+Stagehand sends the decision model the instruction, descriptions of candidate elements built from the
 accessibility tree, and the page URL without query string or fragment. `extract()` also sends page
 or extracted content. Stagehand replaces values of `%variables%` with their placeholders.
 
 ## Configuration
 
-Pass these as `experimentalDecisions` when creating Stagehand. Python uses `experimental_decisions` with snake_case keys (`api_key`, `account_id`, `target_readiness`, ...).
+Pass these as `experimentalDecisions` when creating Stagehand; `{}` accepts every default. Python uses `experimental_decisions` with snake_case keys (`act_confidence`, `target_readiness`, ...).
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `provider` | `"typesafe"` | `"typesafe"`, `"cloudflare"`, `"perplexity"`, or `"openai"`. |
-| `apiKey` | required | The provider's API key. |
-| `model` | provider default | The provider's model name. |
-| `apiUrl` | provider default | An `https` endpoint that replaces the provider's default one. |
-| `accountId` | none | The Cloudflare account id. Required for `"cloudflare"` unless `apiUrl` names the account. |
 | `actConfidence` | `0.7` | Minimum confidence, from 0 to 1, to act on an answer. |
 | `llmFallback` | `true` | Hand over to the LLM pipeline when the decision model is not confident. With `false` the call fails instead. |
 | `argumentLlm` | `true` | Allow a small LLM call that lifts unquoted text to type from the instruction. |
@@ -67,7 +60,8 @@ Pass these as `experimentalDecisions` when creating Stagehand. Python uses `expe
 const stagehand = await Stagehand.create({
   browser,
   model: "openai/gpt-5.4-mini",
-  experimentalDecisions: { provider: "typesafe", apiKey: process.env.TYPESAFE_API_KEY! },
+  decisionModel: { modelName: "typesafe-ai/jev-latest", apiKey: process.env.TYPESAFE_API_KEY! },
+  experimentalDecisions: {},
 });
 
 await stagehand.experimentalDecisions.act("Click the sign in button");
@@ -573,7 +567,9 @@ console.log(product.data, product.metadata.cache.status);
 stagehand = await Stagehand.create(
     browser=browser,
     model="openai/gpt-5.4-mini",
-    experimental_decisions={"provider": "typesafe", "api_key": os.environ["TYPESAFE_API_KEY"]},
+    decision_model="typesafe-ai/jev-latest",
+    decision_model_api_key=os.environ["TYPESAFE_API_KEY"],
+    experimental_decisions={},
 )
 
 await stagehand.experimental_decisions.act("Click the sign in button")

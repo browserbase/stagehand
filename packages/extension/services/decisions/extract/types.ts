@@ -1,5 +1,5 @@
 import type { StagehandLogger } from "../../../logger.js";
-import type { JsonValue } from "../client.js";
+import type { Decide, JsonValue } from "../client.js";
 import type { Snapshot } from "../pick.js";
 import type { OutlineNode } from "../tree.js";
 import type { JsonSchema } from "./plan.js";
@@ -12,6 +12,7 @@ export type DecisionsExtractDeps = {
   urlMap: Record<string, string>;
   ensureTimeRemaining: () => void;
   gate: boolean;
+  decide: Decide;
 };
 
 export type DecisionsExtractOutcome =

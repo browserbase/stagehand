@@ -6,6 +6,7 @@ import {
   decisionsObserveDriver,
 } from "../decisions/drivers.js";
 import type { DecisionsConfig } from "../decisions/config.js";
+import type { DecisionPort } from "../decisions/client.js";
 import {
   actOrFail,
   actWithFallback,
@@ -28,12 +29,12 @@ export function llmDrivers(options: { logActTiming?: boolean } = {}): Drivers {
   };
 }
 
-export function decisionDrivers(config: DecisionsConfig): Drivers {
+export function decisionDrivers(config: DecisionsConfig, port: DecisionPort): Drivers {
   const llmFallback = config.llmFallback !== false;
-  const act = decisionsActDriver(config);
-  const observe = decisionsObserveDriver(config);
-  const llmExtract = llmExtractDriver({ completionJudge: decisionsCompletionJudge(config) });
-  const pick = decisionsExtractDriver(config, { gateOnCompletion: llmFallback });
+  const act = decisionsActDriver(config, port);
+  const observe = decisionsObserveDriver(config, port);
+  const llmExtract = llmExtractDriver({ completionJudge: decisionsCompletionJudge(config, port) });
+  const pick = decisionsExtractDriver(config, { gateOnCompletion: llmFallback }, port);
 
   return {
     act: llmFallback ? actWithFallback(act, llmActDriver()) : actOrFail(act),
@@ -46,7 +47,7 @@ export function decisionDrivers(config: DecisionsConfig): Drivers {
         : llmFallback
           ? extractWithFallback(pick, llmExtract)
           : extractOrFail(pick),
-    ...(config.cacheCheck ? { cachedActionGuard: decisionsCachedActionGuard(config) } : {}),
+    ...(config.cacheCheck ? { cachedActionGuard: decisionsCachedActionGuard(config, port) } : {}),
     logActTiming: true,
   };
 }

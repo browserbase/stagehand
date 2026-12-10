@@ -18,15 +18,17 @@ import { runDecisionsObserve } from "./observe.js";
 import type { TraceEntry } from "./pick.js";
 import { runDecisionsAct, type DecisionsActOutcome } from "./act/index.js";
 import type { DecisionsConfig } from "./config.js";
+import { decideThrough, type DecisionPort } from "./client.js";
 import type { DecisionsToolDeps, ToolInput } from "./toolAct.js";
 import { focusOutline, parseOutline } from "./tree.js";
 
 const NAME = "decisions";
+const SOURCE = "stagehand.experimentalDecisions";
 const DEFAULT_ACT_CONFIDENCE = 0.7;
 const COMPLETION_THRESHOLD = 0.5;
 const LIST_TOOLS_TIMEOUT_MS = 300;
 
-export function decisionsActDriver(config: DecisionsConfig): ActDriver {
+export function decisionsActDriver(config: DecisionsConfig, port: DecisionPort): ActDriver {
   const toolListings = new WeakMap<ActRequest, Promise<WebMCPToolDescriptor[]>>();
   const listTools = (request: ActRequest): Promise<WebMCPToolDescriptor[]> => {
     let listing = toolListings.get(request);
@@ -82,6 +84,7 @@ export function decisionsActDriver(config: DecisionsConfig): ActDriver {
         variables,
         snapshotOptions: request.snapshotOptions,
         ensureTimeRemaining: request.ensureTimeRemaining,
+        decide: decideThrough(port, request.progress, SOURCE),
         openPageCount: request.openPageCount,
         settled: request.settled,
         ...(webmcp ? { webmcp } : {}),
@@ -133,7 +136,7 @@ export function decisionsActDriver(config: DecisionsConfig): ActDriver {
   };
 }
 
-export function decisionsObserveDriver(config: DecisionsConfig): ObserveDriver {
+export function decisionsObserveDriver(config: DecisionsConfig, port: DecisionPort): ObserveDriver {
   return {
     name: NAME,
     async resolve(request) {
@@ -144,6 +147,7 @@ export function decisionsObserveDriver(config: DecisionsConfig): ObserveDriver {
         variables: request.variables,
         snapshotOptions: request.snapshotOptions,
         ensureTimeRemaining: request.ensureTimeRemaining,
+        decide: decideThrough(port, request.progress, SOURCE),
       }).catch((error: unknown) => {
         request.progress.throwIfStopped();
         if (error instanceof TimeoutError) throw error;
@@ -159,13 +163,15 @@ export function decisionsObserveDriver(config: DecisionsConfig): ObserveDriver {
 export function decisionsExtractDriver(
   config: DecisionsConfig,
   options: { gateOnCompletion: boolean },
+  port: DecisionPort,
 ): ExtractDriver {
   return {
     name: NAME,
     async resolve(request) {
       if (request.screenshot) return { kind: "abstained", reason: "screenshot_extraction" };
 
-      const outcome = await runDecisionsExtract(config, {
+      const outcome = await runDecisionsExtract({
+        decide: decideThrough(port, request.progress, SOURCE),
         logger: request.logger,
         instruction: request.instruction,
         schema: request.jsonSchema as JsonSchema,
@@ -192,12 +198,15 @@ export function decisionsExtractDriver(
   };
 }
 
-export function decisionsCompletionJudge(config: DecisionsConfig): CompletionJudge {
+export function decisionsCompletionJudge(
+  config: DecisionsConfig,
+  port: DecisionPort,
+): CompletionJudge {
   return async (extracted, request) => {
     const trace: TraceEntry[] = [];
     const verdict = await extractionCompleted(
       {
-        config,
+        decide: decideThrough(port, request.progress, SOURCE),
         instruction: request.instruction,
         trace,
         threshold: COMPLETION_THRESHOLD,
@@ -216,7 +225,10 @@ export function decisionsCompletionJudge(config: DecisionsConfig): CompletionJud
   };
 }
 
-export function decisionsCachedActionGuard(config: DecisionsConfig): CachedActionGuard {
+export function decisionsCachedActionGuard(
+  config: DecisionsConfig,
+  port: DecisionPort,
+): CachedActionGuard {
   return {
     async check(action, request) {
       const redact = redactor(request.variables);
@@ -228,7 +240,7 @@ export function decisionsCachedActionGuard(config: DecisionsConfig): CachedActio
         );
         return await checkCachedAction(
           {
-            config,
+            decide: decideThrough(port, request.progress, SOURCE),
             instruction: request.instruction,
             trace,
             threshold: config.actConfidence ?? DEFAULT_ACT_CONFIDENCE,

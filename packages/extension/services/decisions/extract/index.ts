@@ -1,4 +1,4 @@
-import type { DecisionModelConfig, JsonValue } from "../client.js";
+import type { JsonValue } from "../client.js";
 import { extractionCompleted } from "../extractCheck.js";
 import type { AskContext, TraceEntry } from "../pick.js";
 import { EXTRACT_CONFIDENCE, readLeaf } from "./leaves.js";
@@ -8,7 +8,6 @@ import type { DecisionsExtractDeps, DecisionsExtractOutcome } from "./types.js";
 import { compactForJudge, setPath } from "./values.js";
 
 export async function runDecisionsExtract(
-  config: DecisionModelConfig & { actConfidence?: number },
   deps: DecisionsExtractDeps,
 ): Promise<DecisionsExtractOutcome> {
   const trace: TraceEntry[] = [];
@@ -38,7 +37,7 @@ export async function runDecisionsExtract(
   }
 
   const base = {
-    config,
+    decide: deps.decide,
     trace,
     threshold: EXTRACT_CONFIDENCE,
     logger: deps.logger,

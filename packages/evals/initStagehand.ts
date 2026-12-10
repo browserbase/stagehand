@@ -59,6 +59,13 @@ function createStagehandOnLog(logger: EvalLogger): (event: StagehandLogEvent) =>
   };
 }
 
+const DECISION_MODEL_API_KEY_ENV: Record<string, string> = {
+  "typesafe-ai": "TYPESAFE_API_KEY",
+  openai: "OPENAI_API_KEY",
+  google: "GEMINI_API_KEY",
+  anthropic: "ANTHROPIC_API_KEY",
+};
+
 export async function initStagehand({
   logger,
   modelName,
@@ -77,42 +84,15 @@ export async function initStagehand({
 
   const useDecisions = process.env.EVAL_DECISIONS === "1";
   let experimentalDecisions: StagehandCreateOptions["experimentalDecisions"];
-  if (!useDecisions && process.env.EVAL_DECISIONS_INSTRUMENT === "1") {
-    experimentalDecisions = { apiKey: "instrument-only" };
-  }
+  if (!useDecisions && process.env.EVAL_DECISIONS_INSTRUMENT === "1") experimentalDecisions = {};
   const decisionsObserve = useDecisions && process.env.EVAL_DECISIONS_OBSERVE === "1";
   const decisionsExtract =
     useDecisions &&
     (process.env.EVAL_DECISIONS_EXTRACT === "pick" ||
       process.env.EVAL_DECISIONS_EXTRACT === "judge");
   if (useDecisions) {
-    const keyNames = {
-      typesafe: "TYPESAFE_API_KEY",
-      cloudflare: "CLOUDFLARE_API_TOKEN",
-      perplexity: "PERPLEXITY_API_KEY",
-      openai: "OPENAI_API_KEY",
-    } as const;
-    const requested = process.env.EVAL_DECISIONS_PROVIDER ?? "typesafe";
-    if (!(requested in keyNames)) {
-      throw new Error(`Stagehand init: unknown EVAL_DECISIONS_PROVIDER "${requested}"`);
-    }
-    const provider = requested as keyof typeof keyNames;
-    const keyName = keyNames[provider];
-    const decisionsApiKey = resolveKey(keyName).value;
-    if (!decisionsApiKey) {
-      throw new Error(
-        `Stagehand init: EVAL_DECISIONS=1 with provider "${provider}" requires ${keyName}`,
-      );
-    }
-    if (provider === "cloudflare" && !process.env.CLOUDFLARE_ACCOUNT_ID) {
-      throw new Error('Stagehand init: provider "cloudflare" requires CLOUDFLARE_ACCOUNT_ID');
-    }
     const actConfidence = Number(process.env.EVAL_DECISIONS_CONFIDENCE);
     experimentalDecisions = {
-      ...(provider === "typesafe" ? {} : { provider }),
-      apiKey: decisionsApiKey,
-      ...(provider === "cloudflare" ? { accountId: process.env.CLOUDFLARE_ACCOUNT_ID } : {}),
-      ...(process.env.EVAL_DECISIONS_MODEL ? { model: process.env.EVAL_DECISIONS_MODEL } : {}),
       ...(Number.isFinite(actConfidence) && process.env.EVAL_DECISIONS_CONFIDENCE
         ? { actConfidence }
         : {}),
@@ -132,6 +112,22 @@ export async function initStagehand({
       ...(process.env.EVAL_DECISIONS_RETRY === "1" ? { retryNoEffect: true } : {}),
       ...(process.env.EVAL_DECISIONS_FOCUS === "1" ? { focusFallback: true } : {}),
     };
+  }
+
+  const decisionModelName =
+    process.env.EVAL_DECISION_MODEL ?? (useDecisions ? "typesafe-ai/jev-latest" : undefined);
+  let decisionModel: StagehandCreateOptions["decisionModel"];
+  if (decisionModelName) {
+    const keyName = DECISION_MODEL_API_KEY_ENV[decisionModelName.split("/")[0]!];
+    const decisionApiKey = keyName ? resolveKey(keyName).value : undefined;
+    if (!decisionApiKey) {
+      throw new Error(
+        `Stagehand init: decision model "${decisionModelName}" requires ${keyName ?? "a supported provider prefix"}`,
+      );
+    }
+    decisionModel = { modelName: decisionModelName, apiKey: decisionApiKey } as NonNullable<
+      StagehandCreateOptions["decisionModel"]
+    >;
   }
 
   let browser;
@@ -183,6 +179,7 @@ export async function initStagehand({
       model: { modelName, apiKey } as NonNullable<StagehandCreateOptions["model"]>,
       logging: { onLog: createStagehandOnLog(logger) },
       ...(experimentalDecisions ? { experimentalDecisions } : {}),
+      ...(decisionModel ? { decisionModel } : {}),
     });
     if (useDecisions) {
       const decisions = stagehand.experimentalDecisions;

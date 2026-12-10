@@ -6,14 +6,15 @@ not confident. A decision model answers "which of these options" (Choice) and "y
 with probabilities; it cannot generate text, and answers in roughly 100–300 ms for a few thousand
 input tokens per request.
 
-Opt-in twice. `experimentalDecisions` (the config below) is a create option in all three SDKs, and
-only the methods of the `stagehand.experimentalDecisions` namespace use it:
+Opt-in twice. `experimentalDecisions` (the config below) is a create option next to
+`decisionModel`, and only the methods of the `stagehand.experimentalDecisions` namespace use it:
 
 ```ts
 const stagehand = await Stagehand.create({
   browser,
   model,
-  experimentalDecisions: { provider: "typesafe", apiKey },
+  decisionModel: { modelName: "typesafe-ai/jev-latest", apiKey },
+  experimentalDecisions: {},
 });
 
 await stagehand.experimentalDecisions.act("click the sign in button");
@@ -28,57 +29,50 @@ Python: `experimental_decisions=` and `stagehand.experimental_decisions.act(...)
 `stagehand.ExperimentalDecisionsExtract[T](ctx, decisions, ...)`. Each method is its own RPC
 (`stagehand.experimental_decisions_act` / `_observe` / `_extract`) with the params and result of
 its plain counterpart; the controller hands the shared services decision-first drivers instead of
-the language-model ones, and a namespace call without a config is an error. Evals send their tasks' calls to the namespace with
+the language-model ones, and a namespace call without both options is an error. Evals send their tasks' calls to the namespace with
 `EVAL_DECISIONS=1` and the other `EVAL_DECISIONS_*` switches in `packages/evals/initStagehand.ts`.
 
-## Providers
+## Decision model
 
-`provider` selects the service; everything above the client (`client.ts`) is provider-agnostic.
+Every question goes to the model configured as `decisionModel`, through `Runtime.decide`: the same
+request (`decision.request`), retries and validation prompt locators use. `client.ts` is the only
+file that knows that contract. What it does on the way:
 
-| `provider`             | Model (default)                 | Needs                             | Wire format                                                                  | Verified                                                        |
-| ---------------------- | ------------------------------- | --------------------------------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `"typesafe"` (default) | Jev (`jev-latest`)              | `apiKey`                          | System One: `{ state, questions }` → `{ answers }`                           | Live, and by every eval in this stack                           |
-| `"cloudflare"`         | Clef (`clef`, or `clef-flash`)  | `apiKey`, `accountId` or `apiUrl` | System One body on Workers AI `/ai/run/@cf/cloudflare/<model>`, `{ result }` | Against the documented format                                   |
-| `"perplexity"`         | Decider (`pplx-decider-v1-27b`) | `apiKey`                          | System One body on `/v1/decisions`                                           | Against the documented format                                   |
-| `"openai"`             | Decisions API (`gpt-6-luna`)    | `apiKey` with preview             | `{ input, questions: [...] }` → `{ answers: [...] }`                         | Against a response recorded by a preview user; no public schema |
+- **Text.** The pipeline writes instructions, criteria and state as JSON; the contract takes text,
+  so they are serialised. A yes/no question's `true`/`false` criteria are folded into its
+  instructions.
+- **Probabilities.** The contract makes a choice's distribution optional. An answer with neither a
+  distribution nor a confidence fails the ask, and so does a refused question; the act falls back.
+- **Limits.** A request with more questions than the model declares (`limits.maxQuestions`) is split
+  over the same state and merged, and candidate shards are capped at `limits.maxChoices`. A choice
+  among one option is answered locally as certain and never sent (`ask()` in `pick.ts`).
+- **Deadline.** Each ask gets 15 s, so a slow model hands over to the LLM instead of using up the
+  call's budget.
 
-What `client.ts` does for all of them, so the pipeline sees one behaviour:
+Thresholds (0.7 accept, 0.1 match veto, …) were tuned on TypeSafe Jev with a none-of-the-above entry and carried over to the yes/no unchanged. Another model's
+probabilities are not calibrated the same way: treat them as starting points and re-run the evals
+per model (`EVAL_DECISION_MODEL=<provider>/<model>`).
 
-- **Validation.** An answer is used only if its choice is one of the offered options, every
-  probability is in range, the distribution is consistent (does not exceed 1; sums to 1 when all
-  options are listed) and the choice is its most likely option. Anything else is a typed error and
-  the act falls back.
-- **Ids and text.** TypeSafe takes JSON instructions and any ids. The others take text and a
-  restricted id alphabet: question keys and option ids outside it are sent under an alias (the
-  description keeps the original), and JSON is serialised. Answers always come back under the
-  caller's own ids.
-- **Limits.** A request with more questions than the provider takes (64 Cloudflare and OpenAI, 128
-  Perplexity) is split over the same state and merged. A choice among one option is answered
-  locally as certain and never sent.
-- **Failure handling.** Per-provider timeout (8 s TypeSafe, 15 s others), retry on 429/529 honouring
-  `Retry-After`, and a circuit breaker per provider + endpoint + key (60 s after an auth failure,
-  30 s after three consecutive failures, malformed payloads included).
+## Nothing fits
 
-Thresholds (0.7 accept, 0.9 "none" veto, …) were tuned on Jev. Another model's probabilities are
-not calibrated the same way: treat them as starting points and re-run the evals per provider.
-
-`tests/decisionsProviders.test.ts` runs one request through all four wire formats;
-`tests/decisionsCrossProvider.test.ts` runs act, observe, extract and tool scenarios through each;
-`DECISIONS_LIVE=1` with any provider key runs `tests/decisionsProvidersLive.test.ts` against the
-real services.
+Where a question offers a set of candidates (target, list group, tool, select option, text to
+type, enum value), the choice only picks. Whether anything offered fits is a separate yes/no in the
+same request, as the prompt locator on main does it: a yes/no always comes with a probability, and
+it does not depend on how many options were listed. Category answers that are part of the question
+(`not_an_action`, `key: other`, `toggle_state: unspecified`, …) stay options.
 
 ## Flow
 
-| Step           | Who                                                           | Notes                                                                                                                                                                                                                                                                                                          |
-| -------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Modifier check | code                                                          | `ctrl+a`, `shift+click` go straight to the LLM.                                                                                                                                                                                                                                                                |
-| Intent         | the decision model, 1 request, no snapshot                    | Action family, key, scroll scope, mouse button, checkbox end state, which quoted string is the text to type, whether a suggestion must be picked after typing. `click`/`select` and `click`/`double_click` splits are merged.                                                                                  |
-| Arguments      | code, else argument-only LLM                                  | Quoted strings, `%variables%`, percentages and keys are parsed. Unquoted text comes from a tiny LLM call that must return text lifted from the instruction.                                                                                                                                                    |
-| Candidates     | code                                                          | Role view per family, then every named element. Described with name, ancestors, heading, card/row text for twins, `n of m`, iframe flag, DOM attributes for nameless controls. Lists over 40 are first cut to the 30 sharing words with the instruction; one exact quoted-name match skips the decision model. |
-| Pick           | the decision model, 1 request (parallel shards on huge lists) | One exact quoted-name match is confirmed with a single small request instead of ranking the list. `best` (no none option) + `strict` (none vetoes above 0.9). A pick strict is uneasy about is held while the next tier tries. Indistinguishable twins share their vote.                                       |
-| Act            | code                                                          | Same `Action` shape as the LLM path, so caching and replay are unchanged. Detached fill targets are re-picked once.                                                                                                                                                                                            |
-| Checks         | code                                                          | Fill read-back, native `<select>` `[selected]` flag, no-effect retry on a credible runner-up. `verify: "full"` adds a logged-only decision-model yes/no.                                                                                                                                                       |
-| No target      | the decision model, 1 request                                 | Page-state signals; access-denied / captcha fail fast. Otherwise the LLM gets the decision model's shortlist (with each item's card/row) before the whole tree.                                                                                                                                                |
+| Step           | Who                                                           | Notes                                                                                                                                                                                                                                                                                                                                                    |
+| -------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Modifier check | code                                                          | `ctrl+a`, `shift+click` go straight to the LLM.                                                                                                                                                                                                                                                                                                          |
+| Intent         | the decision model, 1 request, no snapshot                    | Action family, key, scroll scope, mouse button, checkbox end state, which quoted string is the text to type, whether a suggestion must be picked after typing. `click`/`select` and `click`/`double_click` splits are merged.                                                                                                                            |
+| Arguments      | code, else argument-only LLM                                  | Quoted strings, `%variables%`, percentages and keys are parsed. Unquoted text comes from a tiny LLM call that must return text lifted from the instruction.                                                                                                                                                                                              |
+| Candidates     | code                                                          | Role view per family, then every named element. Described with name, ancestors, heading, card/row text for twins, `n of m`, iframe flag, DOM attributes for nameless controls. Lists over 40 are first cut to the 30 sharing words with the instruction; one exact quoted-name match skips the decision model.                                           |
+| Pick           | the decision model, 1 request (parallel shards on huge lists) | One exact quoted-name match is confirmed with a single small request instead of ranking the list. `best` picks among the candidates and `match`, a yes/no in the same request, says whether any of them fits (below 0.1 it vetoes). A pick `match` doubts (below 0.5) is not used, and the next tier is tried. Indistinguishable twins share their vote. |
+| Act            | code                                                          | Same `Action` shape as the LLM path, so caching and replay are unchanged. Detached fill targets are re-picked once.                                                                                                                                                                                                                                      |
+| Checks         | code                                                          | Fill read-back, native `<select>` `[selected]` flag, no-effect retry on a credible runner-up. `verify: "full"` adds a logged-only decision-model yes/no.                                                                                                                                                                                                 |
+| No target      | the decision model, 1 request                                 | Page-state signals; access-denied / captcha fail fast. Otherwise the LLM gets the decision model's shortlist (with each item's card/row) before the whole tree.                                                                                                                                                                                          |
 
 Steps that do not depend on each other overlap: the intent request needs no page, so it is asked
 while `act()` waits for the DOM to settle (500 ms of network quiet, or `domSettleTimeoutMs` if that
@@ -113,11 +107,11 @@ The decision model reaches the services through the driver contracts in
   - `plan.ts` — the schema as scalar leaves and lists; `leaves.ts`, `lists.ts`, `groups.ts`,
     `values.ts`, `types.ts`.
 - `observe.ts`, `extractCheck.ts`, `cacheCheck.ts` — observe, the completion yes/no, the cached-action check.
-- `pick.ts` — tiers, pruning, shards, best/strict acceptance.
+- `pick.ts` — tiers, pruning, shards, best/match acceptance.
 - `tree.ts` — outline parsing, views, candidate descriptions, focus outline, page digest.
 - `args.ts` — deterministic argument parsing and grounding.
 - `tools.ts`, `toolAct.ts`, `pageState.ts` — WebMCP tool questions and invocation, page-state signals.
-- `client.ts`, `providers.ts` — the provider-agnostic client and the four wire formats.
+- `client.ts` — the question and answer types, and the adapter onto `Runtime.decide`.
 
 ## Configuration (`experimentalDecisions`)
 
@@ -125,21 +119,19 @@ The decision model reaches the services through the driver contracts in
 candidates; over 400 elements with no instruction), never truncated. `stagehand.act()` with a
 config present only adds the per-act timing log, which is what eval baselines compare against.
 
-| Field             | Default      | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| ----------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `provider`        | `"typesafe"` | `"typesafe"`, `"cloudflare"`, `"perplexity"` or `"openai"` (see Providers).                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `apiKey`          | required     | The provider's key. `model` and `apiUrl` (https only) are optional; `accountId` is required for Cloudflare unless `apiUrl` names the account.                                                                                                                                                                                                                                                                                                                                                                 |
-| `actConfidence`   | `0.7`        | Minimum confidence to act on a node's answer.                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `verify`          | `"checks"`   | `"checks"`: fill read-back + native-select flag. `"full"` adds a logged-only decision-model yes/no. `"off"`: none.                                                                                                                                                                                                                                                                                                                                                                                            |
-| `llmFallback`     | `true`       | `false` fails the act when the decision model abstains: the fastest way to see what the decision model alone gets wrong.                                                                                                                                                                                                                                                                                                                                                                                      |
-| `argumentLlm`     | `true`       | The argument-only LLM call for unquoted text. Independent of `llmFallback`; turn both off for an LLM-free run. The typed text is always the instruction's own characters, never the model's re-cased copy.                                                                                                                                                                                                                                                                                                    |
-| `pageState`       | `true`       | Page-state request when the decision model leans toward "not on this page".                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `cacheCheck`      | `false`      | Before each cached action is replayed, one decision-model yes/no checks that its selector still points at a matching element; stale ones are re-inferred. Adds a snapshot per cached action, and a request when the selector still resolves in it.                                                                                                                                                                                                                                                            |
-| `extract`         | `"pick"`     | How `experimentalDecisions.extract()` works. `"pick"`: the decision model picks the elements holding each scalar or list field's value and code copies their text; booleans and enums are judged directly; schemas the planner cannot map, unresolved required fields, or a failed completion gate send the whole extraction to the LLM. `"judge"`: the LLM extracts and the decision model's yes/no replaces only the completion LLM call. **Both send page or extracted content to the decision provider.** |
-| `targetReadiness` | `false`      | Act as soon as the target is found and staying put, instead of waiting out the DOM-settle heuristic (see below). The settle wait bounds that early look, not the whole act: a pointer act whose target is covered or moving is then held up to 1.5 s more.                                                                                                                                                                                                                                                    |
-| `tools`           | `false`      | Let `act()` invoke a WebMCP tool the page registered when the decision model is sure the tool is the request (see below). Sends tool names and descriptions to the decision provider, and for the two tools sharing most words with the instruction also their parameter names, descriptions, types and enum values.                                                                                                                                                                                          |
-| `retryNoEffect`   | `false`      | Click the runner-up when an ambiguous click provably changed nothing. Off: effects the outline cannot show (aria-pressed, copy, play) look like "nothing". Never cached.                                                                                                                                                                                                                                                                                                                                      |
-| `focusFallback`   | `false`      | On trees over 120K chars, show the LLM the decision model's shortlist first. Off: it found the target in a minority of firings and cost accuracy on ordinary pages.                                                                                                                                                                                                                                                                                                                                           |
+| Field             | Default    | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `actConfidence`   | `0.7`      | Minimum confidence to act on a node's answer.                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `verify`          | `"checks"` | `"checks"`: fill read-back + native-select flag. `"full"` adds a logged-only decision-model yes/no. `"off"`: none.                                                                                                                                                                                                                                                                                                                                                                                            |
+| `llmFallback`     | `true`     | `false` fails the act when the decision model abstains: the fastest way to see what the decision model alone gets wrong.                                                                                                                                                                                                                                                                                                                                                                                      |
+| `argumentLlm`     | `true`     | The argument-only LLM call for unquoted text. Independent of `llmFallback`; turn both off for an LLM-free run. The typed text is always the instruction's own characters, never the model's re-cased copy.                                                                                                                                                                                                                                                                                                    |
+| `pageState`       | `true`     | Page-state request when the decision model leans toward "not on this page".                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `cacheCheck`      | `false`    | Before each cached action is replayed, one decision-model yes/no checks that its selector still points at a matching element; stale ones are re-inferred. Adds a snapshot per cached action, and a request when the selector still resolves in it.                                                                                                                                                                                                                                                            |
+| `extract`         | `"pick"`   | How `experimentalDecisions.extract()` works. `"pick"`: the decision model picks the elements holding each scalar or list field's value and code copies their text; booleans and enums are judged directly; schemas the planner cannot map, unresolved required fields, or a failed completion gate send the whole extraction to the LLM. `"judge"`: the LLM extracts and the decision model's yes/no replaces only the completion LLM call. **Both send page or extracted content to the decision provider.** |
+| `targetReadiness` | `false`    | Act as soon as the target is found and staying put, instead of waiting out the DOM-settle heuristic (see below). The settle wait bounds that early look, not the whole act: a pointer act whose target is covered or moving is then held up to 1.5 s more.                                                                                                                                                                                                                                                    |
+| `tools`           | `false`    | Let `act()` invoke a WebMCP tool the page registered when the decision model is sure the tool is the request (see below). Sends tool names and descriptions to the decision provider, and for the two tools sharing most words with the instruction also their parameter names, descriptions, types and enum values.                                                                                                                                                                                          |
+| `retryNoEffect`   | `false`    | Click the runner-up when an ambiguous click provably changed nothing. Off: effects the outline cannot show (aria-pressed, copy, play) look like "nothing". Never cached.                                                                                                                                                                                                                                                                                                                                      |
+| `focusFallback`   | `false`    | On trees over 120K chars, show the LLM the decision model's shortlist first. Off: it found the target in a minority of firings and cost accuracy on ordinary pages.                                                                                                                                                                                                                                                                                                                                           |
 
 ## Target readiness (`targetReadiness: true`)
 
@@ -186,10 +178,10 @@ resolving to another node (1); on breadth: not found (5), another node (3).
 
 The page's tools are listed while `act()` waits for the DOM to settle, and the tool questions ride
 in the intent request that every act already makes, so a page without tools adds no question and a
-page with tools adds no round trip. Alongside "which tool" (with a "none" option) a guard asks
+page with tools adds no round trip. Alongside "which tool" and "can any of these tools do it" a guard asks
 whether the instruction names a control: when the decision model says it does (≥ 0.5), "click the
 Add to cart button" takes the element path, even when `add_to_cart` exists. A tool is used only at
-≥ 0.8 with "none" ≤ 0.2.
+≥ 0.8 with "can any do it" ≥ 0.8.
 
 Arguments are picked by the decision model as spans of the instruction (enums and booleans as choices) and accepted
 only when every parameter, stated or not, is ≥ 0.8. The argument questions of the two tools whose
@@ -210,7 +202,8 @@ for pages you trust.
 const stagehand = await Stagehand.create({
   browser,
   model,
-  experimentalDecisions: { apiKey, tools: true },
+  decisionModel,
+  experimentalDecisions: { tools: true },
 });
 await page.goto("https://browserbase.github.io/stagehand-eval-sites/sites/webmcp-test/");
 
@@ -227,7 +220,7 @@ the decision model for 79% of requests at 99% precision; arguments filled by the
 
 ## What leaves the process
 
-Sent to the decision provider: the instruction, candidate descriptions built from the accessibility outline
+Sent to the decision model: the instruction, candidate descriptions built from the accessibility outline
 (names, nearby text, card/row text, DOM attributes of nameless controls), the page URL without
 query string or fragment, a digest of the first visible content (page state), and — only with
 their own opt-ins — extracted data (`extract`) and cached action descriptions (`cacheCheck`).

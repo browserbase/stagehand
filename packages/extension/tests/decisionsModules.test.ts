@@ -1,5 +1,5 @@
 import { trace } from "@opentelemetry/api";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { StagehandLogger } from "../logger.js";
 import {
   fillValueCandidates,
@@ -12,7 +12,7 @@ import {
 } from "../services/decisions/args.js";
 import { blockingSignal, readPageState } from "../services/decisions/pageState.js";
 import type { AskContext } from "../services/decisions/pick.js";
-import { decide } from "../services/decisions/client.js";
+import { resetDecisions, scriptDecisions, scriptedDecide } from "./decisionsTestUtils.js";
 import {
   describeCandidate,
   exactNameMatches,
@@ -35,7 +35,7 @@ const PAGE = [
 
 function context(): AskContext {
   return {
-    config: { apiKey: "test" },
+    decide: scriptedDecide,
     instruction: "click Add to cart for the red toaster",
     trace: [],
     threshold: 0.7,
@@ -45,31 +45,14 @@ function context(): AskContext {
 }
 
 function stubNouls(values: Record<string, number>) {
-  const bodies: Array<{ state: unknown; questions: Record<string, unknown> }> = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (_url: string, init: RequestInit) => {
-      const body = JSON.parse(init.body as string);
-      bodies.push(body);
-      const answers = Object.fromEntries(
-        Object.keys(body.questions).map((key) => [
-          key,
-          { type: "noul", noul: values[key] ?? 0.02 },
-        ]),
-      );
-      return new Response(
-        JSON.stringify({
-          model: "jev-latest",
-          answers,
-          usage: { input_tokens: 5, output_tokens: 1 },
-        }),
-      );
-    }),
+  return scriptDecisions(({ questions }) =>
+    Object.fromEntries(
+      Object.keys(questions).map((key) => [key, { type: "noul", noul: values[key] ?? 0.02 }]),
+    ),
   );
-  return bodies;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => resetDecisions());
 
 describe("decisions act candidate helpers", () => {
   it("scores by shared words, with surrounding context breaking ties between twins", () => {
@@ -253,115 +236,6 @@ describe("argument parsing edge cases", () => {
     expect(fillValueCandidates("type %toString% here", {})).toEqual([]);
     expect(groundedSpan("%constructor%", "type %constructor%", {})).toBeUndefined();
     expect(groundedSpan("%name%", "type %name%", { name: "x" })).toBe("%name%");
-  });
-});
-
-const ONE_QUESTION = { q: { type: "noul" as const, instructions: "Is it?" } };
-const ONE_ANSWER = { answers: { q: { type: "noul", noul: 0.5 } } };
-
-describe("decision client errors", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  it("names the timeout budget and rejects a malformed success payload", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        const error = new Error("aborted");
-        error.name = "TimeoutError";
-        throw error;
-      }),
-    );
-    await expect(decide({ apiKey: `k-${Math.random()}` }, {}, ONE_QUESTION)).rejects.toThrow(
-      /timed out after \d+ ms/,
-    );
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response("<html>gateway</html>", { status: 200 })),
-    );
-    await expect(decide({ apiKey: `k-${Math.random()}` }, {}, ONE_QUESTION)).rejects.toThrow(
-      /not a decision payload/,
-    );
-  });
-
-  it("does not let a terminal 4xx keep counting toward the outage breaker", async () => {
-    const statuses = [500, 400, 500, 500];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response("{}", { status: statuses.shift() ?? 200 })),
-    );
-    const config = { apiKey: `k-${Math.random()}` };
-    for (let i = 0; i < 4; i++) await decide(config, {}, ONE_QUESTION).catch(() => undefined);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify(ONE_ANSWER), { status: 200 })),
-    );
-    await expect(decide(config, {}, ONE_QUESTION)).resolves.toMatchObject(ONE_ANSWER);
-  });
-});
-
-describe("decision client breakers", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  it("opens the auth breaker on a 401 and rejects the next call while it is open", async () => {
-    const config = { apiKey: `k-${Math.random()}` };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response("{}", { status: 401 })),
-    );
-    await expect(decide(config, {}, ONE_QUESTION)).rejects.toThrow(/401/);
-    const fetchAfter = vi.fn(async () => new Response(JSON.stringify(ONE_ANSWER), { status: 200 }));
-    vi.stubGlobal("fetch", fetchAfter);
-    await expect(decide(config, {}, ONE_QUESTION)).rejects.toThrow(/paused/);
-    expect(fetchAfter).not.toHaveBeenCalled();
-  });
-
-  it("opens the outage breaker after three consecutive failures, malformed payloads included", async () => {
-    const config = { apiKey: `k-${Math.random()}` };
-    const bodies = ["{}", "<html>gateway</html>", "{}"];
-    const statuses = [500, 200, 500];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(bodies.shift() ?? "{}", { status: statuses.shift() ?? 500 })),
-    );
-    for (let i = 0; i < 3; i++) await decide(config, {}, ONE_QUESTION).catch(() => undefined);
-    const fetchAfter = vi.fn(async () => new Response(JSON.stringify(ONE_ANSWER), { status: 200 }));
-    vi.stubGlobal("fetch", fetchAfter);
-    await expect(decide(config, {}, ONE_QUESTION)).rejects.toThrow(/paused/);
-    expect(fetchAfter).not.toHaveBeenCalled();
-  });
-});
-
-describe("decision client breaker recovery", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-
-  it("closes again once the outage window has passed and a success resets the counter", async () => {
-    const config = { apiKey: `k-${Math.random()}` };
-    let now = 1_000_000;
-    vi.spyOn(Date, "now").mockImplementation(() => now);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response("{}", { status: 500 })),
-    );
-    for (let i = 0; i < 3; i++) await decide(config, {}, ONE_QUESTION).catch(() => undefined);
-    await expect(decide(config, {}, ONE_QUESTION)).rejects.toThrow(/paused/);
-
-    now += 30_001;
-    const ok = vi.fn(async () => new Response(JSON.stringify(ONE_ANSWER), { status: 200 }));
-    vi.stubGlobal("fetch", ok);
-    await expect(decide(config, {}, ONE_QUESTION)).resolves.toMatchObject(ONE_ANSWER);
-    expect(ok).toHaveBeenCalledTimes(1);
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response("{}", { status: 500 })),
-    );
-    for (let i = 0; i < 2; i++) await decide(config, {}, ONE_QUESTION).catch(() => undefined);
-    vi.stubGlobal("fetch", ok);
-    await expect(decide(config, {}, ONE_QUESTION)).resolves.toMatchObject(ONE_ANSWER);
   });
 });
 

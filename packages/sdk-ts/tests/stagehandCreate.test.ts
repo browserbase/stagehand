@@ -463,39 +463,22 @@ describe("Stagehand.create", () => {
     const browser = await localBrowser.connect({ cdpUrl: cdp.webSocketDebuggerUrl });
 
     expect(() =>
-      StagehandCreateOptionsSchema.parse({
-        browser,
-        experimentalDecisions: { apiKey: "key", provider: "someone-else" },
-      }),
+      StagehandCreateOptionsSchema.parse({ browser, experimentalDecisions: { apiKey: "key" } }),
     ).toThrow();
-    expect(() =>
-      StagehandCreateOptionsSchema.parse({
-        browser,
-        experimentalDecisions: { apiKey: "key", apiUrl: "http://insecure.example.com" },
-      }),
-    ).toThrow("apiUrl must be https");
     expect(() =>
       StagehandCreateOptionsSchema.parse({ browser, experimentalDecisions: { enabled: true } }),
     ).toThrow();
 
     const stagehand = await Stagehand.create({
       browser,
-      experimentalDecisions: {
-        provider: "cloudflare",
-        apiKey: "token",
-        accountId: "account-1",
-        targetReadiness: true,
-      },
+      decisionModel: { modelName: "typesafe-ai/jev-latest", apiKey: "token" },
+      experimentalDecisions: { verify: "full", targetReadiness: true },
     });
 
     expect(cdp.requestsFor("stagehand.init")[0]).toMatchObject({
       params: {
-        experimental_decisions: {
-          provider: "cloudflare",
-          api_key: "token",
-          account_id: "account-1",
-          target_readiness: true,
-        },
+        decision_model: { model_name: "typesafe-ai/jev-latest", api_key: "token" },
+        experimental_decisions: { verify: "full", target_readiness: true },
       },
     });
 

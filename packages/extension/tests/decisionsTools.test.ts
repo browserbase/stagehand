@@ -7,7 +7,13 @@ import type {
 } from "@browserbasehq/stagehand-protocol/types";
 import { toolArguments } from "../inference.js";
 import { StagehandLogger } from "../logger.js";
-import { realisticAnswer } from "./decisionsTestUtils.js";
+import {
+  realisticAnswer,
+  resetDecisions,
+  scriptDecisions,
+  scriptedDecide,
+  type Asked,
+} from "./decisionsTestUtils.js";
 import type { Variables } from "@browserbasehq/stagehand-protocol/types";
 import { runDecisionsAct, type DecisionsActDeps } from "../services/decisions/act/index.js";
 import type { DecisionsToolDeps } from "../services/decisions/toolAct.js";
@@ -46,80 +52,67 @@ type Scripted = {
   args?: Record<string, [string, number]>;
 };
 
-function stubDecisions(script: Scripted) {
-  const requests: Array<Record<string, { criteria?: Record<string, string> }>> = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (_url: string, init: RequestInit) => {
-      const body = JSON.parse(init.body as string) as {
-        questions: Record<string, { type: string; criteria?: Record<string, string> }>;
-      };
-      requests.push(body.questions);
-      const answers: Record<string, unknown> = {};
-      for (const [key, question] of Object.entries(body.questions)) {
-        if (question.type === "noul") {
-          answers[key] = { type: "noul", noul: script.namesControl ?? 0 };
-          continue;
-        }
-        let choice = script.tool ?? "clear_cart";
-        let confidence = script.toolP ?? 0.95;
-        const probabilities: Probabilities = {};
-        if (key === "tool_strict") probabilities.none_of_these = script.none ?? 0;
-        if (key === "family") {
-          answers[key] = {
-            type: "choice",
-            choice: "not_an_action",
-            confidence: 0.99,
-            probabilities: { not_an_action: 0.99 },
-          };
-          continue;
-        }
-        if (key !== "tool_best" && key !== "tool_strict") {
-          choice = "unset";
-          confidence = 0.95;
-        }
-        const parameter = key.startsWith("tool_arg:") ? key.split(":")[2]! : key;
-        if (
-          script.args &&
-          key.startsWith("tool_arg:") &&
-          !key.startsWith(`tool_arg:${script.tool}:`)
-        ) {
-          // A lexical favourite that is not the scripted winner.
-        } else if (script.args && parameter in script.args) {
-          const [wanted, p] = script.args[parameter]!;
-          choice =
-            Object.entries(question.criteria ?? {}).find(
-              ([id, text]) =>
-                id === wanted ||
-                text.endsWith(`: ${wanted}`) ||
-                text.endsWith(` ${JSON.stringify(wanted)}`),
-            )?.[0] ?? "unset";
-          confidence = p;
-        }
-        if (key === "tool_strict") {
-          const none = script.none ?? 0;
-          confidence = Math.min(confidence, 1 - none);
-          probabilities[choice] = confidence;
-          if (none > confidence) {
-            choice = "none_of_these";
-            confidence = none;
-          }
-        } else {
-          probabilities[choice] = confidence;
-        }
-        answers[key] = realisticAnswer(question, {
-          type: "choice",
-          choice,
-          confidence,
-          probabilities,
-        });
+function answersFor(script: Scripted) {
+  return (asked: Asked) => {
+    const questions: Record<string, { type: string; criteria?: Record<string, string> }> =
+      asked.questions;
+    const answers: Record<string, unknown> = {};
+    for (const [key, question] of Object.entries(questions)) {
+      if (question.type === "noul") {
+        answers[key] = {
+          type: "noul",
+          noul: key === "tool_match" ? 1 - (script.none ?? 0) : (script.namesControl ?? 0),
+        };
+        continue;
       }
-      return new Response(JSON.stringify({ answers, usage: { input_tokens: 10 } }), {
-        status: 200,
+      let choice = script.tool ?? "clear_cart";
+      let confidence = script.toolP ?? 0.95;
+      const probabilities: Probabilities = {};
+      if (key === "family") {
+        answers[key] = {
+          type: "choice",
+          choice: "not_an_action",
+          confidence: 0.99,
+          probabilities: { not_an_action: 0.99 },
+        };
+        continue;
+      }
+      if (key !== "tool_best") {
+        choice = "unset";
+        confidence = 0.95;
+      }
+      const parameter = key.startsWith("tool_arg:") ? key.split(":")[2]! : key;
+      if (
+        script.args &&
+        key.startsWith("tool_arg:") &&
+        !key.startsWith(`tool_arg:${script.tool}:`)
+      ) {
+        // A lexical favourite that is not the scripted winner.
+      } else if (script.args && parameter in script.args) {
+        const [wanted, p] = script.args[parameter]!;
+        choice =
+          Object.entries(question.criteria ?? {}).find(
+            ([id, text]) =>
+              id === wanted ||
+              text.endsWith(`: ${wanted}`) ||
+              text.endsWith(` ${JSON.stringify(wanted)}`),
+          )?.[0] ?? "unset";
+        confidence = p;
+      }
+      probabilities[choice] = confidence;
+      answers[key] = realisticAnswer(question, {
+        type: "choice",
+        choice,
+        confidence,
+        probabilities,
       });
-    }),
-  );
-  return requests;
+    }
+    return answers;
+  };
+}
+
+function stubDecisions(script: Scripted) {
+  return scriptDecisions(answersFor(script));
 }
 
 type Harness = {
@@ -159,6 +152,7 @@ function harness(
       logged.push(JSON.stringify(line));
     }),
     ensureTimeRemaining: () => {},
+    decide: scriptedDecide,
     snapshotOptions: {},
     page: {} as DecisionsActDeps["page"],
     takeAction: async () => {
@@ -171,10 +165,10 @@ function harness(
   return { deps, invoked, skipReason, webmcp } satisfies Harness;
 }
 
-const config = { apiKey: "test", tools: true };
+const config = { tools: true };
 
 describe("decisions WebMCP tool act", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => resetDecisions());
 
   it("invokes a tool that takes no input inside the intent request", async () => {
     const requests = stubDecisions({ tool: "clear_cart" });
@@ -182,7 +176,9 @@ describe("decisions WebMCP tool act", () => {
     const outcome = await runDecisionsAct(config, h.deps);
     expect(h.invoked).toEqual([{ name: "clear_cart", input: {} }]);
     expect(requests).toHaveLength(1);
-    expect(Object.keys(requests[0]!)).toEqual(expect.arrayContaining(["family", "tool_best"]));
+    expect(Object.keys(requests[0]!.questions)).toEqual(
+      expect.arrayContaining(["family", "tool_best"]),
+    );
     expect(outcome).toMatchObject({
       kind: "done",
       noCache: true,
@@ -254,13 +250,13 @@ describe("decisions WebMCP tool act", () => {
 
   it("starts the argument LLM alongside the decision model when the likely tool takes a list or object", async () => {
     const order: string[] = [];
-    stubDecisions({ tool: "search_flights" });
-    const decide = globalThis.fetch;
-    vi.stubGlobal("fetch", async (...request: Parameters<typeof fetch>) => {
-      const response = await decide(...request);
-      order.push("decision answered");
-      return response;
-    });
+    const answer = answersFor({ tool: "search_flights" });
+    scriptDecisions((asked) =>
+      Promise.resolve(answer(asked)).then((answers) => {
+        order.push("decision answered");
+        return answers;
+      }),
+    );
     const fillArguments = vi.fn(async () => {
       order.push("argument LLM started");
       return { legs: ["SFO-JFK"] };
@@ -293,12 +289,9 @@ describe("decisions WebMCP tool act", () => {
   });
 
   it("never sends a variable's value to the provider and resolves it only for the page", async () => {
-    stubDecisions({ tool: "add_to_cart", args: { product_id: ["%sku%", 0.96] } });
+    const sent = stubDecisions({ tool: "add_to_cart", args: { product_id: ["%sku%", 0.96] } });
     const h = harness("add product %sku% to my cart", {}, { sku: "secret-sku-9" });
     const outcome = await runDecisionsAct(config, h.deps);
-    const sent = vi
-      .mocked(fetch)
-      .mock.calls.map(([, init]) => JSON.parse(init?.body as string) as { state: unknown });
     expect(sent[0]?.state).toEqual({
       instruction: "add product %sku% to my cart",
       variables: ["sku"],
@@ -456,7 +449,7 @@ describe("decisions WebMCP tool act", () => {
     const unsupported = Promise.reject<never>(new Error("no WebMCP domain"));
     const h = harness("empty my cart", { tools: unsupported });
     await runDecisionsAct(config, h.deps);
-    expect(Object.keys(requests[0]!)).not.toContain("tool_best");
+    expect(Object.keys(requests[0]!.questions)).not.toContain("tool_best");
     expect(h.invoked).toEqual([]);
   });
 

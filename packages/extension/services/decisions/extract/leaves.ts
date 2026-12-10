@@ -1,5 +1,13 @@
 import { choiceAnswer, type JsonValue, noulAnswer } from "../client.js";
-import { annotate, ask, type AskContext, NONE, pickTarget, round } from "../pick.js";
+import {
+  annotate,
+  ask,
+  type AskContext,
+  matchQuestion,
+  noMatch,
+  pickTarget,
+  round,
+} from "../pick.js";
 import { buildView, type OutlineNode, pageDigest } from "../tree.js";
 import type { Leaf } from "./plan.js";
 import type { DecisionsExtractDeps } from "./types.js";
@@ -94,18 +102,15 @@ async function judgeLeaf(
     return score >= 0.5;
   }
   const options = leaf.options ?? [];
+  const question = `Which value does the page show for: ${leaf.description || leaf.path.join(" ")}?`;
+  const criteria = Object.fromEntries(options.map((option, index) => [`option_${index}`, option]));
   const response = await ask(ctx, `field:${leaf.path.join(".")}`, state, {
-    value: {
-      type: "choice",
-      instructions: `Which value does the page show for: ${leaf.description || leaf.path.join(" ")}?`,
-      criteria: {
-        ...Object.fromEntries(options.map((option, index) => [`option_${index}`, option])),
-        [NONE]: "The page does not say",
-      },
-    },
+    value: { type: "choice", instructions: question, criteria },
+    match: matchQuestion(question, criteria),
   });
   const answer = choiceAnswer(response, "value");
-  annotate(ctx.trace, { choice: answer.choice, confidence: answer.confidence });
-  if (answer.choice === NONE || answer.confidence < ctx.threshold) return undefined;
+  const none = noMatch(response);
+  annotate(ctx.trace, { choice: answer.choice, confidence: answer.confidence, none });
+  if (1 - none < ctx.threshold || answer.confidence < ctx.threshold) return undefined;
   return options[Number(answer.choice.slice("option_".length))];
 }

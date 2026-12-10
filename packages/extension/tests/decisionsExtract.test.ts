@@ -1,7 +1,12 @@
 import { trace } from "@opentelemetry/api";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { StagehandLogger } from "../logger.js";
-import { realisticAnswer } from "./decisionsTestUtils.js";
+import {
+  realisticAnswer,
+  resetDecisions,
+  scriptDecisions,
+  scriptedDecide,
+} from "./decisionsTestUtils.js";
 import { findGroups } from "../services/decisions/extract/groups.js";
 import {
   runDecisionsExtract,
@@ -42,66 +47,48 @@ function deps(
     urlMap: { "0-6": "https://acme.test/manual.pdf", "0-9": "https://acme.test/u/alice" },
     ensureTimeRemaining: () => {},
     gate: true,
+    decide: scriptedDecide,
     ...overrides,
   };
 }
 
 function stubByField(picks: Record<string, string>, completed = 0.9) {
-  const bodies: Array<{ state: { instruction?: string } }> = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (_url: string, init: RequestInit) => {
-      const body = JSON.parse(init.body as string);
-      bodies.push(body);
-      const field = /Field to find: ([\w.]+)/.exec(body.state.instruction ?? "")?.[1] ?? "";
-      const answers = Object.fromEntries(
-        Object.entries(body.questions as Record<string, { type: string; criteria?: object }>).map(
-          ([key, question]) => {
-            if (key === "completed") return [key, { type: "noul", noul: completed }];
-            if (question.type === "noul") return [key, { type: "noul", noul: 0.95 }];
-            const options = Object.entries((question.criteria ?? {}) as Record<string, unknown>);
-            const group = options.find(
-              ([id, value]) => id.startsWith("group_") && JSON.stringify(value).includes("Alice"),
-            );
-            const choice =
-              picks[field] === "no_group"
-                ? key === "strict"
-                  ? "none_match"
-                  : (group?.[0] ?? "none_match")
-                : group
-                  ? group[0]
-                  : (picks[field] ?? "none_match");
-            return [
-              key,
-              realisticAnswer(question, {
-                type: "choice",
-                choice,
-                confidence: 0.95,
-                probabilities: { [choice]: 0.95 },
-              }),
-            ];
-          },
-        ),
-      );
-      return new Response(
-        JSON.stringify({
-          model: "decision-model",
-          answers,
-          usage: { input_tokens: 1, output_tokens: 1 },
-        }),
-      );
-    }),
-  );
-  return bodies;
+  return scriptDecisions((body) => {
+    const field = /Field to find: ([\w.]+)/.exec(body.state.instruction ?? "")?.[1] ?? "";
+    return Object.fromEntries(
+      Object.entries(body.questions as Record<string, { type: string; criteria?: object }>).map(
+        ([key, question]) => {
+          if (key === "completed") return [key, { type: "noul", noul: completed }];
+          if (question.type === "noul") {
+            const nothingFits = key === "match" && picks[field] === "no_group";
+            return [key, { type: "noul", noul: nothingFits ? 0.02 : 0.95 }];
+          }
+          const options = Object.entries((question.criteria ?? {}) as Record<string, unknown>);
+          const group = options.find(
+            ([id, value]) => id.startsWith("group_") && JSON.stringify(value).includes("Alice"),
+          );
+          const choice = group ? group[0] : (picks[field] ?? "none_match");
+          return [
+            key,
+            realisticAnswer(question, {
+              type: "choice",
+              choice,
+              confidence: 0.95,
+              probabilities: { [choice]: 0.95 },
+            }),
+          ];
+        },
+      ),
+    );
+  });
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => resetDecisions());
 
 describe("decisions extract (pick-and-copy)", () => {
   it("copies scalars from the picked elements: text, parsed number, link URL", async () => {
     stubByField({ name: "0-2", price: "0-3", manual: "0-6" });
     const outcome = await runDecisionsExtract(
-      { apiKey: "test" },
       deps({
         type: "object",
         required: ["name", "price", "manual"],
@@ -123,7 +110,6 @@ describe("decisions extract (pick-and-copy)", () => {
   it("induces a list from the first item and reads the same position in every sibling", async () => {
     stubByField({ author: "0-9", rating: "0-8" });
     const outcome = await runDecisionsExtract(
-      { apiKey: "test" },
       deps({
         type: "object",
         required: ["reviews"],
@@ -160,20 +146,17 @@ describe("decisions extract (pick-and-copy)", () => {
     };
     stubByField({ value: "0-9" });
     expect(
-      await runDecisionsExtract(
-        { apiKey: "test" },
-        deps(schema, { instruction: "extract the top 2 review authors" }),
-      ),
+      await runDecisionsExtract(deps(schema, { instruction: "extract the top 2 review authors" })),
     ).toMatchObject({ kind: "done", data: { authors: ["Alice Doe", "Bob Roe"] } });
 
     stubByField({ authors: "no_group" });
-    expect(await runDecisionsExtract({ apiKey: "test" }, deps(schema))).toMatchObject({
+    expect(await runDecisionsExtract(deps(schema))).toMatchObject({
       kind: "fallback",
       reason: "unresolved:authors",
     });
 
     stubByField({ value: "0-9" }, 0.1);
-    expect(await runDecisionsExtract({ apiKey: "test" }, deps(schema))).toMatchObject({
+    expect(await runDecisionsExtract(deps(schema))).toMatchObject({
       kind: "fallback",
       reason: expect.stringContaining("incomplete"),
     });
@@ -195,52 +178,40 @@ describe("decisions extract (pick-and-copy)", () => {
       "    [0-12] cell: 719009",
       "    [0-13] cell: NEW",
     ].join("\n");
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (_url: string, init: RequestInit) => {
-        const body = JSON.parse(init.body as string);
-        const answers = Object.fromEntries(
-          Object.entries(
-            body.questions as Record<string, { type: string; criteria?: Record<string, unknown> }>,
-          ).map(([key, question]) => {
-            if (question.type === "noul") {
-              return [
-                key,
-                {
-                  type: "noul",
-                  noul: /"(name|text)":"Economy"/.test(JSON.stringify(question)) ? 0.05 : 0.9,
-                },
-              ];
-            }
-            const options = Object.entries(question.criteria ?? {});
-            const pick =
-              options.find(
-                ([id, value]) => id.startsWith("group_") && JSON.stringify(value).includes('"row"'),
-              )?.[0] ??
-              options.find(([, value]) => JSON.stringify(value).includes("GREEN5050GAL"))?.[0] ??
-              "none_match";
+    scriptDecisions((body) =>
+      Object.fromEntries(
+        Object.entries(
+          body.questions as Record<string, { type: string; criteria?: Record<string, unknown> }>,
+        ).map(([key, question]) => {
+          if (question.type === "noul") {
             return [
               key,
-              realisticAnswer(question, {
-                type: "choice",
-                choice: pick,
-                confidence: 0.95,
-                probabilities: { [pick]: 0.95 },
-              }),
+              {
+                type: "noul",
+                noul: /"(name|text)":"Economy"/.test(JSON.stringify(question)) ? 0.05 : 0.9,
+              },
             ];
-          }),
-        );
-        return new Response(
-          JSON.stringify({
-            model: "decision-model",
-            answers,
-            usage: { input_tokens: 1, output_tokens: 1 },
-          }),
-        );
-      }),
+          }
+          const options = Object.entries(question.criteria ?? {});
+          const pick =
+            options.find(
+              ([id, value]) => id.startsWith("group_") && JSON.stringify(value).includes('"row"'),
+            )?.[0] ??
+            options.find(([, value]) => JSON.stringify(value).includes("GREEN5050GAL"))?.[0] ??
+            "none_match";
+          return [
+            key,
+            realisticAnswer(question, {
+              type: "choice",
+              choice: pick,
+              confidence: 0.95,
+              probabilities: { [pick]: 0.95 },
+            }),
+          ];
+        }),
+      ),
     );
     const outcome = await runDecisionsExtract(
-      { apiKey: "test" },
       deps(
         {
           type: "object",

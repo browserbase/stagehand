@@ -13,6 +13,10 @@ import type {
   DecisionModelProviderSchema,
   TypeSafeAiModelIdSchema,
   TypeSafeAiModelNameSchema,
+  PerplexityModelIdSchema,
+  PerplexityModelNameSchema,
+  CloudflareModelIdSchema,
+  CloudflareModelNameSchema,
   DecisionQuestionTypeSchema,
   DecisionModelLimitsSchema,
   DecisionTextStatePartSchema,
@@ -369,6 +373,10 @@ export type DecisionModelLimits = z.infer<typeof DecisionModelLimitsSchema>;
 export type ClientDecisionModelReference = z.infer<typeof ClientDecisionModelReferenceSchema>;
 export type TypeSafeAiModelId = z.infer<typeof TypeSafeAiModelIdSchema>;
 export type TypeSafeAiModelName = z.infer<typeof TypeSafeAiModelNameSchema>;
+export type PerplexityModelId = z.infer<typeof PerplexityModelIdSchema>;
+export type PerplexityModelName = z.infer<typeof PerplexityModelNameSchema>;
+export type CloudflareModelId = z.infer<typeof CloudflareModelIdSchema>;
+export type CloudflareModelName = z.infer<typeof CloudflareModelNameSchema>;
 export type DecisionModelProvider = z.infer<typeof DecisionModelProviderSchema>;
 export type DecisionModelName = z.infer<typeof DecisionModelNameSchema>;
 export type DecisionModelConfig = z.infer<typeof DecisionModelConfigSchema>;

@@ -123,6 +123,7 @@ class Stagehand:
         model_headers: Mapping[str, str] | None = None,
         decision_model_api_key: str | None = None,
         decision_model_headers: Mapping[str, str] | None = None,
+        decision_model_account_id: str | None = None,
         telemetry: TelemetryConfig | None = None,
         system_prompt: str | None = None,
         self_heal: bool | None = None,
@@ -167,7 +168,11 @@ class Stagehand:
                     "string with decision_model_api_key & decision_model_headers, or a callback "
                     "with decide, supports, & limits"
                 )
-        decision_connection_options = (decision_model_api_key, decision_model_headers)
+        decision_connection_options = (
+            decision_model_api_key,
+            decision_model_headers,
+            decision_model_account_id,
+        )
         if any(value is not None for value in decision_connection_options):
             if decision_model is None:
                 raise TypeError("decision model connection options require a model name")
@@ -185,6 +190,11 @@ class Stagehand:
                     {}
                     if decision_model_headers is None
                     else {"headers": dict(decision_model_headers)}
+                ),
+                **(
+                    {}
+                    if decision_model_account_id is None
+                    else {"account_id": decision_model_account_id}
                 ),
             })
 
@@ -229,7 +239,8 @@ class Stagehand:
     @property
     def experimental_decisions(self) -> ExperimentalDecisions:
         """Experimental: act, observe and extract resolved by a decision model
-        instead of an LLM call. Requires `experimental_decisions` in `create()`.
+        instead of an LLM call. Requires `experimental_decisions` and
+        `decision_model` in `create()`.
         """
         if self._decisions is None:
             self._decisions = ExperimentalDecisions(

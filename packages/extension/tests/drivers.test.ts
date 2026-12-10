@@ -17,6 +17,7 @@ import {
   observeWithFallback,
 } from "../services/drivers/fallback.js";
 import { decisionDrivers, llmDrivers } from "../services/drivers/index.js";
+import { resetDecisions, scriptDecisions, scriptedPort } from "./decisionsTestUtils.js";
 import type {
   ActDriver,
   ActHandoff,
@@ -586,22 +587,14 @@ describe("decision-first act, end to end through the service", () => {
   });
 
   it("continues with the language model when the decision model does not commit", async () => {
-    const decisionRequests = vi.fn(async (_url: string, init: RequestInit) => {
-      const questions = Object.keys(JSON.parse(String(init.body)).questions);
-      return new Response(
-        JSON.stringify({
-          model: "decision-model",
-          answers: Object.fromEntries(
-            questions.map((key) => [
-              key,
-              { type: "choice", choice: "unsupported", confidence: 0.2, probabilities: {} },
-            ]),
-          ),
-          usage: { input_tokens: 1, output_tokens: 1 },
-        }),
-      );
-    });
-    vi.stubGlobal("fetch", decisionRequests);
+    const decisionRequests = scriptDecisions(({ questions }) =>
+      Object.fromEntries(
+        Object.keys(questions).map((key) => [
+          key,
+          { type: "choice", choice: "unsupported", confidence: 0.2, probabilities: {} },
+        ]),
+      ),
+    );
     const clientLLMGenerate = vi.fn(async (): Promise<LLMGenerateResult> => ({
       role: "assistant",
       content: { type: "text", text: "structured action" },
@@ -627,7 +620,7 @@ describe("decision-first act, end to end through the service", () => {
       url: () => "https://example.com/form",
     } as unknown as Page;
     const logs: { message: string; data: Record<string, unknown> }[] = [];
-    const drivers = decisionDrivers({ apiKey: "test" });
+    const drivers = decisionDrivers({}, scriptedPort);
 
     try {
       const result = await actService.act({
@@ -641,7 +634,7 @@ describe("decision-first act, end to end through the service", () => {
         logTiming: drivers.logActTiming,
       });
 
-      expect(decisionRequests).toHaveBeenCalled();
+      expect(decisionRequests.length).toBeGreaterThan(0);
       expect(clientLLMGenerate).toHaveBeenCalledTimes(1);
       expect(result.data).toMatchObject({
         success: true,
@@ -656,7 +649,7 @@ describe("decision-first act, end to end through the service", () => {
         logs.find(({ message }) => message.startsWith("Act driver abstained"))?.data,
       ).toMatchObject({ driver: "decisions", next: "llm" });
     } finally {
-      vi.unstubAllGlobals();
+      resetDecisions();
     }
   });
 });
@@ -677,7 +670,7 @@ describe("driver composition", () => {
   });
 
   it("puts the decision model first and the language model behind it", () => {
-    const drivers = decisionDrivers({ apiKey: "key" });
+    const drivers = decisionDrivers({}, scriptedPort);
 
     expect([drivers.act.name, drivers.observe.name, drivers.extract.name]).toStrictEqual([
       "decisions+llm",
@@ -689,8 +682,8 @@ describe("driver composition", () => {
   });
 
   it("follows the configuration: no fallback, judge-only extraction, cache check", () => {
-    const strict = decisionDrivers({ apiKey: "key", llmFallback: false, cacheCheck: true });
-    const judge = decisionDrivers({ apiKey: "key", extract: "judge" });
+    const strict = decisionDrivers({ llmFallback: false, cacheCheck: true }, scriptedPort);
+    const judge = decisionDrivers({ extract: "judge" }, scriptedPort);
 
     expect([strict.act.name, strict.observe.name, strict.extract.name]).toStrictEqual([
       "decisions",

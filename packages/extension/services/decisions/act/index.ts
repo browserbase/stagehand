@@ -1,9 +1,9 @@
 import type { ActResultData } from "@browserbasehq/stagehand-protocol/types";
 import { TimeoutError } from "../../../errors.js";
 import { fillValueCandidates, isLoneVariable, isVariable, redactor } from "../args.js";
-import { choiceAnswer } from "../client.js";
+import { choiceAnswer, type JsonValue } from "../client.js";
 import type { DecisionsConfig } from "../config.js";
-import { ask, NONE, type TraceEntry } from "../pick.js";
+import { ask, matchQuestion, type TraceEntry } from "../pick.js";
 import { invokeTool } from "../toolAct.js";
 import { readToolDecision, toolQuestions } from "../tools.js";
 import { runDrag } from "./families/drag.js";
@@ -22,6 +22,9 @@ const DEFAULT_ACT_CONFIDENCE = 0.7;
 const NOT_AN_ACTION_CONFIDENCE = 0.9;
 
 const MODIFIER_CHORD = /\b(ctrl|control|cmd|command|shift|alt|option|meta)\b\s*[+-]\s*\S/i;
+
+const FILL_VALUE_QUESTION =
+  "Which of these is the literal text the instruction wants typed into the field? A quoted field name or label is NOT the text to type. A %variable% placeholder stands for the text to type.";
 
 export async function runDecisionsAct(
   config: DecisionsConfig,
@@ -69,6 +72,7 @@ async function decideAndAct(
 
   const ctx: PipelineContext = {
     config,
+    decide: deps.decide,
     deps,
     trace,
     instruction: deps.instruction,
@@ -92,27 +96,27 @@ async function decideAndAct(
     speculative && deps.webmcp?.fillArguments && config.argumentLlm !== false
       ? deps.webmcp.fillArguments(speculative).catch(() => null)
       : undefined;
+  const fillCriteria: Record<string, JsonValue> = {};
+  if (!isLoneVariable(fillValues)) {
+    fillValues.forEach((value, index) => {
+      fillCriteria[`value_${index}`] = isVariable(value)
+        ? { variable_placeholder: value }
+        : { quoted_text: value };
+    });
+  }
   const intent = await ask(
     ctx,
     "intent",
     { instruction: deps.instruction, variables: Object.keys(deps.variables ?? {}) },
     {
-      ...(fillValues.length > 0 && !isLoneVariable(fillValues)
+      ...(Object.keys(fillCriteria).length > 0
         ? {
             fill_value: {
               type: "choice" as const,
-              instructions:
-                "Which of these is the literal text the instruction wants typed into the field? A quoted field name or label is NOT the text to type. A %variable% placeholder stands for the text to type.",
-              criteria: {
-                ...Object.fromEntries(
-                  fillValues.map((value, index) => [
-                    `value_${index}`,
-                    isVariable(value) ? { variable_placeholder: value } : { quoted_text: value },
-                  ]),
-                ),
-                [NONE]: "None of these is the text to type; the text to type is not among them",
-              },
+              instructions: FILL_VALUE_QUESTION,
+              criteria: fillCriteria,
             },
+            fill_value_match: matchQuestion(FILL_VALUE_QUESTION, fillCriteria),
           }
         : {}),
       family: {

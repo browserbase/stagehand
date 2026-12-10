@@ -1,6 +1,7 @@
 import type { Action, ActResultData, Variables } from "@browserbasehq/stagehand-protocol/types";
 import type { StagehandLogger } from "../../../logger.js";
 import type { Page } from "../../../understudy/page.js";
+import type { Decide } from "../client.js";
 import type { DecisionsConfig } from "../config.js";
 import type { AskContext, Snapshot } from "../pick.js";
 import type { DecisionsToolDeps } from "../toolAct.js";
@@ -17,6 +18,7 @@ export type DecisionsActDeps = {
   takeAction: (action: Action) => Promise<ActResultData>;
   settled?: Promise<void>;
   webmcp?: DecisionsToolDeps;
+  decide: Decide;
 };
 
 export type DecisionsActOutcome =

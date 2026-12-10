@@ -1,5 +1,13 @@
 import { choiceAnswer, type JsonValue } from "../client.js";
-import { annotate, ask, type AskContext, NONE, pickCandidate, round } from "../pick.js";
+import {
+  annotate,
+  ask,
+  type AskContext,
+  matchQuestion,
+  noMatch,
+  pickCandidate,
+  round,
+} from "../pick.js";
 import { buildView, type OutlineNode, textOf } from "../tree.js";
 import { usableCandidates } from "./leaves.js";
 import type { Leaf, ListPlan } from "./plan.js";
@@ -61,16 +69,12 @@ export async function pickGroup(
     `list:${label}:group`,
     { instruction: ctx.instruction },
     {
-      strict: {
-        type: "choice",
-        instructions: question,
-        criteria: { ...criteria, [NONE]: "None of these groups is that list" },
-      },
+      match: matchQuestion(question, criteria),
       best: { type: "choice", instructions: question, criteria },
     },
   );
   const best = choiceAnswer(response, "best");
-  const none = round(choiceAnswer(response, "strict").probabilities[NONE] ?? 0);
+  const none = noMatch(response);
   const [leader = 0, second = 0] = Object.values(best.probabilities).sort((a, b) => b - a);
   const accepted =
     (best.confidence >= ctx.threshold && none <= 0.9) ||

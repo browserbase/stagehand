@@ -18,6 +18,7 @@ import * as cacheService from "../services/cacheService.js";
 import * as extractService from "../services/extractService.js";
 import { buildGatewayContext } from "../llm/gatewayClient.js";
 import { decisionDrivers, llmDrivers, type Drivers } from "../services/drivers/index.js";
+import { providerLimits } from "../services/decisions/client.js";
 import * as observeService from "../services/observeService.js";
 
 export type StagehandControllerOptions = {
@@ -169,12 +170,18 @@ export function createStagehandController(
       extract: "stagehand.experimental_decisions_extract",
     },
     (initParams, method) => {
-      if (!initParams.experimentalDecisions) {
+      const { experimentalDecisions, decisionModel } = initParams;
+      if (!experimentalDecisions || !decisionModel) {
         throw new Error(
-          `stagehand.experimentalDecisions.${method}() needs experimentalDecisions to be configured when Stagehand is created`,
+          `stagehand.experimentalDecisions.${method}() needs experimentalDecisions and decisionModel to be configured when Stagehand is created`,
         );
       }
-      return decisionDrivers(initParams.experimentalDecisions);
+      return decisionDrivers(experimentalDecisions, {
+        decide: (input, progress, signal) => runtime.decide(input, progress, signal),
+        ...("source" in decisionModel
+          ? decisionModel.limits
+          : providerLimits(decisionModel.modelName)),
+      });
     },
   );
 

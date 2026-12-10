@@ -1,6 +1,6 @@
 import { matchOption } from "../../args.js";
 import { choiceAnswer } from "../../client.js";
-import { annotate, ask, NONE, pickTarget } from "../../pick.js";
+import { annotate, ask, matchQuestion, noMatch, pickTarget } from "../../pick.js";
 import { nativeSelectOptions, selectedNativeOptions } from "../../tree.js";
 import { chooseFromAppeared, EDITABLE_ROLES } from "../choices.js";
 import { fallback, merge } from "../outcomes.js";
@@ -14,6 +14,9 @@ const LEAF_CHOICE_ROLES =
 const SELF_CONTAINED_CHOICE = /\b(gridcell|cell|link|image|img|listitem)\b/i;
 
 const MAX_NATIVE_OPTIONS = 254;
+
+const OPTION_QUESTION =
+  "Which option does the instruction ask to choose? A quoted dropdown name or placeholder is NOT the option to choose.";
 
 export async function runSelect(ctx: PipelineContext): Promise<DecisionsActOutcome> {
   const snap = await snapshot(ctx.deps);
@@ -34,27 +37,22 @@ export async function runSelect(ctx: PipelineContext): Promise<DecisionsActOutco
     let option = matchOption(options, ctx.instruction, target.name);
     if (!option) {
       if (options.length > MAX_NATIVE_OPTIONS) return fallback("select_too_many_options");
+      const criteria = Object.fromEntries(
+        options.map((candidate, index) => [`option_${index}`, candidate]),
+      );
       const response = await ask(
         ctx,
         "argument",
         { instruction: ctx.instruction },
         {
-          option: {
-            type: "choice",
-            instructions:
-              "Which option does the instruction ask to choose? A quoted dropdown name or placeholder is NOT the option to choose.",
-            criteria: {
-              ...Object.fromEntries(
-                options.map((candidate, index) => [`option_${index}`, candidate]),
-              ),
-              [NONE]: "None of these options matches the instruction",
-            },
-          },
+          option: { type: "choice", instructions: OPTION_QUESTION, criteria },
+          option_match: matchQuestion(OPTION_QUESTION, criteria),
         },
       );
       const answer = choiceAnswer(response, "option");
-      annotate(ctx.trace, { choice: answer.choice, confidence: answer.confidence });
-      if (answer.choice === NONE || answer.confidence < ctx.threshold) {
+      const none = noMatch(response, "option_match");
+      annotate(ctx.trace, { choice: answer.choice, confidence: answer.confidence, none });
+      if (1 - none < ctx.threshold || answer.confidence < ctx.threshold) {
         return fallback(`select_option_low_confidence:${answer.choice}@${answer.confidence}`);
       }
       option = options[Number(answer.choice.slice("option_".length))]!;

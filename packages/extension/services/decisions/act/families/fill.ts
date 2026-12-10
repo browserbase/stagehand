@@ -1,6 +1,6 @@
 import { isLoneVariable, quotedStrings, substituteVariables } from "../../args.js";
 import { choiceAnswer, type DecisionResponse } from "../../client.js";
-import { NONE, pickTarget, type Snapshot, type TargetResult } from "../../pick.js";
+import { NO_MATCH, noMatch, pickTarget, type Snapshot, type TargetResult } from "../../pick.js";
 import { chooseFromAppeared } from "../choices.js";
 import { fallback, isDetached, merge } from "../outcomes.js";
 import { describeLine, selectorFor, snapshot } from "../page.js";
@@ -18,15 +18,17 @@ export async function runFill(
     value = values[0];
   } else if (values.length > 0) {
     const answer = choiceAnswer(intent, "fill_value");
+    const none = noMatch(intent, "fill_value_match");
     ctx.trace.push({
       node: "fill_value",
       ms: 0,
       choice: answer.choice,
       confidence: answer.confidence,
+      none,
     });
-    if (answer.choice !== NONE && answer.confidence >= ctx.threshold) {
+    if (1 - none >= ctx.threshold && answer.confidence >= ctx.threshold) {
       value = values[Number(answer.choice.slice("value_".length))];
-    } else if (answer.choice !== NONE) {
+    } else if (none <= NO_MATCH) {
       return fallback(`fill_value_unsure:${answer.choice}@${answer.confidence}`);
     }
   }

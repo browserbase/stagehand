@@ -1,6 +1,4 @@
-import type { DecisionModelConfig } from "./client.js";
-
-export type DecisionsConfig = DecisionModelConfig & {
+export type DecisionsConfig = {
   actConfidence?: number;
   verify?: "off" | "checks" | "full";
   llmFallback?: boolean;
