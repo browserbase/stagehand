@@ -20,9 +20,11 @@ import {
 } from "./args.js";
 import { blockingSignal, readPageState } from "./pageState.js";
 import {
-  NONE,
+  NO_MATCH,
   annotate,
   ask,
+  matchQuestion,
+  noMatch,
   pickTarget,
   type AskContext,
   type Snapshot,
@@ -44,13 +46,14 @@ import {
 import {
   choiceAnswer,
   noulAnswer,
-  type DecisionModelConfig,
+  type Decide,
   type DecisionResponse,
-} from "./typesafeClient.js";
+  type JsonValue,
+} from "./client.js";
 
 export { fillValueCandidates, parseKey, parsePercent } from "./args.js";
 
-export type DecisionsConfig = DecisionModelConfig & {
+export type DecisionsConfig = {
   actConfidence?: number;
   verify?: "off" | "checks" | "full";
   llmFallback?: boolean;
@@ -68,6 +71,7 @@ export type DecisionsActDeps = {
   variables?: Variables;
   snapshotOptions: Parameters<Page["captureSnapshot"]>[0];
   ensureTimeRemaining: () => void;
+  decide: Decide;
   openPageCount?: () => number;
   extractText?: (instruction: string) => Promise<string | null>;
   takeAction: (action: Action) => Promise<ActResultData>;
@@ -96,6 +100,10 @@ type PipelineContext = AskContext & {
   performed: ActResultData["actions"];
 };
 
+const FILL_VALUE_QUESTION =
+  "Which of these is the literal text the instruction wants typed into the field? A quoted field name or label is NOT the text to type. A %variable% placeholder stands for the text to type.";
+const OPTION_QUESTION =
+  "Which option does the instruction ask to choose? A quoted dropdown name or placeholder is NOT the option to choose.";
 const DEFAULT_ACT_CONFIDENCE = 0.7;
 const NOT_AN_ACTION_CONFIDENCE = 0.9;
 const DIFF_BUDGET = 6000;
@@ -207,6 +215,7 @@ async function decideAndAct(
 
   const ctx: PipelineContext = {
     config,
+    decide: deps.decide,
     deps,
     trace,
     instruction: deps.instruction,
@@ -218,27 +227,27 @@ async function decideAndAct(
   };
 
   const fillValues = fillValueCandidates(deps.instruction, deps.variables);
+  const fillCriteria: Record<string, JsonValue> = {};
+  if (!isLoneVariable(fillValues)) {
+    fillValues.forEach((value, index) => {
+      fillCriteria[`value_${index}`] = isVariable(value)
+        ? { variable_placeholder: value }
+        : { quoted_text: value };
+    });
+  }
   const intent = await ask(
     ctx,
     "intent",
     { instruction: deps.instruction, variables: Object.keys(deps.variables ?? {}) },
     {
-      ...(fillValues.length > 0 && !isLoneVariable(fillValues)
+      ...(Object.keys(fillCriteria).length > 0
         ? {
             fill_value: {
               type: "choice" as const,
-              instructions:
-                "Which of these is the literal text the instruction wants typed into the field? A quoted field name or label is NOT the text to type. A %variable% placeholder stands for the text to type.",
-              criteria: {
-                ...Object.fromEntries(
-                  fillValues.map((value, index) => [
-                    `value_${index}`,
-                    isVariable(value) ? { variable_placeholder: value } : { quoted_text: value },
-                  ]),
-                ),
-                [NONE]: "None of these is the text to type; the text to type is not among them",
-              },
+              instructions: FILL_VALUE_QUESTION,
+              criteria: fillCriteria,
             },
+            fill_value_match: matchQuestion(FILL_VALUE_QUESTION, fillCriteria),
           }
         : {}),
       family: {
@@ -510,15 +519,17 @@ async function runFill(
     value = values[0];
   } else if (values.length > 0) {
     const answer = choiceAnswer(intent, "fill_value");
+    const none = noMatch(intent, "fill_value_match");
     ctx.trace.push({
       node: "fill_value",
       ms: 0,
       choice: answer.choice,
       confidence: answer.confidence,
+      none,
     });
-    if (answer.choice !== NONE && answer.confidence >= ctx.threshold) {
+    if (1 - none >= ctx.threshold && answer.confidence >= ctx.threshold) {
       value = values[Number(answer.choice.slice("value_".length))];
-    } else if (answer.choice !== NONE) {
+    } else if (none <= NO_MATCH) {
       return fallback(`fill_value_unsure:${answer.choice}@${answer.confidence}`);
     }
   }
@@ -617,27 +628,22 @@ async function runSelect(ctx: PipelineContext): Promise<DecisionsActOutcome> {
     let option = matchOption(options, ctx.instruction, target.name);
     if (!option) {
       if (options.length > MAX_NATIVE_OPTIONS) return fallback("select_too_many_options");
+      const criteria = Object.fromEntries(
+        options.map((candidate, index) => [`option_${index}`, candidate]),
+      );
       const response = await ask(
         ctx,
         "argument",
         { instruction: ctx.instruction },
         {
-          option: {
-            type: "choice",
-            instructions:
-              "Which option does the instruction ask to choose? A quoted dropdown name or placeholder is NOT the option to choose.",
-            criteria: {
-              ...Object.fromEntries(
-                options.map((candidate, index) => [`option_${index}`, candidate]),
-              ),
-              [NONE]: "None of these options matches the instruction",
-            },
-          },
+          option: { type: "choice", instructions: OPTION_QUESTION, criteria },
+          option_match: matchQuestion(OPTION_QUESTION, criteria),
         },
       );
       const answer = choiceAnswer(response, "option");
-      annotate(ctx.trace, { choice: answer.choice, confidence: answer.confidence });
-      if (answer.choice === NONE || answer.confidence < ctx.threshold) {
+      const none = noMatch(response, "option_match");
+      annotate(ctx.trace, { choice: answer.choice, confidence: answer.confidence, none });
+      if (1 - none < ctx.threshold || answer.confidence < ctx.threshold) {
         return fallback(`select_option_low_confidence:${answer.choice}@${answer.confidence}`);
       }
       option = options[Number(answer.choice.slice("option_".length))]!;

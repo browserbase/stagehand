@@ -1308,21 +1308,9 @@
           "$ref": "#/$defs/Caching"
         },
         "experimental_decisions": {
-          "description": "Experimental: resolve act() through TypeSafe Jev decisions before falling back to the LLM pipeline",
+          "description": "Experimental: resolve act() through the configured decisionModel before falling back to the LLM pipeline",
           "type": "object",
           "properties": {
-            "api_key": {
-              "type": "string",
-              "minLength": 1
-            },
-            "model": {
-              "type": "string",
-              "minLength": 1
-            },
-            "api_url": {
-              "type": "string",
-              "pattern": "^https:\\/\\/[^\\s?#]+$"
-            },
             "enabled": {
               "type": "boolean"
             },
@@ -1351,7 +1339,6 @@
               "type": "boolean"
             }
           },
-          "required": ["api_key"],
           "additionalProperties": false
         }
       },

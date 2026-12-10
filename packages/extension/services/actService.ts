@@ -32,11 +32,13 @@ import {
   type DecisionsActOutcome,
 } from "./decisions/pipeline.js";
 import { redactor } from "./decisions/args.js";
+import { decideThrough, type DecisionPort } from "./decisions/client.js";
 import { focusOutline, parseOutline } from "./decisions/tree.js";
 import * as llmService from "./llmService.js";
 import { disabledCacheMetadata, zeroStagehandResultUsage } from "./resultUsage.js";
 
 const FOCUS_MIN_TREE_CHARS = 120_000;
+const DECISIONS_SOURCE = "stagehand.experimentalDecisions";
 
 type ActInferenceResponse = Awaited<ReturnType<typeof inference.act>>;
 type ActInferenceElement = NonNullable<ActInferenceResponse["element"]>;
@@ -68,6 +70,7 @@ type ActServiceOptions = {
   gateway?: GatewayContext;
   progress?: Progress;
   decisions?: DecisionsConfig;
+  decisionPort?: DecisionPort;
   openPageCount?: () => number;
 };
 
@@ -91,6 +94,7 @@ async function actWithProgress(
     cache,
     gateway,
     decisions,
+    decisionPort,
     openPageCount,
   }: ActServiceOptions,
   progress: Progress,
@@ -184,7 +188,7 @@ async function actWithProgress(
   });
 
   async function runActPipeline(): Promise<ActResult> {
-    if (decisions && decisions.enabled !== false) {
+    if (decisions && decisions.enabled !== false && decisionPort) {
       actPath = "decisions";
       const outcome = await runDecisionsAct(decisions, {
         page,
@@ -193,6 +197,7 @@ async function actWithProgress(
         variables,
         snapshotOptions,
         ensureTimeRemaining: () => progress.throwIfStopped(),
+        decide: decideThrough(decisionPort, progress, DECISIONS_SOURCE),
         openPageCount,
         extractText: async (text) => {
           const response = await inference.actTextArgument({
