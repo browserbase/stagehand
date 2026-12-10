@@ -1414,6 +1414,11 @@
         "model_name": {
           "example": "openai/gpt-6-luna",
           "$ref": "#/$defs/DecisionModelName"
+        },
+        "account_id": {
+          "description": "Cloudflare account id; required for cloudflare/ models",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
         }
       },
       "required": ["model_name"],
@@ -1435,6 +1440,14 @@
       "type": "string",
       "pattern": "^typesafe-ai\\/\\S+$"
     },
+    "PerplexityModelName": {
+      "type": "string",
+      "pattern": "^perplexity\\/\\S+$"
+    },
+    "CloudflareModelName": {
+      "type": "string",
+      "pattern": "^cloudflare\\/\\S+$"
+    },
     "DecisionModelName": {
       "anyOf": [
         {
@@ -1448,6 +1461,12 @@
         },
         {
           "$ref": "#/$defs/TypeSafeAiModelName"
+        },
+        {
+          "$ref": "#/$defs/PerplexityModelName"
+        },
+        {
+          "$ref": "#/$defs/CloudflareModelName"
         }
       ],
       "description": "A decision model name with a supported provider prefix"
@@ -1612,28 +1631,6 @@
     "ExperimentalDecisionsConfig": {
       "type": "object",
       "properties": {
-        "provider": {
-          "description": "Decision-model provider: TypeSafe Jev (default), Cloudflare Clef, Perplexity Decider, or OpenAI's Decisions API",
-          "type": "string",
-          "enum": ["typesafe", "cloudflare", "perplexity", "openai"]
-        },
-        "api_key": {
-          "type": "string",
-          "minLength": 1
-        },
-        "model": {
-          "type": "string",
-          "minLength": 1
-        },
-        "api_url": {
-          "type": "string",
-          "pattern": "^https:\\/\\/[^\\s?#]+$"
-        },
-        "account_id": {
-          "description": "Cloudflare account id; required for provider \"cloudflare\" unless the API URL names the account",
-          "type": "string",
-          "pattern": "^[A-Za-z0-9_-]{1,64}$"
-        },
         "retry_no_effect": {
           "type": "boolean"
         },
@@ -1672,9 +1669,8 @@
           "type": "boolean"
         }
       },
-      "required": ["api_key"],
       "additionalProperties": false,
-      "description": "Experimental: configures stagehand.experimentalDecisions, whose act(), observe() and extract() are resolved by a decision model (typed questions answered with probabilities) and fall back to the LLM pipeline when it is not confident"
+      "description": "Experimental: enables stagehand.experimentalDecisions, whose act(), observe() and extract() are resolved by the configured decisionModel (typed questions answered with probabilities) and fall back to the LLM pipeline when it is not confident"
     },
     "StagehandInitResult": {
       "type": "object",

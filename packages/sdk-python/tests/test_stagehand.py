@@ -1471,11 +1471,6 @@ async def test_create_forwards_experimental_decisions_to_init_params(
     _install_rpc_client(monkeypatch, recording)
     browser, _ = _browser_handle()
     experimental_decisions: ExperimentalDecisionsConfig = {
-        "provider": "cloudflare",
-        "api_key": "decisions-key",
-        "model": "clef-1",
-        "api_url": "https://decisions.example/v1",
-        "account_id": "account-1",
         "act_confidence": 0.8,
         "verify": "checks",
         "llm_fallback": False,
@@ -1504,7 +1499,7 @@ async def test_create_omits_unset_experimental_decisions_and_rejects_invalid_con
     with pytest.raises(ValueError, match="experimental_decisions"):
         await Stagehand.create(
             browser=browser,
-            experimental_decisions=cast(ExperimentalDecisionsConfig, {"provider": "typesafe"}),
+            experimental_decisions=cast(ExperimentalDecisionsConfig, {"api_key": "key"}),
         )
     assert recording.calls == []
 
@@ -1554,7 +1549,7 @@ async def test_experimental_decisions_routes_ai_methods_like_stagehand(
     browser, _ = _browser_handle()
     stagehand = await Stagehand.create(
         browser=browser,
-        experimental_decisions={"api_key": "decisions-key"},
+        experimental_decisions={},
     )
     decisions = stagehand.experimental_decisions
     page = Page(cast(RPCClient, recording), PageRef(page_id="explicit-page"))

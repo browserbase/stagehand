@@ -161,7 +161,7 @@
         "model_name": "cerebras/some-model"
       },
       {
-        "model_name": "perplexity/pplx-decider-latest"
+        "model_name": "cloudflare/"
       },
       {
         "model_name": "openai/gpt-6-luna",

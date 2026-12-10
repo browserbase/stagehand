@@ -23,14 +23,13 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("stagehand.experimentalDecisions routing", () => {
   it("gives the decision config only to the namespace methods", async () => {
-    const { router, services, close } = await setup({ apiKey: "decision-key", tools: true });
+    const { router, services, close } = await setup({ tools: true });
 
     await router.handle(call("stagehand.experimental_decisions_act", { instruction: "click it" }));
     await router.handle(call("stagehand.experimental_decisions_observe", { instruction: "find" }));
     await router.handle(call("stagehand.experimental_decisions_extract", { instruction: "get" }));
 
     const asked = {
-      apiKey: "decision-key",
       tools: true,
       enabled: true,
       observe: true,
@@ -43,7 +42,7 @@ describe("stagehand.experimentalDecisions routing", () => {
   });
 
   it("keeps the plain methods on the LLM path when a decision config exists", async () => {
-    const { router, services, close } = await setup({ apiKey: "decision-key", tools: true });
+    const { router, services, close } = await setup({ tools: true });
 
     await router.handle(call("stagehand.act", { instruction: "click it" }));
     await router.handle(call("stagehand.observe", { instruction: "find" }));
@@ -56,7 +55,7 @@ describe("stagehand.experimentalDecisions routing", () => {
   });
 
   it("honours the configured extract mode", async () => {
-    const { router, services, close } = await setup({ apiKey: "decision-key", extract: "judge" });
+    const { router, services, close } = await setup({ extract: "judge" });
 
     await router.handle(call("stagehand.experimental_decisions_extract", { instruction: "get" }));
 
@@ -73,7 +72,7 @@ describe("stagehand.experimentalDecisions routing", () => {
           call(`stagehand.experimental_decisions_${operation}`, { instruction: "do it" }),
         ),
       ).rejects.toThrow(
-        `stagehand.experimentalDecisions.${operation}() needs experimentalDecisions to be configured when Stagehand is created`,
+        `stagehand.experimentalDecisions.${operation}() needs experimentalDecisions and decisionModel to be configured when Stagehand is created`,
       );
     }
     expect(services.act).not.toHaveBeenCalled();
@@ -88,7 +87,7 @@ describe("stagehand.experimentalDecisions routing", () => {
   });
 
   it("records usage under the same metric names as the plain methods", async () => {
-    const { router, runtime, close } = await setup({ apiKey: "decision-key" });
+    const { router, runtime, close } = await setup({});
     const record = vi.spyOn(runtime.metrics, "record");
 
     await router.handle(call("stagehand.experimental_decisions_act", { instruction: "click it" }));
@@ -138,7 +137,12 @@ async function setup(experimentalDecisions: StagehandInitParams["experimentalDec
     browserCdpUrl: "ws://127.0.0.1:9222/devtools/browser/session",
     logLevel: "info",
     model: { modelName: "openai/gpt-5.4-mini", apiKey: "test" },
-    ...(experimentalDecisions ? { experimentalDecisions } : {}),
+    ...(experimentalDecisions
+      ? {
+          experimentalDecisions,
+          decisionModel: { modelName: "typesafe-ai/jev-latest", apiKey: "decision-key" },
+        }
+      : {}),
   });
   vi.spyOn(runtime, "resolveUnderstudyPage").mockReturnValue({} as Page);
   vi.spyOn(runtime, "resolvePage").mockReturnValue({} as ReturnType<typeof runtime.resolvePage>);

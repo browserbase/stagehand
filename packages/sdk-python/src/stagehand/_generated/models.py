@@ -548,6 +548,10 @@ class ClientModelReference(WireModel):
     source: Literal["client"]
 
 
+class CloudflareModelName(RootModel[StrictStr]):
+    root: Annotated[StrictStr, Field(pattern="^cloudflare\\/\\S+$")]
+
+
 class ContextAddCookiesParams(WireModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -772,6 +776,10 @@ class DecisionModelConfig(WireModel):
     """Custom headers sent with every request to the model provider"""
     model_name: Annotated[DecisionModelName, Field(examples=["openai/gpt-6-luna"])]
     """Example: 'openai/gpt-6-luna'"""
+    account_id: Annotated[Optional[StrictStr], Field(pattern="^[A-Za-z0-9_-]{1,64}$")] = (
+        None
+    )
+    """Cloudflare account id; required for cloudflare/ models"""
 
 
 class DecisionModelLimits(DecisionOptionsValidation):
@@ -918,23 +926,12 @@ class EmptyParams(WireModel):
 
 
 class ExperimentalDecisionsConfig(WireModel):
-    """Experimental: configures stagehand.experimentalDecisions, whose act(), observe() and extract() are resolved by a decision model (typed questions answered with probabilities) and fall back to the LLM pipeline when it is not confident"""
+    """Experimental: enables stagehand.experimentalDecisions, whose act(), observe() and extract() are resolved by the configured decisionModel (typed questions answered with probabilities) and fall back to the LLM pipeline when it is not confident"""
 
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
     )
-    provider: Optional[Provider] = None
-    """Decision-model provider: TypeSafe Jev (default), Cloudflare Clef, Perplexity Decider, or OpenAI's Decisions API"""
-    api_key: Annotated[StrictStr, Field(min_length=1)]
-    model: Annotated[Optional[StrictStr], Field(min_length=1)] = None
-    api_url: Annotated[Optional[StrictStr], Field(pattern="^https:\\/\\/[^\\s?#]+$")] = (
-        None
-    )
-    account_id: Annotated[Optional[StrictStr], Field(pattern="^[A-Za-z0-9_-]{1,64}$")] = (
-        None
-    )
-    """Cloudflare account id; required for provider "cloudflare" unless the API URL names the account"""
     retry_no_effect: Optional[StrictBool] = None
     focus_fallback: Optional[StrictBool] = None
     cache_check: Optional[StrictBool] = None
@@ -2879,6 +2876,10 @@ class PageWebMCPToolsResult(WireModel):
     tools: list[WebMCPToolDescriptor]
 
 
+class PerplexityModelName(RootModel[StrictStr]):
+    root: Annotated[StrictStr, Field(pattern="^perplexity\\/\\S+$")]
+
+
 class Polling(RootModel[StrictFloat]):
     root: Annotated[StrictFloat, Field(gt=0.0, le=2147483647.0)]
 
@@ -2904,17 +2905,6 @@ class PromptLocatorQuery(PromptLocatorQueryValidation):
     )
     value: Annotated[StrictStr, Field(pattern="\\S")]
     prefix: Optional[LocatorChain] = None
-
-
-class Provider(StrEnum):
-    """
-    Decision-model provider: TypeSafe Jev (default), Cloudflare Clef, Perplexity Decider, or OpenAI's Decisions API
-    """
-
-    typesafe = "typesafe"
-    cloudflare = "cloudflare"
-    perplexity = "perplexity"
-    openai = "openai"
 
 
 class ProxyConfig(RootModel[Union[BrowserbaseProxyConfig, ExternalProxyConfig]]):
@@ -3269,9 +3259,9 @@ class TypeSafeAiModelName(RootModel[StrictStr]):
 
 
 class DecisionModelName(
-    RootModel[Union[OpenAIModelName, GoogleModelName, AnthropicModelName, TypeSafeAiModelName]]
+    RootModel[Union[OpenAIModelName, GoogleModelName, AnthropicModelName, TypeSafeAiModelName, PerplexityModelName, CloudflareModelName]]
 ):
-    root: Union[OpenAIModelName, GoogleModelName, AnthropicModelName, TypeSafeAiModelName]
+    root: Union[OpenAIModelName, GoogleModelName, AnthropicModelName, TypeSafeAiModelName, PerplexityModelName, CloudflareModelName]
     """A decision model name with a supported provider prefix"""
 
 

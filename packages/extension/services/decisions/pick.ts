@@ -12,8 +12,9 @@ import {
 import {
   choiceAnswer,
   noulAnswer,
-  decide,
-  type DecisionModelConfig,
+  DecisionRequestError,
+  type Decide,
+  type DecisionAnswer,
   type DecisionQuestion,
   type DecisionResponse,
   type JsonValue,
@@ -28,7 +29,7 @@ export type Snapshot = {
 };
 
 export type AskContext = {
-  config: DecisionModelConfig;
+  decide: Decide;
   instruction: string;
   trace: TraceEntry[];
   threshold: number;
@@ -58,7 +59,8 @@ export type TargetResult = {
 };
 
 export const NONE = "none_match";
-const NONE_DESCRIPTION = "None of these elements matches the instruction";
+/** Above this, nothing offered fits. The prompt locator on main uses the same line, untuned. */
+export const NO_MATCH = 0.5;
 const NONE_VETO = 0.9;
 const SHARD_SIZE = 254;
 const FINALISTS_PER_SHARD = 3;
@@ -66,11 +68,9 @@ const SHARD_CHAR_BUDGET = 60_000;
 const MAX_SHARDS = 8;
 const PRUNE_ABOVE = 40;
 const PRUNE_KEEP = 30;
-const NONE_UNEASY = 0.5;
 const CREDIBLE_TOP = 0.5;
 const SURE_ENOUGH = 0.5;
 const NONE_CERTAIN = 0.1;
-const HELD_NONE_MAX = 0.7;
 const CLEAR_LEADER = 0.6;
 const LEADER_RATIO = 2.5;
 
@@ -85,14 +85,47 @@ export async function ask(
     state = redactDeep(state, ctx.redact);
     questions = redactDeep(questions, ctx.redact);
   }
-  const response = await decide(ctx.config, state, questions);
+  const settled: Record<string, DecisionAnswer> = {};
+  const open: Record<string, DecisionQuestion> = {};
+  for (const [key, question] of Object.entries(questions)) {
+    const options = question.type === "choice" ? Object.keys(question.criteria) : undefined;
+    if (options?.length === 0) throw new DecisionRequestError(`Question "${key}" has no options`);
+    if (options?.length === 1) {
+      const only = options[0]!;
+      settled[key] = { type: "choice", choice: only, probabilities: { [only]: 1 }, confidence: 1 };
+    } else open[key] = question;
+  }
+  const asked =
+    Object.keys(open).length > 0
+      ? await ctx.decide(state, open)
+      : { model: "", answers: {}, usage: { inputTokens: 0, outputTokens: 0 }, durationMs: 0 };
+  const response = { ...asked, answers: { ...settled, ...asked.answers } };
   ctx.trace.push({
     node,
     ms: response.durationMs,
     questions: Object.keys(questions).length,
     inputTokens: response.usage.inputTokens,
+    distributions: Object.values(response.answers).filter(
+      (answer) => answer.type === "choice" && Object.keys(answer.probabilities).length > 1,
+    ).length,
   });
   return response;
+}
+
+/** The yes/no asked next to a pick: the choice says which option, this says whether any fits. */
+export function matchQuestion(
+  question: JsonValue,
+  options: Record<string, JsonValue>,
+): DecisionQuestion {
+  return {
+    type: "noul",
+    instructions: { question: "Does at least one of these options fit?", asked: question, options },
+  };
+}
+
+/** How sure the model is that nothing offered fits. */
+export function noMatch(response: DecisionResponse, key = "match"): number {
+  return round(1 - noulAnswer(response, key).noul);
 }
 
 export function annotate(trace: TraceEntry[], data: TraceEntry): void {
@@ -110,20 +143,17 @@ export async function pickTarget(
 ): Promise<TargetResult> {
   let reason = "no_candidates";
   let ranked: TargetResult["ranked"] = [];
-  let held: Pick | undefined;
+  let doubted: string | undefined;
   let lastNone = 1;
   const seen = new Set<string>();
   const result = (pick: Pick | undefined): TargetResult => {
-    const usable = held && held.none <= HELD_NONE_MAX ? held : undefined;
-    const chosen = pick ?? usable;
-    const shortlist = chosen?.ranked ?? ranked;
-    const why = held && !usable && !pick ? `held_unusable:none=${held.none}` : reason;
+    const shortlist = pick?.ranked ?? ranked;
     return {
-      ...(chosen?.picked ? { target: chosen.picked } : {}),
-      reason: chosen?.picked ? "" : why,
+      ...(pick?.picked ? { target: pick.picked } : {}),
+      reason: pick?.picked ? "" : (doubted ?? reason),
       ranked: shortlist,
       credible: (shortlist[0]?.p ?? 0) >= CREDIBLE_TOP,
-      none: chosen ? chosen.none : lastNone,
+      none: pick ? pick.none : lastNone,
     };
   };
 
@@ -144,8 +174,7 @@ export async function pickTarget(
           exact,
           instructions,
         );
-        if (confirm.picked && confirm.accepted && confirm.none <= NONE_UNEASY)
-          return result(confirm);
+        if (confirm.picked && confirm.accepted && confirm.none <= NO_MATCH) return result(confirm);
       }
     }
     await ctx.prepare?.(candidates);
@@ -168,12 +197,13 @@ export async function pickTarget(
       lastNone = pick.none;
       if (pick.ranked.length > 0) ranked = pick.ranked;
       if (pick.picked && pick.accepted) {
-        if (pick.none <= NONE_UNEASY) return result(pick);
-        if (!held || pick.best - pick.none > held.best - held.none) held = pick;
+        if (pick.none <= NO_MATCH) return result(pick);
+        // A pick the match answer doubts is not used; the next view may hold the real target.
+        doubted ??= `doubted:${kind}:${pick.choice}@best=${pick.best},none=${pick.none}`;
         break;
       }
       reason = `${kind}:${pick.choice}@best=${pick.best},none=${pick.none}`;
-      if (pick.picked && pick.none < NONE_UNEASY) return result(undefined);
+      if (pick.picked && pick.none < NO_MATCH) return result(undefined);
     }
   }
   return result(undefined);
@@ -201,9 +231,11 @@ export async function pickCandidate(
   });
 
   let finalists = candidates;
+  const shardSize = Math.max(1, Math.min(SHARD_SIZE, (ctx.decide.maxChoices ?? Infinity) - 1));
   const shards = shardByBudget(
     candidates,
     (candidate) => JSON.stringify(describe(candidate)).length,
+    shardSize,
   );
   if (shards.length > (allowShards ? MAX_SHARDS : 1)) {
     ctx.trace.push({
@@ -221,10 +253,7 @@ export async function pickCandidate(
           shard: {
             type: "choice",
             instructions,
-            criteria: {
-              ...Object.fromEntries(shard.map((option) => [option.id, describe(option)])),
-              [NONE]: NONE_DESCRIPTION,
-            },
+            criteria: Object.fromEntries(shard.map((option) => [option.id, describe(option)])),
           },
         }),
       ),
@@ -232,13 +261,13 @@ export async function pickCandidate(
     finalists = responses
       .flatMap((response) =>
         Object.entries(choiceAnswer(response, "shard").probabilities)
-          .filter(([id, probability]) => id !== NONE && probability >= 0.02)
+          .filter(([, probability]) => probability >= 0.02)
           .sort((a, b) => b[1] - a[1])
           .slice(0, FINALISTS_PER_SHARD)
           .map(([id]) => byId.get(id))
           .filter((candidate): candidate is OutlineNode => candidate !== undefined),
       )
-      .slice(0, SHARD_SIZE);
+      .slice(0, shardSize);
     ctx.trace.push({
       node: `${node}:finalists`,
       ms: 0,
@@ -252,11 +281,7 @@ export async function pickCandidate(
   const criteria = Object.fromEntries(finalists.map((option) => [option.id, describe(option)]));
   const single = finalists.length === 1;
   const response = await ask(ctx, node, state, {
-    strict: {
-      type: "choice",
-      instructions,
-      criteria: { ...criteria, [NONE]: NONE_DESCRIPTION },
-    },
+    match: matchQuestion(instructions, criteria),
     best: single
       ? {
           type: "noul",
@@ -275,8 +300,12 @@ export async function pickCandidate(
         },
   });
 
-  const strict = choiceAnswer(response, "strict");
-  const none = round(strict.probabilities[NONE] ?? 0);
+  const none = noMatch(response);
+  // Read before the pick: a model may refuse to choose when nothing fits, and say so here.
+  if (none > NONE_VETO && !("best" in response.answers)) {
+    annotate(ctx.trace, { options: finalists.length, none, accepted: false, refused: true });
+    return { ...rejected(NONE), none };
+  }
   let choice: string;
   let best: number;
   let ranked: Pick["ranked"];
@@ -300,7 +329,7 @@ export async function pickCandidate(
   let accepted =
     (best >= ctx.threshold && none <= NONE_VETO) ||
     (best >= SURE_ENOUGH && none <= NONE_CERTAIN && clearLeader);
-  if (!accepted && none <= NONE_UNEASY && ranked.length > 1) {
+  if (!accepted && none <= NO_MATCH && ranked.length > 1) {
     const [first, second] = ranked as [Pick["ranked"][number], Pick["ranked"][number]];
     const same = (id: string) => {
       const { occurrence: _occurrence, ...rest } = describe(byId.get(id)!);
@@ -322,7 +351,6 @@ export async function pickCandidate(
     choice,
     best,
     none,
-    strict: strict.choice,
     accepted,
     runner_up: ranked[1] ? `${ranked[1].id}@${ranked[1].p}` : null,
     candidates: finalists
@@ -336,13 +364,13 @@ export async function pickCandidate(
   return { picked: byId.get(choice), accepted, best, none, choice, ranked, via: "decisions" };
 }
 
-function shardByBudget<T>(items: T[], size: (item: T) => number): T[][] {
+function shardByBudget<T>(items: T[], size: (item: T) => number, limit: number): T[][] {
   const shards: T[][] = [];
   let current: T[] = [];
   let chars = 0;
   for (const item of items) {
     const cost = size(item) + 16;
-    if (current.length > 0 && (current.length >= SHARD_SIZE || chars + cost > SHARD_CHAR_BUDGET)) {
+    if (current.length > 0 && (current.length >= limit || chars + cost > SHARD_CHAR_BUDGET)) {
       shards.push(current);
       current = [];
       chars = 0;

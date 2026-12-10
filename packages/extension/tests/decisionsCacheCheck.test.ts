@@ -1,7 +1,8 @@
 import { trace } from "@opentelemetry/api";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { StagehandLogger } from "../logger.js";
 import { checkCachedAction } from "../services/decisions/cacheCheck.js";
+import { resetDecisions, scriptDecisions, scriptedDecide } from "./decisionsTestUtils.js";
 import type { AskContext, Snapshot } from "../services/decisions/pick.js";
 import { parseOutline } from "../services/decisions/tree.js";
 
@@ -18,7 +19,7 @@ const PAGE = [
 
 function context(): AskContext {
   return {
-    config: { apiKey: "test" },
+    decide: scriptedDecide,
     instruction: "click Add to cart for the red toaster",
     trace: [],
     threshold: 0.7,
@@ -31,31 +32,14 @@ function context(): AskContext {
 }
 
 function stubNouls(values: Record<string, number>) {
-  const bodies: Array<{ state: unknown; questions: Record<string, unknown> }> = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (_url: string, init: RequestInit) => {
-      const body = JSON.parse(init.body as string);
-      bodies.push(body);
-      const answers = Object.fromEntries(
-        Object.keys(body.questions).map((key) => [
-          key,
-          { type: "noul", noul: values[key] ?? 0.02 },
-        ]),
-      );
-      return new Response(
-        JSON.stringify({
-          model: "jev-latest",
-          answers,
-          usage: { input_tokens: 5, output_tokens: 1 },
-        }),
-      );
-    }),
+  return scriptDecisions(({ questions }) =>
+    Object.fromEntries(
+      Object.keys(questions).map((key) => [key, { type: "noul", noul: values[key] ?? 0.02 }]),
+    ),
   );
-  return bodies;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => resetDecisions());
 
 describe("decisions cache check", () => {
   const snap = (tree: string, xpathMap: Record<string, string>): Snapshot => ({

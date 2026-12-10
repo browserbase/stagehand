@@ -8,7 +8,6 @@ import {
   type JsonValue,
 } from "./client.js";
 
-const NONE = "none_of_these";
 const UNSET = "unset";
 const TOOL_MIN = 0.8;
 const TOOL_NONE_MAX = 0.2;
@@ -68,7 +67,7 @@ export function toolQuestions(
 ): ToolQuestions | undefined {
   const counts = new Map<string, number>();
   for (const tool of tools) counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1);
-  const offered = tools.filter((tool) => counts.get(tool.name) === 1 && tool.name !== NONE);
+  const offered = tools.filter((tool) => counts.get(tool.name) === 1);
   if (offered.length === 0 || offered.length > MAX_TOOLS) return undefined;
 
   const criteria = Object.fromEntries(
@@ -86,13 +85,13 @@ export function toolQuestions(
   const instructions = { task: "Which tool fulfils the user's request?", request: instruction };
   const questions: Record<string, DecisionQuestion> = {
     tool_best: { type: "choice", instructions, criteria },
-    tool_strict: {
-      type: "choice",
-      instructions,
-      criteria: {
-        ...criteria,
-        [NONE]:
-          "No listed tool can do what the request asks; a different capability would be needed",
+    tool_match: {
+      type: "noul",
+      instructions: {
+        question:
+          "Can at least one of these tools do what the request asks, without a different capability being needed?",
+        request: instruction,
+        tools: criteria,
       },
     },
     tool_names_control: {
@@ -140,7 +139,7 @@ export async function readToolDecision(
   entry: TraceEntry,
 ): Promise<ToolOutcome> {
   const best = choiceAnswer(response, "tool_best");
-  const none = choiceAnswer(response, "tool_strict").probabilities[NONE] ?? 0;
+  const none = 1 - noulAnswer(response, "tool_match").noul;
   const namesControl = noulAnswer(response, "tool_names_control").noul;
   Object.assign(entry, {
     tool: best.choice,

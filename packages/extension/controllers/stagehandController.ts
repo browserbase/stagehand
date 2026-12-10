@@ -15,6 +15,7 @@ import { StagehandProtocolCompatibilityError } from "../errors.js";
 import type { StagehandRuntime } from "../runtime.js";
 import * as actService from "../services/actService.js";
 import * as cacheService from "../services/cacheService.js";
+import { providerLimits, type DecisionPort } from "../services/decisions/client.js";
 import * as extractService from "../services/extractService.js";
 import { buildGatewayContext } from "../llm/gatewayClient.js";
 import type { DecisionsConfig } from "../services/decisions/pipeline.js";
@@ -62,6 +63,18 @@ export function createStagehandController(
     return { closed: true as const };
   }
 
+  function decisionPort(
+    decisionModel: StagehandInitParams["decisionModel"],
+  ): DecisionPort | undefined {
+    if (!decisionModel) return undefined;
+    return {
+      decide: (input, progress, signal) => runtime.decide(input, progress, signal),
+      ...("source" in decisionModel
+        ? decisionModel.limits
+        : providerLimits(decisionModel.modelName)),
+    };
+  }
+
   type Via = "llm" | "decisions";
 
   function decisionsFor(via: Via, operation: string): DecisionsConfig | undefined {
@@ -69,9 +82,9 @@ export function createStagehandController(
     const configured =
       state.status === "initialized" ? state.initParams.experimentalDecisions : undefined;
     if (via === "llm") return configured ? { ...configured, enabled: false } : undefined;
-    if (!configured) {
+    if (!configured || state.status !== "initialized" || !state.initParams.decisionModel) {
       throw new Error(
-        `stagehand.experimentalDecisions.${operation}() needs experimentalDecisions to be configured when Stagehand is created`,
+        `stagehand.experimentalDecisions.${operation}() needs experimentalDecisions and decisionModel to be configured when Stagehand is created`,
       );
     }
     return { ...configured, enabled: true, observe: true, extract: configured.extract ?? "pick" };
@@ -110,6 +123,7 @@ export function createStagehandController(
         ),
         gateway,
         decisions: decisionsFor(via, "act"),
+        decisionPort: decisionPort(state.initParams.decisionModel),
         openPageCount: () => runtime.requireBrowserSession().pages().length,
       });
       runtime.metrics.record("act", result.metadata.usage);
@@ -153,6 +167,7 @@ export function createStagehandController(
         ),
         gateway,
         decisions: via === "decisions" ? decisionsFor(via, "observe") : undefined,
+        decisionPort: decisionPort(state.initParams.decisionModel),
       });
       runtime.metrics.record("observe", result.metadata.usage);
       return result;
@@ -195,6 +210,7 @@ export function createStagehandController(
         ),
         gateway,
         decisions: via === "decisions" ? decisionsFor(via, "extract") : undefined,
+        decisionPort: decisionPort(state.initParams.decisionModel),
       });
       runtime.metrics.record("extract", result.metadata.usage);
       return result;

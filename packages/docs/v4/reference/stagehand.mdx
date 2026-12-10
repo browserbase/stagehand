@@ -51,7 +51,7 @@ const stagehand = await Stagehand.create({ browser });
 
 <ParamField path="decisionModel" type="DecisionModelConfig | ClientDecisionModel" optional>
   The model that answers [prompt locator](/v4/reference/prompt-locator) questions. Pass
-  `{ modelName, apiKey?, headers? }` to have Stagehand call a
+  `{ modelName, apiKey?, headers?, accountId? }` to have Stagehand call a
   [decision model](/v4/configuration/models#decision-models) for you, or
   a client-side `{ decide, supports?, limits? }` configuration. The callback receives `DecisionRequest`
   and `DecisionContext` and returns `DecisionResult`, with one answer per question.
@@ -86,7 +86,7 @@ const stagehand = await Stagehand.create({ browser });
 </ParamField>
 
 <ParamField path="experimentalDecisions" type="ExperimentalDecisionsConfig" optional>
-  Experimental. Decision-model provider and settings for `stagehand.experimentalDecisions`. `act()`, `observe()`, and `extract()` on the instance itself never use it. See the [experimentalDecisions reference](/v4/reference/experimental-decisions).
+  Experimental. Enables `stagehand.experimentalDecisions`, which asks the model set as `decisionModel`, and holds its settings. `act()`, `observe()`, and `extract()` on the instance itself never use it. See the [experimentalDecisions reference](/v4/reference/experimental-decisions).
 </ParamField>
 
 <ParamField path="logging" type="StagehandClientLoggingConfig" optional>
@@ -950,6 +950,10 @@ stagehand = await Stagehand.create(browser=browser)
   Custom provider headers for the model named by `decision_model`. They cannot be used with a decision callback.
 </ParamField>
 
+<ParamField path="decision_model_account_id" type="str" optional>
+  Cloudflare account id for a `cloudflare/` model named by `decision_model`. It cannot be used with a decision callback.
+</ParamField>
+
 <ParamField path="telemetry" type="TelemetryConfig" optional>
   OpenTelemetry trace export configuration.
 </ParamField>
@@ -971,7 +975,7 @@ stagehand = await Stagehand.create(browser=browser)
 </ParamField>
 
 <ParamField path="experimental_decisions" type="ExperimentalDecisionsConfig" optional>
-  Experimental. Decision-model provider and settings for `stagehand.experimental_decisions`. `act()`, `observe()`, and `extract()` on the instance itself never use it. See the [experimentalDecisions reference](/v4/reference/experimental-decisions).
+  Experimental. Enables `stagehand.experimental_decisions`, which asks the model set as `decision_model`, and holds its settings. `act()`, `observe()`, and `extract()` on the instance itself never use it. See the [experimentalDecisions reference](/v4/reference/experimental-decisions).
 </ParamField>
 
 <ParamField path="logging" type="StagehandClientLoggingConfig" optional>

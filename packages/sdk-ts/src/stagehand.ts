@@ -126,7 +126,7 @@ export class Stagehand {
 
   /**
    * Experimental: act, observe and extract resolved by a decision model
-   * instead of an LLM call. Requires `experimentalDecisions` in `create()`.
+   * instead of an LLM call. Requires `experimentalDecisions` and `decisionModel` in `create()`.
    */
   get experimentalDecisions(): ExperimentalDecisions {
     this.decisions ??= new ExperimentalDecisions({
