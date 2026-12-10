@@ -17,12 +17,12 @@ export function reportMastraResult(
   result: Pick<MastraSessionResult, "status" | "stopReason" | "finalText" | "iterationError">,
 ): string {
   if (result.status === "completed") return result.finalText;
-  const reason =
-    result.stopReason ??
-    (result.iterationError instanceof Error
-      ? sanitizeErrorMessage(result.iterationError.message)
-      : "unknown");
-  const lastText = result.finalText.trim();
+  const rawReason =
+    result.stopReason?.trim() ||
+    (result.iterationError instanceof Error ? result.iterationError.message.trim() : "") ||
+    "unknown";
+  const reason = sanitizeErrorMessage(rawReason);
+  const lastText = sanitizeErrorMessage(result.finalText.trim());
   throw new Error(
     `Agent did not finish (${result.status}): ${reason}` +
       (lastText ? `\nLast agent message: ${lastText}` : ""),
