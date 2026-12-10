@@ -56,10 +56,20 @@ function sdkFacade(options: { missingPageIds?: boolean; popupOnClick?: boolean }
   const facade = new StagehandFacadeTools({
     browser: { context },
     experimentalBatch: async (
-      callback: (batch: unknown, input: unknown) => Promise<unknown>,
+      callback: string | ((batch: unknown, input: unknown) => Promise<unknown>),
       input: unknown,
       options: { page?: unknown },
-    ) => callback({ page: options.page ?? (await context.activePage()), context }, input),
+    ) => {
+      // Simulate the extension evaluating source; this test host permits code generation.
+      const execute =
+        typeof callback === "string"
+          ? (new Function(`return (${callback});`)() as (
+              batch: unknown,
+              input: unknown,
+            ) => Promise<unknown>)
+          : callback;
+      return execute({ page: options.page ?? (await context.activePage()), context }, input);
+    },
   } as unknown as Stagehand);
   const tools: CuaFacadeTools = {
     run: facade.run.bind(facade),
