@@ -79,4 +79,30 @@ describe("FrameRegistry", () => {
     expect(registry.framesForSession("session-2")).toEqual(["grandchild", "child"]);
     expect(registry.listAllFrames()).toEqual(["child", "grandchild"]);
   });
+
+  it("buffers out-of-order child navigations and replays them once the parent attaches", () => {
+    const registry = new FrameRegistry("target-1", "root");
+    const childFrame = makeFrame("child", "https://child.example/", "parent");
+
+    registry.onFrameNavigated(childFrame, "s1");
+    expect(registry.frames.has("child")).toBe(false);
+
+    registry.onFrameAttached("parent", "root", "s1");
+    expect(registry.frames.has("child")).toBe(true);
+    expect(registry.getParent("child")).toBe("parent");
+    expect(registry.frames.get("child")?.lastSeen).toEqual(childFrame);
+  });
+
+  it("bounds pending navigations at 128 entries by evicting oldest", () => {
+    const registry = new FrameRegistry("target-1", "root");
+    for (let i = 0; i < 130; i += 1) {
+      registry.onFrameNavigated(makeFrame(`child-${i}`, `https://c${i}.example/`, "missing"), "s1");
+    }
+
+    registry.onFrameAttached("missing", "root", "s1");
+    expect(registry.frames.has("child-0")).toBe(false);
+    expect(registry.frames.has("child-1")).toBe(false);
+    expect(registry.frames.has("child-2")).toBe(true);
+    expect(registry.frames.has("child-129")).toBe(true);
+  });
 });
