@@ -4,6 +4,7 @@ import { parse, registerDynamicLanguage, type SgNode } from "@ast-grep/napi";
 import { describe, expect, it } from "vitest";
 import * as ClientSchemas from "../../packages/sdk-ts/src/clientSchemas.js";
 import * as BrowserApiSchemas from "../../packages/shared/browser-api/src/schemas.js";
+import { DecisionModelLimitsSchema } from "../../packages/protocol/schemas.js";
 
 registerDynamicLanguage({ python });
 
@@ -25,6 +26,11 @@ const intentionallyUndocumentedBrowserFields = new Set([
 ]);
 
 const concepts: readonly Concept[] = [
+  {
+    name: "ClientDecisionModel",
+    typescript: ClientSchemas.ClientDecisionModelSchema,
+    python: () => pythonClassFields("client_types.py", "ClientDecisionModel"),
+  },
   {
     name: "LocalBrowserLaunchOptions",
     typescript: ClientSchemas.LocalBrowserLaunchOptionsSchema,
@@ -101,6 +107,7 @@ describe("SDK-owned schemas remain one TypeScript/Python contract", () => {
       "BrowserbaseClientOptions",
       "StagehandClientLoggingConfig",
       "StagehandClientCreateConfig",
+      "ClientDecisionModel",
     ];
     const differences: string[] = [];
 
@@ -130,6 +137,8 @@ describe("SDK-owned schemas remain one TypeScript/Python contract", () => {
       pythonMethodParameters("stagehand.py", "Stagehand", "create", [
         "model_api_key",
         "model_headers",
+        "decision_model_api_key",
+        "decision_model_headers",
       ]),
     ]);
 
@@ -250,6 +259,32 @@ describe("SDK-owned schemas remain one TypeScript/Python contract", () => {
       missing,
       "Configuration docs must mention every SDK-owned field in each language's public spelling",
     ).toEqual([]);
+  });
+
+  it("documents decision callback configuration and limits in each language", async () => {
+    const source = await readFile(new URL("configuration/models.mdx", docsSource), "utf8");
+    const capabilities = source
+      .split("### Supported questions and limits\n")[1]
+      ?.split("\n### ")[0];
+    expect(capabilities).toBeDefined();
+    const pythonFields = await Promise.all([
+      pythonClassFields("client_types.py", "ClientDecisionModel"),
+      pythonClassFields("_generated/input_types.py", "DecisionModelLimits"),
+    ]);
+    const expected = {
+      TypeScript: [
+        ...Object.keys(ClientSchemas.ClientDecisionModelSchema.shape),
+        ...Object.keys(DecisionModelLimitsSchema.shape),
+      ],
+      Python: pythonFields.flat(),
+    };
+    for (const [language, fields] of Object.entries(expected)) {
+      const section = languageSection(capabilities!, language);
+      expect(
+        fields.filter((field) => !new RegExp(`\\b${field}\\b`, "u").test(section)),
+        `${language} decision callback examples must document all configuration fields`,
+      ).toEqual([]);
+    }
   });
 });
 

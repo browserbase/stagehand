@@ -235,6 +235,81 @@ class ContextClearCookiesParams(TypedDict):
     options: NotRequired[ClearCookieOptions]
 
 
+class DecisionBooleanAnswer(TypedDict):
+    type: Literal["boolean"]
+    probability: float
+
+
+class DecisionBooleanQuestion(TypedDict):
+    instructions: str
+    type: Literal["boolean"]
+
+
+class DecisionChoiceAnswer(TypedDict):
+    type: Literal["choice"]
+    choice: str
+    probabilities: NotRequired[dict[str, float]]
+    confidence: NotRequired[float]
+
+
+class DecisionChoiceQuestion(TypedDict):
+    instructions: str
+    type: Literal["choice"]
+    criteria: dict[str, str | None]
+
+
+class DecisionModelLimits(TypedDict):
+    max_choices: NotRequired[int]
+    max_questions: NotRequired[int]
+
+
+DecisionQuestion: TypeAlias = DecisionChoiceQuestion | DecisionBooleanQuestion
+
+
+DecisionQuestionType: TypeAlias = Literal["choice", "boolean"]
+
+
+class ClientDecisionModelReference(TypedDict):
+    source: Literal["client"]
+    supports: list[DecisionQuestionType]
+    limits: NotRequired[DecisionModelLimits]
+
+
+class DecisionRefusalAnswer(TypedDict):
+    type: Literal["refusal"]
+
+
+DecisionAnswer: TypeAlias = DecisionChoiceAnswer | DecisionBooleanAnswer | DecisionRefusalAnswer
+
+
+class DecisionRequestMetadata(TypedDict):
+    source: str
+    operation: NotRequired[str]
+
+
+class DecisionTextStatePart(TypedDict):
+    type: Literal["text"]
+    text: str
+
+
+DecisionStatePart: TypeAlias = DecisionTextStatePart
+
+
+class DecisionRequestParams(TypedDict):
+    state: list[DecisionStatePart]
+    questions: dict[str, DecisionQuestion]
+    metadata: NotRequired[DecisionRequestMetadata]
+    remaining_timeout_ms: NotRequired[float]
+
+
+class DecisionUsage(TypedDict):
+    input_tokens: NotRequired[int]
+    output_tokens: NotRequired[int]
+    total_tokens: NotRequired[int]
+    reasoning_tokens: NotRequired[int]
+    cached_input_tokens: NotRequired[int]
+
+
 class DomainPolicy(TypedDict):
     allowed_domains: NotRequired[list[str]]
     blocked_domains: NotRequired[list[str]]
@@ -297,6 +372,9 @@ FieldSchema14: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema14"
 FieldSchema15: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema15"], dict[str, "FieldSchema15"]]]
 
 
+FieldSchema16: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema16"], dict[str, "FieldSchema16"]]]
+
+
 FieldSchema2: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema2"], dict[str, "FieldSchema2"]]]
 
 
@@ -331,6 +409,12 @@ FieldSchema8: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema8"],
 FieldSchema9: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema9"], dict[str, "FieldSchema9"]]]
 
 
+class DecisionRequestResult(TypedDict):
+    usage: NotRequired[DecisionUsage]
+    diagnostics: NotRequired[dict[str, FieldSchema9]]
+    answers: dict[str, DecisionAnswer]
+
+
 GoogleModelName: TypeAlias = str
 
 
@@ -352,13 +436,18 @@ class InputFilePayload(TypedDict):
 class JSONRPCErrorObject(TypedDict):
     code: int
     message: str
-    data: NotRequired[FieldSchema15]
+    data: NotRequired[FieldSchema16]
 
 
 JSONRPCRequestId: TypeAlias = int
 
 
 class BrowserbaseCancelParams(TypedDict):
+    request_id: JSONRPCRequestId
+    reason: Literal["cancelled", "timeout"]
+
+
+class DecisionCancelParams(TypedDict):
     request_id: JSONRPCRequestId
     reason: Literal["cancelled", "timeout"]
 
@@ -595,6 +684,13 @@ class LocatorFillParams1(TypedDict):
     value: str
 
 
+class LocatorHoverParams1(TypedDict):
+    page_id: str
+    selector: str
+    nth: NotRequired[int]
+    options: NotRequired[LocatorOptions]
+
+
 class LocatorParams1(TypedDict):
     page_id: str
     selector: str
@@ -761,7 +857,7 @@ class PageAddInitScriptParams(TypedDict):
     source: str
 
 
-PageCDPEventParams: TypeAlias = dict[str, FieldSchema13]
+PageCDPEventParams: TypeAlias = dict[str, FieldSchema14]
 
 
 class PageCDPEvent(TypedDict):
@@ -820,7 +916,7 @@ class PageEvaluateParams(TypedDict):
 
 
 class PageEvaluateResult(TypedDict):
-    value: FieldSchema9
+    value: FieldSchema10
 
 
 PageEventName: TypeAlias = Literal["console"]
@@ -1029,7 +1125,7 @@ class PageWaitForFunctionParams(TypedDict):
 
 
 class PageWaitForFunctionResult(TypedDict):
-    value: FieldSchema10
+    value: FieldSchema11
 
 
 class PageWaitForLoadStateParams(TypedDict):
@@ -1175,17 +1271,11 @@ class LocatorClickParams2(TypedDict):
     options: NotRequired[LocatorClickOptions]
 
 
-LocatorClickParams: TypeAlias = LocatorClickParams1 | LocatorClickParams2
-
-
 class LocatorFillParams2(TypedDict):
     chain: LocatorChain
     page_id: str
     options: NotRequired[LocatorOptions]
     value: str
-
-
-LocatorFillParams: TypeAlias = LocatorFillParams1 | LocatorFillParams2
 
 
 class LocatorHighlightParams2(TypedDict):
@@ -1195,6 +1285,12 @@ class LocatorHighlightParams2(TypedDict):
 
 
 LocatorHighlightParams: TypeAlias = LocatorHighlightParams1 | LocatorHighlightParams2
+
+
+class LocatorHoverParams2(TypedDict):
+    chain: LocatorChain
+    page_id: str
+    options: NotRequired[LocatorOptions]
 
 
 LocatorInput: TypeAlias = Locator | ChainLocator
@@ -1228,9 +1324,6 @@ class LocatorScrollToParams2(TypedDict):
     percent: float | str
 
 
-LocatorScrollToParams: TypeAlias = LocatorScrollToParams1 | LocatorScrollToParams2
-
-
 class LocatorSelectOptionParams2(TypedDict):
     chain: LocatorChain
     page_id: str
@@ -1238,16 +1331,10 @@ class LocatorSelectOptionParams2(TypedDict):
     values: str | list[str]
 
 
-LocatorSelectOptionParams: TypeAlias = LocatorSelectOptionParams1 | LocatorSelectOptionParams2
-
-
 class LocatorSendClickEventParams2(TypedDict):
     chain: LocatorChain
     page_id: str
     options: NotRequired[LocatorSendClickEventOptions]
-
-
-LocatorSendClickEventParams: TypeAlias = LocatorSendClickEventParams1 | LocatorSendClickEventParams2
 
 
 class LocatorSetInputFilesParams2(TypedDict):
@@ -1257,17 +1344,11 @@ class LocatorSetInputFilesParams2(TypedDict):
     files: list[InputFilePayload]
 
 
-LocatorSetInputFilesParams: TypeAlias = LocatorSetInputFilesParams1 | LocatorSetInputFilesParams2
-
-
 class LocatorTypeParams2(TypedDict):
     chain: LocatorChain
     page_id: str
     options: NotRequired[LocatorTypeOptions]
     text: str
-
-
-LocatorTypeParams: TypeAlias = LocatorTypeParams1 | LocatorTypeParams2
 
 
 class PageScreenshotOptions(TypedDict):
@@ -1288,6 +1369,93 @@ class PageScreenshotOptions(TypedDict):
 class PageScreenshotParams(TypedDict):
     page_id: str
     options: NotRequired[PageScreenshotOptions]
+
+
+class PromptLocatorQuery(TypedDict):
+    value: str
+    prefix: NotRequired[LocatorChain]
+
+
+class LocatorClickParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorClickOptions]
+
+
+LocatorClickParams: TypeAlias = LocatorClickParams1 | LocatorClickParams2 | LocatorClickParams3
+
+
+class LocatorFillParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorOptions]
+    value: str
+
+
+LocatorFillParams: TypeAlias = LocatorFillParams1 | LocatorFillParams2 | LocatorFillParams3
+
+
+class LocatorHoverParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorOptions]
+
+
+LocatorHoverParams: TypeAlias = LocatorHoverParams1 | LocatorHoverParams2 | LocatorHoverParams3
+
+
+class LocatorScrollToParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorOptions]
+    percent: float | str
+
+
+LocatorScrollToParams: TypeAlias = LocatorScrollToParams1 | LocatorScrollToParams2 | LocatorScrollToParams3
+
+
+class LocatorSelectOptionParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorOptions]
+    values: str | list[str]
+
+
+LocatorSelectOptionParams: TypeAlias = LocatorSelectOptionParams1 | LocatorSelectOptionParams2 | LocatorSelectOptionParams3
+
+
+class LocatorSendClickEventParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorSendClickEventOptions]
+
+
+LocatorSendClickEventParams: TypeAlias = LocatorSendClickEventParams1 | LocatorSendClickEventParams2 | LocatorSendClickEventParams3
+
+
+class LocatorSetInputFilesParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorOptions]
+    files: list[InputFilePayload]
+
+
+LocatorSetInputFilesParams: TypeAlias = LocatorSetInputFilesParams1 | LocatorSetInputFilesParams2 | LocatorSetInputFilesParams3
+
+
+class LocatorTypeParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorTypeOptions]
+    text: str
+
+
+LocatorTypeParams: TypeAlias = LocatorTypeParams1 | LocatorTypeParams2 | LocatorTypeParams3
+
+
+class PromptLocatorDescriptor(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
 
 
 class SnapshotResult(TypedDict):
@@ -1312,7 +1480,7 @@ class StagehandInitResult(TypedDict):
     pages: list[PageRef]
 
 
-StagehandLogData: TypeAlias = dict[str, FieldSchema12]
+StagehandLogData: TypeAlias = dict[str, FieldSchema13]
 
 
 StagehandLogLevel: TypeAlias = Literal["debug", "info", "warn", "error"]
@@ -1385,12 +1553,25 @@ class TelemetryConfig(TypedDict):
     traces: TelemetryTraces
 
 
+TypeSafeAiModelName: TypeAlias = str
+
+
+DecisionModelName: TypeAlias = OpenAIModelName | GoogleModelName | AnthropicModelName | TypeSafeAiModelName
+
+
+class DecisionModelConfig(TypedDict):
+    api_key: NotRequired[str]
+    headers: NotRequired[dict[str, str]]
+    model_name: DecisionModelName
+
+
 class StagehandInitParams(TypedDict):
     protocol_version: str
     client_info: ImplementationInfo
     browser_cdp_url: NotRequired[str]
     browserbase: NotRequired[Literal["client"]]
     browser: NotRequired[BrowserSessionMetadata]
+    decision_model: NotRequired[DecisionModelConfig | ClientDecisionModelReference]
     model: NotRequired[ModelConfig | ClientModelReference]
     telemetry: NotRequired[TelemetryConfig]
     log_level: NotRequired[Literal["off", "error", "warn", "info", "debug"]]
@@ -1448,13 +1629,15 @@ class StagehandObserveParams(TypedDict):
 class WebMCPAnnotation(TypedDict):
     read_only: NotRequired[bool]
     untrusted_content: NotRequired[bool]
+    consequential: NotRequired[bool]
+    debugging: NotRequired[bool]
     autosubmit: NotRequired[bool]
 
 
 WebMCPInvocationStatus: TypeAlias = Literal["Completed", "Canceled", "Error"]
 
 
-WebMCPJsonValue: TypeAlias = FieldSchema11
+WebMCPJsonValue: TypeAlias = FieldSchema12
 
 
 class PageWebMCPInvokeToolParams(TypedDict):
@@ -1490,6 +1673,7 @@ class WebMCPToolDescriptor(TypedDict):
     name: str
     description: str
     input_schema: NotRequired[dict[str, WebMCPJsonValue]]
+    output_schema: NotRequired[dict[str, WebMCPJsonValue]]
     annotations: NotRequired[WebMCPAnnotation]
     frame_id: str
     backend_node_id: NotRequired[int]

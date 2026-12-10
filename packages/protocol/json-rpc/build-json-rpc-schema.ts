@@ -1,7 +1,11 @@
 import { writeFile } from "node:fs/promises";
 import { z } from "zod/v4";
 import { StagehandMethods, StagehandNotifications } from "../schema-registry.ts";
-import { BrowserbaseSessionCreateParamsSchema, PageEventNameSchema } from "../schemas.ts";
+import {
+  BrowserbaseSessionCreateParamsSchema,
+  PageEventNameSchema,
+  PromptLocatorDescriptorSchema,
+} from "../schemas.ts";
 import {
   JSONRPCErrorResponseSchema,
   JSONRPCNotificationSchema,
@@ -51,6 +55,10 @@ const StagehandProtocolDocumentSchema = z
         browserbaseSessionCreateParams: BrowserbaseSessionCreateParamsSchema,
         pageEventName: PageEventNameSchema,
       })
+      .optional(),
+    // Models SDKs build before adding per-action fields; no method takes them on their own.
+    clientModels: z
+      .strictObject({ promptLocatorDescriptor: PromptLocatorDescriptorSchema })
       .optional(),
     jsonrpc: z.strictObject({
       request: z
