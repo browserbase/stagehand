@@ -7,15 +7,13 @@ import {
   scriptDecisions,
   scriptedDecide,
 } from "./decisionsTestUtils.js";
+import { findGroups } from "../services/decisions/extract/groups.js";
 import {
-  compactForJudge,
-  findGroups,
-  parseNumberText,
-  planSchema,
   runDecisionsExtract,
   type DecisionsExtractDeps,
-  type JsonSchema,
-} from "../services/decisions/extract.js";
+} from "../services/decisions/extract/index.js";
+import { planSchema, type JsonSchema } from "../services/decisions/extract/plan.js";
+import { compactForJudge, parseNumberText } from "../services/decisions/extract/values.js";
 import { parseOutline } from "../services/decisions/tree.js";
 
 const PAGE = [
@@ -110,7 +108,7 @@ describe("decisions extract (pick-and-copy)", () => {
   });
 
   it("induces a list from the first item and reads the same position in every sibling", async () => {
-    stubByField({ author: "0-9", rating: "0-10" });
+    stubByField({ author: "0-9", rating: "0-8" });
     const outcome = await runDecisionsExtract(
       deps({
         type: "object",

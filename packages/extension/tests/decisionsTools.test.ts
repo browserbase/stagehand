@@ -15,7 +15,7 @@ import {
   type Asked,
 } from "./decisionsTestUtils.js";
 import type { Variables } from "@browserbasehq/stagehand-protocol/types";
-import { runDecisionsAct, type DecisionsActDeps } from "../services/decisions/pipeline.js";
+import { runDecisionsAct, type DecisionsActDeps } from "../services/decisions/act/index.js";
 import type { DecisionsToolDeps } from "../services/decisions/toolAct.js";
 import { instructionSpans, toolQuestions } from "../services/decisions/tools.js";
 
@@ -397,7 +397,7 @@ describe("decisions WebMCP tool act", () => {
   });
 
   it("does not call a tool whose schema requires an argument it never declares", async () => {
-    const requests = stubDecisions({ tool: "lookup_order" });
+    const requests = stubDecisions({ tool: "lookup_order", none: 0.05 });
     const lookup: WebMCPToolDescriptor = {
       name: "lookup_order",
       description: "Look up an order",

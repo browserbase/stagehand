@@ -6,8 +6,8 @@ not confident. A decision model answers "which of these options" (Choice) and "y
 with probabilities; it cannot generate text, and answers in roughly 100–300 ms for a few thousand
 input tokens per request.
 
-Opt-in twice. `experimentalDecisions` (the config below) is a create option in all three SDKs, and
-only the methods of the `stagehand.experimentalDecisions` namespace use it:
+Opt-in twice. `experimentalDecisions` (the config below) is a create option next to
+`decisionModel`, and only the methods of the `stagehand.experimentalDecisions` namespace use it:
 
 ```ts
 const stagehand = await Stagehand.create({
@@ -28,8 +28,8 @@ Python: `experimental_decisions=` and `stagehand.experimental_decisions.act(...)
 `CreateOptions.ExperimentalDecisions`, `client.ExperimentalDecisions().Act(...)` and
 `stagehand.ExperimentalDecisionsExtract[T](ctx, decisions, ...)`. Each method is its own RPC
 (`stagehand.experimental_decisions_act` / `_observe` / `_extract`) with the params and result of
-its plain counterpart; the controller decides which config the shared services receive, and a
-namespace call without a config is an error. Evals send their tasks' calls to the namespace with
+its plain counterpart; the controller hands the shared services decision-first drivers instead of
+the language-model ones, and a namespace call without both options is an error. Evals send their tasks' calls to the namespace with
 `EVAL_DECISIONS=1` and the other `EVAL_DECISIONS_*` switches in `packages/evals/initStagehand.ts`.
 
 ## Decision model
@@ -52,6 +52,14 @@ file that knows that contract. What it does on the way:
 Thresholds (0.7 accept, 0.1 match veto, …) were tuned on TypeSafe Jev with a none-of-the-above entry and carried over to the yes/no unchanged. Another model's
 probabilities are not calibrated the same way: treat them as starting points and re-run the evals
 per model (`EVAL_DECISION_MODEL=<provider>/<model>`).
+
+## Nothing fits
+
+Where a question offers a set of candidates (target, list group, tool, select option, text to
+type, enum value), the choice only picks. Whether anything offered fits is a separate yes/no in the
+same request, as the prompt locator on main does it: a yes/no always comes with a probability, and
+it does not depend on how many options were listed. Category answers that are part of the question
+(`not_an_action`, `key: other`, `toggle_state: unspecified`, …) stay options.
 
 ## Flow
 
@@ -80,11 +88,30 @@ replayed, so a selector that now resolves to a different control is re-inferred 
 
 ## Files
 
-- `pipeline.ts` — orchestration per family (`press`, pointer, `fill`, `select`, scroll, `drag`).
+The decision model reaches the services through the driver contracts in
+[`../drivers`](../drivers/README.md); nothing in `actService`, `observeService` or
+`extractService` refers to this folder.
+
+- `drivers.ts` — the adapters: act, observe and extract drivers, the extraction completion judge
+  and the cached-action guard. The only file here the composition root imports.
+- `config.ts` — `DecisionsConfig`.
+- `act/` — the act pipeline.
+  - `index.ts` — intent fan-out, WebMCP tool decision, dispatch to a family.
+  - `families/` — `press`, `pointer`, `scroll`, `fill`, `select`, `drag`.
+  - `readiness.ts` — target readiness and the pre-act guard.
+  - `perform.ts` — performing the action, deterministic checks, the no-effect probe, no-target handling.
+  - `choices.ts` — options that appear after an opening action.
+  - `domHints.ts`, `page.ts`, `outcomes.ts`, `vocabulary.ts`, `types.ts`.
+- `extract/` — pick-and-copy extraction.
+  - `index.ts` — runs the plan and applies the completion gate.
+  - `plan.ts` — the schema as scalar leaves and lists; `leaves.ts`, `lists.ts`, `groups.ts`,
+    `values.ts`, `types.ts`.
+- `observe.ts`, `extractCheck.ts`, `cacheCheck.ts` — observe, the completion yes/no, the cached-action check.
 - `pick.ts` — tiers, pruning, shards, best/match acceptance.
 - `tree.ts` — outline parsing, views, candidate descriptions, focus outline, page digest.
 - `args.ts` — deterministic argument parsing and grounding.
-- `pageState.ts`, `cacheCheck.ts`, `client.ts`.
+- `tools.ts`, `toolAct.ts`, `pageState.ts` — WebMCP tool questions and invocation, page-state signals.
+- `client.ts` — the question and answer types, and the adapter onto `Runtime.decide`.
 
 ## Configuration (`experimentalDecisions`)
 
@@ -92,20 +119,19 @@ replayed, so a selector that now resolves to a different control is re-inferred 
 candidates; over 400 elements with no instruction), never truncated. `stagehand.act()` with a
 config present only adds the per-act timing log, which is what eval baselines compare against.
 
-| Field             | Default      | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| ----------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `provider`        | `"typesafe"` | `"typesafe"`, `"cloudflare"`, `"perplexity"` or `"openai"` (see Providers).                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `actConfidence`   | `0.7`        | Minimum confidence to act on a node's answer.                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `verify`          | `"checks"`   | `"checks"`: fill read-back + native-select flag. `"full"` adds a logged-only decision-model yes/no. `"off"`: none.                                                                                                                                                                                                                                                                                                                                                                                            |
-| `llmFallback`     | `true`       | `false` fails the act when the decision model abstains: the fastest way to see what the decision model alone gets wrong.                                                                                                                                                                                                                                                                                                                                                                                      |
-| `argumentLlm`     | `true`       | The argument-only LLM call for unquoted text. Independent of `llmFallback`; turn both off for an LLM-free run. The typed text is always the instruction's own characters, never the model's re-cased copy.                                                                                                                                                                                                                                                                                                    |
-| `pageState`       | `true`       | Page-state request when the decision model leans toward "not on this page".                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `cacheCheck`      | `false`      | Before each cached action is replayed, one decision-model yes/no checks that its selector still points at a matching element; stale ones are re-inferred. Adds a snapshot per cached action, and a request when the selector still resolves in it.                                                                                                                                                                                                                                                            |
-| `extract`         | `"pick"`     | How `experimentalDecisions.extract()` works. `"pick"`: the decision model picks the elements holding each scalar or list field's value and code copies their text; booleans and enums are judged directly; schemas the planner cannot map, unresolved required fields, or a failed completion gate send the whole extraction to the LLM. `"judge"`: the LLM extracts and the decision model's yes/no replaces only the completion LLM call. **Both send page or extracted content to the decision provider.** |
-| `targetReadiness` | `false`      | Act as soon as the target is found and staying put, instead of waiting out the DOM-settle heuristic (see below). The settle wait bounds that early look, not the whole act: a pointer act whose target is covered or moving is then held up to 1.5 s more.                                                                                                                                                                                                                                                    |
-| `tools`           | `false`      | Let `act()` invoke a WebMCP tool the page registered when the decision model is sure the tool is the request (see below). Sends tool names and descriptions to the decision provider, and for the two tools sharing most words with the instruction also their parameter names, descriptions, types and enum values.                                                                                                                                                                                          |
-| `retryNoEffect`   | `false`      | Click the runner-up when an ambiguous click provably changed nothing. Off: effects the outline cannot show (aria-pressed, copy, play) look like "nothing". Never cached.                                                                                                                                                                                                                                                                                                                                      |
-| `focusFallback`   | `false`      | On trees over 120K chars, show the LLM the decision model's shortlist first. Off: it found the target in a minority of firings and cost accuracy on ordinary pages.                                                                                                                                                                                                                                                                                                                                           |
+| Field             | Default    | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `actConfidence`   | `0.7`      | Minimum confidence to act on a node's answer.                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `verify`          | `"checks"` | `"checks"`: fill read-back + native-select flag. `"full"` adds a logged-only decision-model yes/no. `"off"`: none.                                                                                                                                                                                                                                                                                                                                                                                            |
+| `llmFallback`     | `true`     | `false` fails the act when the decision model abstains: the fastest way to see what the decision model alone gets wrong.                                                                                                                                                                                                                                                                                                                                                                                      |
+| `argumentLlm`     | `true`     | The argument-only LLM call for unquoted text. Independent of `llmFallback`; turn both off for an LLM-free run. The typed text is always the instruction's own characters, never the model's re-cased copy.                                                                                                                                                                                                                                                                                                    |
+| `pageState`       | `true`     | Page-state request when the decision model leans toward "not on this page".                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `cacheCheck`      | `false`    | Before each cached action is replayed, one decision-model yes/no checks that its selector still points at a matching element; stale ones are re-inferred. Adds a snapshot per cached action, and a request when the selector still resolves in it.                                                                                                                                                                                                                                                            |
+| `extract`         | `"pick"`   | How `experimentalDecisions.extract()` works. `"pick"`: the decision model picks the elements holding each scalar or list field's value and code copies their text; booleans and enums are judged directly; schemas the planner cannot map, unresolved required fields, or a failed completion gate send the whole extraction to the LLM. `"judge"`: the LLM extracts and the decision model's yes/no replaces only the completion LLM call. **Both send page or extracted content to the decision provider.** |
+| `targetReadiness` | `false`    | Act as soon as the target is found and staying put, instead of waiting out the DOM-settle heuristic (see below). The settle wait bounds that early look, not the whole act: a pointer act whose target is covered or moving is then held up to 1.5 s more.                                                                                                                                                                                                                                                    |
+| `tools`           | `false`    | Let `act()` invoke a WebMCP tool the page registered when the decision model is sure the tool is the request (see below). Sends tool names and descriptions to the decision provider, and for the two tools sharing most words with the instruction also their parameter names, descriptions, types and enum values.                                                                                                                                                                                          |
+| `retryNoEffect`   | `false`    | Click the runner-up when an ambiguous click provably changed nothing. Off: effects the outline cannot show (aria-pressed, copy, play) look like "nothing". Never cached.                                                                                                                                                                                                                                                                                                                                      |
+| `focusFallback`   | `false`    | On trees over 120K chars, show the LLM the decision model's shortlist first. Off: it found the target in a minority of firings and cost accuracy on ordinary pages.                                                                                                                                                                                                                                                                                                                                           |
 
 ## Target readiness (`targetReadiness: true`)
 
@@ -152,10 +178,10 @@ resolving to another node (1); on breadth: not found (5), another node (3).
 
 The page's tools are listed while `act()` waits for the DOM to settle, and the tool questions ride
 in the intent request that every act already makes, so a page without tools adds no question and a
-page with tools adds no round trip. Alongside "which tool" (with a "none" option) a guard asks
+page with tools adds no round trip. Alongside "which tool" and "can any of these tools do it" a guard asks
 whether the instruction names a control: when the decision model says it does (≥ 0.5), "click the
 Add to cart button" takes the element path, even when `add_to_cart` exists. A tool is used only at
-≥ 0.8 with "none" ≤ 0.2.
+≥ 0.8 with "can any do it" ≥ 0.8.
 
 Arguments are picked by the decision model as spans of the instruction (enums and booleans as choices) and accepted
 only when every parameter, stated or not, is ≥ 0.8. The argument questions of the two tools whose

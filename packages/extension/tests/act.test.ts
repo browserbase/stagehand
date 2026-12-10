@@ -10,6 +10,8 @@ import {
 import * as inference from "../inference.js";
 import { StagehandLogger } from "../logger.js";
 import * as actService from "../services/actService.js";
+import { decisionsCachedActionGuard } from "../services/decisions/drivers.js";
+import { decisionDrivers } from "../services/drivers/index.js";
 import type { Page } from "../understudy/page.js";
 import { Progress } from "../understudy/progress.js";
 import {
@@ -689,8 +691,7 @@ describe("act service", () => {
           client: { get, set } as unknown as CacheClient,
           defaultCaching: true as const,
         },
-        decisions: { cacheCheck: true },
-        decisionPort: scriptedPort,
+        cachedActionGuard: decisionsCachedActionGuard({}, scriptedPort),
       });
 
       expect(result.metadata.cache.status).toBe("MISS");
@@ -838,8 +839,7 @@ async function settleOrder(
         client: { get, set } as unknown as CacheClient,
         defaultCaching,
       },
-      decisions: {},
-      decisionPort: scriptedPort,
+      driver: decisionDrivers({}, scriptedPort).act,
     });
     expect(result.data.success).toBe(true);
   } finally {
