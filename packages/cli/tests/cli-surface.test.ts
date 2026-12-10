@@ -39,6 +39,8 @@ const functionsCommandsWithExamples = [
   ["functions", "dev"],
   ["functions", "publish"],
   ["functions", "invoke"],
+  ["functions", "delete"],
+  ["functions", "recover"],
 ];
 
 const templatesCommandsWithExamples = [
