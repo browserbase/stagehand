@@ -28,4 +28,4 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 
 [dependency-groups]
-dev = ["pytest>=9,<10", "pytest-asyncio>=1,<2", "ruff>=0.15,<1"]
+dev = ["hypothesis>=6.150.0", "pytest>=9,<10", "pytest-asyncio>=1,<2", "ruff>=0.15,<1"]

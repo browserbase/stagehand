@@ -21,7 +21,7 @@ dependencies = [
 package = false
 
 [dependency-groups]
-dev = ["pytest>=9,<10", "pytest-asyncio>=1,<2"]
+dev = ["hypothesis>=6.150.0", "pytest>=9,<10", "pytest-asyncio>=1,<2"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
