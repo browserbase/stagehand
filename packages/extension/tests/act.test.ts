@@ -12,6 +12,12 @@ import { StagehandLogger } from "../logger.js";
 import * as actService from "../services/actService.js";
 import type { Page } from "../understudy/page.js";
 import { Progress } from "../understudy/progress.js";
+import {
+  realisticAnswer,
+  resetDecisions,
+  scriptDecisions,
+  scriptedPort,
+} from "./decisionsTestUtils.js";
 
 vi.mock("../handlers/handlerUtils/actHandlerUtils.js", () => ({
   performUnderstudyMethod: vi.fn(),
@@ -628,6 +634,72 @@ describe("act service", () => {
     });
     expect(hit.data.actions).toStrictEqual(miss.data.actions);
     expect(clientLLMGenerate).not.toHaveBeenCalled();
+  });
+
+  it("re-infers instead of replaying a cached action whose selector now points elsewhere", async () => {
+    const frame = { frameId: "frame-1", getAccessibilityTree: vi.fn(async () => []) };
+    const captureSnapshot = vi.fn(async () => ({
+      combinedTree: "[0-12] button: Delete account\n[0-13] button: Submit",
+      combinedXpathMap: { "0-12": "/html/body/button", "0-13": "/html/body/form/button" },
+      combinedUrlMap: {},
+    }));
+    const page = {
+      ...actPage(frame, captureSnapshot),
+      url: () => "https://example.com",
+      frames: () => [frame],
+    } as unknown as Page;
+    const cachedActions = [
+      {
+        selector: "xpath=/html/body/button",
+        description: "Submit button",
+        method: "click",
+        arguments: [],
+      },
+    ];
+    const get = vi.fn().mockResolvedValue({ hit: true, value: cachedActions, cacheKey: "key" });
+    const set = vi.fn().mockResolvedValue({ written: true, cacheKey: "key" });
+    scriptDecisions(({ questions }) =>
+      Object.fromEntries(
+        Object.keys(questions).map((key) => [
+          key,
+          key === "still_matches"
+            ? { type: "noul", noul: 0.03 }
+            : { type: "choice", choice: "unsupported", confidence: 0.2, probabilities: {} },
+        ]),
+      ),
+    );
+    const clientLLMGenerate = vi.fn(async (): Promise<LLMGenerateResult> =>
+      actGeneration({
+        elementId: "0-13",
+        description: "Submit button",
+        method: "click",
+        arguments: [],
+      }),
+    );
+
+    try {
+      const result = await actService.act({
+        params: { pageId: "page-1", instruction: "Click submit" },
+        page,
+        model: { source: "client" },
+        clientLLMGenerate,
+        logger: testLogger(),
+        cache: {
+          sessionId: "session-1",
+          client: { get, set } as unknown as CacheClient,
+          defaultCaching: true as const,
+        },
+        decisions: { cacheCheck: true },
+        decisionPort: scriptedPort,
+      });
+
+      expect(result.metadata.cache.status).toBe("MISS");
+      expect(result.metadata.cache.missReason).toBe("replay_failed");
+      expect(performAction).toHaveBeenCalledTimes(1);
+      expect(performAction.mock.calls[0]?.[3]).toBe("xpath=/html/body/form/button");
+    } finally {
+      resetDecisions();
+    }
   });
 
   it("bypasses cache reads and writes for locator-scoped instruction acts", async () => {

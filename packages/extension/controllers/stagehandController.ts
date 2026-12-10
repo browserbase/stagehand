@@ -141,6 +141,8 @@ export function createStagehandController(
           runtime.adapters.clientBrowserbaseRequest,
         ),
         gateway,
+        decisions: state.initParams.experimentalDecisions,
+        decisionPort: decisionPort(state.initParams.decisionModel),
       });
       runtime.metrics.record("observe", result.metadata.usage);
       return result;
