@@ -37,6 +37,7 @@
     "@bufbuild/protoc-gen-es": "catalog:",
     "@types/chrome": "catalog:",
     "@types/node": "catalog:",
+    "fast-check": "catalog:",
     "fflate": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",
