@@ -392,6 +392,25 @@ describe("decisions act pipeline", () => {
     expect(takeAction).not.toHaveBeenCalled();
   });
 
+  it("treats a refused text pick as not among the quoted values when the match answer says so", async () => {
+    stubDecisions({
+      family: choice("fill"),
+      fill_value: { type: "refusal" },
+      fill_value_match: noul(0.01),
+    });
+    const { value, takeAction } = deps(
+      FORM,
+      {},
+      { instruction: "type John into the 'Username' field" },
+    );
+
+    expect(await runDecisionsAct(config, value)).toMatchObject({
+      kind: "fallback",
+      reason: "fill_no_value",
+    });
+    expect(takeAction).not.toHaveBeenCalled();
+  });
+
   it("asks the decision model for the option when the quoted text names the dropdown placeholder", async () => {
     const tree = [
       "[0-1] select: Select a Country",
