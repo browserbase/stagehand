@@ -1199,7 +1199,12 @@ export const DecisionModelConfigSchema = ModelConnectionSchema.extend({
     .regex(/^[A-Za-z0-9_-]{1,64}$/)
     .optional()
     .meta({ description: "Cloudflare account id; required for cloudflare/ models" }),
-}).meta({ id: "DecisionModelConfig" });
+})
+  .refine(
+    (config) => !config.modelName.startsWith("cloudflare/") || config.accountId !== undefined,
+    { message: "cloudflare/ decision models require accountId", path: ["accountId"] },
+  )
+  .meta({ id: "DecisionModelConfig" });
 
 /** Serializable reference to an LLM implemented by the connected Stagehand client. */
 export const ClientModelReferenceSchema = z
