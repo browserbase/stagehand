@@ -5,4 +5,4 @@
 "@browserbasehq/stagehand": minor
 ---
 
-`decisionModel` / `decision_model` accepts `perplexity/` and `cloudflare/` models.
+Accept `perplexity/` and `cloudflare/` models in `decisionModel` / `decision_model`.
