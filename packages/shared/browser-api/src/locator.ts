@@ -197,7 +197,14 @@ export class Locator {
   }
 
   filter(options: LocatorFilterOptions = {}): Locator {
-    return this.appendSteps([{ type: "filter", ...LocatorFilterOptionsSchema.parse(options) }]);
+    const { hasText, hasNotText } = LocatorFilterOptionsSchema.parse(options);
+    return this.appendSteps([
+      {
+        type: "filter",
+        ...(hasText !== undefined ? { hasText } : {}),
+        ...(hasNotText !== undefined ? { hasNotText } : {}),
+      },
+    ]);
   }
 
   private appendSteps(next: readonly LocatorStep[]): Locator {
