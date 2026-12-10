@@ -206,14 +206,14 @@ settings:
 catalogs:
   default:
     '@ai-sdk/anthropic':
-      specifier: ^4.0.90
-      version: 4.0.90
+      specifier: 4.0.113
+      version: 4.0.113
     '@ai-sdk/cerebras':
       specifier: ^3.0.5
       version: 3.0.5
     '@ai-sdk/google':
-      specifier: ^4.0.8
-      version: 4.0.8
+      specifier: 4.0.130
+      version: 4.0.130
     '@ai-sdk/groq':
       specifier: ^4.0.5
       version: 4.0.5
@@ -221,11 +221,14 @@ catalogs:
       specifier: 2.0.22
       version: 2.0.22
     '@ai-sdk/openai':
-      specifier: ^4.0.8
-      version: 4.0.8
+      specifier: 4.0.128
+      version: 4.0.128
     '@ai-sdk/provider':
-      specifier: ^4.0.2
-      version: 4.0.4
+      specifier: 4.0.40
+      version: 4.0.40
+    '@ai-sdk/typesafe-ai':
+      specifier: 3.0.46
+      version: 3.0.46
     '@anthropic-ai/claude-agent-sdk':
       specifier: 0.3.224
       version: 0.3.224
@@ -326,8 +329,8 @@ catalogs:
       specifier: ^24
       version: 24.13.2
     ai:
-      specifier: ^7.0.155
-      version: 7.0.155
+      specifier: 7.0.187
+      version: 7.0.187
     camelcase-keys:
       specifier: ^10.0.2
       version: 10.0.2
@@ -731,13 +734,13 @@ importers:
     dependencies:
       '@ai-sdk/anthropic':
         specifier: 'catalog:'
-        version: 4.0.90(zod@4.6.6)
+        version: 4.0.113(zod@4.6.6)
       '@ai-sdk/mcp':
         specifier: 'catalog:'
         version: 2.0.22(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: 'catalog:'
-        version: 4.0.8(zod@4.6.6)
+        version: 4.0.128(zod@4.6.6)
       '@browserbasehq/sdk':
         specifier: 'catalog:'
         version: 2.16.0
@@ -752,7 +755,7 @@ importers:
         version: 0.0.82
       ai:
         specifier: 'catalog:'
-        version: 7.0.155(zod@4.6.6)
+        version: 7.0.187(zod@4.6.6)
       dotenv:
         specifier: 'catalog:'
         version: 17.4.2
@@ -777,13 +780,13 @@ importers:
     dependencies:
       '@ai-sdk/openai':
         specifier: 'catalog:'
-        version: 4.0.8(zod@4.6.6)
+        version: 4.0.128(zod@4.6.6)
       '@browserbasehq/stagehand':
         specifier: workspace:*
         version: link:../../../../sdk-ts
       ai:
         specifier: 'catalog:'
-        version: 7.0.155(zod@4.6.6)
+        version: 7.0.187(zod@4.6.6)
       dotenv:
         specifier: 'catalog:'
         version: 17.4.2
@@ -805,13 +808,13 @@ importers:
     dependencies:
       '@ai-sdk/openai':
         specifier: 'catalog:'
-        version: 4.0.8(zod@4.6.6)
+        version: 4.0.128(zod@4.6.6)
       '@browserbasehq/stagehand':
         specifier: workspace:*
         version: link:../../../../sdk-ts
       ai:
         specifier: 'catalog:'
-        version: 7.0.155(zod@4.6.6)
+        version: 7.0.187(zod@4.6.6)
       dotenv:
         specifier: 'catalog:'
         version: 17.4.2
@@ -851,7 +854,7 @@ importers:
         version: 17.4.2
       files-sdk:
         specifier: ^2.6.0
-        version: 2.6.2(@anthropic-ai/claude-agent-sdk@0.3.224(@anthropic-ai/sdk@0.129.0(zod@4.6.6))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.6))(zod@4.6.6))(@aws-sdk/client-s3@3.1145.0)(@aws-sdk/lib-storage@3.1145.0(@aws-sdk/client-s3@3.1145.0))(@aws-sdk/s3-presigned-post@3.1145.0)(@aws-sdk/s3-request-presigner@3.1145.0)(@opentelemetry/api@1.9.1)(ai@7.0.173(zod@4.6.6))(basic-ftp@6.2.1)(google-auth-library@10.9.1)(hono@4.13.13)(openai@7.19.0(@aws-sdk/credential-provider-node@3.972.89)(@smithy/signature-v4@5.7.4)(undici@7.30.1)(ws@8.21.0(bufferutil@4.1.0))(zod@4.6.6))(react-dom@18.3.1(react@19.2.3))(react@19.2.3)(zod@4.6.6)
+        version: 2.6.2(@anthropic-ai/claude-agent-sdk@0.3.224(@anthropic-ai/sdk@0.129.0(zod@4.6.6))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.6))(zod@4.6.6))(@aws-sdk/client-s3@3.1145.0)(@aws-sdk/lib-storage@3.1145.0(@aws-sdk/client-s3@3.1145.0))(@aws-sdk/s3-presigned-post@3.1145.0)(@aws-sdk/s3-request-presigner@3.1145.0)(@opentelemetry/api@1.9.1)(ai@7.0.187(zod@4.6.6))(basic-ftp@6.2.1)(google-auth-library@10.9.1)(hono@4.13.13)(openai@7.19.0(@aws-sdk/credential-provider-node@3.972.89)(@smithy/signature-v4@5.7.4)(undici@7.30.1)(ws@8.21.0(bufferutil@4.1.0))(zod@4.6.6))(react-dom@18.3.1(react@19.2.3))(react@19.2.3)(zod@4.6.6)
       zod:
         specifier: 'catalog:'
         version: 4.6.6
@@ -917,22 +920,25 @@ importers:
     dependencies:
       '@ai-sdk/anthropic':
         specifier: 'catalog:'
-        version: 4.0.90(zod@4.6.6)
+        version: 4.0.113(zod@4.6.6)
       '@ai-sdk/cerebras':
         specifier: 'catalog:'
         version: 3.0.5(zod@4.6.6)
       '@ai-sdk/google':
         specifier: 'catalog:'
-        version: 4.0.8(zod@4.6.6)
+        version: 4.0.130(zod@4.6.6)
       '@ai-sdk/groq':
         specifier: 'catalog:'
         version: 4.0.5(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: 'catalog:'
-        version: 4.0.8(zod@4.6.6)
+        version: 4.0.128(zod@4.6.6)
       '@ai-sdk/provider':
         specifier: 'catalog:'
-        version: 4.0.4
+        version: 4.0.40
+      '@ai-sdk/typesafe-ai':
+        specifier: 'catalog:'
+        version: 3.0.46(zod@4.6.6)
       '@bufbuild/protobuf':
         specifier: 'catalog:'
         version: 2.15.0
@@ -956,7 +962,7 @@ importers:
         version: 1.43.0
       ai:
         specifier: 'catalog:'
-        version: 7.0.155(zod@4.6.6)
+        version: 7.0.187(zod@4.6.6)
       devtools-protocol:
         specifier: 'catalog:'
         version: 0.0.1740066
@@ -975,7 +981,7 @@ importers:
         version: link:../protocol
       '@bufbuild/protoc-gen-es':
         specifier: 'catalog:'
-        version: 2.15.0(@bufbuild/protobuf@2.15.0)
+        version: 2.15.0(@bufbuild/protobuf@2.15.0)(supports-color@8.1.1)
       '@types/chrome':
         specifier: 'catalog:'
         version: 0.2.2
@@ -1168,13 +1174,13 @@ importers:
     dependencies:
       '@ai-sdk/anthropic':
         specifier: 'catalog:'
-        version: 4.0.90(zod@4.6.6)
+        version: 4.0.113(zod@4.6.6)
       '@ai-sdk/google':
         specifier: 'catalog:'
-        version: 4.0.8(zod@4.6.6)
+        version: 4.0.130(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: 'catalog:'
-        version: 4.0.8(zod@4.6.6)
+        version: 4.0.128(zod@4.6.6)
       '@browserbasehq/stagehand-integrations':
         specifier: workspace:*
         version: link:../../core
@@ -1252,13 +1258,13 @@ importers:
     dependencies:
       '@ai-sdk/anthropic':
         specifier: 'catalog:'
-        version: 4.0.90(zod@4.6.6)
+        version: 4.0.113(zod@4.6.6)
       '@ai-sdk/google':
         specifier: 'catalog:'
-        version: 4.0.8(zod@4.6.6)
+        version: 4.0.130(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: 'catalog:'
-        version: 4.0.8(zod@4.6.6)
+        version: 4.0.128(zod@4.6.6)
       '@ai-sdk/openai-compatible':
         specifier: ^3.0.5
         version: 3.0.5(zod@4.6.6)
@@ -1267,10 +1273,10 @@ importers:
         version: link:../core
       '@mastra/core':
         specifier: 'catalog:'
-        version: 1.57.0(@bufbuild/protobuf@2.15.0)(ai@7.0.173(zod@4.6.6))(bufferutil@4.1.0)(express@5.2.1)(rxjs@7.8.2)(zod@4.6.6)
+        version: 1.57.0(@bufbuild/protobuf@2.15.0)(ai@7.0.187(zod@4.6.6))(bufferutil@4.1.0)(express@5.2.1)(rxjs@7.8.2)(zod@4.6.6)
       '@mastra/mcp':
         specifier: 'catalog:'
-        version: 1.15.1(@mastra/core@1.57.0(@bufbuild/protobuf@2.15.0)(ai@7.0.173(zod@4.6.6))(bufferutil@4.1.0)(express@5.2.1)(rxjs@7.8.2)(zod@4.6.6))(react-dom@18.3.1(react@19.2.3))(react@19.2.3)(zod@4.6.6)
+        version: 1.15.1(@mastra/core@1.57.0(@bufbuild/protobuf@2.15.0)(ai@7.0.187(zod@4.6.6))(bufferutil@4.1.0)(express@5.2.1)(rxjs@7.8.2)(zod@4.6.6))(react-dom@18.3.1(react@19.2.3))(react@19.2.3)(zod@4.6.6)
       zod:
         specifier: 'catalog:'
         version: 4.6.6
@@ -1370,13 +1376,13 @@ importers:
         version: 2.0.22(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: 'catalog:'
-        version: 4.0.8(zod@4.6.6)
+        version: 4.0.128(zod@4.6.6)
       '@browserbasehq/stagehand-integrations':
         specifier: workspace:*
         version: link:../core
       ai:
         specifier: 'catalog:'
-        version: 7.0.155(zod@4.6.6)
+        version: 7.0.187(zod@4.6.6)
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -1506,8 +1512,8 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/anthropic@4.0.90':
-    resolution: {integrity: sha512-J0UD9KKy9yVC7rEMUB6MV7D5XyAv09FT57yGJXr4VuhvJVima4DWnF5IGNYqfspttT4tgF5nBAX2YewsA0DtxQ==}
+  '@ai-sdk/anthropic@4.0.113':
+    resolution: {integrity: sha512-suUNIYg845/2cFPp2iHZLZWTwdYyB5poipxIPJVEIEh2Li/Ps1s0DtQkc8QZLoqgOXg7nEltVl7zlmdPryLG0Q==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -1542,14 +1548,14 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/gateway@4.0.128':
-    resolution: {integrity: sha512-vAEUQPql1k+wyU3JUEosUupdwnwFD7Sts05EcxAYifY4Z1+dl+rD88y4gz8QZOnOidxzYZe2gPSBsWlo/ZahOw==}
+  '@ai-sdk/gateway@4.0.146':
+    resolution: {integrity: sha512-rJ5NQSyjnpo6HSBEYc9Ff6k1EROUuB7KeAfHYVbVDsk68ynY0Eb8JeWflZKXlT6NhYgqyCiBDxE5blXWACXMKQ==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/gateway@4.0.146':
-    resolution: {integrity: sha512-rJ5NQSyjnpo6HSBEYc9Ff6k1EROUuB7KeAfHYVbVDsk68ynY0Eb8JeWflZKXlT6NhYgqyCiBDxE5blXWACXMKQ==}
+  '@ai-sdk/gateway@4.0.160':
+    resolution: {integrity: sha512-CE5n2rOyNNcxX3Ao2NndCDXGnb7jhikeM581XPkzlIh1U6iOayZAibbcTDNRPdI5cWa5Ei4QNjN4ZuJWmt+IGA==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -1566,8 +1572,8 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/google@4.0.8':
-    resolution: {integrity: sha512-GELd0RkltieuODzr6tfnEOIufeooctYpGUNxujeh+zrChbHUkX2K6Li4h2EAfizctkY4k3JvC93dU9eh2QxzoQ==}
+  '@ai-sdk/google@4.0.130':
+    resolution: {integrity: sha512-IPj+56euGGY35jnV+mmMwAgo78dPBIF64TjO1nrVryQzAwfNuyeK9Y8XxpfDhG3n+fnXSBDqWUr7Fhfg5sA03w==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -1614,8 +1620,8 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/openai@4.0.8':
-    resolution: {integrity: sha512-yW2UuS6jlu2LRYCd+cSpVdu/umf+QjypihYAiGvKk5HnpqQf21ffNjFbke9xo9jhT+TBt2YR30Fs5Sy0md/dfA==}
+  '@ai-sdk/openai@4.0.128':
+    resolution: {integrity: sha512-Rg7gVstKke+0fh4q7gNYoiYEgdEBzoSpbFVMz//vglltIAyrY105WZqYOTvzgOfkm4+PV8d4KPRx94tDJcmghg==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -1656,14 +1662,14 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/provider-utils@5.0.70':
-    resolution: {integrity: sha512-nU213UNVHWDoEKIZ5Hm3uGPmfW7EBHC2GkIJJEDKh4HLQWgh/eizrW2jmY4efxWf7Tf/yTzKD0t6sd4kVUKlyQ==}
+  '@ai-sdk/provider-utils@5.0.81':
+    resolution: {integrity: sha512-pfvvdQ3d1WxdBuug/mnGEP6E48cPokwD8dMBnsFeeAUp0/rb/H2aj0f3mwOiY62gu/Cu5GO44e+SE5nDHyBWMA==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/provider-utils@5.0.81':
-    resolution: {integrity: sha512-pfvvdQ3d1WxdBuug/mnGEP6E48cPokwD8dMBnsFeeAUp0/rb/H2aj0f3mwOiY62gu/Cu5GO44e+SE5nDHyBWMA==}
+  '@ai-sdk/provider-utils@5.0.87':
+    resolution: {integrity: sha512-sBCPLn2nKKgBw6p5Fn/w5CmNnBQaKfAcsQYe4MC2oNur87lz8/ZtwT/EM1lEqzFkqLyK4HQGxfjz+pPRkzmCzQ==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -1680,10 +1686,6 @@ packages:
     resolution: {integrity: sha512-pfPoy9J1B1xV7cqJ8MYHOsDYrMv5tR3+EMNfI249OhkD2uRakvav3Fo7XpD2luuN/YNCBY7KfEQc7vEV7KEtyw==}
     engines: {node: '>=22'}
 
-  '@ai-sdk/provider@4.0.34':
-    resolution: {integrity: sha512-Ip7ZQBq/FiGpM1mmOVseTtX9PBjnzo0bLC41WTgBSBBRUBz6LhNFGbYaNUzI6hPm6ll1oNSPOAZc/q/z+3QZEQ==}
-    engines: {node: '>=22'}
-
   '@ai-sdk/provider@4.0.38':
     resolution: {integrity: sha512-GElz70UUCuDFFyD6m6aQJFgRY0HEABQzB5otzgkrisYaF5mnss7o0upAmbBTSD6KWiM9h7lZm1ls2c7xzHR8CA==}
     engines: {node: '>=22'}
@@ -1692,9 +1694,19 @@ packages:
     resolution: {integrity: sha512-tbHKNLirllUNF3ZlkCsXnwab2ZV1Sl4b1H/Cp9ruCce15IBmskE8Gwkk0yo9xDWY+jho2of7lVXtwSsyrq7cwQ==}
     engines: {node: '>=22'}
 
+  '@ai-sdk/provider@4.0.40':
+    resolution: {integrity: sha512-NtOF+ZFG6L1LIADoPAWy3yKMJgUOMlnB26eF/Qo9G5rMT6QkorqjJ03jX+i0t0Qm8fpC6ZkL7cInn92r6cmngA==}
+    engines: {node: '>=22'}
+
   '@ai-sdk/togetherai@1.0.49':
     resolution: {integrity: sha512-g4BpEatN7flh3GZ0CN9KvAUX6uLPmIqGSrKKFvAmC3HZdnF940zl+ChXs3atdbtpr6+cwirxM5RACbUzr0uYhA==}
     engines: {node: '>=18'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/typesafe-ai@3.0.46':
+    resolution: {integrity: sha512-Zu8USb+fqo/xQ5802XzeZdjqR0klFfR5GdG8ArbiTZ6FknxVk+J7gAmP9RkZ1gmiC3Deg7YQ1+ZsUWpAMaIdpg==}
+    engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
@@ -4578,14 +4590,14 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  ai@7.0.155:
-    resolution: {integrity: sha512-df/UwKgOix8Vc+dj684bQlHCClNojrG5T7Jr5aJvFyz+PlBo7gEgMALPzP7LdeD12Gxc6i0pzpboEszDh9V1wA==}
+  ai@7.0.173:
+    resolution: {integrity: sha512-dLea37zT1h7cjkUsBprU4Rq35HJqhtHHaq1jTAXjHQoyfpeswpgCrhjZJWdWc10gjEAxmz114py7iLGQ3xIMxw==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  ai@7.0.173:
-    resolution: {integrity: sha512-dLea37zT1h7cjkUsBprU4Rq35HJqhtHHaq1jTAXjHQoyfpeswpgCrhjZJWdWc10gjEAxmz114py7iLGQ3xIMxw==}
+  ai@7.0.187:
+    resolution: {integrity: sha512-/y9UgXmbqHSFdHjOMxBd5Q015rkopcGmmUYHUCZayN+N8qAd0FZBRxRw5pp6xck4KwmTLGksYlSP+lnB/TAxcw==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -5769,6 +5781,10 @@ packages:
 
   eventsource-parser@3.1.0:
     resolution: {integrity: sha512-kJezFj9YFAMLeORyi7aCLxLbD5/qWMQnoMVlVPyHIll7lgRJCc3JVln9Vgl9nwQi0YkMnhdGTMNn7CkRRAptMg==}
+    engines: {node: '>=18.0.0'}
+
+  eventsource-parser@3.1.1:
+    resolution: {integrity: sha512-EKN1vKAMcZ8MlYMpaNuxN6R9yakzH6uajHcHVTqWJzvu5pWw9DyhbP35HH8MVBQ+dZjAfDxk+A8NiR9KWaXiyQ==}
     engines: {node: '>=18.0.0'}
 
   eventsource@3.0.7:
@@ -9694,10 +9710,10 @@ snapshots:
       zod: 4.6.6
     optional: true
 
-  '@ai-sdk/anthropic@4.0.90(zod@4.6.6)':
+  '@ai-sdk/anthropic@4.0.113(zod@4.6.6)':
     dependencies:
-      '@ai-sdk/provider': 4.0.34
-      '@ai-sdk/provider-utils': 5.0.70(zod@4.6.6)
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.87(zod@4.6.6)
       zod: 4.6.6
 
   '@ai-sdk/azure@2.0.120(zod@4.6.6)':
@@ -9738,17 +9754,17 @@ snapshots:
       '@vercel/oidc': 3.1.0
       zod: 4.6.6
 
-  '@ai-sdk/gateway@4.0.128(zod@4.6.6)':
-    dependencies:
-      '@ai-sdk/provider': 4.0.34
-      '@ai-sdk/provider-utils': 5.0.70(zod@4.6.6)
-      '@vercel/oidc': 3.2.0
-      zod: 4.6.6
-
   '@ai-sdk/gateway@4.0.146(zod@4.6.6)':
     dependencies:
       '@ai-sdk/provider': 4.0.38
       '@ai-sdk/provider-utils': 5.0.81(zod@4.6.6)
+      '@vercel/oidc': 3.2.0
+      zod: 4.6.6
+
+  '@ai-sdk/gateway@4.0.160(zod@4.6.6)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.87(zod@4.6.6)
       '@vercel/oidc': 3.2.0
       zod: 4.6.6
 
@@ -9772,10 +9788,10 @@ snapshots:
       zod: 4.6.6
     optional: true
 
-  '@ai-sdk/google@4.0.8(zod@4.6.6)':
+  '@ai-sdk/google@4.0.130(zod@4.6.6)':
     dependencies:
-      '@ai-sdk/provider': 4.0.2
-      '@ai-sdk/provider-utils': 5.0.5(zod@4.6.6)
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.87(zod@4.6.6)
       zod: 4.6.6
 
   '@ai-sdk/groq@2.0.45(zod@4.6.6)':
@@ -9825,10 +9841,10 @@ snapshots:
       zod: 4.6.6
     optional: true
 
-  '@ai-sdk/openai@4.0.8(zod@4.6.6)':
+  '@ai-sdk/openai@4.0.128(zod@4.6.6)':
     dependencies:
-      '@ai-sdk/provider': 4.0.2
-      '@ai-sdk/provider-utils': 5.0.5(zod@4.6.6)
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.87(zod@4.6.6)
       zod: 4.6.6
 
   '@ai-sdk/perplexity@2.0.36(zod@4.6.6)':
@@ -9849,7 +9865,7 @@ snapshots:
     dependencies:
       '@ai-sdk/provider': 3.0.14
       '@standard-schema/spec': 1.1.0
-      eventsource-parser: 3.1.0
+      eventsource-parser: 3.1.1
       zod: 4.6.6
 
   '@ai-sdk/provider-utils@5.0.13(zod@4.6.6)':
@@ -9857,7 +9873,7 @@ snapshots:
       '@ai-sdk/provider': 4.0.4
       '@standard-schema/spec': 1.1.0
       '@workflow/serde': 4.1.0
-      eventsource-parser: 3.1.0
+      eventsource-parser: 3.1.1
       zod: 4.6.6
 
   '@ai-sdk/provider-utils@5.0.18(zod@4.6.6)':
@@ -9877,21 +9893,20 @@ snapshots:
       eventsource-parser: 3.1.0
       zod: 4.6.6
 
-  '@ai-sdk/provider-utils@5.0.70(zod@4.6.6)':
-    dependencies:
-      '@ai-sdk/provider': 4.0.34
-      '@standard-schema/spec': 1.1.0
-      '@workflow/serde': 4.1.0
-      eventsource-parser: 3.1.0
-      undici: 7.30.1
-      zod: 4.6.6
-
   '@ai-sdk/provider-utils@5.0.81(zod@4.6.6)':
     dependencies:
       '@ai-sdk/provider': 4.0.38
       '@standard-schema/spec': 1.1.0
       '@workflow/serde': 4.1.0
       eventsource-parser: 3.1.0
+      zod: 4.6.6
+
+  '@ai-sdk/provider-utils@5.0.87(zod@4.6.6)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.40
+      '@standard-schema/spec': 1.1.0
+      '@workflow/serde': 4.1.0
+      eventsource-parser: 3.1.1
       zod: 4.6.6
 
   '@ai-sdk/provider@2.0.3':
@@ -9906,15 +9921,15 @@ snapshots:
     dependencies:
       json-schema: 0.4.0
 
-  '@ai-sdk/provider@4.0.34':
-    dependencies:
-      json-schema: 0.4.0
-
   '@ai-sdk/provider@4.0.38':
     dependencies:
       json-schema: 0.4.0
 
   '@ai-sdk/provider@4.0.4':
+    dependencies:
+      json-schema: 0.4.0
+
+  '@ai-sdk/provider@4.0.40':
     dependencies:
       json-schema: 0.4.0
 
@@ -9925,6 +9940,12 @@ snapshots:
       '@ai-sdk/provider-utils': 3.0.30(zod@4.6.6)
       zod: 4.6.6
     optional: true
+
+  '@ai-sdk/typesafe-ai@3.0.46(zod@4.6.6)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.87(zod@4.6.6)
+      zod: 4.6.6
 
   '@ai-sdk/xai@2.0.82(zod@4.6.6)':
     dependencies:
@@ -10641,18 +10662,18 @@ snapshots:
 
   '@bufbuild/protobuf@2.15.0': {}
 
-  '@bufbuild/protoc-gen-es@2.15.0(@bufbuild/protobuf@2.15.0)':
+  '@bufbuild/protoc-gen-es@2.15.0(@bufbuild/protobuf@2.15.0)(supports-color@8.1.1)':
     dependencies:
-      '@bufbuild/protoplugin': 2.15.0
+      '@bufbuild/protoplugin': 2.15.0(supports-color@8.1.1)
     optionalDependencies:
       '@bufbuild/protobuf': 2.15.0
     transitivePeerDependencies:
       - supports-color
 
-  '@bufbuild/protoplugin@2.15.0':
+  '@bufbuild/protoplugin@2.15.0(supports-color@8.1.1)':
     dependencies:
       '@bufbuild/protobuf': 2.15.0
-      '@typescript/vfs': 1.6.4(typescript@5.4.5)
+      '@typescript/vfs': 1.6.4(supports-color@8.1.1)(typescript@5.4.5)
       typescript: 5.4.5
     transitivePeerDependencies:
       - supports-color
@@ -11703,7 +11724,7 @@ snapshots:
       globby: 11.1.0
       read-yaml-file: 1.1.0
 
-  '@mastra/core@1.57.0(@bufbuild/protobuf@2.15.0)(ai@7.0.173(zod@4.6.6))(bufferutil@4.1.0)(express@5.2.1)(rxjs@7.8.2)(zod@4.6.6)':
+  '@mastra/core@1.57.0(@bufbuild/protobuf@2.15.0)(ai@7.0.187(zod@4.6.6))(bufferutil@4.1.0)(express@5.2.1)(rxjs@7.8.2)(zod@4.6.6)':
     dependencies:
       '@a2a-js/sdk': 0.3.14(@bufbuild/protobuf@2.15.0)(express@5.2.1)
       '@ai-sdk/provider-utils-v5': '@ai-sdk/provider-utils@3.0.30(zod@4.6.6)'
@@ -11719,7 +11740,7 @@ snapshots:
       '@sindresorhus/slugify': 2.2.1
       '@standard-schema/spec': 1.1.0
       ajv: 8.20.0
-      chat: 4.37.0(ai@7.0.173(zod@4.6.6))(zod@4.6.6)
+      chat: 4.37.0(ai@7.0.187(zod@4.6.6))(zod@4.6.6)
       croner: 10.0.1
       dotenv: 17.4.2
       execa: 9.6.1
@@ -11749,9 +11770,9 @@ snapshots:
       - utf-8-validate
       - workflow
 
-  '@mastra/mcp@1.15.1(@mastra/core@1.57.0(@bufbuild/protobuf@2.15.0)(ai@7.0.173(zod@4.6.6))(bufferutil@4.1.0)(express@5.2.1)(rxjs@7.8.2)(zod@4.6.6))(react-dom@18.3.1(react@19.2.3))(react@19.2.3)(zod@4.6.6)':
+  '@mastra/mcp@1.15.1(@mastra/core@1.57.0(@bufbuild/protobuf@2.15.0)(ai@7.0.187(zod@4.6.6))(bufferutil@4.1.0)(express@5.2.1)(rxjs@7.8.2)(zod@4.6.6))(react-dom@18.3.1(react@19.2.3))(react@19.2.3)(zod@4.6.6)':
     dependencies:
-      '@mastra/core': 1.57.0(@bufbuild/protobuf@2.15.0)(ai@7.0.173(zod@4.6.6))(bufferutil@4.1.0)(express@5.2.1)(rxjs@7.8.2)(zod@4.6.6)
+      '@mastra/core': 1.57.0(@bufbuild/protobuf@2.15.0)(ai@7.0.187(zod@4.6.6))(bufferutil@4.1.0)(express@5.2.1)(rxjs@7.8.2)(zod@4.6.6)
       '@modelcontextprotocol/ext-apps': 1.7.5(@modelcontextprotocol/sdk@1.32.2(zod@4.6.6))(react-dom@18.3.1(react@19.2.3))(react@19.2.3)(zod@4.6.6)
       '@modelcontextprotocol/sdk': 1.32.2(supports-color@8.1.1)(zod@4.6.6)
       exit-hook: 5.1.0
@@ -13228,7 +13249,7 @@ snapshots:
       '@types/node': 20.19.43
     optional: true
 
-  '@typescript/vfs@1.6.4(typescript@5.4.5)':
+  '@typescript/vfs@1.6.4(supports-color@8.1.1)(typescript@5.4.5)':
     dependencies:
       debug: 4.4.3(supports-color@8.1.1)
       typescript: 5.4.5
@@ -13377,18 +13398,18 @@ snapshots:
       '@opentelemetry/api': 1.9.0
       zod: 4.6.6
 
-  ai@7.0.155(zod@4.6.6):
-    dependencies:
-      '@ai-sdk/gateway': 4.0.128(zod@4.6.6)
-      '@ai-sdk/provider': 4.0.34
-      '@ai-sdk/provider-utils': 5.0.70(zod@4.6.6)
-      zod: 4.6.6
-
   ai@7.0.173(zod@4.6.6):
     dependencies:
       '@ai-sdk/gateway': 4.0.146(zod@4.6.6)
       '@ai-sdk/provider': 4.0.38
       '@ai-sdk/provider-utils': 5.0.81(zod@4.6.6)
+      zod: 4.6.6
+
+  ai@7.0.187(zod@4.6.6):
+    dependencies:
+      '@ai-sdk/gateway': 4.0.160(zod@4.6.6)
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.87(zod@4.6.6)
       zod: 4.6.6
 
   ajv-draft-04@1.0.0(ajv@8.20.0):
@@ -13902,7 +13923,7 @@ snapshots:
 
   chardet@2.2.0: {}
 
-  chat@4.37.0(ai@7.0.173(zod@4.6.6))(zod@4.6.6):
+  chat@4.37.0(ai@7.0.187(zod@4.6.6))(zod@4.6.6):
     dependencies:
       '@workflow/serde': 4.1.0-beta.2
       mdast-util-to-string: 4.0.0
@@ -13912,7 +13933,7 @@ snapshots:
       remend: 1.3.0
       unified: 11.0.5
     optionalDependencies:
-      ai: 7.0.173(zod@4.6.6)
+      ai: 7.0.187(zod@4.6.6)
       zod: 4.6.6
     transitivePeerDependencies:
       - supports-color
@@ -14686,6 +14707,8 @@ snapshots:
 
   eventsource-parser@3.1.0: {}
 
+  eventsource-parser@3.1.1: {}
+
   eventsource@3.0.7:
     dependencies:
       eventsource-parser: 3.1.0
@@ -14914,7 +14937,7 @@ snapshots:
     dependencies:
       minimatch: 5.1.9
 
-  files-sdk@2.6.2(@anthropic-ai/claude-agent-sdk@0.3.224(@anthropic-ai/sdk@0.129.0(zod@4.6.6))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.6))(zod@4.6.6))(@aws-sdk/client-s3@3.1145.0)(@aws-sdk/lib-storage@3.1145.0(@aws-sdk/client-s3@3.1145.0))(@aws-sdk/s3-presigned-post@3.1145.0)(@aws-sdk/s3-request-presigner@3.1145.0)(@opentelemetry/api@1.9.1)(ai@7.0.173(zod@4.6.6))(basic-ftp@6.2.1)(google-auth-library@10.9.1)(hono@4.13.13)(openai@7.19.0(@aws-sdk/credential-provider-node@3.972.89)(@smithy/signature-v4@5.7.4)(undici@7.30.1)(ws@8.21.0(bufferutil@4.1.0))(zod@4.6.6))(react-dom@18.3.1(react@19.2.3))(react@19.2.3)(zod@4.6.6):
+  files-sdk@2.6.2(@anthropic-ai/claude-agent-sdk@0.3.224(@anthropic-ai/sdk@0.129.0(zod@4.6.6))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.6))(zod@4.6.6))(@aws-sdk/client-s3@3.1145.0)(@aws-sdk/lib-storage@3.1145.0(@aws-sdk/client-s3@3.1145.0))(@aws-sdk/s3-presigned-post@3.1145.0)(@aws-sdk/s3-request-presigner@3.1145.0)(@opentelemetry/api@1.9.1)(ai@7.0.187(zod@4.6.6))(basic-ftp@6.2.1)(google-auth-library@10.9.1)(hono@4.13.13)(openai@7.19.0(@aws-sdk/credential-provider-node@3.972.89)(@smithy/signature-v4@5.7.4)(undici@7.30.1)(ws@8.21.0(bufferutil@4.1.0))(zod@4.6.6))(react-dom@18.3.1(react@19.2.3))(react@19.2.3)(zod@4.6.6):
     dependencies:
       aws4fetch: 1.0.20
       commander: 15.0.0
@@ -14931,7 +14954,7 @@ snapshots:
       '@aws-sdk/s3-request-presigner': 3.1145.0
       '@modelcontextprotocol/sdk': 1.32.2(supports-color@8.1.1)(zod@4.6.6)
       '@opentelemetry/api': 1.9.1
-      ai: 7.0.173(zod@4.6.6)
+      ai: 7.0.187(zod@4.6.6)
       basic-ftp: 6.2.1
       google-auth-library: 10.9.1
       hono: 4.13.13
