@@ -14,6 +14,7 @@ import {
   type ExperimentalBatchContext,
   Locator,
   Page,
+  Request,
   Response,
   Stagehand,
   type StagehandMetrics,
@@ -675,6 +676,66 @@ describe("Stagehand TS object wrapper", () => {
     await subscription.unsubscribe();
     client.emitNotification({ jsonrpc: "2.0", method: "page.event", params });
     expect(received).toHaveLength(1);
+  });
+
+  it("exposes request metadata with defensive header copies", () => {
+    const descriptor = {
+      url: "https://example.test/api",
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      postData: '{"query":"x"}',
+      resourceType: "fetch",
+      isNavigationRequest: false,
+      frameId: "child-frame",
+    };
+    const request = new Request(descriptor);
+    descriptor.headers["content-type"] = "mutated";
+
+    expect(request.url()).toBe("https://example.test/api");
+    expect(request.method()).toBe("POST");
+    expect(request.postData()).toBe('{"query":"x"}');
+    expect(request.postDataJSON()).toEqual({ query: "x" });
+    expect(request.resourceType()).toBe("fetch");
+    expect(request.isNavigationRequest()).toBe(false);
+    expect(request.frameId()).toBe("child-frame");
+    const headers = request.headers();
+    headers["content-type"] = "mutated";
+    expect(request.headers()).toStrictEqual({ "content-type": "application/json" });
+  });
+
+  it("parses request post data like Playwright", () => {
+    const request = (postData: string | null, contentType?: string) =>
+      new Request({
+        url: "https://example.test/",
+        method: "POST",
+        headers: contentType ? { "content-type": contentType } : {},
+        postData,
+        resourceType: "fetch",
+        isNavigationRequest: false,
+        frameId: null,
+      });
+    expect(request(null).postDataJSON()).toBeNull();
+    expect(
+      request("a=1&b=two+words", "application/x-www-form-urlencoded; charset=UTF-8").postDataJSON(),
+    ).toStrictEqual({ a: "1", b: "two words" });
+    expect(request("[1,2]").postDataJSON()).toStrictEqual([1, 2]);
+    expect(() => request("not json").postDataJSON()).toThrow(SyntaxError);
+    expect(
+      request("a=1", " Application/X-WWW-Form-Urlencoded ; charset=UTF-8").postDataJSON(),
+    ).toStrictEqual({ a: "1" });
+    expect(() =>
+      request("a=1", "application/x-www-form-urlencoded-lookalike").postDataJSON(),
+    ).toThrow(SyntaxError);
+    const mixedCaseHeader = new Request({
+      url: "https://example.test/",
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      postData: "a=1",
+      resourceType: "fetch",
+      isNavigationRequest: false,
+      frameId: null,
+    });
+    expect(mixedCaseHeader.postDataJSON()).toStrictEqual({ a: "1" });
   });
 
   it("delivers added tools as callable wrappers and filters unrelated events", async () => {
