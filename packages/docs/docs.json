@@ -121,7 +121,8 @@
               "v4/reference/page",
               "v4/reference/webmcp",
               "v4/reference/response",
-              "v4/reference/locator"
+              "v4/reference/locator",
+              "v4/reference/prompt-locator"
             ]
           }
         ]

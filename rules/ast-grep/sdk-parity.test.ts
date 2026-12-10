@@ -1,3 +1,4 @@
+import { locatorActionDelegates } from "./locator-action-delegates.js";
 import { sdkSourceFiles } from "./sdk-source-files.js";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -16,6 +17,7 @@ const sdkObjects = [
   ["BrowserClipboard", "../../shared/browser-api/src/browserClipboard.ts", "browser_clipboard.py"],
   ["Page", "../../shared/browser-api/src/page.ts", "page.py"],
   ["Locator", "../../shared/browser-api/src/locator.ts", "locator.py"],
+  ["PromptLocator", "../../shared/browser-api/src/promptLocator.ts", "prompt_locator.py"],
 ] as const;
 
 const typescriptSource = new URL("../../packages/sdk-ts/src/", import.meta.url);
@@ -126,12 +128,12 @@ describe("TypeScript and Python SDK operations remain in sync", () => {
     }
   });
 
-  it("references every registered protocol operation in each client", async () => {
+  it("references every active protocol operation in each client", async () => {
     const registry = await stagehandMethodNames();
     await assertOperationCoverage(registry, { typescript: typescriptSource, python: pythonSource });
   });
 
-  it("routes every protocol operation to exactly one receiving endpoint", async () => {
+  it("routes every active protocol operation to exactly one receiving endpoint", async () => {
     const registry = await stagehandMethodNames();
     const [extensionInbound, typescriptInbound] = await Promise.all([
       extensionRouterOperations(),
@@ -149,7 +151,7 @@ describe("TypeScript and Python SDK operations remain in sync", () => {
     ).toEqual([]);
     expect(
       handledOperations,
-      "Every StagehandMethods operation must have exactly one receiving endpoint",
+      "Every active StagehandMethods operation must have exactly one receiving endpoint",
     ).toStrictEqual(registeredOperations);
 
     for (const [language, source] of [
@@ -454,7 +456,7 @@ describe("active SDK operation coverage regressions", () => {
         const check = assertOperationCoverage(new Map([["fresh", "page.fresh"]]), sources);
         if (missing !== "none")
           await expect(check).rejects.toThrow(
-            `${missing} must reference every StagehandMethods operation`,
+            `${missing} must reference every active StagehandMethods operation`,
           );
         else await expect(check).resolves.toBeUndefined();
       } finally {
@@ -468,11 +470,11 @@ async function assertOperationCoverage(
   registry: ReadonlyMap<string, string>,
   sources: Record<SdkLanguage, URL>,
 ): Promise<void> {
-  const registeredOperations = [...registry.values()].sort();
   for (const language of ["typescript", "python"] as const) {
+    const registeredOperations = [...registry.values()].sort();
     expect(
       await protocolOperations(language, sources[language], registry),
-      `${language} must reference every StagehandMethods operation`,
+      `${language} must reference every active StagehandMethods operation`,
     ).toStrictEqual(registeredOperations);
   }
 }
@@ -489,26 +491,27 @@ async function publicOperations(
   expect(classNode, `${className} must exist in ${file.pathname}`).toBeDefined();
   if (!classNode) return [];
 
-  const operations = directClassMethods(classNode, language, className)
-    .filter((method) => isPublicCallable(method, language))
-    .flatMap((method) => {
-      const publicMethod = methodName(method.node, language);
-      if (!publicMethod) return [];
-      const normalizedMethod = snakeCase(publicMethod.text());
-      if (!participatesInSurfaceParity(className, language, normalizedMethod)) return [];
-
-      return protocolCalls(method.node, language).map((call) => {
+  const operations: Array<{ publicMethod: string; wireMethod: string }> = [];
+  for (const method of directClassMethods(classNode, language, className)) {
+    if (!isPublicCallable(method, language)) continue;
+    const publicMethod = methodName(method.node, language);
+    if (!publicMethod) continue;
+    const normalizedMethod = snakeCase(publicMethod.text());
+    if (!participatesInSurfaceParity(className, language, normalizedMethod)) continue;
+    for (const implementation of [
+      method.node,
+      ...(await locatorActionDelegates(method.node, language)),
+    ]) {
+      for (const call of protocolCalls(implementation, language)) {
         const methodNode = protocolMethodNode(call);
         if (!methodNode) throw new Error(`${publicMethod.text()} has an RPC call without a method`);
-
-        const wireMethod = wireMethodForCall(methodNode, language, registry);
-
-        return {
+        operations.push({
           publicMethod: normalizedMethod,
-          wireMethod,
-        };
-      });
-    });
+          wireMethod: wireMethodForCall(methodNode, language, registry),
+        });
+      }
+    }
+  }
 
   return operations.sort((left, right) =>
     `${left.publicMethod}:${left.wireMethod}`.localeCompare(
@@ -756,13 +759,18 @@ async function publicRpcMethods(
 
     for (const candidate of directClassMethods(classNode, language, className)) {
       if (!isPublicCallable(candidate, language)) continue;
-      for (const call of protocolCalls(candidate.node, language)) {
-        const methodNode = protocolMethodNode(call);
-        if (!methodNode) continue;
-        methods.push({
-          method: candidate.node,
-          wireMethod: wireMethodForCall(methodNode, language, registry),
-        });
+      for (const implementation of [
+        candidate.node,
+        ...(await locatorActionDelegates(candidate.node, language)),
+      ]) {
+        for (const call of protocolCalls(implementation, language)) {
+          const methodNode = protocolMethodNode(call);
+          if (!methodNode) continue;
+          methods.push({
+            method: candidate.node,
+            wireMethod: wireMethodForCall(methodNode, language, registry),
+          });
+        }
       }
     }
   }

@@ -23,6 +23,7 @@ import type {
 import { z } from "zod/v4";
 import { BrowserContext } from "@browserbasehq/stagehand-browser-api/browserContext";
 import { resolveBrowserbaseConnection } from "./browserbaseConnection.js";
+import { registerDecisionHandler } from "./decisionRpc.js";
 import { registerBrowserbaseTransport } from "./browserbaseRpc.js";
 import { serializeClientLocatorOptions } from "@browserbasehq/stagehand-browser-api/clientLocatorOptions";
 import {
@@ -76,6 +77,7 @@ export class Stagehand {
   rpcClient: RPCClient | undefined;
   removeNotificationListener: (() => void) | undefined;
   removeClientLLMHandler: (() => void) | undefined;
+  private removeClientDecisionHandler: (() => void) | undefined;
   private removeBrowserbaseTransport: (() => void) | undefined;
   closePromise: Promise<void> | undefined;
   initRequestStarted = false;
@@ -224,6 +226,13 @@ export class Stagehand {
         );
       }
 
+      if (createConfig.decisionModel && "decide" in createConfig.decisionModel) {
+        this.removeClientDecisionHandler = registerDecisionHandler(
+          rpcClient,
+          createConfig.decisionModel.decide,
+        );
+      }
+
       const initParams = stagehandCreateParamsForWorker(
         createConfig,
         browser,
@@ -239,6 +248,8 @@ export class Stagehand {
     } catch (error) {
       this.removeBrowserbaseTransport?.();
       this.removeBrowserbaseTransport = undefined;
+      this.removeClientDecisionHandler?.();
+      this.removeClientDecisionHandler = undefined;
       this.removeClientLLMHandler?.();
       this.removeClientLLMHandler = undefined;
       this.removeNotificationListener?.();
@@ -347,6 +358,8 @@ export class Stagehand {
       } finally {
         this.removeBrowserbaseTransport?.();
         this.removeBrowserbaseTransport = undefined;
+        this.removeClientDecisionHandler?.();
+        this.removeClientDecisionHandler = undefined;
         this.removeClientLLMHandler?.();
         this.removeClientLLMHandler = undefined;
         this.removeNotificationListener?.();
@@ -380,8 +393,23 @@ function stagehandCreateParamsForWorker(
   browser: ClaimedStagehandBrowser,
   hasBrowserbaseConnection: boolean,
 ) {
-  const { logging, model, apiKey: _apiKey, apiUrl: _apiUrl, ...protocolParams } = createConfig;
+  const {
+    logging,
+    model,
+    decisionModel,
+    apiKey: _apiKey,
+    apiUrl: _apiUrl,
+    ...protocolParams
+  } = createConfig;
   const protocolModel = model && "generate" in model ? { source: "client" as const } : model;
+  const protocolDecisionModel =
+    decisionModel && "decide" in decisionModel
+      ? {
+          source: "client" as const,
+          supports: decisionModel.supports,
+          ...(decisionModel.limits === undefined ? {} : { limits: decisionModel.limits }),
+        }
+      : decisionModel;
 
   return StagehandInitParamsSchema.parse({
     protocolVersion: STAGEHAND_PROTOCOL_VERSION,
@@ -395,6 +423,7 @@ function stagehandCreateParamsForWorker(
       : { browser: browser.workerInitMetadata.browser }),
     ...(hasBrowserbaseConnection ? { browserbase: "client" } : {}),
     ...(protocolModel === undefined ? {} : { model: protocolModel }),
+    ...(protocolDecisionModel === undefined ? {} : { decisionModel: protocolDecisionModel }),
   });
 }
 

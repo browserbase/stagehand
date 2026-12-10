@@ -502,6 +502,37 @@ describe("locator action deadlines", () => {
   });
 
   it.each(["hello", ""])(
+    "fails %j without touching the keyboard when the target cannot be resolved again",
+    async (value) => {
+      const { locator, send, resolveNode } = createFillLocator();
+      const type = vi.spyOn(locator, "type");
+      resolveNode
+        .mockResolvedValueOnce({ objectId: "node-1", nodeId: 1 })
+        .mockRejectedValueOnce(
+          new Error("Selected prompt target is no longer attached to its document"),
+        );
+      await expect(locator.fill(value, createProgress())).rejects.toThrow("no longer attached");
+      expect(type).not.toHaveBeenCalled();
+      expect(send.mock.calls.some(([method]) => method.startsWith("Input."))).toBe(false);
+    },
+  );
+
+  it("does not clear with a bare key press when preparing the target failed", async () => {
+    const { locator, send } = createFillLocator();
+    const respond = send.getMockImplementation()!;
+    send.mockImplementation(async (method, params) => {
+      if (
+        (params as { functionDeclaration?: string })?.functionDeclaration ===
+        prepareElementForTyping.toString()
+      )
+        throw new Error("preparation failed");
+      return respond(method, params);
+    });
+    await expect(locator.fill("", createProgress())).rejects.toThrow("preparation failed");
+    expect(send.mock.calls.some(([method]) => method.startsWith("Input."))).toBe(false);
+  });
+
+  it.each(["hello", ""])(
     "fills prepared input with %j & releases each handle once",
     async (value) => {
       const { locator, send } = createFillLocator();
