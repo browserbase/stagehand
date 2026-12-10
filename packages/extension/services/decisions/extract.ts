@@ -1,7 +1,8 @@
 import type { StagehandLogger } from "../../logger.js";
 import { extractionCompleted } from "./extractCheck.js";
 import {
-  NONE,
+  matchQuestion,
+  noMatch,
   annotate,
   ask,
   pickCandidate,
@@ -12,12 +13,7 @@ import {
   type TraceEntry,
 } from "./pick.js";
 import { buildView, pageDigest, textOf, type OutlineNode } from "./tree.js";
-import {
-  choiceAnswer,
-  noulAnswer,
-  type DecisionModelConfig,
-  type JsonValue,
-} from "./typesafeClient.js";
+import { choiceAnswer, noulAnswer, type Decide, type JsonValue } from "./client.js";
 
 export type JsonSchema = {
   type?: string | string[];
@@ -38,6 +34,7 @@ export type DecisionsExtractDeps = {
   snap: Snapshot;
   urlMap: Record<string, string>;
   ensureTimeRemaining: () => void;
+  decide: Decide;
   gate: boolean;
 };
 
@@ -63,7 +60,6 @@ const MIN_ITEM_RESOLUTION = 0.7;
 const EXTRACT_CONFIDENCE = 0.45;
 
 export async function runDecisionsExtract(
-  config: DecisionModelConfig & { actConfidence?: number },
   deps: DecisionsExtractDeps,
 ): Promise<DecisionsExtractOutcome> {
   const trace: TraceEntry[] = [];
@@ -93,7 +89,7 @@ export async function runDecisionsExtract(
   }
 
   const base = {
-    config,
+    decide: deps.decide,
     trace,
     threshold: EXTRACT_CONFIDENCE,
     logger: deps.logger,
@@ -239,19 +235,16 @@ async function judgeLeaf(
     return score >= 0.5;
   }
   const options = leaf.options ?? [];
+  const question = `Which value does the page show for: ${leaf.description || leaf.path.join(" ")}?`;
+  const criteria = Object.fromEntries(options.map((option, index) => [`option_${index}`, option]));
   const response = await ask(ctx, `field:${leaf.path.join(".")}`, state, {
-    value: {
-      type: "choice",
-      instructions: `Which value does the page show for: ${leaf.description || leaf.path.join(" ")}?`,
-      criteria: {
-        ...Object.fromEntries(options.map((option, index) => [`option_${index}`, option])),
-        [NONE]: "The page does not say",
-      },
-    },
+    value: { type: "choice", instructions: question, criteria },
+    match: matchQuestion(question, criteria),
   });
   const answer = choiceAnswer(response, "value");
-  annotate(ctx.trace, { choice: answer.choice, confidence: answer.confidence });
-  if (answer.choice === NONE || answer.confidence < ctx.threshold) return undefined;
+  const none = noMatch(response);
+  annotate(ctx.trace, { choice: answer.choice, confidence: answer.confidence, none });
+  if (1 - none < ctx.threshold || answer.confidence < ctx.threshold) return undefined;
   return options[Number(answer.choice.slice("option_".length))];
 }
 
@@ -473,16 +466,12 @@ async function pickGroup(
     `list:${label}:group`,
     { instruction: ctx.instruction },
     {
-      strict: {
-        type: "choice",
-        instructions: question,
-        criteria: { ...criteria, [NONE]: "None of these groups is that list" },
-      },
+      match: matchQuestion(question, criteria),
       best: { type: "choice", instructions: question, criteria },
     },
   );
   const best = choiceAnswer(response, "best");
-  const none = round(choiceAnswer(response, "strict").probabilities[NONE] ?? 0);
+  const none = noMatch(response);
   const [leader = 0, second = 0] = Object.values(best.probabilities).sort((a, b) => b - a);
   const accepted =
     (best.confidence >= ctx.threshold && none <= 0.9) ||
