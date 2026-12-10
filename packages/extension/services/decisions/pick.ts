@@ -231,7 +231,7 @@ export async function pickCandidate(
   });
 
   let finalists = candidates;
-  const shardSize = Math.max(1, Math.min(SHARD_SIZE, (ctx.decide.maxChoices ?? Infinity) - 1));
+  const shardSize = Math.max(2, Math.min(SHARD_SIZE, ctx.decide.maxChoices ?? Infinity));
   const shards = shardByBudget(
     candidates,
     (candidate) => JSON.stringify(describe(candidate)).length,
@@ -263,11 +263,13 @@ export async function pickCandidate(
         Object.entries(choiceAnswer(response, "shard").probabilities)
           .filter(([, probability]) => probability >= 0.02)
           .sort((a, b) => b[1] - a[1])
-          .slice(0, FINALISTS_PER_SHARD)
-          .map(([id]) => byId.get(id))
-          .filter((candidate): candidate is OutlineNode => candidate !== undefined),
+          .slice(0, FINALISTS_PER_SHARD),
       )
-      .slice(0, shardSize);
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, shardSize)
+      .map(([id]) => byId.get(id))
+      .filter((candidate): candidate is OutlineNode => candidate !== undefined)
+      .sort((a, b) => a.index - b.index);
     ctx.trace.push({
       node: `${node}:finalists`,
       ms: 0,
