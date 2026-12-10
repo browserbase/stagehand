@@ -1350,6 +1350,9 @@
             },
             "tools": {
               "type": "boolean"
+            },
+            "target_readiness": {
+              "type": "boolean"
             }
           },
           "additionalProperties": false
