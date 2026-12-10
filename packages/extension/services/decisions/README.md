@@ -234,7 +234,7 @@ logs its instruction and a trace of candidate descriptions at info level.
 - Decision-model usage is logged but not part of `result.metadata.usage`. With `tools`, an argument LLM call
   started speculatively and not used finishes after the act has returned, and its tokens are not
   counted anywhere.
-- Thresholds (0.7 accept, 0.9 none veto, 0.7 held-pick cap) were set on the act and breadth suites.
+- Thresholds (0.7 accept, 0.1 match veto, 0.5 match doubt) were set on the act and breadth suites with a none-of-the-above entry and carried over to the yes/no.
   The cache-check threshold (0.35) comes from direct API probes; no eval exercises the cache path.
 - No eval exercises page-state fail-fast or `retryNoEffect` end to end; both have unit tests only.
 - Modifier chords, file upload and unquoted `<select>` options on selects with more than 254
