@@ -29,8 +29,10 @@ field that already holds a value stays eligible.
 
 The model receives a scoped page tree, the requested action, & your element description.
 The tree is page content. Stagehand leaves out link URLs, password values, the contents of
-fields and editable regions that are not candidates for this action, and text the page marks
-`aria-hidden`. Text hidden in other ways, such as zero opacity, can still appear.
+fields and editable regions that are not candidates for this action, text the page marks
+`aria-hidden`, and empty structure. Text hidden in other ways, such as zero opacity, can still
+appear. Stagehand describes an element by its visible text when its `aria-label` or `title`
+is over 200 characters, and cuts any text over 500 characters, ending it in `…`.
 The request has a `target` choice question containing only eligible element IDs and a
 `match` boolean question asking whether any candidate matches. Stagehand reads `match`
 first: a match probability below its match threshold means no match, even if the model
