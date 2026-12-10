@@ -63,7 +63,7 @@ replayed, so a selector that now resolves to a different control is re-inferred 
 - `pick.ts` — tiers, pruning, shards, best/match acceptance.
 - `tree.ts` — outline parsing, views, candidate descriptions, focus outline, page digest.
 - `args.ts` — deterministic argument parsing and grounding.
-- `pageState.ts`, `cacheCheck.ts`, `client.ts`, `providers.ts`.
+- `pageState.ts`, `cacheCheck.ts`, `client.ts`.
 
 ## Configuration (`experimentalDecisions`)
 
