@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   countXPathMatches,
   resolveXPathAtIndex,
+  toNamespaceAgnosticXPath,
 } from "../../lib/v3/dom/locatorScripts/xpathResolver.js";
 
 type DomGlobals = {
@@ -158,5 +159,35 @@ describe("xpathResolver composed traversal", () => {
     expect(countXPathMatches(selector)).toBe(1);
     expect(resolveXPathAtIndex(selector, 0)?.id).toBe("regular-target");
     expect(resolveXPathAtIndex(selector, 1)).toBeNull();
+  });
+});
+
+// JSDOM's XPath matches SVG elements by bare tag name, unlike Chrome, so the
+// retry itself is covered in tests/integration/locator-svg-xpath.spec.ts.
+describe("toNamespaceAgnosticXPath", () => {
+  const div = "/html[1]/body[1]/header[1]/div[1]";
+
+  it("rewrites tag-and-index XPaths to match on lowercased local name", () => {
+    const step = (tag: string, index: number) =>
+      `/*[translate(local-name(),'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')='${tag}'][${index}]`;
+
+    expect(toNamespaceAgnosticXPath("/html[1]/body[1]/svg[2]")).toBe(
+      step("html", 1) + step("body", 1) + step("svg", 2),
+    );
+    expect(toNamespaceAgnosticXPath("/html[1]/my-widget[3]")).toBe(
+      step("html", 1) + step("my-widget", 3),
+    );
+  });
+
+  it("leaves XPaths outside the snapshot shape alone", () => {
+    expect(toNamespaceAgnosticXPath("//svg")).toBeNull();
+    expect(toNamespaceAgnosticXPath(`${div}//svg[1]`)).toBeNull();
+    expect(toNamespaceAgnosticXPath(`${div}/svg`)).toBeNull();
+    expect(toNamespaceAgnosticXPath(`${div}/svg[@id='icon']`)).toBeNull();
+    expect(toNamespaceAgnosticXPath(`${div}/svg[position()=1]`)).toBeNull();
+    expect(toNamespaceAgnosticXPath(`${div}/svg[1][@id='icon']`)).toBeNull();
+    expect(toNamespaceAgnosticXPath(`${div}/*[name()='svg'][1]`)).toBeNull();
+    expect(toNamespaceAgnosticXPath(`${div}/text()[1]`)).toBeNull();
+    expect(toNamespaceAgnosticXPath(`${div}/..`)).toBeNull();
   });
 });
