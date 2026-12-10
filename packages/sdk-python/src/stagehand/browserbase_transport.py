@@ -53,9 +53,11 @@ def _request_headers(values: dict[str, str]) -> httpx.Headers:
     for name, value in values.items():
         _validate_header(name, value)
     normalized = {name: value.strip(" \t") for name, value in values.items()}
-    headers = httpx.Headers(normalized, encoding="latin-1")
     omitted = _OMITTED_REQUEST_HEADERS | {
-        name.strip().lower() for name in headers.get("connection", "").split(",")
+        token.strip().lower()
+        for name, value in normalized.items()
+        if name.lower() == "connection"
+        for token in value.split(",")
     }
     return httpx.Headers(
         {
