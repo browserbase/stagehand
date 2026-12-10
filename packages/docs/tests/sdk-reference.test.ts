@@ -341,8 +341,13 @@ This tab does not describe the active SDK API.
       const pythonPath = resolve(PYTHON_ROOT, `${receiver}.py`);
       const [typescriptMembers, pythonMembers] = await Promise.all([
         readTypescriptClassMembers(`${receiver}.ts`, className),
-        readFile(pythonPath, "utf8").then((source) =>
-          readPythonClassMembers(source, className, pythonPath),
+        readFile(pythonPath, "utf8").then(
+          (source) => readPythonClassMembers(source, className, pythonPath),
+          // An SDK without the class must not document any of its members.
+          (error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return [];
+            throw error;
+          },
         ),
       ]);
 
