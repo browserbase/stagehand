@@ -59,6 +59,15 @@ function createStagehandOnLog(logger: EvalLogger): (event: StagehandLogEvent) =>
   };
 }
 
+let decisionsBridgeSetByEvals = false;
+
+const DECISION_MODEL_API_KEY_ENV: Record<string, string[]> = {
+  "typesafe-ai": ["TYPESAFE_API_KEY"],
+  openai: PROVIDER_API_KEY_ENV.openai!,
+  google: PROVIDER_API_KEY_ENV.google!,
+  anthropic: PROVIDER_API_KEY_ENV.anthropic!,
+};
+
 export async function initStagehand({
   logger,
   modelName,
@@ -73,6 +82,53 @@ export async function initStagehand({
         `Stagehand requires an explicit model API key ` +
         `(checked: ${keyEnvVars.join(", ") || "no known provider prefix"}).`,
     );
+  }
+
+  let experimentalDecisions: Record<string, unknown> | undefined;
+  if (process.env.EVAL_DECISIONS !== "1" && process.env.EVAL_DECISIONS_INSTRUMENT === "1") {
+    experimentalDecisions = { enabled: false };
+  }
+  if (process.env.EVAL_DECISIONS === "1") {
+    const actConfidence = Number(process.env.EVAL_DECISIONS_CONFIDENCE);
+    experimentalDecisions = {
+      ...(Number.isFinite(actConfidence) && process.env.EVAL_DECISIONS_CONFIDENCE
+        ? { actConfidence }
+        : {}),
+      ...(process.env.EVAL_DECISIONS_VERIFY === "0"
+        ? { verify: "off" }
+        : process.env.EVAL_DECISIONS_VERIFY === "full"
+          ? { verify: "full" }
+          : {}),
+      ...(process.env.EVAL_DECISIONS_LLM_FALLBACK === "0" ? { llmFallback: false } : {}),
+      ...(process.env.EVAL_DECISIONS_ARG_LLM === "0" ? { argumentLlm: false } : {}),
+      ...(process.env.EVAL_DECISIONS_RETRY === "1" ? { retryNoEffect: true } : {}),
+      ...(process.env.EVAL_DECISIONS_FOCUS === "1" ? { focusFallback: true } : {}),
+    };
+  }
+
+  const decisionModelName =
+    process.env.EVAL_DECISION_MODEL ??
+    (process.env.EVAL_DECISIONS === "1" ? "typesafe-ai/jev-latest" : undefined);
+  let decisionModel: StagehandCreateOptions["decisionModel"];
+  if (decisionModelName) {
+    const keyNames = DECISION_MODEL_API_KEY_ENV[decisionModelName.split("/")[0]!] ?? [];
+    const decisionApiKey = keyNames.map((name) => resolveKey(name).value).find(Boolean);
+    if (!decisionApiKey) {
+      throw new Error(
+        `Stagehand init: decision model "${decisionModelName}" requires ${keyNames.join(" or ") || "a supported provider prefix"}`,
+      );
+    }
+    decisionModel = { modelName: decisionModelName, apiKey: decisionApiKey } as NonNullable<
+      StagehandCreateOptions["decisionModel"]
+    >;
+  }
+
+  if (experimentalDecisions) {
+    process.env.STAGEHAND_EXPERIMENTAL_DECISIONS = JSON.stringify(experimentalDecisions);
+    decisionsBridgeSetByEvals = true;
+  } else if (decisionsBridgeSetByEvals) {
+    delete process.env.STAGEHAND_EXPERIMENTAL_DECISIONS;
+    decisionsBridgeSetByEvals = false;
   }
 
   let browser;
@@ -123,6 +179,7 @@ export async function initStagehand({
       selfHeal: true,
       model: { modelName, apiKey } as NonNullable<StagehandCreateOptions["model"]>,
       logging: { onLog: createStagehandOnLog(logger) },
+      ...(decisionModel ? { decisionModel } : {}),
     });
   } catch (error) {
     await cleanup();

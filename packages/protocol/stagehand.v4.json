@@ -1306,6 +1306,40 @@
         "cache": {
           "description": "Server-side caching of act/observe/extract results for this instance: a boolean toggle, or an object with an optional hit-count threshold. Requires client Browserbase transport and a browser sessionId. Can be overridden per request via options.cache.",
           "$ref": "#/$defs/Caching"
+        },
+        "experimental_decisions": {
+          "description": "Experimental: resolve act() through the configured decisionModel before falling back to the LLM pipeline",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "retry_no_effect": {
+              "type": "boolean"
+            },
+            "focus_fallback": {
+              "type": "boolean"
+            },
+            "act_confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "verify": {
+              "type": "string",
+              "enum": ["off", "checks", "full"]
+            },
+            "llm_fallback": {
+              "type": "boolean"
+            },
+            "argument_llm": {
+              "type": "boolean"
+            },
+            "page_state": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "required": ["protocol_version", "client_info"],

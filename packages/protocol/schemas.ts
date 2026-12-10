@@ -2053,6 +2053,22 @@ export const StagehandInitParamsSchema = z
       description:
         "Server-side caching of act/observe/extract results for this instance: a boolean toggle, or an object with an optional hit-count threshold. Requires client Browserbase transport and a browser sessionId. Can be overridden per request via options.cache.",
     }),
+    experimentalDecisions: z
+      .strictObject({
+        enabled: z.boolean().optional(),
+        retryNoEffect: z.boolean().optional(),
+        focusFallback: z.boolean().optional(),
+        actConfidence: z.number().min(0).max(1).optional(),
+        verify: z.enum(["off", "checks", "full"]).optional(),
+        llmFallback: z.boolean().optional(),
+        argumentLlm: z.boolean().optional(),
+        pageState: z.boolean().optional(),
+      })
+      .optional()
+      .meta({
+        description:
+          "Experimental: resolve act() through the configured decisionModel before falling back to the LLM pipeline",
+      }),
   })
   .refine((params) => params.browserbase === undefined || params.browser !== undefined, {
     message: "Client Browserbase transport requires browser metadata",
