@@ -128,23 +128,21 @@ describe("native Stagehand evaluation initialization", () => {
     },
   );
 
-  describe("EVAL_DECISIONS provider routing", () => {
+  describe("EVAL_DECISIONS decision model", () => {
     const keys: Record<string, string> = {
       OPENAI_API_KEY: "test-model-key",
       TYPESAFE_API_KEY: "test-typesafe-key",
-      CLOUDFLARE_API_TOKEN: "test-cloudflare-token",
-      PERPLEXITY_API_KEY: "test-perplexity-key",
     };
     const init = () =>
       initStagehand({ logger, modelName: "openai/gpt-6-astra", environment: "LOCAL" });
-    const sentDecisions = async () => {
-      let sent: string | undefined;
-      mocks.create.mockImplementation(async () => {
-        sent = process.env.STAGEHAND_EXPERIMENTAL_DECISIONS;
-        return stagehand;
+    const sentModel = async () => {
+      mocks.create.mockResolvedValue({
+        ...stagehand,
+        act: vi.fn(),
+        experimentalDecisions: { act: vi.fn() },
       });
       await init();
-      return JSON.parse(sent ?? "null") as Record<string, unknown> | null;
+      return mocks.create.mock.calls[0][0].decisionModel as Record<string, unknown> | undefined;
     };
 
     beforeEach(() => {
@@ -153,8 +151,7 @@ describe("native Stagehand evaluation initialization", () => {
         source: "process-env",
       }));
       vi.stubEnv("EVAL_DECISIONS", "1");
-      vi.stubEnv("EVAL_DECISIONS_PROVIDER", undefined);
-      vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", undefined);
+      vi.stubEnv("EVAL_DECISION_MODEL", undefined);
     });
 
     afterEach(() => {
@@ -162,44 +159,32 @@ describe("native Stagehand evaluation initialization", () => {
       delete process.env.STAGEHAND_EXPERIMENTAL_DECISIONS;
     });
 
-    it("defaults to TypeSafe without naming a provider", async () => {
-      const sent = await sentDecisions();
-      expect(sent).toMatchObject({ apiKey: "test-typesafe-key" });
-      expect(sent).not.toHaveProperty("provider");
-      expect(sent).not.toHaveProperty("accountId");
+    it("defaults to TypeSafe Jev", async () => {
+      expect(await sentModel()).toEqual({
+        modelName: "typesafe-ai/jev-latest",
+        apiKey: "test-typesafe-key",
+      });
     });
 
-    it.each([
-      ["cloudflare", { apiKey: "test-cloudflare-token", accountId: "acct123" }],
-      ["perplexity", { apiKey: "test-perplexity-key" }],
-      ["openai", { apiKey: "test-model-key" }],
-    ])("sends %s its own key", async (provider, expected) => {
-      vi.stubEnv("EVAL_DECISIONS_PROVIDER", provider);
-      vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acct123");
-      const sent = await sentDecisions();
-      expect(sent).toMatchObject({ provider, ...expected });
-      if (provider !== "cloudflare") expect(sent).not.toHaveProperty("accountId");
+    it("sends the named model its provider's key", async () => {
+      vi.stubEnv("EVAL_DECISION_MODEL", "openai/gpt-6-luna");
+      expect(await sentModel()).toEqual({
+        modelName: "openai/gpt-6-luna",
+        apiKey: "test-model-key",
+      });
     });
 
-    it("rejects an unknown provider before anything is launched", async () => {
-      vi.stubEnv("EVAL_DECISIONS_PROVIDER", "nope");
-      await expect(init()).rejects.toThrow('unknown EVAL_DECISIONS_PROVIDER "nope"');
+    it("names the key a model is missing, before anything is launched", async () => {
+      vi.stubEnv("EVAL_DECISION_MODEL", "google/gemini-3.8-flash");
+      await expect(init()).rejects.toThrow(
+        'decision model "google/gemini-3.8-flash" requires GEMINI_API_KEY',
+      );
       expect(mocks.launchLocal).not.toHaveBeenCalled();
     });
 
-    it("names the key a provider is missing", async () => {
-      vi.stubEnv("EVAL_DECISIONS_PROVIDER", "perplexity");
-      mocks.resolveKey.mockImplementation((name: string) => ({
-        value: name === "PERPLEXITY_API_KEY" ? "" : (keys[name] ?? ""),
-        source: "process-env",
-      }));
-      await expect(init()).rejects.toThrow('provider "perplexity" requires PERPLEXITY_API_KEY');
-      expect(mocks.launchLocal).not.toHaveBeenCalled();
-    });
-
-    it("requires CLOUDFLARE_ACCOUNT_ID for Cloudflare", async () => {
-      vi.stubEnv("EVAL_DECISIONS_PROVIDER", "cloudflare");
-      await expect(init()).rejects.toThrow('provider "cloudflare" requires CLOUDFLARE_ACCOUNT_ID');
+    it("rejects a provider prefix it has no key for", async () => {
+      vi.stubEnv("EVAL_DECISION_MODEL", "nope/model");
+      await expect(init()).rejects.toThrow("requires a supported provider prefix");
       expect(mocks.launchLocal).not.toHaveBeenCalled();
     });
   });

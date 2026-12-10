@@ -15,6 +15,7 @@ import { StagehandProtocolCompatibilityError } from "../errors.js";
 import type { StagehandRuntime } from "../runtime.js";
 import * as actService from "../services/actService.js";
 import * as cacheService from "../services/cacheService.js";
+import { providerLimits, type DecisionPort } from "../services/decisions/client.js";
 import * as extractService from "../services/extractService.js";
 import { buildGatewayContext } from "../llm/gatewayClient.js";
 import * as observeService from "../services/observeService.js";
@@ -61,6 +62,18 @@ export function createStagehandController(
     return { closed: true as const };
   }
 
+  function decisionPort(
+    decisionModel: StagehandInitParams["decisionModel"],
+  ): DecisionPort | undefined {
+    if (!decisionModel) return undefined;
+    return {
+      decide: (input, progress, signal) => runtime.decide(input, progress, signal),
+      ...("source" in decisionModel
+        ? decisionModel.limits
+        : providerLimits(decisionModel.modelName)),
+    };
+  }
+
   async function act(params: StagehandActParams, context: HandlerContext) {
     return await runOperation("stagehand.act", context, async (logger) => {
       logger.debug("stagehand.act", {});
@@ -93,6 +106,7 @@ export function createStagehandController(
         ),
         gateway,
         decisions: state.initParams.experimentalDecisions,
+        decisionPort: decisionPort(state.initParams.decisionModel),
         openPageCount: () => runtime.requireBrowserSession().pages().length,
       });
       runtime.metrics.record("act", result.metadata.usage);
@@ -130,6 +144,7 @@ export function createStagehandController(
         ),
         gateway,
         decisions: state.initParams.experimentalDecisions,
+        decisionPort: decisionPort(state.initParams.decisionModel),
       });
       runtime.metrics.record("observe", result.metadata.usage);
       return result;
@@ -171,6 +186,7 @@ export function createStagehandController(
           state.initParams.experimentalDecisions.enabled !== false
             ? state.initParams.experimentalDecisions
             : undefined,
+        decisionPort: decisionPort(state.initParams.decisionModel),
       });
       runtime.metrics.record("extract", result.metadata.usage);
       return result;

@@ -5,4 +5,4 @@
 "@browserbasehq/stagehand-protocol": minor
 ---
 
-The experimental `experimentalDecisions` path can use other decision models: `provider: "cloudflare"` (Clef on Workers AI, needs `accountId`), `"perplexity"` (Decider) or `"openai"` (Decisions API preview), next to the default `"typesafe"` (Jev). Answers from every provider are validated before they are acted on.
+The experimental `experimentalDecisions` namespace now asks the model configured as `decisionModel`; its own provider, key and endpoint settings are removed.
