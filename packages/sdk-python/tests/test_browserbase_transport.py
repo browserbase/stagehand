@@ -212,6 +212,29 @@ def test_request_header_order_and_values() -> None:
     assert values == original
 
 
+@pytest.mark.parametrize("count", [8, 16])
+def test_request_header_collection_work(monkeypatch: pytest.MonkeyPatch, count: int) -> None:
+    collection_work = 0
+    original_delete = httpx.Headers.__delitem__
+
+    def record_removal(headers: httpx.Headers, name: str) -> None:
+        nonlocal collection_work
+        # An HTTPX removal examines every entry in the current collection.
+        collection_work += len(headers)
+        original_delete(headers, name)
+
+    monkeypatch.setattr(httpx.Headers, "__delitem__", record_removal)
+    values = {f"X-Option-{index}": "fixture" for index in range(count)}
+    values["Connection"] = ", ".join(values)
+    values["X-Keep"] = "fixture"
+
+    headers = _request_headers(values)
+
+    assert headers.raw == [(b"X-Keep", b"fixture")]
+    # Allow a few full traversals while keeping collection work proportional to input size.
+    assert collection_work <= 4 * len(values)
+
+
 @pytest.mark.parametrize("operation", list(Operation))
 async def test_custom_headers_and_reserved_precedence(
     upstream: _Upstream, operation: Operation
