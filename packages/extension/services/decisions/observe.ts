@@ -29,7 +29,7 @@ import {
   type OutlineNode,
   type ViewKind,
 } from "./tree.js";
-import { choiceAnswer, noulAnswer, type DecisionModelConfig } from "./typesafeClient.js";
+import { choiceAnswer, noulAnswer, type Decide } from "./client.js";
 
 export type DecisionsObserveDeps = {
   page: Pick<Page, "captureSnapshot">;
@@ -38,6 +38,7 @@ export type DecisionsObserveDeps = {
   variables?: Variables;
   snapshotOptions: Parameters<Page["captureSnapshot"]>[0];
   ensureTimeRemaining: () => void;
+  decide: Decide;
 };
 
 export type DecisionsObserveOutcome =
@@ -56,7 +57,7 @@ const RELEVANCE_MAX = 600;
 const RELEVANT_ABOVE = 0.6;
 
 export async function runDecisionsObserve(
-  config: DecisionModelConfig & { actConfidence?: number },
+  config: { actConfidence?: number },
   deps: DecisionsObserveDeps,
 ): Promise<DecisionsObserveOutcome> {
   const trace: TraceEntry[] = [];
@@ -88,7 +89,7 @@ export async function runDecisionsObserve(
   }
 
   const ctx: AskContext = {
-    config,
+    decide: deps.decide,
     instruction: deps.instruction,
     trace,
     threshold: config.actConfidence ?? 0.7,

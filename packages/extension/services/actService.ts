@@ -33,11 +33,13 @@ import {
   type DecisionsActOutcome,
 } from "./decisions/pipeline.js";
 import { redactor } from "./decisions/args.js";
+import { decideThrough, type DecisionPort } from "./decisions/client.js";
 import { focusOutline, parseOutline } from "./decisions/tree.js";
 import * as llmService from "./llmService.js";
 import { disabledCacheMetadata, zeroStagehandResultUsage } from "./resultUsage.js";
 
 const FOCUS_MIN_TREE_CHARS = 120_000;
+const DECISIONS_SOURCE = "stagehand.experimentalDecisions";
 
 type ActInferenceResponse = Awaited<ReturnType<typeof inference.act>>;
 type ActInferenceElement = NonNullable<ActInferenceResponse["element"]>;
@@ -53,6 +55,7 @@ type ActContext = {
   progress: Progress;
   gateway?: GatewayContext;
   decisions?: DecisionsConfig;
+  decisionPort?: DecisionPort;
   recordUsage: (response: ActInferenceResponse) => void;
 };
 
@@ -69,6 +72,7 @@ type ActServiceOptions = {
   gateway?: GatewayContext;
   progress?: Progress;
   decisions?: DecisionsConfig;
+  decisionPort?: DecisionPort;
   openPageCount?: () => number;
 };
 
@@ -92,6 +96,7 @@ async function actWithProgress(
     cache,
     gateway,
     decisions,
+    decisionPort,
     openPageCount,
   }: ActServiceOptions,
   progress: Progress,
@@ -113,6 +118,7 @@ async function actWithProgress(
     progress,
     gateway,
     decisions,
+    decisionPort,
     recordUsage,
   };
 
@@ -185,7 +191,7 @@ async function actWithProgress(
   });
 
   async function runActPipeline(): Promise<ActResult> {
-    if (decisions && decisions.enabled !== false) {
+    if (decisions && decisions.enabled !== false && decisionPort) {
       actPath = "decisions";
       const outcome = await runDecisionsAct(decisions, {
         page,
@@ -194,6 +200,7 @@ async function actWithProgress(
         variables,
         snapshotOptions,
         ensureTimeRemaining: () => progress.throwIfStopped(),
+        decide: decideThrough(decisionPort, progress, DECISIONS_SOURCE),
         openPageCount,
         extractText: async (text) => {
           const response = await inference.actTextArgument({
@@ -375,7 +382,10 @@ async function replayCachedActions(
     throw new Error("Cached act value contained no usable actions");
   }
 
-  const checking = context.decisions?.cacheCheck === true && context.decisions.enabled !== false;
+  const checking =
+    context.decisions?.cacheCheck === true &&
+    context.decisions.enabled !== false &&
+    context.decisionPort !== undefined;
   const results: ActResultData[] = [];
   for (const action of actions) {
     if (checking) {
@@ -425,7 +435,7 @@ async function validateCachedAction(
   const trace: Record<string, unknown>[] = [];
   const verdict = await checkCachedAction(
     {
-      config: decisions,
+      decide: decideThrough(context.decisionPort!, context.progress, DECISIONS_SOURCE),
       instruction,
       trace: trace as never,
       threshold: decisions.actConfidence ?? 0.7,
