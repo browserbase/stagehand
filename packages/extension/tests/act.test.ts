@@ -810,20 +810,16 @@ async function settleOrder(
     return { hit: false, cacheKey: "key" };
   };
   const set = async () => ({ written: true, cacheKey: "key" });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (_url: string, init: RequestInit) => {
-      order.push("intent");
-      const questions = Object.keys(JSON.parse(init.body as string).questions);
-      const answer = { type: "choice", choice: "unsupported", confidence: 0.2, probabilities: {} };
-      return new Response(
-        JSON.stringify({
-          answers: Object.fromEntries(questions.map((key) => [key, answer])),
-          usage: { input_tokens: 1 },
-        }),
-      );
-    }),
-  );
+  scriptDecisions(({ questions }) => {
+    order.push("intent");
+    const answer = { type: "choice", choice: "unsupported", confidence: 0.2, probabilities: {} };
+    return Object.fromEntries(
+      Object.entries(questions).map(([key, question]) => [
+        key,
+        question.type === "noul" ? { type: "noul", noul: 0 } : realisticAnswer(question, answer),
+      ]),
+    );
+  });
   try {
     const result = await actService.act({
       params: { pageId: "page-1", instruction: "Click submit", ...(options ? { options } : {}) },
@@ -842,11 +838,12 @@ async function settleOrder(
         client: { get, set } as unknown as CacheClient,
         defaultCaching,
       },
-      decisions: { apiKey: "test" },
+      decisions: {},
+      decisionPort: scriptedPort,
     });
     expect(result.data.success).toBe(true);
   } finally {
-    vi.unstubAllGlobals();
+    resetDecisions();
   }
   return order;
 }
