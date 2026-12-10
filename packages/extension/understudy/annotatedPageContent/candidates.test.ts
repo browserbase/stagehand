@@ -256,6 +256,73 @@ describe("APC candidate preparation", () => {
     expect(result.nodes.find((node) => node.source === link)!.description).toBe('anchor: "Docs"');
   });
 
+  describe("oversized text", () => {
+    const link = (
+      label: string | undefined,
+      ...childrenNodes: ApcContentNode[]
+    ): ApcContentNode => ({
+      contentAttributes: {
+        attributeType: "CONTENT_ATTRIBUTE_ANCHOR",
+        anchorData: { url: "https://example.test/commit" },
+        interactionInfo: { clickabilityReasons: ["CLICKABILITY_REASON_CURSOR_POINTER"] },
+        ...(label === undefined ? {} : { label }),
+      },
+      childrenNodes,
+    });
+    const describe = (node: ApcContentNode) =>
+      prepareAnnotatedPageContent({ rootNode: { childrenNodes: [node] } }, progress).nodes.find(
+        (prepared) => prepared.source === node,
+      )!.description;
+
+    it("describes a node by its visible text when its hidden label is far longer", () => {
+      const commitMessage = `fix the click point ${"why ".repeat(60)}`;
+      expect(describe(link(commitMessage, text("fix the click point")))).toBe(
+        'anchor: "fix the click point"',
+      );
+    });
+
+    it.each([
+      ["a short label", "Open the commit"],
+      ["a label at the limit", "x".repeat(200)],
+    ])("keeps %s over the visible text", (_, label) => {
+      expect(describe(link(label, text("fix the click point")))).toBe(`anchor: "${label}"`);
+    });
+
+    it("cuts a long label when the node has no visible text to use", () => {
+      const description = describe(link("y".repeat(5000)));
+      expect(description).toBe(`anchor: "${"y".repeat(499)}…"`);
+    });
+
+    it("cuts long visible text, a long value & a long placeholder", () => {
+      expect(describe(link(undefined, text("z".repeat(700))))).toBe(
+        `anchor: "${"z".repeat(499)}…"`,
+      );
+      const field: ApcContentNode = {
+        contentAttributes: {
+          attributeType: "CONTENT_ATTRIBUTE_FORM_CONTROL",
+          interactionInfo: {},
+          formControlData: {
+            formControlType: "FORM_CONTROL_TYPE_TEXT_AREA",
+            fieldValue: "v".repeat(700),
+            placeholder: "p".repeat(700),
+          },
+        },
+      };
+      expect(describe(field)).toBe(
+        `text_area [value="${"v".repeat(499)}…"; placeholder="${"p".repeat(499)}…"]`,
+      );
+    });
+
+    it("does not cut through a character", () => {
+      const description = describe(link(`${"a".repeat(498)}😀${"b".repeat(100)}`));
+      expect(description).toBe(`anchor: "${"a".repeat(498)}…"`);
+    });
+
+    it("leaves text at the limit alone", () => {
+      expect(describe(link("w".repeat(500)))).toBe(`anchor: "${"w".repeat(500)}"`);
+    });
+  });
+
   it("keeps a redacted control as a target without its value or rendered content", () => {
     const password: ApcContentNode = {
       contentAttributes: {

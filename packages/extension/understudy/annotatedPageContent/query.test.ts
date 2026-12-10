@@ -254,6 +254,35 @@ describe("scoped APC candidates", () => {
     );
   });
 
+  it("prints a context node's visible text in place of its oversized label", async () => {
+    content.rootNode = {
+      contentAttributes: { attributeType: "CONTENT_ATTRIBUTE_ROOT" },
+      childrenNodes: [
+        {
+          contentAttributes: {
+            attributeType: "CONTENT_ATTRIBUTE_PARAGRAPH",
+            label: "tooltip ".repeat(100),
+          },
+          childrenNodes: [
+            {
+              contentAttributes: {
+                attributeType: "CONTENT_ATTRIBUTE_TEXT",
+                textData: { textContent: "Latest commit" },
+              },
+            },
+          ],
+        },
+        control(1),
+      ],
+    };
+    const result = await query([documentScope()]);
+    expect(result.tree).toBe(
+      ["root", "  paragraph", '    text: "Latest commit"', '  [1] button_button: "Control 1"'].join(
+        "\n",
+      ),
+    );
+  });
+
   it("keeps a target that has no text of its own", async () => {
     content.rootNode = {
       contentAttributes: { attributeType: "CONTENT_ATTRIBUTE_ROOT" },

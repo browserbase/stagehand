@@ -32,7 +32,15 @@ export type PreparedApcNode = {
   description: string;
   /** The ancestor whose description already contains this node's text. */
   labelSource?: PreparedApcNode;
+  /** Chrome's label for the node, unless its visible text is used in its place. */
+  label?: string;
 };
+
+/**
+ * A page can put a whole document in `title` or `aria-label`. Past this length, a node that
+ * also has visible text is described by that text.
+ */
+const OVERSIZED_LABEL = 200;
 
 export type PreparedApcContent = {
   nodes: readonly PreparedApcNode[];
@@ -123,12 +131,15 @@ export function prepareAnnotatedPageContent(
     progress.throwIfStopped();
     const node = nodes[i]!;
     const attributes = node.source.contentAttributes;
+    const visible = childText[i]!.reverse().join(" ");
+    const oversized = !!visible && collapseWhitespace(attributes?.label).length > OVERSIZED_LABEL;
+    if (attributes?.label && !oversized) node.label = attributes.label;
     const ownText =
-      attributes?.label ||
+      node.label ||
       attributes?.textData?.textContent ||
       attributes?.svgRootData?.innerText ||
       attributes?.imageData?.imageCaption;
-    text[i] = ownText || childText[i]!.reverse().join(" ");
+    text[i] = ownText || visible;
     fromChildren[i] = !ownText;
     const parent = parents[i];
     contributed[i] =
@@ -162,8 +173,7 @@ export function prepareAnnotatedPageContent(
     const own = ownsText && !isRedacted(attributes) ? collapseWhitespace(text[i]) : "";
     // A text control renders its value as content, & the value is already described.
     const fallback = own === collapseWhitespace(attributes.formControlData?.fieldValue) ? "" : own;
-    const label =
-      collapseWhitespace(attributes.label) || collapseWhitespace(associated) || fallback;
+    const label = collapseWhitespace(node.label) || collapseWhitespace(associated) || fallback;
     node.description = describeApcNode(attributes, label, progress);
     usesChildText[i] = fromChildren[i]! && !!fallback && label === fallback;
     const parent = parents[i];

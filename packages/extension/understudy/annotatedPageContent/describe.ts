@@ -7,9 +7,19 @@ export function collapseWhitespace(value: string | undefined): string {
   return value?.replace(/[\s\u0085]+/gu, " ").trim() ?? "";
 }
 
+/** One piece of page text in a description. Longer text is cut & ends in an ellipsis. */
+const MAX_TEXT_LENGTH = 500;
+
+function shorten(value: string): string {
+  if (value.length <= MAX_TEXT_LENGTH) return value;
+  const cut = value.slice(0, MAX_TEXT_LENGTH - 1);
+  // Not half of a surrogate pair.
+  return `${/[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut}…`;
+}
+
 /** JSON leaves these line separators raw; escape them so a value cannot start a new tree line. */
 function quote(value: string): string {
-  return JSON.stringify(value).replace(
+  return JSON.stringify(shorten(value)).replace(
     /[\u0085\u2028\u2029]/gu,
     (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );

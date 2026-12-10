@@ -72,7 +72,7 @@ export function formatApcCandidateTree(
     if (!included || node.internal || omitted || repeated) continue;
 
     const text =
-      attributes.label ||
+      node.label ||
       attributes.textData?.textContent ||
       attributes.svgRootData?.innerText ||
       attributes.imageData?.imageCaption;
