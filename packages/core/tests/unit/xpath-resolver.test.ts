@@ -162,6 +162,66 @@ describe("xpathResolver composed traversal", () => {
   });
 });
 
+describe("xpathResolver name predicates in composed traversal", () => {
+  beforeAll(() => {
+    dom = new JSDOM("<!doctype html><html><body></body></html>");
+    installDomGlobals();
+  });
+
+  afterAll(() => {
+    dom.window.close();
+    restoreDomGlobals();
+  });
+
+  beforeEach(() => {
+    document.body.innerHTML =
+      '<div id="profile">' +
+      '<span id="spacer"></span>' +
+      '<svg id="icon"><foreignObject id="foreign"></foreignObject></svg>' +
+      '<svg id="second"></svg>' +
+      '<x:y id="colon"></x:y>' +
+      "</div>" +
+      '<div id="host"></div>';
+    // Any shadow root routes every XPath through the composed traversal.
+    (document.getElementById("host") as HTMLElement).attachShadow({
+      mode: "open",
+    }).innerHTML = '<svg id="shadow-icon"></svg>';
+  });
+
+  const div = "/html[1]/body[1]/div[1]";
+
+  it("filters by local-name() before applying the index", () => {
+    expect(resolveXPathAtIndex(`${div}/*[local-name()='svg'][1]`, 0)?.id).toBe(
+      "icon",
+    );
+    expect(resolveXPathAtIndex(`${div}/*[local-name()='svg'][2]`, 0)?.id).toBe(
+      "second",
+    );
+    expect(countXPathMatches(`${div}/*[local-name()='svg'][3]`)).toBe(0);
+  });
+
+  it("matches local-name() case-sensitively, like native XPath", () => {
+    const svg = `${div}/*[local-name()='svg'][1]`;
+
+    expect(
+      resolveXPathAtIndex(`${svg}/*[local-name()='foreignObject']`, 0)?.id,
+    ).toBe("foreign");
+    expect(countXPathMatches(`${svg}/*[local-name()='foreignobject']`)).toBe(0);
+  });
+
+  it("resolves the name() form the snapshot emits for colon tags", () => {
+    expect(resolveXPathAtIndex(`${div}/*[name()='x:y'][1]`, 0)?.id).toBe(
+      "colon",
+    );
+  });
+
+  it("finds name matches inside shadow roots", () => {
+    expect(countXPathMatches("//*[local-name()='svg']")).toBe(3);
+    expect(countXPathMatches("//*[name()='svg']")).toBe(3);
+    expect(countXPathMatches("//*[not(local-name()='svg')]/svg")).toBe(3);
+  });
+});
+
 // JSDOM's XPath matches SVG elements by bare tag name, unlike Chrome, so the
 // retry itself is covered in tests/integration/locator-svg-xpath.spec.ts.
 describe("toNamespaceAgnosticXPath", () => {

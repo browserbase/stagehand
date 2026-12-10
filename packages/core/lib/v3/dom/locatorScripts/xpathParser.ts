@@ -16,6 +16,7 @@ export type XPathPredicate =
     }
   | { type: "textEquals"; value: string; normalize?: boolean }
   | { type: "textContains"; value: string; normalize?: boolean }
+  | { type: "nameEquals"; fn: "local-name" | "name"; value: string }
   | { type: "and"; predicates: XPathPredicate[] }
   | { type: "or"; predicates: XPathPredicate[] }
   | { type: "not"; predicate: XPathPredicate };
@@ -41,6 +42,7 @@ export interface XPathStep {
  *  - Attribute contains/starts-with (`contains(@attr,'v')`, `starts-with(@attr,'v')`)
  *  - Text equality/contains (`[text()='v']`, `[contains(text(),'v')]`, `[.='v']`)
  *  - normalize-space on text/attributes (`[normalize-space(text())='v']`)
+ *  - Element name equality (`[local-name()='svg']`, `[name()='svg']`)
  *  - Basic boolean predicates (`and`, `or`, `not(...)`)
  *  - Multiple predicates per step (`[@class='foo'][2]`)
  *  - Optional `xpath=` prefix
@@ -283,6 +285,17 @@ function parseAtomicPredicate(input: string): XPathPredicate | null {
     };
   }
 
+  const nameEqualsMatch = input.match(
+    new RegExp(`^(local-name|name)\\(\\s*\\)\\s*=\\s*${quoted}$`),
+  );
+  if (nameEqualsMatch) {
+    return {
+      type: "nameEquals",
+      fn: nameEqualsMatch[1] as "local-name" | "name",
+      value: nameEqualsMatch[2] ?? nameEqualsMatch[3] ?? "",
+    };
+  }
+
   if (valueMatch.test(input)) {
     return null;
   }
@@ -432,6 +445,13 @@ export function evaluatePredicate(
       return value.includes(
         normalizeMaybe(predicate.value, predicate.normalize),
       );
+    }
+    case "nameEquals": {
+      const name =
+        predicate.fn === "name" && element.prefix
+          ? `${element.prefix}:${element.localName}`
+          : element.localName;
+      return name === predicate.value;
     }
     case "index":
       return true;

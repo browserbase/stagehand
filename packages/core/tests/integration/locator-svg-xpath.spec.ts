@@ -76,6 +76,24 @@ test.describe("Locator XPaths for SVG elements", () => {
     });
   }
 
+  // The composed traversal used to drop local-name(), turning this into
+  // `*[1]` and resolving the <span> whenever the page had a shadow root.
+  for (const withShadowRoot of [false, true]) {
+    const label = withShadowRoot ? "with" : "without";
+
+    test(`resolves a local-name() XPath to the svg ${label} a shadow root`, async () => {
+      const page = v3.context.pages()[0];
+      await page.goto(fixture(withShadowRoot));
+
+      const svg = page
+        .mainFrame()
+        .locator(`xpath=${div}/*[local-name()='svg'][1]`);
+
+      expect(await svg.count()).toBe(1);
+      expect(await svg.innerHtml()).toContain("<circle");
+    });
+  }
+
   test("keeps a stale tag-and-index XPath a miss", async () => {
     const page = v3.context.pages()[0];
     await page.goto(fixture(false));

@@ -199,6 +199,40 @@ describe("parseXPathSteps", () => {
     });
   });
 
+  describe("name predicates", () => {
+    it("parses local-name() equality", () => {
+      expect(parseXPathSteps("/div/*[local-name()='svg'][1]")[1]).toEqual({
+        axis: "child",
+        tag: "*",
+        predicates: [
+          { type: "nameEquals", fn: "local-name", value: "svg" },
+          { type: "index", index: 1 },
+        ],
+      });
+    });
+
+    it("parses name() equality with double quotes and whitespace", () => {
+      expect(parseXPathSteps('//*[ name( ) = "x:y" ]')[0].predicates).toEqual([
+        { type: "nameEquals", fn: "name", value: "x:y" },
+      ]);
+    });
+
+    it("parses name predicates inside boolean expressions", () => {
+      expect(
+        parseXPathSteps("//*[local-name()='svg' or local-name()='math']")[0]
+          .predicates,
+      ).toEqual([
+        {
+          type: "or",
+          predicates: [
+            { type: "nameEquals", fn: "local-name", value: "svg" },
+            { type: "nameEquals", fn: "local-name", value: "math" },
+          ],
+        },
+      ]);
+    });
+  });
+
   describe("boolean predicates", () => {
     it("parses and predicates", () => {
       const steps = parseXPathSteps("//div[@a='x' and @b='y']");
