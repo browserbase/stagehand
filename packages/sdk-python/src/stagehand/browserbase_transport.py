@@ -52,16 +52,19 @@ def _validate_header(name: str, value: str) -> None:
 def _request_headers(values: dict[str, str]) -> httpx.Headers:
     for name, value in values.items():
         _validate_header(name, value)
-    headers = httpx.Headers(
-        {name: value.strip(" \t") for name, value in values.items()}, encoding="latin-1"
-    )
+    normalized = {name: value.strip(" \t") for name, value in values.items()}
+    headers = httpx.Headers(normalized, encoding="latin-1")
     omitted = _OMITTED_REQUEST_HEADERS | {
         name.strip().lower() for name in headers.get("connection", "").split(",")
     }
-    for name in list(headers):
-        if name in omitted or name.startswith("x-forwarded-"):
-            del headers[name]
-    return headers
+    return httpx.Headers(
+        {
+            name: value
+            for name, value in normalized.items()
+            if name.lower() not in omitted and not name.lower().startswith("x-forwarded-")
+        },
+        encoding="latin-1",
+    )
 
 
 def _error(reason: Reason, message: str) -> BrowserbaseRequestResult:
