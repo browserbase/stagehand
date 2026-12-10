@@ -2,11 +2,7 @@ import { ShadowRootEvaluationError } from "../errors.js";
 import type { Protocol } from "devtools-protocol";
 import type { CDPSessionLike } from "./cdp.js";
 
-export async function evaluateWithShadowRoots<Result>(
-  session: CDPSessionLike,
-  evaluate: (expression: string) => Promise<unknown>,
-  functionSource: string,
-): Promise<Result> {
+export async function closedShadowRootIds(session: CDPSessionLike): Promise<number[]> {
   const { root } = await session.send<Protocol.DOM.GetDocumentResponse>("DOM.getDocument", {
     depth: -1,
     pierce: true,
@@ -20,6 +16,15 @@ export async function evaluateWithShadowRoots<Result>(
     }
   };
   visit(root);
+  return closedIds;
+}
+
+export async function evaluateWithShadowRoots<Result>(
+  session: CDPSessionLike,
+  evaluate: (expression: string) => Promise<unknown>,
+  functionSource: string,
+): Promise<Result> {
+  const closedIds = await closedShadowRootIds(session);
   if (!closedIds.length) return (await evaluate(`(${functionSource})([])`)) as Result;
   const objectGroup = `stagehand-shadow-query-${crypto.randomUUID()}`;
   try {

@@ -3,6 +3,7 @@ import type { StagehandLogger } from "../logger.js";
 import type { CDPSessionLike } from "./cdp.js";
 import { CdpConnection } from "./cdp.js";
 import { evaluateWithShadowRoots } from "./shadowRootEvaluation.js";
+import { evaluateWithRoleMatches, type RoleMatchQuery } from "./roleMatchEvaluation.js";
 import { Frame } from "./frame.js";
 import { type Progress, runLocatorStep, runWithProgress } from "./progress.js";
 import { FrameLocator } from "./frameLocator.js";
@@ -1666,6 +1667,18 @@ export class Page {
       this.mainSession,
       (expression) => this.evaluate(expression),
       functionSource,
+    );
+  }
+
+  async evaluateWithRoleMatches(
+    queries: RoleMatchQuery[],
+    functionSource: string,
+    timeoutMs = 0,
+  ): Promise<unknown> {
+    await this.mainSession.send("Runtime.enable").catch(() => {});
+    const contextId = await this.mainWorldExecutionContextId();
+    return runWithProgress({ name: "evaluateWithRoleMatches", timeout: timeoutMs }, (progress) =>
+      evaluateWithRoleMatches(this.mainSession, contextId, functionSource, queries, progress),
     );
   }
 
