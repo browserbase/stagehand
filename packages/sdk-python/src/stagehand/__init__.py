@@ -9,6 +9,7 @@ from ._generated.input_types import (
     DecisionModelConfig,
     DecisionModelLimits,
     DecisionQuestionType,
+    ExperimentalDecisionsConfig,
     ExternalProxyConfig,
     ModelConfig,
     PageDragAndDropRoutePoint,
@@ -96,6 +97,7 @@ from .decision import (
     DecisionResultInput,
     DecisionStatePart,
 )
+from .experimental_decisions import ExperimentalDecisions
 from .extension_assets import get_extension_archive
 from .file_upload import FileInput, FilePayload
 from .locator import Locator
@@ -146,6 +148,8 @@ __all__ = [
     "DomainPolicy",
     "DomainPolicyInput",
     "DefaultExtract",
+    "ExperimentalDecisions",
+    "ExperimentalDecisionsConfig",
     "ClientDecisionModel",
     "DecisionAnswer",
     "DecisionBooleanAnswer",

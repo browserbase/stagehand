@@ -59,8 +59,6 @@ function createStagehandOnLog(logger: EvalLogger): (event: StagehandLogEvent) =>
   };
 }
 
-let decisionsBridgeSetByEvals = false;
-
 const DECISION_MODEL_API_KEY_ENV: Record<string, string[]> = {
   "typesafe-ai": ["TYPESAFE_API_KEY"],
   openai: PROVIDER_API_KEY_ENV.openai!,
@@ -84,11 +82,15 @@ export async function initStagehand({
     );
   }
 
-  let experimentalDecisions: Record<string, unknown> | undefined;
-  if (process.env.EVAL_DECISIONS !== "1" && process.env.EVAL_DECISIONS_INSTRUMENT === "1") {
-    experimentalDecisions = { enabled: false };
-  }
-  if (process.env.EVAL_DECISIONS === "1") {
+  const useDecisions = process.env.EVAL_DECISIONS === "1";
+  let experimentalDecisions: StagehandCreateOptions["experimentalDecisions"];
+  if (!useDecisions && process.env.EVAL_DECISIONS_INSTRUMENT === "1") experimentalDecisions = {};
+  const decisionsObserve = useDecisions && process.env.EVAL_DECISIONS_OBSERVE === "1";
+  const decisionsExtract =
+    useDecisions &&
+    (process.env.EVAL_DECISIONS_EXTRACT === "pick" ||
+      process.env.EVAL_DECISIONS_EXTRACT === "judge");
+  if (useDecisions) {
     const actConfidence = Number(process.env.EVAL_DECISIONS_CONFIDENCE);
     experimentalDecisions = {
       ...(Number.isFinite(actConfidence) && process.env.EVAL_DECISIONS_CONFIDENCE
@@ -101,12 +103,10 @@ export async function initStagehand({
           : {}),
       ...(process.env.EVAL_DECISIONS_LLM_FALLBACK === "0" ? { llmFallback: false } : {}),
       ...(process.env.EVAL_DECISIONS_ARG_LLM === "0" ? { argumentLlm: false } : {}),
-      ...(process.env.EVAL_DECISIONS_OBSERVE === "1" ? { observe: true } : {}),
       ...(process.env.EVAL_DECISIONS_TOOLS === "1" ? { tools: true } : {}),
       ...(process.env.EVAL_DECISIONS_READINESS === "1" ? { targetReadiness: true } : {}),
-      ...(process.env.EVAL_DECISIONS_EXTRACT === "pick" ||
-      process.env.EVAL_DECISIONS_EXTRACT === "judge"
-        ? { extract: process.env.EVAL_DECISIONS_EXTRACT }
+      ...(decisionsExtract
+        ? { extract: process.env.EVAL_DECISIONS_EXTRACT as "pick" | "judge" }
         : {}),
       ...(process.env.EVAL_DECISIONS_CACHE_CHECK === "1" ? { cacheCheck: true } : {}),
       ...(process.env.EVAL_DECISIONS_RETRY === "1" ? { retryNoEffect: true } : {}),
@@ -115,8 +115,7 @@ export async function initStagehand({
   }
 
   const decisionModelName =
-    process.env.EVAL_DECISION_MODEL ??
-    (process.env.EVAL_DECISIONS === "1" ? "typesafe-ai/jev-latest" : undefined);
+    process.env.EVAL_DECISION_MODEL ?? (useDecisions ? "typesafe-ai/jev-latest" : undefined);
   let decisionModel: StagehandCreateOptions["decisionModel"];
   if (decisionModelName) {
     const keyNames = DECISION_MODEL_API_KEY_ENV[decisionModelName.split("/")[0]!] ?? [];
@@ -129,14 +128,6 @@ export async function initStagehand({
     decisionModel = { modelName: decisionModelName, apiKey: decisionApiKey } as NonNullable<
       StagehandCreateOptions["decisionModel"]
     >;
-  }
-
-  if (experimentalDecisions) {
-    process.env.STAGEHAND_EXPERIMENTAL_DECISIONS = JSON.stringify(experimentalDecisions);
-    decisionsBridgeSetByEvals = true;
-  } else if (decisionsBridgeSetByEvals) {
-    delete process.env.STAGEHAND_EXPERIMENTAL_DECISIONS;
-    decisionsBridgeSetByEvals = false;
   }
 
   let browser;
@@ -187,8 +178,15 @@ export async function initStagehand({
       selfHeal: true,
       model: { modelName, apiKey } as NonNullable<StagehandCreateOptions["model"]>,
       logging: { onLog: createStagehandOnLog(logger) },
+      ...(experimentalDecisions ? { experimentalDecisions } : {}),
       ...(decisionModel ? { decisionModel } : {}),
     });
+    if (useDecisions) {
+      const decisions = stagehand.experimentalDecisions;
+      stagehand.act = decisions.act.bind(decisions);
+      if (decisionsObserve) stagehand.observe = decisions.observe.bind(decisions);
+      if (decisionsExtract) stagehand.extract = decisions.extract.bind(decisions);
+    }
   } catch (error) {
     await cleanup();
     throw error;

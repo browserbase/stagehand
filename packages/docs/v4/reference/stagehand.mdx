@@ -85,6 +85,10 @@ const stagehand = await Stagehand.create({ browser });
   Instance-level server-side cache setting for `act()`, `observe()`, and `extract()`. Browserbase must also [enable server-side caching for your project](/v4/best-practices/caching#enable-caching-for-your-project).
 </ParamField>
 
+<ParamField path="experimentalDecisions" type="ExperimentalDecisionsConfig" optional>
+  Experimental. Enables `stagehand.experimentalDecisions`, which asks the model set as `decisionModel`, and holds its settings. `act()`, `observe()`, and `extract()` on the instance itself never use it. See the [experimentalDecisions reference](/v4/reference/experimental-decisions).
+</ParamField>
+
 <ParamField path="logging" type="StagehandClientLoggingConfig" optional>
   Client-side log level, output format, and optional log callback.
 </ParamField>
@@ -103,6 +107,10 @@ const page = await stagehand.browser.context.activePage();
 
 <ResponseField name="stagehand.browser" type="StagehandBrowser">
   The browser handle you passed to `Stagehand.create()`. Reach pages and the context through it when you hold the instance but not the handle: `stagehand.browser.context`. Stagehand does not close this browser for you.
+</ResponseField>
+
+<ResponseField name="stagehand.experimentalDecisions" type="ExperimentalDecisions">
+  Experimental. A decision model resolves `act()`, `observe()`, and `extract()` calls on this namespace, and Stagehand falls back to the LLM when the decision model is not confident. Requires `experimentalDecisions` at creation. See the [experimentalDecisions reference](/v4/reference/experimental-decisions).
 </ResponseField>
 
 <ResponseField name="stagehand.initialized" type="boolean">
@@ -966,6 +974,10 @@ stagehand = await Stagehand.create(browser=browser)
   Instance-level server-side cache setting for `act()`, `observe()`, and `extract()`. Browserbase must also [enable server-side caching for your project](/v4/best-practices/caching#enable-caching-for-your-project).
 </ParamField>
 
+<ParamField path="experimental_decisions" type="ExperimentalDecisionsConfig" optional>
+  Experimental. Enables `stagehand.experimental_decisions`, which asks the model set as `decision_model`, and holds its settings. `act()`, `observe()`, and `extract()` on the instance itself never use it. See the [experimentalDecisions reference](/v4/reference/experimental-decisions).
+</ParamField>
+
 <ParamField path="logging" type="StagehandClientLoggingConfig" optional>
   Client-side log level, output format, and optional log callback.
 </ParamField>
@@ -984,6 +996,10 @@ page = await stagehand.browser.context.active_page()
 
 <ResponseField name="stagehand.browser" type="StagehandBrowser">
   The browser handle you passed to `Stagehand.create()`. Reach pages and the context through it when you hold the instance but not the handle: `stagehand.browser.context`. Stagehand does not close this browser for you.
+</ResponseField>
+
+<ResponseField name="stagehand.experimental_decisions" type="ExperimentalDecisions">
+  Experimental. A decision model resolves `act()`, `observe()`, and `extract()` calls on this namespace, and Stagehand falls back to the LLM when the decision model is not confident. Requires `experimental_decisions` at creation. See the [experimentalDecisions reference](/v4/reference/experimental-decisions).
 </ResponseField>
 
 <ResponseField name="stagehand.initialized" type="bool">

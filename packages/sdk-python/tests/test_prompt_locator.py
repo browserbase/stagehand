@@ -6,10 +6,10 @@ import pytest
 from pydantic import ValidationError
 
 from stagehand import FilePayload, Locator, PromptLocator
+from stagehand._ai_options import _serialize_locator
 from stagehand._generated.models import PageRef, PromptLocatorDescriptor
 from stagehand.page import Page
 from stagehand.rpc_client import RPCClient
-from stagehand.stagehand import _serialize_locator
 
 from ._support import RecordingRPCClient
 

@@ -455,6 +455,55 @@ describe("Stagehand.create", () => {
     await browser.close();
   });
 
+  it("sends experimentalDecisions with initialization and validates it at the boundary", async () => {
+    const cdp = new FakeCDPClient();
+    const { localBrowser } = createBrowserFactoriesForTest({
+      connectCdp: async () => cdp as unknown as CDPClient,
+    });
+    const browser = await localBrowser.connect({ cdpUrl: cdp.webSocketDebuggerUrl });
+
+    expect(() =>
+      StagehandCreateOptionsSchema.parse({ browser, experimentalDecisions: { apiKey: "key" } }),
+    ).toThrow();
+    expect(() =>
+      StagehandCreateOptionsSchema.parse({ browser, experimentalDecisions: { enabled: true } }),
+    ).toThrow();
+
+    const stagehand = await Stagehand.create({
+      browser,
+      decisionModel: { modelName: "typesafe-ai/jev-latest", apiKey: "token" },
+      experimentalDecisions: { verify: "full", targetReadiness: true },
+    });
+
+    expect(cdp.requestsFor("stagehand.init")[0]).toMatchObject({
+      params: {
+        decision_model: { model_name: "typesafe-ai/jev-latest", api_key: "token" },
+        experimental_decisions: { verify: "full", target_readiness: true },
+      },
+    });
+
+    await stagehand.close();
+    await browser.close();
+  });
+
+  it("leaves experimentalDecisions out of initialization unless configured", async () => {
+    vi.stubEnv("STAGEHAND_EXPERIMENTAL_DECISIONS", JSON.stringify({ apiKey: "from-env" }));
+    const cdp = new FakeCDPClient();
+    const { localBrowser } = createBrowserFactoriesForTest({
+      connectCdp: async () => cdp as unknown as CDPClient,
+    });
+    const browser = await localBrowser.connect({ cdpUrl: cdp.webSocketDebuggerUrl });
+
+    const stagehand = await Stagehand.create({ browser });
+
+    const init = cdp.requestsFor("stagehand.init")[0] as { params: Record<string, unknown> };
+    expect(init.params).not.toHaveProperty("experimental_decisions");
+
+    await stagehand.close();
+    await browser.close();
+    vi.unstubAllEnvs();
+  });
+
   it.each([false, true])(
     "owns decision registration through initialization (failure=%s)",
     async (fail) => {
