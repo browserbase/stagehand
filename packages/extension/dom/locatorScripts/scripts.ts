@@ -470,3 +470,19 @@ export function readElementInnerText(this: Element): string {
     return "";
   }
 }
+
+export function scrollElementToCenter(this: Element): void {
+  this.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+}
+
+export function isLocatorClickReceiver(this: Element, receiver: Node): boolean {
+  let node: Node | null = receiver;
+  while (node) {
+    if (node === this) return true;
+    if (node instanceof HTMLLabelElement && node.control === this) return true;
+    node =
+      (node instanceof Element ? node.assignedSlot : null) ??
+      (node instanceof ShadowRoot ? node.host : node.parentNode);
+  }
+  return false;
+}
