@@ -1,8 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-const packageRoot = new URL("../", import.meta.url);
-
+// Each path is a literal `new URL(..., import.meta.url)` so file tracers
+// (@vercel/nft) can statically follow it; routing through a shared variable
+// hides the asset from them. `../` resolves to the package root from both
+// `src/` and the bundled `dist/index.mjs`.
+//
 // Env overrides exist for bundlers (nitro, eve dev's authored-module
 // compiler) that inline this module and re-anchor import.meta.url away from
 // the installed package, leaving the derived paths pointing at files the
@@ -14,15 +17,15 @@ function nonEmpty(value: string | undefined): string | undefined {
 
 export const STAGEHAND_EXTENSION_ARCHIVE_PATH =
   nonEmpty(process.env.STAGEHAND_EXTENSION_ARCHIVE_PATH) ??
-  fileURLToPath(new URL("dist/assets/stagehand-extension.zip", packageRoot));
+  fileURLToPath(new URL("../dist/assets/stagehand-extension.zip", import.meta.url));
 
 export const STAGEHAND_EXTENSION_DIRECTORY_PATH =
   nonEmpty(process.env.STAGEHAND_EXTENSION_DIRECTORY_PATH) ??
-  fileURLToPath(new URL("dist/extension/", packageRoot));
+  fileURLToPath(new URL("../dist/extension/", import.meta.url));
 
 export const STAGEHAND_EXTENSION_BUILD_INFO_PATH =
   nonEmpty(process.env.STAGEHAND_EXTENSION_BUILD_INFO_PATH) ??
-  fileURLToPath(new URL("dist/assets/extension-build.json", packageRoot));
+  fileURLToPath(new URL("../dist/assets/extension-build.json", import.meta.url));
 
 /**
  * Returns the ZIP archive of the extension bundled with this SDK.
