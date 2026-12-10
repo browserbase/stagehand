@@ -7,7 +7,6 @@ export function collapseWhitespace(value: string | undefined): string {
   return value?.replace(/[\s\u0085]+/gu, " ").trim() ?? "";
 }
 
-/** One piece of page text in a description. Longer text is cut & ends in an ellipsis. */
 const MAX_TEXT_LENGTH = 500;
 
 function shorten(value: string): string {

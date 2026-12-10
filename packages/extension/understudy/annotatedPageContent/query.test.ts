@@ -214,15 +214,12 @@ describe("scoped APC candidates", () => {
       "CONTENT_ATTRIBUTE_ROOT",
       bare(
         "CONTENT_ATTRIBUTE_CONTAINER",
-        // Nothing printed beneath any of these.
         bare("CONTENT_ATTRIBUTE_CONTAINER", bare("CONTENT_ATTRIBUTE_PARAGRAPH")),
         bare("CONTENT_ATTRIBUTE_TABLE", bare("CONTENT_ATTRIBUTE_TABLE_ROW")),
-        // A chain of wrappers around one heading.
         bare(
           "CONTENT_ATTRIBUTE_CONTAINER",
           bare("CONTENT_ATTRIBUTE_CONTAINER", bare("CONTENT_ATTRIBUTE_HEADING", words("Billing"))),
         ),
-        // A row groups its cells, even when it holds one.
         bare(
           "CONTENT_ATTRIBUTE_TABLE",
           bare(
@@ -231,7 +228,6 @@ describe("scoped APC candidates", () => {
             bare("CONTENT_ATTRIBUTE_TABLE_CELL", bare("CONTENT_ATTRIBUTE_CONTAINER", control(1))),
           ),
         ),
-        // A wrapper around two things stays.
         bare("CONTENT_ATTRIBUTE_CONTAINER", words("Total"), control(2)),
       ),
     );
@@ -239,7 +235,6 @@ describe("scoped APC candidates", () => {
     const [first, second] = result.candidates;
     expect(result.tree).toBe(
       [
-        // The root wraps one container & goes; that container holds three things & stays.
         "container",
         "  heading",
         '    text: "Billing"',

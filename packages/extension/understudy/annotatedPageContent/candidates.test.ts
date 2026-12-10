@@ -269,14 +269,14 @@ describe("APC candidate preparation", () => {
       },
       childrenNodes,
     });
-    const describe = (node: ApcContentNode) =>
+    const descriptionOf = (node: ApcContentNode) =>
       prepareAnnotatedPageContent({ rootNode: { childrenNodes: [node] } }, progress).nodes.find(
         (prepared) => prepared.source === node,
       )!.description;
 
     it("describes a node by its visible text when its hidden label is far longer", () => {
       const commitMessage = `fix the click point ${"why ".repeat(60)}`;
-      expect(describe(link(commitMessage, text("fix the click point")))).toBe(
+      expect(descriptionOf(link(commitMessage, text("fix the click point")))).toBe(
         'anchor: "fix the click point"',
       );
     });
@@ -285,11 +285,13 @@ describe("APC candidate preparation", () => {
       ["a short label", "Open the commit"],
       ["a label at the limit", "x".repeat(200)],
     ])("keeps %s over the visible text", (_, label) => {
-      expect(describe(link(label, text("fix the click point")))).toBe(`anchor: "${label}"`);
+      expect(descriptionOf(link(label, text("fix the click point")))).toBe(`anchor: "${label}"`);
     });
 
     it("keeps a long label when the only text beneath the node is whitespace", () => {
-      expect(describe(link("y".repeat(300), text(" \n\t ")))).toBe(`anchor: "${"y".repeat(300)}"`);
+      expect(descriptionOf(link("y".repeat(300), text(" \n\t ")))).toBe(
+        `anchor: "${"y".repeat(300)}"`,
+      );
     });
 
     it("uses a node's own rendered text in place of its long label", () => {
@@ -301,16 +303,22 @@ describe("APC candidate preparation", () => {
           svgRootData: { innerText: "Revenue by month" },
         },
       };
-      expect(describe(icon)).toBe('svg_root: "Revenue by month"');
+      expect(descriptionOf(icon)).toBe('svg_root: "Revenue by month"');
+    });
+
+    it("uses a node's own text content in place of its long label", () => {
+      const node = link("tooltip ".repeat(60));
+      node.contentAttributes!.textData = { textContent: "Latest commit" };
+      expect(descriptionOf(node)).toBe('anchor: "Latest commit"');
     });
 
     it("cuts a long label when the node has no visible text to use", () => {
-      const description = describe(link("y".repeat(5000)));
+      const description = descriptionOf(link("y".repeat(5000)));
       expect(description).toBe(`anchor: "${"y".repeat(499)}…"`);
     });
 
     it("cuts long visible text, a long value & a long placeholder", () => {
-      expect(describe(link(undefined, text("z".repeat(700))))).toBe(
+      expect(descriptionOf(link(undefined, text("z".repeat(700))))).toBe(
         `anchor: "${"z".repeat(499)}…"`,
       );
       const field: ApcContentNode = {
@@ -324,18 +332,18 @@ describe("APC candidate preparation", () => {
           },
         },
       };
-      expect(describe(field)).toBe(
+      expect(descriptionOf(field)).toBe(
         `text_area [value="${"v".repeat(499)}…"; placeholder="${"p".repeat(499)}…"]`,
       );
     });
 
     it("does not cut through a character", () => {
-      const description = describe(link(`${"a".repeat(498)}😀${"b".repeat(100)}`));
+      const description = descriptionOf(link(`${"a".repeat(498)}😀${"b".repeat(100)}`));
       expect(description).toBe(`anchor: "${"a".repeat(498)}…"`);
     });
 
     it("leaves text at the limit alone", () => {
-      expect(describe(link("w".repeat(500)))).toBe(`anchor: "${"w".repeat(500)}"`);
+      expect(descriptionOf(link("w".repeat(500)))).toBe(`anchor: "${"w".repeat(500)}"`);
     });
   });
 

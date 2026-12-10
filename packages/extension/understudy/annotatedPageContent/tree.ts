@@ -93,7 +93,6 @@ export function formatApcCandidateTree(
     });
   }
 
-  // An entry is printed when it says something itself or something beneath it does.
   const printedChildren = entries.map(() => 0);
   const kept = entries.map(() => false);
   for (let i = entries.length - 1; i >= 0; i--) {
@@ -106,7 +105,6 @@ export function formatApcCandidateTree(
   for (const [i, entry] of entries.entries()) {
     progress.throwIfStopped();
     const depth = entry.parent === undefined ? 0 : childDepths[entry.parent]!;
-    // A wrapper around one thing adds a level & nothing else.
     const skipped = !kept[i] || (entry.collapsible && printedChildren[i] === 1);
     childDepths[i] = skipped ? depth : depth + 1;
     if (skipped) continue;
