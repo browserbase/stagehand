@@ -2963,6 +2963,15 @@ class ResponseIdParams(WireModel):
     response_id: Annotated[StrictStr, Field(min_length=1)]
 
 
+class ResponseRequestResult(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    request: Optional[RequestDescriptor]
+    """The request that produced this response, or null when it is unavailable: never reported, dropped after more than 5,000 requests were pending without headers, or not correlated unambiguously"""
+
+
 class ResponseSecurityDetailsResult(WireModel):
     model_config = ConfigDict(
         extra="forbid",

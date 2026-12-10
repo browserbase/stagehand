@@ -1045,6 +1045,19 @@
           },
           "required": ["params", "result"],
           "additionalProperties": false
+        },
+        "response.request": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/$defs/ResponseIdParams"
+            },
+            "result": {
+              "$ref": "#/$defs/ResponseRequestResult"
+            }
+          },
+          "required": ["params", "result"],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -1127,7 +1140,8 @@
         "response.headers_array",
         "response.security_details",
         "response.server_addr",
-        "response.finished"
+        "response.finished",
+        "response.request"
       ],
       "additionalProperties": false
     },
@@ -6539,6 +6553,77 @@
       "required": ["message"],
       "additionalProperties": false
     },
+    "ResponseRequestResult": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RequestDescriptor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The request that produced this response, or null when it is unavailable: never reported, dropped after more than 5,000 requests were pending without headers, or not correlated unambiguously"
+        }
+      },
+      "required": ["request"],
+      "additionalProperties": false
+    },
+    "RequestDescriptor": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "headers": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Request headers known when the request was issued, with lowercase names. Security-related headers such as cookie may be absent."
+        },
+        "post_data": {
+          "description": "Request body decoded as UTF-8 text, or null when Chrome did not include one",
+          "type": ["string", "null"]
+        },
+        "resource_type": {
+          "type": "string",
+          "description": "Lowercase resource type, such as document, stylesheet, image, script, xhr, fetch, websocket, or other"
+        },
+        "is_navigation_request": {
+          "type": "boolean"
+        },
+        "frame_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "url",
+        "method",
+        "headers",
+        "post_data",
+        "resource_type",
+        "is_navigation_request",
+        "frame_id"
+      ],
+      "additionalProperties": false
+    },
     "DecisionCancelParams": {
       "type": "object",
       "properties": {
@@ -6874,59 +6959,6 @@
         }
       },
       "required": ["subscription_id", "page_id", "session_id", "target_id", "event", "request"],
-      "additionalProperties": false
-    },
-    "RequestDescriptor": {
-      "type": "object",
-      "properties": {
-        "url": {
-          "type": "string"
-        },
-        "method": {
-          "type": "string"
-        },
-        "headers": {
-          "type": "object",
-          "propertyNames": {
-            "type": "string"
-          },
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "Request headers known when the request was issued, with lowercase names. Security-related headers such as cookie may be absent."
-        },
-        "post_data": {
-          "description": "Request body decoded as UTF-8 text, or null when Chrome did not include one",
-          "type": ["string", "null"]
-        },
-        "resource_type": {
-          "type": "string",
-          "description": "Lowercase resource type, such as document, stylesheet, image, script, xhr, fetch, websocket, or other"
-        },
-        "is_navigation_request": {
-          "type": "boolean"
-        },
-        "frame_id": {
-          "anyOf": [
-            {
-              "type": "string",
-              "minLength": 1
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "url",
-        "method",
-        "headers",
-        "post_data",
-        "resource_type",
-        "is_navigation_request",
-        "frame_id"
-      ],
       "additionalProperties": false
     },
     "BrowserbaseSessionCreateParams": {
@@ -9330,6 +9362,33 @@
             "method": {
               "type": "string",
               "const": "response.finished"
+            },
+            "params": {
+              "$ref": "#/$defs/ResponseIdParams"
+            },
+            "traceparent": {
+              "type": "string"
+            },
+            "tracestate": {
+              "type": "string"
+            }
+          },
+          "required": ["jsonrpc", "id", "method", "params"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "type": "string",
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/JSONRPCRequestId"
+            },
+            "method": {
+              "type": "string",
+              "const": "response.request"
             },
             "params": {
               "$ref": "#/$defs/ResponseIdParams"

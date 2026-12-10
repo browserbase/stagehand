@@ -1780,6 +1780,15 @@ export const ResponseServerAddrResultSchema = z
   })
   .meta({ id: "ResponseServerAddrResult" });
 
+export const ResponseRequestResultSchema = z
+  .strictObject({
+    request: RequestDescriptorSchema.nullable().meta({
+      description:
+        "The request that produced this response, or null when it is unavailable: never reported, dropped after more than 5,000 requests were pending without headers, or not correlated unambiguously",
+    }),
+  })
+  .meta({ id: "ResponseRequestResult" });
+
 export const ResponseFinishedResultSchema = z
   .strictObject({
     error: NavigationFinishedErrorSchema.nullable(),

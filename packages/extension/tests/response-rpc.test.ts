@@ -1,6 +1,7 @@
 import type { Protocol } from "devtools-protocol";
 import { describe, expect, it, vi } from "vitest";
 import { StagehandRpcRequestSchema } from "@browserbasehq/stagehand-protocol/schema-registry";
+import type { RequestDescriptor } from "@browserbasehq/stagehand-protocol/types";
 import { RPCRouter } from "../rpcRouter.js";
 import { createStagehandRuntime, type UnderstudyRuntimePage } from "../runtime.js";
 import type { CDPSessionLike } from "../understudy/cdp.js";
@@ -33,9 +34,20 @@ class ResponseRPCSession implements CDPSessionLike {
   async close(): Promise<void> {}
 }
 
+const navigationRequest = {
+  url: "https://example.test/final",
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  postData: '{"ok":true}',
+  resourceType: "fetch",
+  isNavigationRequest: false,
+  frameId: "frame-1",
+};
+
 function createResponse(
   session = new ResponseRPCSession(),
   headers: Protocol.Network.Headers = { "Content-Type": "application/octet-stream" },
+  request: RequestDescriptor | null = navigationRequest,
 ): Response {
   return new Response({
     page: {} as Page,
@@ -66,6 +78,7 @@ function createResponse(
       } as Protocol.Network.SecurityDetails,
     },
     fromServiceWorker: true,
+    request,
   });
 }
 
@@ -110,6 +123,7 @@ describe("navigation response runtime", () => {
       });
       expect(result.response?.responseId).toBeTruthy();
       expect(result.response).not.toHaveProperty("requestId");
+      expect(result.response).not.toHaveProperty("request");
       expect(result.response).not.toHaveProperty("body");
     }
   });
@@ -214,6 +228,20 @@ describe("response RPC methods", () => {
     await expect(call(router, "response.finished", responseId)).resolves.toStrictEqual({
       error: null,
     });
+    await expect(call(router, "response.request", responseId)).resolves.toStrictEqual({
+      request: navigationRequest,
+    });
+  });
+
+  it("reports a null request when the browser never reported one", async () => {
+    const runtime = createStagehandRuntime();
+    const responseId = runtime.responseHandles.register(
+      "page-1",
+      createResponse(undefined, undefined, null),
+    );
+    await expect(
+      call(new RPCRouter(runtime), "response.request", responseId),
+    ).resolves.toStrictEqual({ request: null });
   });
 
   it("keeps empty header values when Chrome sends no raw header text", async () => {
@@ -316,7 +344,8 @@ async function call(
     | "response.headers_array"
     | "response.security_details"
     | "response.server_addr"
-    | "response.finished",
+    | "response.finished"
+    | "response.request",
   responseId: string,
 ): Promise<unknown> {
   const request = StagehandRpcRequestSchema.parse({

@@ -20,7 +20,7 @@ import {
   StagehandRuntimeIncompatibleError,
   waitForServiceWorker,
 } from "../../src/cdpClient.js";
-import { Stagehand, type StagehandBrowser } from "../../src/index.js";
+import { Request, Stagehand, type StagehandBrowser } from "../../src/index.js";
 import { STAGEHAND_INIT_TIMEOUT_MS } from "../../src/timeouts.js";
 
 const execFileAsync = promisify(execFile);
@@ -78,9 +78,18 @@ describe("cross-version compatibility against the last published extension", () 
       const stagehand = await Stagehand.create({ browser: outcome.browser });
       cleanups.push(() => stagehand.close());
       const page = await stagehand.browser.context.newPage();
-      await page.goto(fixtureServer.url);
+      const response = await page.goto(fixtureServer.url);
       expect(await page.url()).toBe(fixtureServer.url);
       expect(await page.title()).toBe("Cross-version fixture");
+      expect(response).not.toBeNull();
+      const request = await response!.request().catch((error: unknown) => error);
+      if (request instanceof Error) {
+        expect(request.message).toContain("older than this SDK");
+      } else {
+        expect(request).toBeInstanceOf(Request);
+        expect((request as Request).url()).toBe(fixtureServer.url);
+        expect((request as Request).isNavigationRequest()).toBe(true);
+      }
     } else {
       expect(outcome.browser, "connect should have been rejected").toBeUndefined();
       expect(outcome.error).toBeInstanceOf(StagehandRuntimeIncompatibleError);

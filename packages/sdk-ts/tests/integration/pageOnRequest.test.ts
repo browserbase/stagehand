@@ -32,7 +32,7 @@ describe("dedicated request callbacks", () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
-  it("delivers each request once, including redirect hops", async () => {
+  it("delivers each request once, including redirect hops, and links responses to requests", async () => {
     const page = await firstPage(stagehand);
     const requests: Request[] = [];
     const responses: Response[] = [];
@@ -44,7 +44,11 @@ describe("dedicated request callbacks", () => {
       responses.push(response);
     });
     try {
-      await page.goto(`${origin}/#top`, { waitUntil: "load" });
+      const navigation = await page.goto(`${origin}/#top`, { waitUntil: "load" });
+      const navigationRequest = await navigation?.request();
+      expect(navigationRequest?.isNavigationRequest()).toBe(true);
+      expect(navigationRequest?.resourceType()).toBe("document");
+      expect(await navigation?.request()).toBe(navigationRequest);
 
       await page.evaluate(
         'fetch("/api", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query: "x" }) }).then(r => r.text())',
@@ -57,7 +61,6 @@ describe("dedicated request callbacks", () => {
       const document = requests.find((request) => request.isNavigationRequest());
       expect(document?.url()).toBe(`${origin}/#top`);
       expect(document?.method()).toBe("GET");
-      expect(document?.resourceType()).toBe("document");
 
       const posts = requests.filter((request) => request.method() === "POST");
       expect(posts).toHaveLength(1);
@@ -73,6 +76,10 @@ describe("dedicated request callbacks", () => {
         "/start",
         "/api",
       ]);
+
+      const apiResponses = responses.filter((response) => response.url().endsWith("/api"));
+      const apiRequests = await Promise.all(apiResponses.map((response) => response.request()));
+      expect(apiRequests.map((request) => request?.method()).sort()).toEqual(["GET", "POST"]);
 
       await subscription.unsubscribe();
       const count = requests.length;

@@ -1199,6 +1199,10 @@ class ResponseIdParams(TypedDict):
     response_id: str
 
 
+class ResponseRequestResult(TypedDict):
+    request: RequestDescriptor | None
+
+
 class ResponseSecurityDetailsResult(TypedDict):
     value: NavigationSecurityDetails | None
 

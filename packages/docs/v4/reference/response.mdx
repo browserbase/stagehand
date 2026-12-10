@@ -71,6 +71,14 @@ response.serverAddr(): Promise<ResponseServerAddr | null>
 
 Header lookup is case-insensitive. `headerValue()` joins duplicate values with `, `, while `headerValues()` keeps them separate. `headersArray()` preserves order, casing, and duplicates. `allHeaders()` includes extra-info headers, such as `set-cookie`, when Chrome provides them.
 
+## Issuing request
+
+```typescript
+response.request(): Promise<Request | null>
+```
+
+`request()` returns the [Request](#request) that produced this response. For a redirect chain, this is the final request in the chain. Stagehand fetches it once per response and returns the same object on later calls. It resolves to `null` when the request is unavailable: the browser never reported it, Stagehand stopped tracking it because more than 5,000 requests were waiting for headers, or Stagehand could not match it to this response unambiguously. Runtimes older than this SDK don't support `request()`; it rejects with an error that says so, while the rest of the response keeps working.
+
 ## Body and completion
 
 ```typescript
@@ -84,7 +92,7 @@ Body access is lazy. Each SDK call requests the body through the response handle
 
 ## Request
 
-`page.onRequest()` callbacks receive a Request when the page or a child frame issues a network request. Stagehand captures the Request when the browser issues the request, so reading it never makes an RPC call, and it stays readable after the session closes. Request callbacks only observe traffic and cannot modify, block, or delay the request.
+`page.onRequest()` callbacks receive a Request when the page or a child frame issues a network request, and `response.request()` resolves to the Request that produced a response. Stagehand captures the Request when the browser issues the request, so reading it never makes an RPC call, and it stays readable after the session closes. Request callbacks only observe traffic and cannot modify, block, or delay the request.
 
 ```typescript
 const subscription = await page.onRequest((request) => {
@@ -164,6 +172,14 @@ await response.server_addr() -> NavigationServerAddr | None
 
 Header lookup is case-insensitive. `header_value()` joins duplicate values with `, `, while `header_values()` keeps them separate. `headers_array()` preserves order, casing, and duplicates. `all_headers()` includes extra-info headers, such as `set-cookie`, when Chrome provides them.
 
+## Issuing request
+
+```python
+await response.request() -> Request | None
+```
+
+`request()` returns the [Request](#request) that produced this response. For a redirect chain, this is the final request in the chain. Stagehand fetches it once per response and returns the same object on later calls. It returns `None` when the request is unavailable: the browser never reported it, Stagehand stopped tracking it because more than 5,000 requests were waiting for headers, or Stagehand could not match it to this response unambiguously. Runtimes older than this SDK don't support `request()`; it raises a `RuntimeError` that says so, while the rest of the response keeps working.
+
 ## Body and completion
 
 ```python
@@ -177,7 +193,7 @@ Body access is lazy. Each SDK call requests the body through the response handle
 
 ## Request
 
-`page.on_request()` callbacks receive a Request when the page or a child frame issues a network request. Stagehand captures the Request when the browser issues the request, so reading it never makes an RPC call, and it stays readable after the session closes. Request callbacks only observe traffic and cannot modify, block, or delay the request.
+`page.on_request()` callbacks receive a Request when the page or a child frame issues a network request, and `await response.request()` returns the Request that produced a response. Stagehand captures the Request when the browser issues the request, so reading it never makes an RPC call, and it stays readable after the session closes. Request callbacks only observe traffic and cannot modify, block, or delay the request.
 
 ```python
 def handle_request(request):

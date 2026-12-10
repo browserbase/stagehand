@@ -42,6 +42,7 @@ from stagehand._generated.models import (
     PageWebMCPInvokeToolParams,
     PageWebMCPToolsParams,
     PageWebMCPToolsResult,
+    ResponseIdParams,
     SnapshotResult,
     WebMCPInvocationDescriptor,
     WebMCPResultOptions,
@@ -83,6 +84,17 @@ async def test_page_navigation_uses_generated_wire_models_and_updates_the_page_r
             ),
         ),
         "page.title": "Example Domain",
+        "response.request": {
+            "request": {
+                "url": "https://example.com",
+                "method": "GET",
+                "headers": {"accept": "text/html"},
+                "post_data": None,
+                "resource_type": "document",
+                "is_navigation_request": True,
+                "frame_id": "frame-1",
+            }
+        },
     })
     page = Page(cast(RPCClient, recording), PageRef(page_id="page-1"))
 
@@ -105,6 +117,15 @@ async def test_page_navigation_uses_generated_wire_models_and_updates_the_page_r
         "options": {"wait_until": "domcontentloaded", "timeout": 5_000},
     })
     assert result_model is PageNavigationResult
+
+    request = await returned.request()
+    assert request is not None
+    assert request.url == returned.url
+    assert request.is_navigation_request is True
+    assert request.resource_type == "document"
+    assert await returned.request() is request
+    method, params, _ = recording.calls[-1]
+    assert (method, params) == ("response.request", ResponseIdParams(response_id="response-1"))
 
 
 @pytest.mark.parametrize(
@@ -1038,6 +1059,17 @@ async def test_on_response_delivers_response_objects_and_filters_subscription_id
         "page.on": {"ok": True},
         "page.off": {"ok": True},
         "response.body": {"body": "eyJvayI6dHJ1ZX0=", "base64_encoded": True},
+        "response.request": {
+            "request": {
+                "url": "https://example.test/api",
+                "method": "POST",
+                "headers": {"content-type": "application/json"},
+                "post_data": '{"query":"x"}',
+                "resource_type": "fetch",
+                "is_navigation_request": False,
+                "frame_id": "child-frame",
+            }
+        },
     })
     page = Page(cast(RPCClient, recording), PageRef(page_id="page-1"))
     received: list[Response] = []
@@ -1069,6 +1101,12 @@ async def test_on_response_delivers_response_objects_and_filters_subscription_id
     assert isinstance(received[0], Response)
     assert received[0].status == 200
     assert await received[0].json() == {"ok": True}
+    request = await received[0].request()
+    assert request is not None
+    assert request.url == received[0].url
+    assert request.method == "POST"
+    assert request.post_data_json == {"query": "x"}
+    assert request.frame_id == "child-frame"
     await subscription.unsubscribe()
     assert "page.event" not in recording.notifications
 

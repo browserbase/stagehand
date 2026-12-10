@@ -4,6 +4,7 @@ import type { RPCMethod } from "@browserbasehq/stagehand-protocol/json-rpc/schem
 import { StagehandMethods } from "@browserbasehq/stagehand-protocol/schema-registry";
 import type { NavigationResponseDescriptor } from "@browserbasehq/stagehand-protocol/types";
 import { Page } from "../src/page.js";
+import { Request } from "../src/request.js";
 import { Response } from "../src/response.js";
 import type { StagehandCommandClient } from "../src/commandClient.js";
 
@@ -54,6 +55,55 @@ const descriptor: NavigationResponseDescriptor = {
 };
 
 describe("TypeScript Response", () => {
+  it("loads its request lazily over RPC and caches it", async () => {
+    const client = new FakeResponseClient();
+    const request = {
+      url: "https://example.test/final",
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      postData: '{"ok":true}',
+      resourceType: "fetch",
+      isNavigationRequest: false,
+      frameId: "frame-1",
+    };
+    client.queue(StagehandMethods.responseRequest, { request });
+    const response = new Response(client, descriptor);
+    expect(client.calls).toStrictEqual([]);
+
+    const [first, second] = await Promise.all([response.request(), response.request()]);
+    expect(first).toBeInstanceOf(Request);
+    expect(second).toBe(first);
+    expect(await response.request()).toBe(first);
+    expect(first?.method()).toBe("POST");
+    expect(first?.postDataJSON()).toStrictEqual({ ok: true });
+    expect(client.calls).toStrictEqual([
+      { method: "response.request", params: { responseId: "response-1" } },
+    ]);
+  });
+
+  it("returns null when the browser never reported the request", async () => {
+    const client = new FakeResponseClient();
+    client.queue(StagehandMethods.responseRequest, { request: null });
+    await expect(new Response(client, descriptor).request()).resolves.toBeNull();
+  });
+
+  it("explains that older runtimes lack response.request and retries other failures", async () => {
+    const client = new FakeResponseClient();
+    const missing = new Error("Method not found", {
+      cause: { code: -32601, message: "Method not found" },
+    });
+    client.queue(StagehandMethods.responseRequest, missing);
+    const response = new Response(client, descriptor);
+    await expect(response.request()).rejects.toThrow("older than this SDK");
+
+    client.queue(StagehandMethods.responseRequest, new Error("transport closed"));
+    await expect(response.request()).rejects.toThrow("transport closed");
+
+    client.queue(StagehandMethods.responseRequest, { request: null });
+    await expect(response.request()).resolves.toBeNull();
+    expect(client.calls).toHaveLength(3);
+  });
+
   it("copies its input descriptor", async () => {
     const client = new FakeResponseClient();
     const input: NavigationResponseDescriptor = {
