@@ -162,6 +162,15 @@ describe("APC candidate preparation", () => {
     expect(result.nodes.find((node) => node.source === scroll)!.description).toBe("unknown");
   });
 
+  it("names a legend or caption as a label, without a control it points at", () => {
+    const legend: ApcContentNode = {
+      contentAttributes: { commonAncestorDomNodeId: 7, attributeType: "CONTENT_ATTRIBUTE_LABEL" },
+      childrenNodes: [text("Pizza size")],
+    };
+    const result = prepareAnnotatedPageContent({ rootNode: { childrenNodes: [legend] } }, progress);
+    expect(result.nodes.find((node) => node.source === legend)!.description).toBe("label");
+  });
+
   it.each([
     ["AX_ROLE_BUTTON", "button"],
     [undefined, "anchor"],
