@@ -16,9 +16,15 @@ type WithUnknownEnums<T> = T extends string
 
 export type AnnotatedPageContent = WithUnknownEnums<AnnotatedPageContentJson>;
 
+const CANONICAL_BASE64_PATTERN =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/;
+
 export function decodeAnnotatedPageContent(content: string): AnnotatedPageContent {
   let decoded;
   try {
+    if (typeof content !== "string" || !CANONICAL_BASE64_PATTERN.test(content)) {
+      throw new TypeError("Expected canonical base64 string");
+    }
     const bytes = Uint8Array.from(atob(content), (character) => character.charCodeAt(0));
     decoded = fromBinary(AnnotatedPageContentSchema, bytes);
   } catch (cause) {
