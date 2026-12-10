@@ -59,11 +59,11 @@ function createStagehandOnLog(logger: EvalLogger): (event: StagehandLogEvent) =>
   };
 }
 
-const DECISION_MODEL_API_KEY_ENV: Record<string, string> = {
-  "typesafe-ai": "TYPESAFE_API_KEY",
-  openai: "OPENAI_API_KEY",
-  google: "GEMINI_API_KEY",
-  anthropic: "ANTHROPIC_API_KEY",
+const DECISION_MODEL_API_KEY_ENV: Record<string, string[]> = {
+  "typesafe-ai": ["TYPESAFE_API_KEY"],
+  openai: PROVIDER_API_KEY_ENV.openai!,
+  google: PROVIDER_API_KEY_ENV.google!,
+  anthropic: PROVIDER_API_KEY_ENV.anthropic!,
 };
 
 export async function initStagehand({
@@ -118,11 +118,11 @@ export async function initStagehand({
     process.env.EVAL_DECISION_MODEL ?? (useDecisions ? "typesafe-ai/jev-latest" : undefined);
   let decisionModel: StagehandCreateOptions["decisionModel"];
   if (decisionModelName) {
-    const keyName = DECISION_MODEL_API_KEY_ENV[decisionModelName.split("/")[0]!];
-    const decisionApiKey = keyName ? resolveKey(keyName).value : undefined;
+    const keyNames = DECISION_MODEL_API_KEY_ENV[decisionModelName.split("/")[0]!] ?? [];
+    const decisionApiKey = keyNames.map((name) => resolveKey(name).value).find(Boolean);
     if (!decisionApiKey) {
       throw new Error(
-        `Stagehand init: decision model "${decisionModelName}" requires ${keyName ?? "a supported provider prefix"}`,
+        `Stagehand init: decision model "${decisionModelName}" requires ${keyNames.join(" or ") || "a supported provider prefix"}`,
       );
     }
     decisionModel = { modelName: decisionModelName, apiKey: decisionApiKey } as NonNullable<
