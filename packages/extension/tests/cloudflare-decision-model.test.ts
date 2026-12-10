@@ -88,6 +88,26 @@ describe("Cloudflare decision model", () => {
     });
   });
 
+  it("picks an alias no caller id already uses", async () => {
+    const { model: clef } = model((body) => {
+      expect(Object.keys(body.questions as object)).toEqual(["q1", "_q1"]);
+      return ok({ answers: { q1: { noul: 0.2 }, _q1: { noul: 0.9 } } });
+    });
+
+    const result = await clef.doDecide({
+      state: [{ type: "text", text: "page" }],
+      questions: {
+        q1: { type: "boolean", instructions: "First?" },
+        "bad id": { type: "boolean", instructions: "Second?" },
+      },
+    });
+
+    expect(result.answers).toEqual({
+      q1: { type: "boolean", probability: 0.2 },
+      "bad id": { type: "boolean", probability: 0.9 },
+    });
+  });
+
   it("splits more than 64 questions over the same state", async () => {
     const { fetch, model: clef } = model((body) =>
       ok({
@@ -106,14 +126,17 @@ describe("Cloudflare decision model", () => {
 
     const result = await clef.doDecide({ state: [{ type: "text", text: "page" }], questions });
 
-    expect(fetch).toHaveBeenCalledTimes(2);
+    const batches = fetch.mock.calls.map(
+      ([, init]) => Object.keys(JSON.parse(init!.body as string).questions as object).length,
+    );
+    expect(batches).toEqual([64, 6]);
     expect(Object.keys(result.answers)).toHaveLength(70);
     expect(result.usage?.inputTokens).toBe(20);
   });
 
-  it("reports a rate limit as retryable and a bad request as final", async () => {
-    const limited = model(() => new Response("{}", { status: 429 }));
-    const failure = await limited.model
+  it.each([429, 500])("reports a %i as retryable", async (status) => {
+    const failing = model(() => new Response("{}", { status }));
+    const failure = await failing.model
       .doDecide({
         state: [{ type: "text", text: "page" }],
         questions: { match: { type: "boolean", instructions: "Any?" } },
@@ -123,7 +146,9 @@ describe("Cloudflare decision model", () => {
         (error: unknown) => error,
       );
     expect(APICallError.isInstance(failure) && failure.isRetryable).toBe(true);
+  });
 
+  it("reports a bad request as final", async () => {
     const rejected = model(() => new Response("{}", { status: 400 }));
     await expect(
       rejected.model.doDecide({

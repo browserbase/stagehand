@@ -369,6 +369,16 @@ describe("decision model config", () => {
     ).toBe(false);
   });
 
+  it("requires an account for a Cloudflare model at initialization", () => {
+    const accepts = (decisionModel: Record<string, unknown>) =>
+      StagehandInitParamsSchema.safeParse({ ...base, decisionModel }).success;
+    expect(accepts({ modelName: "cloudflare/clef", apiKey: "token" })).toBe(false);
+    expect(accepts({ modelName: "cloudflare/clef", apiKey: "token", accountId: "acct" })).toBe(
+      true,
+    );
+    expect(accepts({ modelName: "perplexity/pplx-decider-v1-27b", apiKey: "key" })).toBe(true);
+  });
+
   it("keeps a config & a callback reference apart", () => {
     const config = { modelName: "openai/gpt-6-luna", apiKey: "key" };
     const reference = { source: "client", supports: ["choice", "boolean"] };
