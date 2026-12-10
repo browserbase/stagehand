@@ -1058,10 +1058,6 @@ class FieldSchema9(
     root: Optional[Union[StrictStr, StrictInt, StrictFloat, StrictBool, list[Optional["FieldSchema9"]], dict[StrictStr, Optional["FieldSchema9"]]]]
 
 
-class FrameId(RootModel[StrictStr]):
-    root: Annotated[StrictStr, Field(min_length=1)]
-
-
 class GoogleModelName(RootModel[StrictStr]):
     root: Annotated[StrictStr, Field(pattern="^google\\/\\S+$")]
 
@@ -2870,23 +2866,6 @@ class Reason(StrEnum):
 class Reason1(StrEnum):
     cancelled = "cancelled"
     timeout = "timeout"
-
-
-class RequestDescriptor(WireModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        validate_by_name=True,
-    )
-    url: StrictStr
-    method: StrictStr
-    headers: dict[StrictStr, StrictStr]
-    """Request headers known when the request was issued, with lowercase names. Security-related headers such as cookie may be absent."""
-    post_data: Optional[StrictStr]
-    """Request body decoded as UTF-8 text, or null when Chrome did not include one"""
-    resource_type: StrictStr
-    """Lowercase resource type, such as document, stylesheet, image, script, xhr, fetch, websocket, or other"""
-    is_navigation_request: StrictBool
-    frame_id: Optional[FrameId]
 
 
 class ResponseAllHeadersResult(WireModel):
