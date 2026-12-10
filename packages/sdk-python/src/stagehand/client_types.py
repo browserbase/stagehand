@@ -4,6 +4,9 @@ from typing import Literal, NotRequired, TypedDict
 import httpx
 
 from ._generated.input_types import (
+    DecisionModelConfig,
+    DecisionModelLimits,
+    DecisionQuestionType,
     ExperimentalDecisionsConfig,
     ModelConfig,
     TelemetryConfig,
@@ -15,6 +18,7 @@ from ._generated.models import (
     LLMStructuredGenerateResult,
     StagehandLog,
 )
+from .decision import DecisionCallback
 
 LLMGenerateInput = LLMStructuredGenerateParams | LLMMessageGenerateParams
 LLMGenerateOutput = LLMStructuredGenerateResult | LLMMessageGenerateResult
@@ -92,6 +96,12 @@ class BrowserbaseConnectOptions(TypedDict):
     """Deprecated and ignored. Omit this field; Stagehand discovers the extension automatically."""
 
 
+class ClientDecisionModel(TypedDict):
+    decide: DecisionCallback
+    supports: NotRequired[list[DecisionQuestionType]]
+    limits: NotRequired[DecisionModelLimits]
+
+
 class ClientLLM(TypedDict):
     generate: LLMGenerateCallback
 
@@ -106,6 +116,7 @@ class StagehandClientCreateConfig(TypedDict, total=False):
     api_key: str
     api_url: str
     model: ModelConfig | ClientLLM
+    decision_model: DecisionModelConfig | ClientDecisionModel
     telemetry: TelemetryConfig
     system_prompt: str
     self_heal: bool
@@ -121,6 +132,7 @@ __all__ = [
     "Cache",
     "CacheOptions",
     "ClientLLM",
+    "ClientDecisionModel",
     "LLMGenerateCallback",
     "LLMGenerateInput",
     "LLMGenerateOutput",
