@@ -6,6 +6,7 @@ import type {
 import {
   choiceAnswer,
   decideThrough,
+  providerLimits,
   type DecisionPort,
   type DecisionQuestion,
 } from "../services/decisions/client.js";
@@ -145,6 +146,12 @@ describe("decideThrough", () => {
     await expect(decideThrough(model, progress, "test")({}, { best: PICK.best! })).rejects.toThrow(
       message,
     );
+  });
+
+  it("splits at the question caps OpenAI and Perplexity document", () => {
+    expect(providerLimits("openai/gpt-6-luna")).toEqual({ maxQuestions: 64 });
+    expect(providerLimits("perplexity/pplx-decider-v1-27b")).toEqual({ maxQuestions: 128 });
+    expect(providerLimits("typesafe-ai/jev-latest")).toEqual({});
   });
 
   it("stops the other chunks of an ask once one has failed", async () => {

@@ -223,6 +223,9 @@ catalogs:
     '@ai-sdk/openai':
       specifier: 4.0.128
       version: 4.0.128
+    '@ai-sdk/perplexity':
+      specifier: 5.0.41
+      version: 5.0.41
     '@ai-sdk/provider':
       specifier: 4.0.40
       version: 4.0.40
@@ -933,6 +936,9 @@ importers:
       '@ai-sdk/openai':
         specifier: 'catalog:'
         version: 4.0.128(zod@4.6.6)
+      '@ai-sdk/perplexity':
+        specifier: 'catalog:'
+        version: 5.0.41(zod@4.6.6)
       '@ai-sdk/provider':
         specifier: 'catalog:'
         version: 4.0.40
@@ -1629,6 +1635,12 @@ packages:
   '@ai-sdk/perplexity@2.0.36':
     resolution: {integrity: sha512-Z5bFKhYWxMoa3QiVJvj++MV075HhquMa91c0TOdm2DAIZpwmlgCuyVg0PCnD4cxssxofnNgpFxxaUS4ucVqi5Q==}
     engines: {node: '>=18'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/perplexity@5.0.41':
+    resolution: {integrity: sha512-Wg3zOBbD7gsjsSWz+hCNvyRzKrmHxEf6RL+QZ34hOP5b/PCy5pFxznS8BHZEk2bvZyzFlXPBPSmXGDoYW2SJpA==}
+    engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
@@ -9853,6 +9865,12 @@ snapshots:
       '@ai-sdk/provider-utils': 3.0.30(zod@4.6.6)
       zod: 4.6.6
     optional: true
+
+  '@ai-sdk/perplexity@5.0.41(zod@4.6.6)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.87(zod@4.6.6)
+      zod: 4.6.6
 
   '@ai-sdk/provider-utils@3.0.30(zod@4.6.6)':
     dependencies:

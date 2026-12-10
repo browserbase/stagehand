@@ -127,4 +127,65 @@ describe("native Stagehand evaluation initialization", () => {
       expect(stagehand.browser.context.activePage).not.toHaveBeenCalled();
     },
   );
+
+  describe("EVAL_DECISIONS decision model", () => {
+    const keys: Record<string, string> = {
+      OPENAI_API_KEY: "test-model-key",
+      TYPESAFE_API_KEY: "test-typesafe-key",
+    };
+    const init = () =>
+      initStagehand({ logger, modelName: "openai/gpt-6-astra", environment: "LOCAL" });
+    const sentModel = async () => {
+      mocks.create.mockResolvedValue({
+        ...stagehand,
+        act: vi.fn(),
+        experimentalDecisions: { act: vi.fn() },
+      });
+      await init();
+      return mocks.create.mock.calls[0][0].decisionModel as Record<string, unknown> | undefined;
+    };
+
+    beforeEach(() => {
+      mocks.resolveKey.mockImplementation((name: string) => ({
+        value: keys[name] ?? "",
+        source: "process-env",
+      }));
+      vi.stubEnv("EVAL_DECISIONS", "1");
+      vi.stubEnv("EVAL_DECISION_MODEL", undefined);
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      delete process.env.STAGEHAND_EXPERIMENTAL_DECISIONS;
+    });
+
+    it("defaults to TypeSafe Jev", async () => {
+      expect(await sentModel()).toEqual({
+        modelName: "typesafe-ai/jev-latest",
+        apiKey: "test-typesafe-key",
+      });
+    });
+
+    it("sends the named model its provider's key", async () => {
+      vi.stubEnv("EVAL_DECISION_MODEL", "openai/gpt-6-luna");
+      expect(await sentModel()).toEqual({
+        modelName: "openai/gpt-6-luna",
+        apiKey: "test-model-key",
+      });
+    });
+
+    it("names the key a model is missing, before anything is launched", async () => {
+      vi.stubEnv("EVAL_DECISION_MODEL", "google/gemini-3.8-flash");
+      await expect(init()).rejects.toThrow(
+        'decision model "google/gemini-3.8-flash" requires GOOGLE_GENERATIVE_AI_API_KEY or GEMINI_API_KEY',
+      );
+      expect(mocks.launchLocal).not.toHaveBeenCalled();
+    });
+
+    it("rejects a provider prefix it has no key for", async () => {
+      vi.stubEnv("EVAL_DECISION_MODEL", "nope/model");
+      await expect(init()).rejects.toThrow("requires a supported provider prefix");
+      expect(mocks.launchLocal).not.toHaveBeenCalled();
+    });
+  });
 });

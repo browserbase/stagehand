@@ -1308,7 +1308,7 @@
           "$ref": "#/$defs/Caching"
         },
         "experimental_decisions": {
-          "description": "Experimental: resolve act() through the configured decisionModel before falling back to the LLM pipeline",
+          "description": "Experimental: resolve act(), observe() and extract() through the configured decisionModel (typed questions answered with probabilities) before falling back to the LLM pipeline",
           "type": "object",
           "properties": {
             "enabled": {
@@ -1419,6 +1419,11 @@
         "model_name": {
           "example": "openai/gpt-6-luna",
           "$ref": "#/$defs/DecisionModelName"
+        },
+        "account_id": {
+          "description": "Cloudflare account id; required for cloudflare/ models",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
         }
       },
       "required": ["model_name"],
@@ -1440,6 +1445,14 @@
       "type": "string",
       "pattern": "^typesafe-ai\\/\\S+$"
     },
+    "PerplexityModelName": {
+      "type": "string",
+      "pattern": "^perplexity\\/\\S+$"
+    },
+    "CloudflareModelName": {
+      "type": "string",
+      "pattern": "^cloudflare\\/\\S+$"
+    },
     "DecisionModelName": {
       "anyOf": [
         {
@@ -1453,6 +1466,12 @@
         },
         {
           "$ref": "#/$defs/TypeSafeAiModelName"
+        },
+        {
+          "$ref": "#/$defs/PerplexityModelName"
+        },
+        {
+          "$ref": "#/$defs/CloudflareModelName"
         }
       ],
       "description": "A decision model name with a supported provider prefix"

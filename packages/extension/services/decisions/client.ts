@@ -158,6 +158,14 @@ export function decideThrough(port: DecisionPort, progress: Progress, source: st
   return decide;
 }
 
+/** Question caps the providers document; a larger request is split over the same state. */
+const MAX_QUESTIONS: Record<string, number> = { openai: 64, perplexity: 128 };
+
+export function providerLimits(modelName: string): { maxQuestions?: number } {
+  const maxQuestions = MAX_QUESTIONS[modelName.slice(0, modelName.indexOf("/"))];
+  return maxQuestions === undefined ? {} : { maxQuestions };
+}
+
 export function choiceAnswer(response: DecisionResponse, key: string): DecisionChoiceAnswer {
   const answer = response.answers[key];
   if (!answer || !("choice" in answer)) {

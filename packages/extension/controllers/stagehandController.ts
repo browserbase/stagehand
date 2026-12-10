@@ -15,7 +15,7 @@ import { StagehandProtocolCompatibilityError } from "../errors.js";
 import type { StagehandRuntime } from "../runtime.js";
 import * as actService from "../services/actService.js";
 import * as cacheService from "../services/cacheService.js";
-import type { DecisionPort } from "../services/decisions/client.js";
+import { providerLimits, type DecisionPort } from "../services/decisions/client.js";
 import * as extractService from "../services/extractService.js";
 import { buildGatewayContext } from "../llm/gatewayClient.js";
 import * as observeService from "../services/observeService.js";
@@ -68,7 +68,9 @@ export function createStagehandController(
     if (!decisionModel) return undefined;
     return {
       decide: (input, progress, signal) => runtime.decide(input, progress, signal),
-      ...("source" in decisionModel ? decisionModel.limits : {}),
+      ...("source" in decisionModel
+        ? decisionModel.limits
+        : providerLimits(decisionModel.modelName)),
     };
   }
 

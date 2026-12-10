@@ -548,6 +548,10 @@ class ClientModelReference(WireModel):
     source: Literal["client"]
 
 
+class CloudflareModelName(RootModel[StrictStr]):
+    root: Annotated[StrictStr, Field(pattern="^cloudflare\\/\\S+$")]
+
+
 class ContextAddCookiesParams(WireModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -772,6 +776,10 @@ class DecisionModelConfig(WireModel):
     """Custom headers sent with every request to the model provider"""
     model_name: Annotated[DecisionModelName, Field(examples=["openai/gpt-6-luna"])]
     """Example: 'openai/gpt-6-luna'"""
+    account_id: Annotated[Optional[StrictStr], Field(pattern="^[A-Za-z0-9_-]{1,64}$")] = (
+        None
+    )
+    """Cloudflare account id; required for cloudflare/ models"""
 
 
 class DecisionModelLimits(DecisionOptionsValidation):
@@ -918,7 +926,7 @@ class EmptyParams(WireModel):
 
 
 class ExperimentalDecisions(WireModel):
-    """Experimental: resolve act() through the configured decisionModel before falling back to the LLM pipeline"""
+    """Experimental: resolve act(), observe() and extract() through the configured decisionModel (typed questions answered with probabilities) before falling back to the LLM pipeline"""
 
     model_config = ConfigDict(
         extra="forbid",
@@ -2871,6 +2879,10 @@ class PageWebMCPToolsResult(WireModel):
     tools: list[WebMCPToolDescriptor]
 
 
+class PerplexityModelName(RootModel[StrictStr]):
+    root: Annotated[StrictStr, Field(pattern="^perplexity\\/\\S+$")]
+
+
 class Polling(RootModel[StrictFloat]):
     root: Annotated[StrictFloat, Field(gt=0.0, le=2147483647.0)]
 
@@ -3103,7 +3115,7 @@ class StagehandInitParams(StagehandInitParamsValidation):
     cache: Optional[Caching] = None
     """Server-side caching of act/observe/extract results for this instance: a boolean toggle, or an object with an optional hit-count threshold. Requires client Browserbase transport and a browser sessionId. Can be overridden per request via options.cache."""
     experimental_decisions: Optional[ExperimentalDecisions] = None
-    """Experimental: resolve act() through the configured decisionModel before falling back to the LLM pipeline"""
+    """Experimental: resolve act(), observe() and extract() through the configured decisionModel (typed questions answered with probabilities) before falling back to the LLM pipeline"""
 
 
 class StagehandInitResult(WireModel):
@@ -3251,9 +3263,9 @@ class TypeSafeAiModelName(RootModel[StrictStr]):
 
 
 class DecisionModelName(
-    RootModel[Union[OpenAIModelName, GoogleModelName, AnthropicModelName, TypeSafeAiModelName]]
+    RootModel[Union[OpenAIModelName, GoogleModelName, AnthropicModelName, TypeSafeAiModelName, PerplexityModelName, CloudflareModelName]]
 ):
-    root: Union[OpenAIModelName, GoogleModelName, AnthropicModelName, TypeSafeAiModelName]
+    root: Union[OpenAIModelName, GoogleModelName, AnthropicModelName, TypeSafeAiModelName, PerplexityModelName, CloudflareModelName]
     """A decision model name with a supported provider prefix"""
 
 

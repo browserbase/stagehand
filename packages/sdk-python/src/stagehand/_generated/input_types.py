@@ -146,6 +146,9 @@ class ClientModelReference(TypedDict):
     source: Literal["client"]
 
 
+CloudflareModelName: TypeAlias = str
+
+
 class ContextAddInitScriptParams(TypedDict):
     source: str
 
@@ -1162,6 +1165,9 @@ class PageWebMCPCancelInvocationParams(TypedDict):
     invocation_id: str
 
 
+PerplexityModelName: TypeAlias = str
+
+
 ProxyConfig: TypeAlias = BrowserbaseProxyConfig | ExternalProxyConfig
 
 
@@ -1558,13 +1564,14 @@ class TelemetryConfig(TypedDict):
 TypeSafeAiModelName: TypeAlias = str
 
 
-DecisionModelName: TypeAlias = OpenAIModelName | GoogleModelName | AnthropicModelName | TypeSafeAiModelName
+DecisionModelName: TypeAlias = OpenAIModelName | GoogleModelName | AnthropicModelName | TypeSafeAiModelName | PerplexityModelName | CloudflareModelName
 
 
 class DecisionModelConfig(TypedDict):
     api_key: NotRequired[str]
     headers: NotRequired[dict[str, str]]
     model_name: DecisionModelName
+    account_id: NotRequired[str]
 
 
 class StagehandInitParams(TypedDict):
