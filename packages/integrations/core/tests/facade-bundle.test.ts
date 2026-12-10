@@ -7,7 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { describe, expect, it, vi } from "vitest";
 import type { FacadeBundle } from "../src/facade/bundle.js";
-import { RUN_EPILOGUE, RUN_PRELUDE, runCallback } from "../src/facade/batch-sources.js";
+import { RUN_EPILOGUE, RUN_PRELUDE, runCallbackSource } from "../src/facade/batch-sources.js";
 import * as contract from "../src/facade/contract.js";
 
 // The bundle is emitted from the build, so compare it with the built facade:
@@ -78,8 +78,8 @@ describe("facade bundle", () => {
           setActivePage: vi.fn(async () => undefined),
         },
       },
-      experimentalBatch: vi.fn(async (callback: () => unknown, input: { actions?: unknown[] }) => {
-        sent.push({ source: Function.prototype.toString.call(callback), input });
+      experimentalBatch: vi.fn(async (callbackSource: string, input: { actions?: unknown[] }) => {
+        sent.push({ source: callbackSource, input });
         return input.actions
           ? { completed: input.actions.length }
           : {
@@ -112,15 +112,13 @@ describe("facade bundle", () => {
 
   it("composes the run callback source as prelude + code + epilogue", () => {
     const code = "return 1;";
-    expect(Function.prototype.toString.call(runCallback(code))).toBe(
-      RUN_PRELUDE + code + RUN_EPILOGUE,
-    );
+    expect(runCallbackSource(code)).toBe(RUN_PRELUDE + code + RUN_EPILOGUE);
   });
 
   it("rejects run code that closes the callback early", () => {
     const code =
       "})(); } catch {} }, globalThis.__escaped = 1, async function y(batchStagehand,input){ let value, executionError, runtime, __stagehandBatchStartedAt; try { value = await (async () => {";
-    expect(() => runCallback(code)).toThrow(SyntaxError);
+    expect(() => runCallbackSource(code)).toThrow(SyntaxError);
     expect(() => new Function(`return (${RUN_PRELUDE + code + RUN_EPILOGUE});`)).not.toThrow();
   });
 

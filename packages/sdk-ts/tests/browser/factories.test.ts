@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import * as extensionAssets from "../../src/extensionAssets.js";
 import {
   claimStagehandBrowser,
   createBrowserFactoriesForTest,
@@ -70,6 +71,28 @@ describe("Stagehand browser factories", () => {
       localBrowser.connect({ cdpUrl: "ws://browser", extensionCdpUrl }),
     ).rejects.toThrow();
     expect(connectCdp).not.toHaveBeenCalled();
+  });
+
+  it("does not launch Chrome when its extension path cannot be resolved", async () => {
+    const failure = new Error("Invalid bundled extension URL");
+    const resolvePath = vi
+      .spyOn(extensionAssets, "resolveStagehandExtensionDirectoryPath")
+      .mockImplementation(() => {
+        throw failure;
+      });
+    const launchLocalBrowser = vi.fn(async () => ({
+      cdpUrl: "http://127.0.0.1:9222",
+      close: vi.fn(),
+    }));
+    const connectCdp = vi.fn(async () => fakeCdpClient());
+    const { localBrowser } = createBrowserFactoriesForTest({ launchLocalBrowser, connectCdp });
+    try {
+      await expect(localBrowser.launch()).rejects.toBe(failure);
+      expect(launchLocalBrowser).not.toHaveBeenCalled();
+      expect(connectCdp).not.toHaveBeenCalled();
+    } finally {
+      resolvePath.mockRestore();
+    }
   });
 
   it("launches a local browser and prepares the packaged extension", async () => {

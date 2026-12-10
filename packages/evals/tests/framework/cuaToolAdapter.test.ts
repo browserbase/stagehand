@@ -160,7 +160,7 @@ const page = {
   locator:()=>({click:async()=>{clicks++;}})
 };
 const context = { activePage:async()=>page, pages:async()=>[page], setActivePage:async()=>{} };
-const tools = new StagehandFacadeTools({browser:{context},experimentalBatch:async(fn,input)=>fn({page,context},input)});
+const tools = new StagehandFacadeTools({browser:{context},experimentalBatch:async(fn,input)=>(typeof fn==='string'?new Function('return ('+fn+');')():fn)({page,context},input)});
 let carry='';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data',chunk=>{carry+=chunk;const lines=carry.split('\\n');carry=lines.pop();for(const line of lines){if(line.trim())void handle(JSON.parse(line));}});

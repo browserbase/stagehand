@@ -143,8 +143,8 @@ function createFakeStagehand(testCase: ConformanceCase, sandbox: string) {
   const stagehand = {
     browser: { context, close: vi.fn(async () => undefined) },
     close: vi.fn(async () => undefined),
-    experimentalBatch: async (callback: () => unknown, input: unknown) => {
-      sent.push(describeSentCall(Function.prototype.toString.call(callback), input));
+    experimentalBatch: async (callbackSource: string, input: unknown) => {
+      sent.push(describeSentCall(callbackSource, input));
       const response = scripted.shift();
       if (response === undefined) throw new Error("conformance: unscripted batch call");
       if ("throw" in response) {

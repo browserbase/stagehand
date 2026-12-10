@@ -56,7 +56,7 @@ in `contract.limits` (32 artifacts, 25 MB per artifact, 100 MB in total, 10 MB o
 returned JSON); `src/facade/bundle.ts` documents the shapes in full. The cases in
 `conformance/` pin this behavior for every host. A host must reject
 run `code` that does not parse on its own as an async function body, as
-`AsyncFunction(params, code)` does in TypeScript, before joining it with the
+the TypeScript facade does with Acorn, before joining it with the
 prelude and epilogue. `sha256` covers the UTF-8 canonical JSON of
 `{ sources, contract }`: keys sorted, no whitespace, and `JSON.stringify` string
 escaping, so non-ASCII characters are not escaped.

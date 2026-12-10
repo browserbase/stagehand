@@ -188,9 +188,10 @@ async (batch, input) => {
 Callbacks may ignore arguments they do not need. For example,
 `await stagehand.experimentalBatch(async () => "done")` is valid.
 
-<ParamField path="callback" type="ExperimentalBatchCallback&lt;Input, Result&gt;">
-  A self-contained callback executed in the extension service worker. It receives the batch
-  context first and `input` second. Values from the caller's lexical scope are not captured.
+<ParamField path="callback" type="ExperimentalBatchCallback&lt;Input, Result&gt; | string">
+  A self-contained callback function or JavaScript function source string executed in the
+  extension service worker. It receives the batch context first and `input` second. Values
+  from the caller's lexical scope are not captured.
 </ParamField>
 
 <ParamField path="input" type="Input" optional>
@@ -291,6 +292,33 @@ await stagehand.experimentalBatch(async (batch) => {
 Timeout cancellation prevents the callback from starting further Stagehand operations. An
 operation already running when the timeout occurs may still finish, so a batch is not an atomic
 transaction.
+
+### Worker-safe callback source
+
+Hosts such as Cloudflare Workers prohibit runtime `eval()` and `Function` construction.
+Pass a source string to `experimentalBatch()` to forward a self-contained JavaScript callback
+without compiling it in the SDK host:
+
+```typescript
+const title = await stagehand.experimentalBatch<{ url: string }, string>(
+  `async ({ page }, input) => {
+    await page.goto(input.url);
+    return await page.title();
+  }`,
+  { url: "https://example.com" },
+  { timeout: 60_000 },
+);
+```
+
+Source must be a non-empty string. Input, page selection, timeout bounds, and the client deadline
+are the same as for a callback function. The source form defaults its result type to `unknown`;
+provide explicit type arguments when the result shape is known. Syntax is checked by the extension
+when the callback executes. Source runs in the Stagehand extension service worker with access to the
+batch context; treat it as trusted application code and keep credentials out of it.
+The SDK host does not evaluate it or capture local variables.
+
+For Workers, connect to a session that already has the matching Stagehand extension loaded.
+Local browser launch and automatic extension upload still require filesystem access.
 
 ## metrics()
 

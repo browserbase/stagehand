@@ -7,7 +7,7 @@ import { Stagehand, type StagehandBrowser } from "../../src/index.js";
 import { createBrowserFactoriesForTest } from "../../src/browser/factories.js";
 import { launchLocalBrowser } from "../../src/browser/localBrowser.js";
 import { CDPClient } from "../../src/cdpClient.js";
-import { STAGEHAND_EXTENSION_DIRECTORY_PATH } from "../../src/extensionAssets.js";
+import { resolveStagehandExtensionDirectoryPath } from "../../src/extensionAssets.js";
 
 import { createHttpTestServer, listen, close } from "../helpers/httpServer.js";
 
@@ -92,7 +92,7 @@ beforeAll(async () => {
       cdp = await CDPClient.connect({
         ...options,
         preloadedExtension: undefined,
-        extensionDir: STAGEHAND_EXTENSION_DIRECTORY_PATH,
+        extensionDir: resolveStagehandExtensionDirectoryPath(),
       });
       const send = cdp.send.bind(cdp);
       vi.spyOn(cdp, "send").mockImplementation(async (message) => {

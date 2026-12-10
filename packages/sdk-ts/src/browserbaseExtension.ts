@@ -1,6 +1,6 @@
 import { createReadStream } from "node:fs";
 import Browserbase from "@browserbasehq/sdk";
-import { STAGEHAND_EXTENSION_ARCHIVE_PATH } from "./extensionAssets.js";
+import { resolveStagehandExtensionArchivePath } from "./extensionAssets.js";
 
 export type BrowserbaseExtensionClient = {
   uploadExtension(archivePath: string): Promise<{ id: string }>;
@@ -63,7 +63,7 @@ export type ProvisionBrowserbaseExtensionOptions = {
 
 export async function provisionBrowserbaseExtension(
   client: BrowserbaseExtensionClient,
-  archivePath = STAGEHAND_EXTENSION_ARCHIVE_PATH,
+  archivePath = resolveStagehandExtensionArchivePath(),
   options: ProvisionBrowserbaseExtensionOptions = {},
 ): Promise<ProvisionedBrowserbaseExtension> {
   const attempts = options.attempts ?? UPLOAD_ATTEMPTS;

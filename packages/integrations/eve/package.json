@@ -49,6 +49,7 @@
   "dependencies": {
     "@browserbasehq/sdk": "catalog:",
     "@browserbasehq/stagehand": "workspace:*",
+    "acorn": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

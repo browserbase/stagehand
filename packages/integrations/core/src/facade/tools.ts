@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import fsp from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
-import type { ExperimentalBatchCallback, Page, Stagehand } from "@browserbasehq/stagehand";
+import type { Page, Stagehand } from "@browserbasehq/stagehand";
 import { sanitizeErrorMessage } from "../harness/redact.js";
 import {
   browserSessionLostError,
@@ -32,8 +32,10 @@ import {
   UNMANAGED_ACTIVE_PAGE_ERROR_MARKER,
 } from "./contract.js";
 import {
-  actionRunner,
-  runCallback,
+  ACTION_RUNNER_SOURCE,
+  runCallbackSource,
+  type ActionInput,
+  type ActionResult,
   type RunEnvelope,
   type RunInput,
   type ScreenshotArtifact,
@@ -326,8 +328,8 @@ export class StagehandFacadeTools {
       throw new StagehandFacadeInputError(NAVIGATED_SNAPSHOT_ERROR);
     }
 
-    const result = await this.stagehand.experimentalBatch(
-      actionRunner,
+    const result = await this.stagehand.experimentalBatch<ActionInput, ActionResult>(
+      ACTION_RUNNER_SOURCE,
       { actions: parsed, xpathById: snapshot.xpathById },
       { page, timeout: RUN_BATCH_TIMEOUT_MS },
     );
@@ -339,7 +341,7 @@ export class StagehandFacadeTools {
 
   private async runNow(code: string): Promise<unknown> {
     const page = await this.activePage();
-    const callback = runCallback(code);
+    const callbackSource = runCallbackSource(code);
     const startedAt = performance.now();
     const keeperPageId = await this.keeper;
     const quietWait = this.options.quietWait ?? RUN_OPTIONS.quietWait.default;
@@ -347,7 +349,7 @@ export class StagehandFacadeTools {
       ...(keeperPageId && { hiddenPageIds: [keeperPageId] }),
       ...(quietWait && { quietWait: true }),
     };
-    const envelope = await this.runBatchWithActivePageFallback(callback, input, page);
+    const envelope = await this.runBatchWithActivePageFallback(callbackSource, input, page);
     if (!isRunEnvelope(envelope)) throw new StagehandFacadeInputError(RUN_RESULT_MALFORMED_ERROR);
     let runError: unknown;
     let runFailed = false;
@@ -386,12 +388,12 @@ export class StagehandFacadeTools {
   }
 
   private async runBatchWithActivePageFallback(
-    callback: ExperimentalBatchCallback<RunInput, RunEnvelope>,
+    callbackSource: string,
     input: RunInput,
     page: Page,
   ): Promise<unknown> {
     try {
-      return await this.stagehand.experimentalBatch(callback, input, {
+      return await this.stagehand.experimentalBatch<RunInput, RunEnvelope>(callbackSource, input, {
         page,
         timeout: RUN_BATCH_TIMEOUT_MS,
       });
@@ -400,7 +402,7 @@ export class StagehandFacadeTools {
         throw error;
       }
       const fallback = await this.activePage();
-      return await this.stagehand.experimentalBatch(callback, input, {
+      return await this.stagehand.experimentalBatch<RunInput, RunEnvelope>(callbackSource, input, {
         page: fallback,
         timeout: RUN_BATCH_TIMEOUT_MS,
       });

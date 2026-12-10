@@ -237,6 +237,74 @@ describe("Stagehand TS object wrapper", () => {
     expect(client.batchCalls).toHaveLength(0);
   });
 
+  it("forwards callback source unchanged without compiling or executing it locally", async () => {
+    const client = new FakeProtocolClient();
+    const stagehand = createStagehandWithClientForTest(client);
+    const page = new Page(client, { pageId: "page-2" });
+    const source = "async ({ page }, input) => { return await page.title() + input.suffix; }";
+    const result = stagehand.experimentalBatch<{ suffix: string }, { title: string }>(
+      source,
+      { suffix: "!" },
+      { page, timeout: 2_000 },
+    );
+    expectTypeOf(result).toEqualTypeOf<Promise<{ title: string }>>();
+    await expect(result).resolves.toEqual({ title: "Example" });
+    expect(client.batchCalls).toEqual([
+      {
+        callbackSource: source,
+        input: { suffix: "!" },
+        pageId: "page-2",
+        timeout: 2_000,
+      },
+    ]);
+  });
+
+  it.each(["", "  "])("rejects invalid callback source %s before sending", async (source) => {
+    const client = new FakeProtocolClient();
+    const stagehand = createStagehandWithClientForTest(client);
+    await expect(stagehand.experimentalBatch(source as string)).rejects.toThrow(
+      "requires non-empty callback source",
+    );
+    expect(client.batchCalls).toHaveLength(0);
+  });
+
+  it.each([null, undefined, 42, {}])("rejects unsupported batch callbacks %s", async (callback) => {
+    const client = new FakeProtocolClient();
+    const stagehand = createStagehandWithClientForTest(client);
+    await expect(stagehand.experimentalBatch(callback as never)).rejects.toThrow(
+      "requires a callback function or source string",
+    );
+    expect(client.batchCalls).toHaveLength(0);
+  });
+
+  it("supports typed source-only batches with JSON-free undefined input", async () => {
+    const client = new FakeProtocolClient();
+    const stagehand = createStagehandWithClientForTest(client);
+    const result = stagehand.experimentalBatch<{ title: string }>(
+      "async ({ page }) => page.title()",
+    );
+    expectTypeOf(result).toEqualTypeOf<Promise<{ title: string }>>();
+    await expect(result).resolves.toEqual({ title: "Example" });
+    expect(client.batchCalls[0]?.input).toBeUndefined();
+    expect(client.batchCalls[0]?.timeout).toBe(30_000);
+  });
+
+  it("validates source batch input and options before sending", async () => {
+    const client = new FakeProtocolClient();
+    const stagehand = createStagehandWithClientForTest(client);
+    const source = "async () => undefined";
+    await expect(stagehand.experimentalBatch(source, { fn: () => {} })).rejects.toThrow();
+    await expect(stagehand.experimentalBatch(source, undefined, null as never)).rejects.toThrow(
+      "options must be an object",
+    );
+    for (const timeout of [0, -1, 1.5, NaN, Infinity, MAX_CALLBACK_BATCH_TIMEOUT_MS + 1]) {
+      await expect(stagehand.experimentalBatch(source, undefined, { timeout })).rejects.toThrow(
+        RangeError,
+      );
+    }
+    expect(client.batchCalls).toHaveLength(0);
+  });
+
   it("provides an initialized Stagehand test wrapper", () => {
     const client = new FakeProtocolClient();
     const stagehand = createStagehandWithClientForTest(client);
