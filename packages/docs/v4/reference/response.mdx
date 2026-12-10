@@ -1,6 +1,6 @@
 ---
 title: "response"
-description: "Inspect network responses from page navigation and response callbacks"
+description: "Inspect network responses and requests from page navigation and network callbacks"
 icon: "globe"
 ---
 
@@ -84,7 +84,15 @@ Body access is lazy. Each SDK call requests the body through the response handle
 
 ## Request
 
-A Request describes a network request. Stagehand captures it when the browser issues the request, so reading it never makes an RPC call, and it stays readable after the session closes.
+`page.onRequest()` callbacks receive a Request when the page or a child frame issues a network request. Stagehand captures the Request when the browser issues the request, so reading it never makes an RPC call, and it stays readable after the session closes. Request callbacks only observe traffic and cannot modify, block, or delay the request.
+
+```typescript
+const subscription = await page.onRequest((request) => {
+  if (request.resourceType() === "fetch" && request.method() === "POST") {
+    console.log(request.url(), request.postDataJSON());
+  }
+});
+```
 
 ```typescript
 request.url(): string
@@ -166,6 +174,31 @@ await response.finished() -> Exception | None
 ```
 
 Body access is lazy. Each SDK call requests the body through the response handle; Stagehand reuses the underlying browser body retrieval. UTF-8 decoding and JSON parsing preserve their native errors. `finished()` returns `None` after success or an exception describing the loading failure.
+
+## Request
+
+`page.on_request()` callbacks receive a Request when the page or a child frame issues a network request. Stagehand captures the Request when the browser issues the request, so reading it never makes an RPC call, and it stays readable after the session closes. Request callbacks only observe traffic and cannot modify, block, or delay the request.
+
+```python
+def handle_request(request):
+    if request.resource_type == "fetch" and request.method == "POST":
+        print(request.url, request.post_data_json)
+
+subscription = await page.on_request(handle_request)
+```
+
+```python
+request.url: str
+request.method: str
+request.headers: dict[str, str]
+request.post_data: str | None
+request.post_data_json: JsonValue
+request.resource_type: str
+request.is_navigation_request: bool
+request.frame_id: str | None
+```
+
+`url` includes the URL fragment. `headers` contains the headers known when the request was issued, with lowercase names, and returns a new dictionary on every access; headers that Chrome adds later, such as `cookie`, may be missing. `post_data` is the body as UTF-8 text, or `None` when there is no body or Chrome did not include it. `post_data_json` is `None` without a body, parses `application/x-www-form-urlencoded` bodies into a dictionary of strings, and otherwise parses JSON, preserving parse errors. `resource_type` is a lowercase type such as `document`, `stylesheet`, `image`, `script`, `xhr`, `fetch`, `websocket`, or `other`. `is_navigation_request` is `True` when the request drives a frame's navigation. `frame_id` is the issuing frame's ID, or `None` when Chrome did not report one.
 
 </Tab>
 

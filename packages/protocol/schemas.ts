@@ -1789,7 +1789,7 @@ export const ResponseFinishedResultSchema = z
 export const PageEventNameSchema = z.enum(["console"]).meta({ id: "PageEventName" });
 
 export const PageSubscriptionEventNameSchema = z
-  .enum(["console", "toolsadded", "toolsremoved", "response"])
+  .enum(["console", "toolsadded", "toolsremoved", "response", "request"])
   .meta({ id: "PageSubscriptionEventName" });
 
 export const PageCDPEventParamsSchema = z
@@ -1877,11 +1877,20 @@ export const PageResponseNotificationSchema = z
   })
   .meta({ id: "PageResponseNotification" });
 
+export const PageRequestNotificationSchema = z
+  .strictObject({
+    ...pageEventRoutingShape,
+    event: z.literal("request"),
+    request: RequestDescriptorSchema,
+  })
+  .meta({ id: "PageRequestNotification" });
+
 export const PageEventNotificationSchema = z
   .discriminatedUnion("event", [
     PageToolsAddedNotificationSchema,
     PageToolsRemovedNotificationSchema,
     PageResponseNotificationSchema,
+    PageRequestNotificationSchema,
   ])
   .meta({ id: "PageEventNotification" });
 

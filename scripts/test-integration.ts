@@ -61,6 +61,7 @@ export const integrationTestGroups = {
     "pageExtraHttpHeaders",
     "pageGotoResponse",
     "pageOnConsole",
+    "pageOnRequest",
     "pageOnResponse",
   ],
   "local/page-interactions": [
