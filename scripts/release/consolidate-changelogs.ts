@@ -27,6 +27,67 @@ export const packageChangelogs = [
   },
 ];
 
+type FenceState = {
+  char: "`" | "~";
+  length: number;
+};
+
+const openingBacktickFencePattern = /^ {0,3}(`{3,})[^`]*$/;
+const openingTildeFencePattern = /^ {0,3}(~{3,}).*$/;
+const versionHeadingPattern = /^##\s+(\S.*)$/;
+
+function updateFenceState(line: string, fence: FenceState | undefined): FenceState | undefined {
+  if (fence !== undefined) {
+    const closePattern = fence.char === "`" ? /^ {0,3}(`{3,})[ \t]*$/ : /^ {0,3}(~{3,})[ \t]*$/;
+    const closeMatch = closePattern.exec(line);
+    if (closeMatch?.[1] !== undefined && closeMatch[1].length >= fence.length) {
+      return undefined;
+    }
+    return fence;
+  }
+
+  const backtickMatch = openingBacktickFencePattern.exec(line);
+  if (backtickMatch?.[1] !== undefined) {
+    return { char: "`", length: backtickMatch[1].length };
+  }
+
+  const tildeMatch = openingTildeFencePattern.exec(line);
+  if (tildeMatch?.[1] !== undefined) {
+    return { char: "~", length: tildeMatch[1].length };
+  }
+
+  return undefined;
+}
+
+type LineSpan = {
+  text: string;
+  start: number;
+  inFence: boolean;
+};
+
+function scanMarkdownLines(contents: string): LineSpan[] {
+  const spans: LineSpan[] = [];
+  let fence: FenceState | undefined;
+  let offset = 0;
+
+  while (offset <= contents.length) {
+    const lfIndex = contents.indexOf("\n", offset);
+    const lineEnd = lfIndex === -1 ? contents.length : lfIndex;
+    const rawLine = contents.slice(offset, lineEnd);
+    const text = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    const wasInFence = fence !== undefined;
+    const nextFence = updateFenceState(text, fence);
+    const isFenceDelimiter = wasInFence !== (nextFence !== undefined);
+    spans.push({ text, start: offset, inFence: wasInFence || isFenceDelimiter });
+    fence = nextFence;
+
+    if (lfIndex === -1) break;
+    offset = lfIndex + 1;
+  }
+
+  return spans;
+}
+
 function isFileNotFound(error: unknown): boolean {
   return (
     error instanceof Error &&
@@ -47,48 +108,78 @@ async function readIfPresent(filePath: string): Promise<string | undefined> {
 }
 
 export function formatPackageChangelog(contents: string, label: string): string {
-  const lines = contents.trim().split(/\r?\n/);
-  const firstVersionHeading = lines.findIndex((line) => /^##\s+\S/.test(line));
+  const spans = scanMarkdownLines(contents.trim());
+  const firstVersionHeading = spans.findIndex(
+    (span) => !span.inFence && versionHeadingPattern.test(span.text),
+  );
   if (firstVersionHeading === -1) {
     throw new Error(`The ${label} changelog does not contain a version heading`);
   }
 
-  return lines
+  return spans
     .slice(firstVersionHeading)
-    .join("\n")
-    .replace(/^##\s+(.+)$/gm, `## ${label} $1`);
+    .map((span) => {
+      if (span.inFence) return span.text;
+      const match = versionHeadingPattern.exec(span.text);
+      if (match?.[1] === undefined) return span.text;
+      return `## ${label} ${match[1]}`;
+    })
+    .join("\n");
+}
+
+function normalizeHeading(line: string): string {
+  return line.trimEnd();
 }
 
 function sectionHeadings(section: string): string[] {
-  return [...section.matchAll(/^##\s+.+$/gm)].map(([heading]) => heading);
+  return scanMarkdownLines(section)
+    .filter((span) => !span.inFence && versionHeadingPattern.test(span.text))
+    .map((span) => normalizeHeading(span.text));
 }
 
 export function consolidateChangelog(rootChangelog: string, sections: string[]): string {
-  const historyIndex = rootChangelog.search(/^##\s+/m);
-  if (historyIndex === -1) {
+  const rootSpans = scanMarkdownLines(rootChangelog);
+  const firstHeadingSpan = rootSpans.find(
+    (span) => !span.inFence && versionHeadingPattern.test(span.text),
+  );
+  if (firstHeadingSpan === undefined) {
     throw new Error("The root changelog does not contain a version heading");
   }
-  const rootHeadings = new Set(sectionHeadings(rootChangelog));
+  const historyIndex = firstHeadingSpan.start;
+  const seenHeadings = new Set(
+    rootSpans
+      .filter((span) => !span.inFence && versionHeadingPattern.test(span.text))
+      .map((span) => normalizeHeading(span.text)),
+  );
 
-  const additions = sections.filter((section) => {
+  const additions: string[] = [];
+  for (const section of sections) {
     const headings = sectionHeadings(section);
     if (headings.length === 0) {
       throw new Error("A generated changelog section does not contain a version heading");
     }
 
-    const existingHeadings = headings.filter((heading) => rootHeadings.has(heading));
+    const existingHeadings = headings.filter((heading) => seenHeadings.has(heading));
     if (existingHeadings.length > 0 && existingHeadings.length !== headings.length) {
       throw new Error(`The root changelog contains only part of ${headings.join(", ")}`);
     }
-    return existingHeadings.length === 0;
-  });
+    if (existingHeadings.length === 0) {
+      for (const heading of headings) {
+        seenHeadings.add(heading);
+      }
+      additions.push(section.replace(/\r\n/g, "\n").trim());
+    }
+  }
 
   if (additions.length === 0) {
     return rootChangelog;
   }
 
-  const introduction = rootChangelog.slice(0, historyIndex).trimEnd();
-  const history = rootChangelog.slice(historyIndex).trim();
+  const introduction = rootChangelog.slice(0, historyIndex).replace(/\r\n/g, "\n").trimEnd();
+  const history = rootChangelog.slice(historyIndex).replace(/\r\n/g, "\n").trim();
+  if (introduction.length === 0) {
+    return `${additions.join("\n\n")}\n\n${history}\n`;
+  }
   return `${introduction}\n\n${additions.join("\n\n")}\n\n${history}\n`;
 }
 

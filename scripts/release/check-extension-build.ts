@@ -13,6 +13,7 @@ import {
 
 const WHEEL_EXTENSION_PREFIX = "stagehand/_extension/";
 const WHEEL_BUILD_INFO = "stagehand/_extension_build.json";
+const sha256HexPattern = /^[0-9a-f]{64}$/;
 
 export type PackagedExtensions = {
   typescriptDist?: string;
@@ -24,7 +25,7 @@ export async function checkExtensionBuild(
   packaged: PackagedExtensions,
   expectedFingerprint?: string,
 ): Promise<{ info: ExtensionBuildInfo; checked: string[] }> {
-  if (expectedFingerprint !== undefined && !/^[0-9a-f]{64}$/.test(expectedFingerprint)) {
+  if (expectedFingerprint !== undefined && !sha256HexPattern.test(expectedFingerprint)) {
     throw new Error(
       `Expected fingerprint must be a SHA-256 hex digest, got "${expectedFingerprint}"`,
     );
@@ -34,6 +35,9 @@ export async function checkExtensionBuild(
     path.join(extensionRoot, "artifacts", EXTENSION_BUILD_INFO_FILE),
   );
   const info = JSON.parse(buildInfo.toString("utf8")) as ExtensionBuildInfo;
+  if (typeof info.fingerprint !== "string" || !sha256HexPattern.test(info.fingerprint)) {
+    throw new Error(`${EXTENSION_BUILD_INFO_FILE} fingerprint is not a SHA-256 hex digest`);
+  }
   const extensionVersion = await packageVersion(extensionRoot);
   const protocolVersion = await packageVersion(path.join(repositoryRoot, "packages/protocol"));
 
@@ -107,10 +111,16 @@ export async function readBuildFingerprint(repositoryRoot: string): Promise<stri
   const { fingerprint } = JSON.parse(
     await readFile(path.join(extensionRoot, "artifacts", EXTENSION_BUILD_INFO_FILE), "utf8"),
   ) as ExtensionBuildInfo;
-  if (typeof fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(fingerprint)) {
+  if (typeof fingerprint !== "string" || !sha256HexPattern.test(fingerprint)) {
     throw new Error(`${EXTENSION_BUILD_INFO_FILE} fingerprint is not a SHA-256 hex digest`);
   }
-  const dist = fingerprintFiles(await readDirectoryFiles(path.join(extensionRoot, "dist")));
+  const distFiles = await readDirectoryFiles(path.join(extensionRoot, "dist"));
+  if (distFiles.size === 0) {
+    throw new Error(
+      `${EXTENSION_BUILD_INFO_FILE} records fingerprint ${fingerprint}, dist has no files`,
+    );
+  }
+  const dist = fingerprintFiles(distFiles);
   if (dist !== fingerprint) {
     throw new Error(
       `${EXTENSION_BUILD_INFO_FILE} records fingerprint ${fingerprint}, dist has ${dist}`,
