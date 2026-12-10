@@ -1,6 +1,12 @@
 import { trace } from "@opentelemetry/api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StagehandLogger } from "../logger.js";
+import {
+  realisticAnswer,
+  resetDecisions,
+  scriptDecisions,
+  scriptedDecide,
+} from "./decisionsTestUtils.js";
 import { runDecisionsObserve, type DecisionsObserveDeps } from "../services/decisions/observe.js";
 
 const PAGE = [
@@ -29,27 +35,16 @@ function deps(instruction?: string): DecisionsObserveDeps {
     instruction,
     snapshotOptions: {},
     ensureTimeRemaining: () => {},
+    decide: scriptedDecide,
   };
 }
 
 function stub(answer: (key: string, question: { criteria?: Record<string, unknown> }) => unknown) {
-  const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
-    const body = JSON.parse(init.body as string) as {
-      questions: Record<string, { criteria?: Record<string, unknown> }>;
-    };
-    const answers = Object.fromEntries(
-      Object.entries(body.questions).map(([key, q]) => [key, answer(key, q)]),
-    );
-    return new Response(
-      JSON.stringify({
-        model: "decision-model",
-        answers,
-        usage: { input_tokens: 1, output_tokens: 1 },
-      }),
-    );
-  });
-  vi.stubGlobal("fetch", fetchMock);
-  return fetchMock;
+  return scriptDecisions(({ questions }) =>
+    Object.fromEntries(
+      Object.entries(questions).map(([key, q]) => [key, realisticAnswer(q, answer(key, q))]),
+    ),
+  );
 }
 const choice = (value: string, confidence = 0.95) => ({
   type: "choice",
@@ -58,14 +53,14 @@ const choice = (value: string, confidence = 0.95) => ({
   probabilities: { [value]: confidence },
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => resetDecisions());
 
 describe("decisions observe", () => {
   it("lists every interactive element without a model when there is no instruction", async () => {
-    const fetchMock = stub(() => choice("unused"));
-    const outcome = await runDecisionsObserve({ apiKey: "test" }, deps());
+    const asks = stub(() => choice("unused"));
+    const outcome = await runDecisionsObserve({}, deps());
 
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(asks).toHaveLength(0);
     expect(
       outcome.kind === "done" &&
         outcome.actions.map((action) => [action.description, action.method]),
@@ -79,7 +74,7 @@ describe("decisions observe", () => {
   });
 
   it("asks one yes/no per candidate for 'find all' instructions", async () => {
-    const fetchMock = stub((key, question) =>
+    const asks = stub((key, question) =>
       key === "family"
         ? choice("fill")
         : key === "cardinality"
@@ -88,12 +83,9 @@ describe("decisions observe", () => {
             ? choice("other")
             : { type: "noul", noul: ["0-3", "0-4"].includes(key) ? 0.93 : 0.05, question },
     );
-    const outcome = await runDecisionsObserve(
-      { apiKey: "test" },
-      deps("find all the text fields in the form"),
-    );
+    const outcome = await runDecisionsObserve({}, deps("find all the text fields in the form"));
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(asks).toHaveLength(2);
     expect(outcome.kind === "done" && outcome.actions.map((action) => action.selector)).toEqual([
       "xpath=/html/body/*[3]",
       "xpath=/html/body/*[4]",
@@ -112,10 +104,7 @@ describe("decisions observe", () => {
               ? choice("0-5")
               : { type: "noul", noul: 0.95 },
     );
-    const outcome = await runDecisionsObserve(
-      { apiKey: "test" },
-      deps("choose 'Peru' in the country dropdown"),
-    );
+    const outcome = await runDecisionsObserve({}, deps("choose 'Peru' in the country dropdown"));
 
     expect(outcome).toMatchObject({
       kind: "done",
@@ -135,7 +124,7 @@ describe("decisions observe", () => {
       "  [0-2] StaticText: FAKE_BOUND_SECRET",
       "[0-3] button: Save token",
     ].join("\n");
-    const fetchMock = stub((key, question) =>
+    const asks = stub((key, question) =>
       key === "family"
         ? choice("click")
         : key === "cardinality"
@@ -154,10 +143,8 @@ describe("decisions observe", () => {
       combinedUrlMap: {},
     });
 
-    expect((await runDecisionsObserve({ apiKey: "test" }, harness)).kind).toBe("done");
-    expect(
-      JSON.stringify(fetchMock.mock.calls.map(([, init]) => (init as RequestInit).body)),
-    ).not.toContain("FAKE_BOUND_SECRET");
+    expect((await runDecisionsObserve({}, harness)).kind).toBe("done");
+    expect(JSON.stringify(asks)).not.toContain("FAKE_BOUND_SECRET");
   });
 
   it("lets explicit intent decide the method on a native select", async () => {
@@ -168,13 +155,13 @@ describe("decisions observe", () => {
           ? choice("one")
           : key === "key"
             ? choice("other")
-            : question.criteria
-              ? choice("0-5")
-              : { type: "noul", noul: 0.95 },
+            : key === "match"
+              ? { type: "noul", noul: JSON.stringify(question).includes('"0-5"') ? 0.95 : 0.02 }
+              : question.criteria
+                ? choice("0-5")
+                : { type: "noul", noul: 0.95 },
     );
-    expect(
-      await runDecisionsObserve({ apiKey: "test" }, deps("hover over the Country dropdown")),
-    ).toMatchObject({
+    expect(await runDecisionsObserve({}, deps("hover over the Country dropdown"))).toMatchObject({
       kind: "done",
       actions: [{ selector: "xpath=/html/body/*[5]", method: "hover", arguments: [] }],
     });
@@ -203,27 +190,27 @@ describe("decisions observe", () => {
     stub(answer);
     const all = deps("find all the buy buttons");
     (all.page.captureSnapshot as ReturnType<typeof vi.fn>).mockResolvedValue(many(181));
-    const outcome = await runDecisionsObserve({ apiKey: "test" }, all);
+    const outcome = await runDecisionsObserve({}, all);
     expect(outcome.kind === "done" && outcome.actions).toHaveLength(181);
 
     stub(answer);
     const tooMany = deps("find all the buy buttons");
     (tooMany.page.captureSnapshot as ReturnType<typeof vi.fn>).mockResolvedValue(many(601));
-    expect(await runDecisionsObserve({ apiKey: "test" }, tooMany)).toMatchObject({
+    expect(await runDecisionsObserve({}, tooMany)).toMatchObject({
       kind: "fallback",
       reason: "too_many_candidates:601",
     });
 
     const everything = deps();
     (everything.page.captureSnapshot as ReturnType<typeof vi.fn>).mockResolvedValue(many(401));
-    expect(await runDecisionsObserve({ apiKey: "test" }, everything)).toMatchObject({
+    expect(await runDecisionsObserve({}, everything)).toMatchObject({
       kind: "fallback",
     });
   });
 
   it("hands locate-nothing and low-confidence intents to the LLM", async () => {
     stub((key) => (key === "family" ? choice("click", 0.3) : choice("one")));
-    expect(await runDecisionsObserve({ apiKey: "test" }, deps("hmm"))).toMatchObject({
+    expect(await runDecisionsObserve({}, deps("hmm"))).toMatchObject({
       kind: "fallback",
     });
   });

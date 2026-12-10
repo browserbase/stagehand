@@ -918,16 +918,11 @@ class EmptyParams(WireModel):
 
 
 class ExperimentalDecisions(WireModel):
-    """Experimental: resolve act() through TypeSafe Jev decisions before falling back to the LLM pipeline"""
+    """Experimental: resolve act() through the configured decisionModel before falling back to the LLM pipeline"""
 
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
-    )
-    api_key: Annotated[StrictStr, Field(min_length=1)]
-    model: Annotated[Optional[StrictStr], Field(min_length=1)] = None
-    api_url: Annotated[Optional[StrictStr], Field(pattern="^https:\\/\\/[^\\s?#]+$")] = (
-        None
     )
     enabled: Optional[StrictBool] = None
     retry_no_effect: Optional[StrictBool] = None
@@ -3106,7 +3101,7 @@ class StagehandInitParams(StagehandInitParamsValidation):
     cache: Optional[Caching] = None
     """Server-side caching of act/observe/extract results for this instance: a boolean toggle, or an object with an optional hit-count threshold. Requires client Browserbase transport and a browser sessionId. Can be overridden per request via options.cache."""
     experimental_decisions: Optional[ExperimentalDecisions] = None
-    """Experimental: resolve act() through TypeSafe Jev decisions before falling back to the LLM pipeline"""
+    """Experimental: resolve act() through the configured decisionModel before falling back to the LLM pipeline"""
 
 
 class StagehandInitResult(WireModel):
