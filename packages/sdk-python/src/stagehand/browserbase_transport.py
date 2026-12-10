@@ -23,7 +23,6 @@ _OPERATION_PATHS: dict[Operation, str] = {
 }
 
 
-# These headers are supplied by the HTTP client or the SDK connection.
 _OMITTED_REQUEST_HEADERS = {
     "host",
     "content-length",
@@ -53,16 +52,21 @@ def _validate_header(name: str, value: str) -> None:
 def _request_headers(values: dict[str, str]) -> httpx.Headers:
     for name, value in values.items():
         _validate_header(name, value)
-    headers = httpx.Headers(
-        {name: value.strip(" \t") for name, value in values.items()}, encoding="latin-1"
-    )
+    normalized = {name: value.strip(" \t") for name, value in values.items()}
     omitted = _OMITTED_REQUEST_HEADERS | {
-        name.strip().lower() for name in headers.get("connection", "").split(",")
+        token.strip().lower()
+        for name, value in normalized.items()
+        if name.lower() == "connection"
+        for token in value.split(",")
     }
-    for name in list(headers):
-        if name in omitted or name.startswith("x-forwarded-"):
-            del headers[name]
-    return headers
+    return httpx.Headers(
+        {
+            name: value
+            for name, value in normalized.items()
+            if name.lower() not in omitted and not name.lower().startswith("x-forwarded-")
+        },
+        encoding="latin-1",
+    )
 
 
 def _error(reason: Reason, message: str) -> BrowserbaseRequestResult:
@@ -77,8 +81,6 @@ async def execute_browserbase_request(
     *,
     http_client: httpx.AsyncClient | None = None,
 ) -> BrowserbaseRequestResult:
-    """Execute one HTTP attempt; task cancellation propagates to the RPC owner."""
-    # Revalidate mutable header dictionaries at the boundary.
     params = BrowserbaseRequestParams.model_validate_json(
         params.model_dump_json(warnings="none"), strict=True
     )
@@ -120,7 +122,6 @@ async def execute_browserbase_request(
                 else nullcontext(http_client)
             ) as client:
                 response = await client.send(request)
-                # Preserve header bytes for the worker's Response instead of guessing UTF-8.
                 response_headers = dict(httpx.Headers(response.headers.raw, encoding="latin-1"))
                 # httpx decodes transfer bytes; these headers no longer describe the body.
                 response_headers.pop("content-encoding", None)

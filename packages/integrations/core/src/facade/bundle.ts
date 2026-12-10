@@ -101,7 +101,7 @@ export const FACADE_BUNDLE_VERSION = 7;
  *   prompt, as the evals harness does with facadeAgentInstructions() and
  *   LEGACY_FACADE_AGENT_INSTRUCTIONS.
  * - contract.errors: messages hosts must return verbatim; `${id}` and
- *   `${cause}` are placeholders.
+ *   `${cause}` are placeholders whose values are inserted as literal text.
  * - contract.limits: caps on a run result (RUN_RESULT_LIMITS), in bytes.
  * - contract.defaultArtifactDirectory: where artifacts go, under the working
  *   directory, when the host sets no artifact root.
@@ -115,8 +115,6 @@ export const FACADE_BUNDLE_VERSION = 7;
  *   (see canonicalJson).
  */
 export function facadeBundle(packageVersion: string) {
-  // A frozen copy: callers can't change the sources, caps or wording that the
-  // module's own hosts keep using.
   const content = deepFreeze(
     structuredClone({
       sources: {

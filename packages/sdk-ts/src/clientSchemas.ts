@@ -1,14 +1,12 @@
-/**
- * TypeScript SDK configuration schemas for browser connections, initialization, logging, and
- * local LLM callbacks. Browser API operation schemas are re-exported for compatibility.
- */
-
+import type { DecisionCallback } from "./decisionRpc.js";
 import { z } from "zod/v4";
 import type Browserbase from "@browserbasehq/sdk";
 import type { ClientOptions } from "@browserbasehq/sdk";
 import type { StagehandLog } from "@browserbasehq/stagehand-protocol/types";
 import {
   BrowserbaseRegionSchema,
+  ClientDecisionModelReferenceSchema,
+  DecisionModelConfigSchema,
   LLMGenerateParamsSchema,
   LLMGenerateResultSchema,
   ModelConfigSchema,
@@ -62,7 +60,6 @@ export const LocalBrowserLaunchOptionsSchema = z
   })
   .meta({ id: "LocalBrowserLaunchOptions" });
 
-// Validate the whole map before record parsing so errors never contain header names or values.
 const CDPHeadersSchema = z.preprocess(
   (value) => {
     try {
@@ -85,7 +82,6 @@ const CDPHeadersSchema = z.preprocess(
         )
       )
         return null;
-      // Parse a snapshot so Zod cannot invoke getters or proxy traps a second time.
       return Object.fromEntries(entries);
     } catch {
       return null;
@@ -163,10 +159,6 @@ type BrowserbaseLaunchOptionsOutput = Browserbase.SessionCreateParams & {
   clientOptions?: BrowserbaseClientOptions;
 };
 
-/**
- * Browserbase owns the session option surface. Keep this object loose so newly added SDK options
- * pass through without requiring a Stagehand protocol or schema update.
- */
 export const BrowserbaseLaunchOptionsSchema = z
   .looseObject({
     apiKey: z.string().min(1),
@@ -252,7 +244,6 @@ export const BrowserbaseFetchResultSchema = z
   })
   .meta({ id: "BrowserbaseFetchResult" });
 
-/** Data returned by the Browserbase SDK after creating a session. */
 export const BrowserbaseSessionCreateResultSchema = z
   .object({
     id: z.string(),
@@ -260,7 +251,6 @@ export const BrowserbaseSessionCreateResultSchema = z
   })
   .meta({ id: "BrowserbaseSessionCreateResult" });
 
-/** Data returned by the Browserbase SDK when retrieving a session. */
 export const BrowserbaseSessionRetrieveResultSchema = z
   .object({
     id: z.string(),
@@ -269,7 +259,6 @@ export const BrowserbaseSessionRetrieveResultSchema = z
   })
   .meta({ id: "BrowserbaseSessionRetrieveResult" });
 
-/** Normalized connection data shared by Browserbase launch and connect flows. */
 export const BrowserbaseSessionConnectionSchema = z
   .strictObject({
     sessionId: z.string().trim().min(1),
@@ -287,6 +276,48 @@ export const ClientLLMSchema = z
     }),
   })
   .meta({ id: "ClientLLM" });
+
+export const ClientDecisionModelSchema = z
+  .strictObject({
+    supports: ClientDecisionModelReferenceSchema.shape.supports.default(["choice", "boolean"]),
+    limits: ClientDecisionModelReferenceSchema.shape.limits,
+    decide: z.custom<DecisionCallback>(
+      (value) => typeof value === "function",
+      "decide must be a function",
+    ),
+  })
+  .meta({ id: "ClientDecisionModel" });
+
+/**
+ * Calls `decide` on the caller's own object. A class instance keeps its `this` & may hold other
+ * fields, such as a provider client; an object literal is still checked for unknown options.
+ */
+function callDecideOnOwner(value: unknown): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  const model = value as Record<string, unknown>;
+  const decide = model.decide;
+  const bound =
+    typeof decide === "function"
+      ? (...args: unknown[]) => Reflect.apply(decide, value, args)
+      : decide;
+  // A plain object's prototype has no parent of its own, whichever realm created it.
+  const prototype: unknown = Object.getPrototypeOf(value);
+  if (prototype === null || Object.getPrototypeOf(prototype) === null)
+    return { ...model, decide: bound };
+  return Object.fromEntries(
+    Object.entries({ supports: model.supports, limits: model.limits, decide: bound }).filter(
+      ([, field]) => field !== undefined,
+    ),
+  );
+}
+
+const BoundClientDecisionModelSchema = z.preprocess(
+  callDecideOnOwner,
+  ClientDecisionModelSchema,
+) as unknown as z.ZodType<
+  z.output<typeof ClientDecisionModelSchema>,
+  z.input<typeof ClientDecisionModelSchema>
+>;
 
 export const StagehandClientLogLevelSchema = z
   .union([StagehandLogLevelSchema, z.literal("off")])
@@ -341,6 +372,8 @@ export const StagehandClientCreateConfigSchema = z
           "Stagehand API base URL override for managed services such as Model Gateway and server-side caching",
       }),
     model: z.union([ModelConfigSchema, ClientLLMSchema]).optional(),
+    // The callback form is tried first, so an object with `decide` is never read as a model config.
+    decisionModel: z.union([BoundClientDecisionModelSchema, DecisionModelConfigSchema]).optional(),
     logging: StagehandClientLoggingConfigSchema.default({
       level: "info",
       format: "pretty",
@@ -360,6 +393,7 @@ export const StagehandCreateOptionsSchema = StagehandClientCreateConfigSchema.ex
   browser: StagehandBrowserSchema,
 }).meta({ id: "StagehandCreateOptions" });
 
+export type ClientDecisionModel = z.input<typeof ClientDecisionModelSchema>;
 export type ClientLLM = z.infer<typeof ClientLLMSchema>;
 export type StagehandClientLoggingConfig = z.input<typeof StagehandClientLoggingConfigSchema>;
 export type ResolvedStagehandClientLoggingConfig = z.output<

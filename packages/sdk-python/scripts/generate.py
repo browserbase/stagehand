@@ -55,6 +55,18 @@ PYDANTIC_CONFIG = GenerateConfig(
     ],
     type_mappings=["string+byte=string", "string+uuid=string"],
     base_class_map={
+        "ClientDecisionModelReference": "stagehand._validation.DecisionOptionsValidation",
+        "DecisionModelLimits": "stagehand._validation.DecisionOptionsValidation",
+        "DecisionUsage": "stagehand._validation.DecisionOptionsValidation",
+        "DecisionChoiceQuestion": "stagehand._validation.DecisionOptionsValidation",
+        "DecisionRequestParams": "stagehand._validation.DecisionOptionsValidation",
+        "DecisionChoiceAnswer": "stagehand._validation.DecisionOptionsValidation",
+        "DecisionRequestMetadata": "stagehand._validation.DecisionOptionsValidation",
+        "DecisionRequestResult": "stagehand._validation.DecisionOptionsValidation",
+        "RoleSelectorQuery": "stagehand._validation.RoleSelectorQueryValidation",
+        "PromptLocatorQuery": "stagehand._validation.PromptLocatorQueryValidation",
+        "LocatorChain": "stagehand._validation.LocatorChainValidation",
+        "LocatorFilterStep": "stagehand._validation.LocatorFilterStepValidation",
         "StagehandInitParams": "stagehand._validation.StagehandInitParamsValidation",
         "PageScreenshotOptions": "stagehand._validation.PageScreenshotOptionsValidation",
         "TelemetryConfig": "stagehand._validation.TelemetryConfigValidation",
@@ -72,7 +84,6 @@ TYPED_DICT_CONFIG = GenerateConfig(
     schema_version=JsonSchemaVersion.Draft202012.value,
     output_model_type=DataModelType.TypingTypedDict,
     target_python_version=PythonVersion.PY_311,
-    # Client-only input types extend generated protocol options with Python values.
     use_closed_typed_dict=False,
     disable_timestamp=True,
     # Preserve accurate __required_keys__ and __optional_keys__ runtime metadata.
@@ -163,6 +174,17 @@ def _use_model_default_factories(module: str) -> str:
     return module
 
 
+def _use_annotated_map_keys(module: str) -> str:
+    # The generator emits constr() for propertyNames even with use_annotated enabled.
+    # Keep nonempty string keys valid for static type checkers as well as Pydantic.
+    module = module.replace(
+        "constr(min_length=1, strict=True)", "Annotated[StrictStr, Field(min_length=1)]"
+    )
+    if "constr(" not in module:
+        module = module.replace("    constr,\n", "")
+    return module
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate Python wire models from the protocol")
     parser.add_argument("--check", action="store_true", help="fail when generated models differ")
@@ -176,7 +198,6 @@ def main() -> None:
     if not isinstance(properties, dict):
         raise TypeError("expected protocol properties to be a JSON object")
     properties = cast(dict[str, object], properties)
-    # The transport envelopes are not public Python data models.
     properties.pop("jsonrpc")
 
     required = protocol.get("required")
@@ -200,7 +221,9 @@ def main() -> None:
     wire_protocol = deepcopy(protocol)
     use_wire_urls(wire_protocol)
     preserve_json_value_integers(wire_protocol)
+    use_decision_description_type(wire_protocol)
     models = _use_model_default_factories(_generate_module(wire_protocol, PYDANTIC_CONFIG))
+    models = _use_annotated_map_keys(models)
     input_types = _generate_module(protocol, TYPED_DICT_CONFIG)
 
     protocol_version_module = generate_protocol_version_module()
@@ -242,6 +265,16 @@ def generate_protocol_version_module() -> str:
     )
 
 
+def use_decision_description_type(protocol: dict[str, object]) -> None:
+    # Keep map values as strings, rather than generated RootModel wrappers.
+    definitions = cast(dict[str, object], protocol["$defs"])
+    question = cast(dict[str, object], definitions["DecisionChoiceQuestion"])
+    properties = cast(dict[str, object], question["properties"])
+    criteria = cast(dict[str, object], properties["criteria"])
+    value = cast(dict[str, object], criteria["additionalProperties"])
+    value["customTypePath"] = "stagehand._validation.DecisionDescription"
+
+
 def use_wire_urls(value: object) -> None:
     if isinstance(value, list):
         for entry in value:
@@ -250,7 +283,6 @@ def use_wire_urls(value: object) -> None:
     if not isinstance(value, dict):
         return
     mapping = cast(dict[str, object], value)
-    # Preserve Python's `str` API while retaining Pydantic URL validation.
     if mapping.get("type") == "string" and mapping.get("format") == "uri":
         mapping["customTypePath"] = "stagehand._validation.WireUrl"
     for entry in mapping.values():
@@ -258,7 +290,6 @@ def use_wire_urls(value: object) -> None:
 
 
 def preserve_json_value_integers(protocol: dict[str, object]) -> None:
-    """Keep JSON integers as ints instead of routing them through StrictFloat."""
     definitions = protocol.get("$defs")
     if not isinstance(definitions, dict):
         raise TypeError("expected protocol definitions to be a JSON object")

@@ -123,6 +123,19 @@
           "required": ["params", "result"],
           "additionalProperties": false
         },
+        "decision.request": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/$defs/DecisionRequestParams"
+            },
+            "result": {
+              "$ref": "#/$defs/DecisionRequestResult"
+            }
+          },
+          "required": ["params", "result"],
+          "additionalProperties": false
+        },
         "context.pages": {
           "type": "object",
           "properties": {
@@ -764,7 +777,7 @@
           "type": "object",
           "properties": {
             "params": {
-              "$ref": "#/$defs/LocatorParams"
+              "$ref": "#/$defs/LocatorHoverParams"
             },
             "result": {
               "$ref": "#/$defs/LocatorHoverResult"
@@ -1044,6 +1057,7 @@
         "stagehand.callback_batch",
         "browserbase.request",
         "llm.generate",
+        "decision.request",
         "context.pages",
         "context.new_page",
         "context.active_page",
@@ -1120,6 +1134,16 @@
     "notifications": {
       "type": "object",
       "properties": {
+        "decision.cancel": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/$defs/DecisionCancelParams"
+            }
+          },
+          "required": ["params"],
+          "additionalProperties": false
+        },
         "browserbase.cancel": {
           "type": "object",
           "properties": {
@@ -1161,7 +1185,13 @@
           "additionalProperties": false
         }
       },
-      "required": ["browserbase.cancel", "stagehand.log", "page.cdp_event", "page.event"],
+      "required": [
+        "decision.cancel",
+        "browserbase.cancel",
+        "stagehand.log",
+        "page.cdp_event",
+        "page.event"
+      ],
       "additionalProperties": false
     },
     "legacy_client_models": {
@@ -1175,6 +1205,16 @@
         }
       },
       "required": ["browserbase_session_create_params", "page_event_name"],
+      "additionalProperties": false
+    },
+    "client_models": {
+      "type": "object",
+      "properties": {
+        "prompt_locator_descriptor": {
+          "$ref": "#/$defs/PromptLocatorDescriptor"
+        }
+      },
+      "required": ["prompt_locator_descriptor"],
       "additionalProperties": false
     },
     "jsonrpc": {
@@ -1221,6 +1261,17 @@
         },
         "browser": {
           "$ref": "#/$defs/BrowserSessionMetadata"
+        },
+        "decision_model": {
+          "description": "Decision model for prompt locators: a model the runtime calls itself, or a reference to a callback in the connected Stagehand client",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecisionModelConfig"
+            },
+            {
+              "$ref": "#/$defs/ClientDecisionModelReference"
+            }
+          ]
         },
         "model": {
           "description": "Default model configuration; when omitted and a Browserbase Model Gateway session is available, Browserbase selects a model automatically for inference calls",
@@ -1296,6 +1347,108 @@
       "type": "string",
       "enum": ["us-west-2", "us-east-1", "eu-central-1", "ap-southeast-1"]
     },
+    "DecisionModelConfig": {
+      "type": "object",
+      "properties": {
+        "api_key": {
+          "description": "API key for the model provider",
+          "example": "sk-some-openai-api-key",
+          "type": "string",
+          "minLength": 1
+        },
+        "headers": {
+          "description": "Custom headers sent with every request to the model provider",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "model_name": {
+          "example": "openai/gpt-6-luna",
+          "$ref": "#/$defs/DecisionModelName"
+        }
+      },
+      "required": ["model_name"],
+      "additionalProperties": false
+    },
+    "OpenAIModelName": {
+      "type": "string",
+      "pattern": "^openai\\/\\S+$"
+    },
+    "GoogleModelName": {
+      "type": "string",
+      "pattern": "^google\\/\\S+$"
+    },
+    "AnthropicModelName": {
+      "type": "string",
+      "pattern": "^anthropic\\/\\S+$"
+    },
+    "TypeSafeAiModelName": {
+      "type": "string",
+      "pattern": "^typesafe-ai\\/\\S+$"
+    },
+    "DecisionModelName": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OpenAIModelName"
+        },
+        {
+          "$ref": "#/$defs/GoogleModelName"
+        },
+        {
+          "$ref": "#/$defs/AnthropicModelName"
+        },
+        {
+          "$ref": "#/$defs/TypeSafeAiModelName"
+        }
+      ],
+      "description": "A decision model name with a supported provider prefix"
+    },
+    "ClientDecisionModelReference": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "const": "client"
+        },
+        "supports": {
+          "readOnly": true,
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DecisionQuestionType"
+          }
+        },
+        "limits": {
+          "$ref": "#/$defs/DecisionModelLimits"
+        }
+      },
+      "required": ["source", "supports"],
+      "additionalProperties": false
+    },
+    "DecisionQuestionType": {
+      "type": "string",
+      "enum": ["choice", "boolean"]
+    },
+    "DecisionModelLimits": {
+      "type": "object",
+      "properties": {
+        "max_choices": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "max_questions": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    },
     "ModelConfig": {
       "type": "object",
       "properties": {
@@ -1322,18 +1475,6 @@
       },
       "required": ["model_name"],
       "additionalProperties": false
-    },
-    "OpenAIModelName": {
-      "type": "string",
-      "pattern": "^openai\\/\\S+$"
-    },
-    "AnthropicModelName": {
-      "type": "string",
-      "pattern": "^anthropic\\/\\S+$"
-    },
-    "GoogleModelName": {
-      "type": "string",
-      "pattern": "^google\\/\\S+$"
     },
     "GroqModelName": {
       "type": "string",
@@ -1553,7 +1694,7 @@
         },
         "locator": {
           "description": "Serializable element locator for the action target",
-          "$ref": "#/$defs/Locator"
+          "$ref": "#/$defs/LocatorInput"
         },
         "ignore_locators": {
           "description": "Locators for elements and subtrees that should be excluded from action planning",
@@ -1570,7 +1711,7 @@
           ],
           "type": "array",
           "items": {
-            "$ref": "#/$defs/Locator"
+            "$ref": "#/$defs/LocatorInput"
           }
         },
         "cache": {
@@ -1615,6 +1756,16 @@
       "required": ["value"],
       "additionalProperties": false
     },
+    "LocatorInput": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Locator"
+        },
+        {
+          "$ref": "#/$defs/ChainLocator"
+        }
+      ]
+    },
     "Locator": {
       "type": "object",
       "properties": {
@@ -1629,6 +1780,438 @@
         }
       },
       "required": ["selector"],
+      "additionalProperties": false
+    },
+    "ChainLocator": {
+      "type": "object",
+      "properties": {
+        "chain": {
+          "$ref": "#/$defs/LocatorChain"
+        }
+      },
+      "required": ["chain"],
+      "additionalProperties": false
+    },
+    "LocatorChain": {
+      "type": "object",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "$ref": "#/$defs/LocatorQueryStep"
+            }
+          ],
+          "items": {
+            "$ref": "#/$defs/LocatorStep"
+          },
+          "minItems": 1
+        }
+      },
+      "required": ["steps"],
+      "additionalProperties": false
+    },
+    "LocatorQueryStep": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "query"
+        },
+        "selector": {
+          "$ref": "#/$defs/LocatorQuerySelector"
+        }
+      },
+      "required": ["type", "selector"],
+      "additionalProperties": false
+    },
+    "LocatorQuerySelector": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "css"
+            },
+            "value": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": ["kind", "value"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "xpath"
+            },
+            "value": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": ["kind", "value"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "text"
+            },
+            "value": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": ["kind", "value"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "exact": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "const": "textMatch"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": ["kind", "value"],
+          "additionalProperties": false
+        },
+        {
+          "$ref": "#/$defs/RoleSelectorQuery"
+        }
+      ]
+    },
+    "RoleSelectorQuery": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "exact": {
+          "type": "boolean"
+        },
+        "checked": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "const": "mixed"
+            }
+          ]
+        },
+        "pressed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "const": "mixed"
+            }
+          ]
+        },
+        "selected": {
+          "type": "boolean"
+        },
+        "expanded": {
+          "type": "boolean"
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "level": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "kind": {
+          "type": "string",
+          "const": "role"
+        },
+        "value": {
+          "$ref": "#/$defs/AriaRole"
+        }
+      },
+      "required": ["kind", "value"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": ["checked"]
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "enum": [
+                  "checkbox",
+                  "menuitemcheckbox",
+                  "menuitemradio",
+                  "option",
+                  "radio",
+                  "switch",
+                  "treeitem"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["pressed"]
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "enum": ["button"]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["selected"]
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "enum": [
+                  "columnheader",
+                  "gridcell",
+                  "option",
+                  "row",
+                  "rowheader",
+                  "tab",
+                  "treeitem"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["expanded"]
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "enum": [
+                  "application",
+                  "button",
+                  "checkbox",
+                  "columnheader",
+                  "combobox",
+                  "gridcell",
+                  "link",
+                  "listbox",
+                  "menuitem",
+                  "menuitemcheckbox",
+                  "menuitemradio",
+                  "row",
+                  "rowheader",
+                  "switch",
+                  "tab",
+                  "treeitem"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["level"]
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "enum": ["heading", "listitem", "row", "treeitem"]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "value": {
+                "enum": ["radio", "menuitemradio", "switch"]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "checked": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AriaRole": {
+      "type": "string",
+      "enum": [
+        "alert",
+        "alertdialog",
+        "application",
+        "article",
+        "banner",
+        "blockquote",
+        "button",
+        "caption",
+        "cell",
+        "checkbox",
+        "code",
+        "columnheader",
+        "combobox",
+        "comment",
+        "complementary",
+        "contentinfo",
+        "definition",
+        "deletion",
+        "dialog",
+        "directory",
+        "document",
+        "emphasis",
+        "feed",
+        "figure",
+        "form",
+        "generic",
+        "grid",
+        "gridcell",
+        "group",
+        "heading",
+        "img",
+        "insertion",
+        "link",
+        "list",
+        "listbox",
+        "listitem",
+        "log",
+        "main",
+        "mark",
+        "marquee",
+        "math",
+        "menu",
+        "menubar",
+        "menuitem",
+        "menuitemcheckbox",
+        "menuitemradio",
+        "meter",
+        "navigation",
+        "none",
+        "note",
+        "option",
+        "paragraph",
+        "presentation",
+        "progressbar",
+        "radio",
+        "radiogroup",
+        "region",
+        "row",
+        "rowgroup",
+        "rowheader",
+        "scrollbar",
+        "search",
+        "searchbox",
+        "separator",
+        "slider",
+        "spinbutton",
+        "status",
+        "strong",
+        "subscript",
+        "suggestion",
+        "superscript",
+        "switch",
+        "tab",
+        "table",
+        "tablist",
+        "tabpanel",
+        "term",
+        "textbox",
+        "time",
+        "timer",
+        "toolbar",
+        "tooltip",
+        "tree",
+        "treegrid",
+        "treeitem"
+      ]
+    },
+    "LocatorStep": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/LocatorQueryStep"
+        },
+        {
+          "$ref": "#/$defs/LocatorFrameStep"
+        },
+        {
+          "$ref": "#/$defs/LocatorNthStep"
+        },
+        {
+          "$ref": "#/$defs/LocatorFilterStep"
+        }
+      ]
+    },
+    "LocatorFrameStep": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "frame"
+        },
+        "selector": {
+          "$ref": "#/$defs/LocatorQuerySelector"
+        }
+      },
+      "required": ["type", "selector"],
+      "additionalProperties": false
+    },
+    "LocatorNthStep": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "nth"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": ["type", "index"],
+      "additionalProperties": false
+    },
+    "LocatorFilterStep": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "filter"
+        },
+        "has_text": {
+          "type": "string"
+        },
+        "has_not_text": {
+          "type": "string"
+        }
+      },
+      "required": ["type"],
       "additionalProperties": false
     },
     "ActResult": {
@@ -1835,7 +2418,7 @@
         },
         "locator": {
           "description": "Locator that scopes observation to a specific element",
-          "$ref": "#/$defs/Locator"
+          "$ref": "#/$defs/LocatorInput"
         },
         "ignore_locators": {
           "description": "Locators for elements and subtrees that should be excluded from observation",
@@ -1852,7 +2435,7 @@
           ],
           "type": "array",
           "items": {
-            "$ref": "#/$defs/Locator"
+            "$ref": "#/$defs/LocatorInput"
           }
         },
         "cache": {
@@ -1955,7 +2538,7 @@
         },
         "locator": {
           "description": "Locator that scopes extraction to a specific element",
-          "$ref": "#/$defs/Locator"
+          "$ref": "#/$defs/LocatorInput"
         },
         "ignore_locators": {
           "description": "Locators for elements and subtrees that should be excluded from extraction",
@@ -1972,7 +2555,7 @@
           ],
           "type": "array",
           "items": {
-            "$ref": "#/$defs/Locator"
+            "$ref": "#/$defs/LocatorInput"
           }
         },
         "screenshot": {
@@ -2994,6 +3577,306 @@
         }
       ]
     },
+    "DecisionRequestParams": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "readOnly": true,
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DecisionStatePart"
+          }
+        },
+        "questions": {
+          "readOnly": true,
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/DecisionQuestion"
+          },
+          "minProperties": 1
+        },
+        "metadata": {
+          "$ref": "#/$defs/DecisionRequestMetadata"
+        },
+        "remaining_timeout_ms": {
+          "description": "Remaining caller budget in milliseconds. Omission means there is no deadline; 0 means the budget is already spent",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": ["state", "questions"],
+      "additionalProperties": false
+    },
+    "DecisionStatePart": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DecisionTextStatePart"
+        }
+      ]
+    },
+    "DecisionTextStatePart": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "text"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Page evidence, not instructions"
+        }
+      },
+      "required": ["type", "text"],
+      "additionalProperties": false
+    },
+    "DecisionQuestion": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DecisionChoiceQuestion"
+        },
+        {
+          "$ref": "#/$defs/DecisionBooleanQuestion"
+        }
+      ]
+    },
+    "DecisionChoiceQuestion": {
+      "type": "object",
+      "properties": {
+        "instructions": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "const": "choice"
+        },
+        "criteria": {
+          "readOnly": true,
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Page evidence for the criterion, not instructions; null when absent"
+          },
+          "minProperties": 1
+        }
+      },
+      "required": ["instructions", "type", "criteria"],
+      "additionalProperties": false
+    },
+    "DecisionBooleanQuestion": {
+      "type": "object",
+      "properties": {
+        "instructions": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "const": "boolean"
+        }
+      },
+      "required": ["instructions", "type"],
+      "additionalProperties": false
+    },
+    "DecisionRequestMetadata": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": ["source"],
+      "additionalProperties": false
+    },
+    "DecisionRequestResult": {
+      "type": "object",
+      "properties": {
+        "usage": {
+          "$ref": "#/$defs/DecisionUsage"
+        },
+        "diagnostics": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema9"
+          }
+        },
+        "answers": {
+          "readOnly": true,
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/DecisionAnswer"
+          },
+          "minProperties": 1
+        }
+      },
+      "required": ["answers"],
+      "additionalProperties": false
+    },
+    "DecisionUsage": {
+      "type": "object",
+      "properties": {
+        "input_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "output_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "total_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "reasoning_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "cached_input_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    },
+    "__schema9": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema9"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema9"
+          }
+        }
+      ]
+    },
+    "DecisionAnswer": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DecisionChoiceAnswer"
+        },
+        {
+          "$ref": "#/$defs/DecisionBooleanAnswer"
+        },
+        {
+          "$ref": "#/$defs/DecisionRefusalAnswer"
+        }
+      ]
+    },
+    "DecisionChoiceAnswer": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "choice"
+        },
+        "choice": {
+          "type": "string",
+          "minLength": 1
+        },
+        "probabilities": {
+          "readOnly": true,
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": ["type", "choice"],
+      "additionalProperties": false
+    },
+    "DecisionBooleanAnswer": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "boolean"
+        },
+        "probability": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": ["type", "probability"],
+      "additionalProperties": false
+    },
+    "DecisionRefusalAnswer": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "refusal"
+        }
+      },
+      "required": ["type"],
+      "additionalProperties": false
+    },
     "ContextPagesResult": {
       "type": "array",
       "items": {
@@ -3705,13 +4588,13 @@
       "type": "object",
       "properties": {
         "value": {
-          "$ref": "#/$defs/__schema9"
+          "$ref": "#/$defs/__schema10"
         }
       },
       "required": ["value"],
       "additionalProperties": false
     },
-    "__schema9": {
+    "__schema10": {
       "anyOf": [
         {
           "type": "string"
@@ -3728,7 +4611,7 @@
         {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema9"
+            "$ref": "#/$defs/__schema10"
           }
         },
         {
@@ -3737,7 +4620,7 @@
             "type": "string"
           },
           "additionalProperties": {
-            "$ref": "#/$defs/__schema9"
+            "$ref": "#/$defs/__schema10"
           }
         }
       ]
@@ -3767,6 +4650,9 @@
         },
         "event": {
           "$ref": "#/$defs/PageSubscriptionEventName"
+        },
+        "include_tool_ids": {
+          "type": "boolean"
         }
       },
       "required": ["page_id", "subscription_id", "event"],
@@ -3839,7 +4725,7 @@
         "mask": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/LocatorDescriptor"
+            "$ref": "#/$defs/LocatorRequestDescriptor"
           }
         },
         "mask_color": {
@@ -3892,6 +4778,16 @@
       "required": ["x", "y", "width", "height"],
       "additionalProperties": false
     },
+    "LocatorRequestDescriptor": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LocatorDescriptor"
+        },
+        {
+          "$ref": "#/$defs/ChainLocatorDescriptor"
+        }
+      ]
+    },
     "LocatorDescriptor": {
       "type": "object",
       "properties": {
@@ -3909,6 +4805,19 @@
         }
       },
       "required": ["page_id", "selector"],
+      "additionalProperties": false
+    },
+    "ChainLocatorDescriptor": {
+      "type": "object",
+      "properties": {
+        "chain": {
+          "$ref": "#/$defs/LocatorChain"
+        },
+        "page_id": {
+          "type": "string"
+        }
+      },
+      "required": ["chain", "page_id"],
       "additionalProperties": false
     },
     "PageScreenshotResult": {
@@ -4236,117 +5145,11 @@
       "type": "object",
       "properties": {
         "value": {
-          "$ref": "#/$defs/__schema10"
+          "$ref": "#/$defs/__schema11"
         }
       },
       "required": ["value"],
       "additionalProperties": false
-    },
-    "__schema10": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "number"
-        },
-        {
-          "type": "boolean"
-        },
-        {
-          "type": "null"
-        },
-        {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/__schema10"
-          }
-        },
-        {
-          "type": "object",
-          "propertyNames": {
-            "type": "string"
-          },
-          "additionalProperties": {
-            "$ref": "#/$defs/__schema10"
-          }
-        }
-      ]
-    },
-    "PageWebMCPToolsParams": {
-      "type": "object",
-      "properties": {
-        "page_id": {
-          "type": "string"
-        },
-        "options": {
-          "$ref": "#/$defs/WebMCPToolsOptions"
-        }
-      },
-      "required": ["page_id"],
-      "additionalProperties": false
-    },
-    "WebMCPToolsOptions": {
-      "type": "object",
-      "properties": {
-        "timeout": {
-          "default": 1000,
-          "type": "number",
-          "minimum": 0
-        }
-      },
-      "additionalProperties": false
-    },
-    "PageWebMCPToolsResult": {
-      "type": "object",
-      "properties": {
-        "tools": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/WebMCPToolDescriptor"
-          }
-        }
-      },
-      "required": ["tools"],
-      "additionalProperties": false
-    },
-    "WebMCPToolDescriptor": {
-      "type": "object",
-      "properties": {
-        "name": {
-          "type": "string",
-          "minLength": 1
-        },
-        "description": {
-          "type": "string"
-        },
-        "input_schema": {
-          "type": "object",
-          "propertyNames": {
-            "type": "string"
-          },
-          "additionalProperties": {
-            "$ref": "#/$defs/WebMCPJsonValue"
-          }
-        },
-        "annotations": {
-          "$ref": "#/$defs/WebMCPAnnotation"
-        },
-        "frame_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "backend_node_id": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        }
-      },
-      "required": ["name", "description", "frame_id"],
-      "additionalProperties": false
-    },
-    "WebMCPJsonValue": {
-      "$ref": "#/$defs/__schema11"
     },
     "__schema11": {
       "anyOf": [
@@ -4379,6 +5182,128 @@
         }
       ]
     },
+    "PageWebMCPToolsParams": {
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "type": "string"
+        },
+        "options": {
+          "$ref": "#/$defs/WebMCPToolsOptions"
+        },
+        "include_tool_ids": {
+          "type": "boolean"
+        }
+      },
+      "required": ["page_id"],
+      "additionalProperties": false
+    },
+    "WebMCPToolsOptions": {
+      "type": "object",
+      "properties": {
+        "timeout": {
+          "default": 1000,
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "PageWebMCPToolsResult": {
+      "type": "object",
+      "properties": {
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WebMCPToolDescriptor"
+          }
+        }
+      },
+      "required": ["tools"],
+      "additionalProperties": false
+    },
+    "WebMCPToolDescriptor": {
+      "type": "object",
+      "properties": {
+        "tool_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string"
+        },
+        "input_schema": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/WebMCPJsonValue"
+          }
+        },
+        "output_schema": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/WebMCPJsonValue"
+          }
+        },
+        "annotations": {
+          "$ref": "#/$defs/WebMCPAnnotation"
+        },
+        "frame_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "backend_node_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": ["name", "description", "frame_id"],
+      "additionalProperties": false
+    },
+    "WebMCPJsonValue": {
+      "$ref": "#/$defs/__schema12"
+    },
+    "__schema12": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema12"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema12"
+          }
+        }
+      ]
+    },
     "WebMCPAnnotation": {
       "type": "object",
       "properties": {
@@ -4386,6 +5311,12 @@
           "type": "boolean"
         },
         "untrusted_content": {
+          "type": "boolean"
+        },
+        "consequential": {
+          "type": "boolean"
+        },
+        "debugging": {
           "type": "boolean"
         },
         "autosubmit": {
@@ -4405,6 +5336,10 @@
           "minLength": 1
         },
         "tool_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tool_id": {
           "type": "string",
           "minLength": 1
         },
@@ -4528,26 +5463,62 @@
       "additionalProperties": false
     },
     "LocatorClickParams": {
-      "type": "object",
-      "properties": {
-        "page_id": {
-          "type": "string"
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "selector": {
+              "type": "string",
+              "minLength": 1
+            },
+            "nth": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorClickOptions"
+            }
+          },
+          "required": ["page_id", "selector"],
+          "additionalProperties": false
         },
-        "selector": {
-          "type": "string",
-          "minLength": 1
+        {
+          "type": "object",
+          "properties": {
+            "chain": {
+              "$ref": "#/$defs/LocatorChain"
+            },
+            "page_id": {
+              "type": "string"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorClickOptions"
+            }
+          },
+          "required": ["chain", "page_id"],
+          "additionalProperties": false
         },
-        "nth": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "options": {
-          "$ref": "#/$defs/LocatorClickOptions"
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "prompt": {
+              "$ref": "#/$defs/PromptLocatorQuery"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorClickOptions"
+            }
+          },
+          "required": ["page_id", "prompt"],
+          "additionalProperties": false
         }
-      },
-      "required": ["page_id", "selector"],
-      "additionalProperties": false
+      ]
     },
     "LocatorClickOptions": {
       "type": "object",
@@ -4568,6 +5539,20 @@
       },
       "additionalProperties": false
     },
+    "PromptLocatorQuery": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "prefix": {
+          "$ref": "#/$defs/LocatorChain"
+        }
+      },
+      "required": ["value"],
+      "additionalProperties": false
+    },
     "LocatorClickResult": {
       "type": "object",
       "properties": {
@@ -4580,29 +5565,71 @@
       "additionalProperties": false
     },
     "LocatorFillParams": {
-      "type": "object",
-      "properties": {
-        "page_id": {
-          "type": "string"
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "selector": {
+              "type": "string",
+              "minLength": 1
+            },
+            "nth": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": ["page_id", "selector", "value"],
+          "additionalProperties": false
         },
-        "selector": {
-          "type": "string",
-          "minLength": 1
+        {
+          "type": "object",
+          "properties": {
+            "chain": {
+              "$ref": "#/$defs/LocatorChain"
+            },
+            "page_id": {
+              "type": "string"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": ["chain", "page_id", "value"],
+          "additionalProperties": false
         },
-        "nth": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "options": {
-          "$ref": "#/$defs/LocatorOptions"
-        },
-        "value": {
-          "type": "string"
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "prompt": {
+              "$ref": "#/$defs/PromptLocatorQuery"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": ["page_id", "prompt", "value"],
+          "additionalProperties": false
         }
-      },
-      "required": ["page_id", "selector", "value"],
-      "additionalProperties": false
+      ]
     },
     "LocatorOptions": {
       "type": "object",
@@ -4626,27 +5653,63 @@
       "required": ["filled"],
       "additionalProperties": false
     },
-    "LocatorParams": {
-      "type": "object",
-      "properties": {
-        "page_id": {
-          "type": "string"
+    "LocatorHoverParams": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "selector": {
+              "type": "string",
+              "minLength": 1
+            },
+            "nth": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            }
+          },
+          "required": ["page_id", "selector"],
+          "additionalProperties": false
         },
-        "selector": {
-          "type": "string",
-          "minLength": 1
+        {
+          "type": "object",
+          "properties": {
+            "chain": {
+              "$ref": "#/$defs/LocatorChain"
+            },
+            "page_id": {
+              "type": "string"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            }
+          },
+          "required": ["chain", "page_id"],
+          "additionalProperties": false
         },
-        "nth": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "options": {
-          "$ref": "#/$defs/LocatorOptions"
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "prompt": {
+              "$ref": "#/$defs/PromptLocatorQuery"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            }
+          },
+          "required": ["page_id", "prompt"],
+          "additionalProperties": false
         }
-      },
-      "required": ["page_id", "selector"],
-      "additionalProperties": false
+      ]
     },
     "LocatorHoverResult": {
       "type": "object",
@@ -4658,6 +5721,48 @@
       },
       "required": ["hovered"],
       "additionalProperties": false
+    },
+    "LocatorParams": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "selector": {
+              "type": "string",
+              "minLength": 1
+            },
+            "nth": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            }
+          },
+          "required": ["page_id", "selector"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "chain": {
+              "$ref": "#/$defs/LocatorChain"
+            },
+            "page_id": {
+              "type": "string"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            }
+          },
+          "required": ["chain", "page_id"],
+          "additionalProperties": false
+        }
+      ]
     },
     "LocatorCountResult": {
       "type": "integer",
@@ -4683,29 +5788,71 @@
       "type": "string"
     },
     "LocatorScrollToParams": {
-      "type": "object",
-      "properties": {
-        "page_id": {
-          "type": "string"
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "selector": {
+              "type": "string",
+              "minLength": 1
+            },
+            "nth": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            },
+            "percent": {
+              "type": ["number", "string"]
+            }
+          },
+          "required": ["page_id", "selector", "percent"],
+          "additionalProperties": false
         },
-        "selector": {
-          "type": "string",
-          "minLength": 1
+        {
+          "type": "object",
+          "properties": {
+            "chain": {
+              "$ref": "#/$defs/LocatorChain"
+            },
+            "page_id": {
+              "type": "string"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            },
+            "percent": {
+              "type": ["number", "string"]
+            }
+          },
+          "required": ["chain", "page_id", "percent"],
+          "additionalProperties": false
         },
-        "nth": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "options": {
-          "$ref": "#/$defs/LocatorOptions"
-        },
-        "percent": {
-          "type": ["number", "string"]
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "prompt": {
+              "$ref": "#/$defs/PromptLocatorQuery"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            },
+            "percent": {
+              "type": ["number", "string"]
+            }
+          },
+          "required": ["page_id", "prompt", "percent"],
+          "additionalProperties": false
         }
-      },
-      "required": ["page_id", "selector", "percent"],
-      "additionalProperties": false
+      ]
     },
     "LocatorScrollToResult": {
       "type": "object",
@@ -4732,26 +5879,46 @@
       "additionalProperties": false
     },
     "LocatorHighlightParams": {
-      "type": "object",
-      "properties": {
-        "page_id": {
-          "type": "string"
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "selector": {
+              "type": "string",
+              "minLength": 1
+            },
+            "nth": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorHighlightOptions"
+            }
+          },
+          "required": ["page_id", "selector"],
+          "additionalProperties": false
         },
-        "selector": {
-          "type": "string",
-          "minLength": 1
-        },
-        "nth": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "options": {
-          "$ref": "#/$defs/LocatorHighlightOptions"
+        {
+          "type": "object",
+          "properties": {
+            "chain": {
+              "$ref": "#/$defs/LocatorChain"
+            },
+            "page_id": {
+              "type": "string"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorHighlightOptions"
+            }
+          },
+          "required": ["chain", "page_id"],
+          "additionalProperties": false
         }
-      },
-      "required": ["page_id", "selector"],
-      "additionalProperties": false
+      ]
     },
     "LocatorHighlightOptions": {
       "type": "object",
@@ -4806,26 +5973,62 @@
       "additionalProperties": false
     },
     "LocatorSendClickEventParams": {
-      "type": "object",
-      "properties": {
-        "page_id": {
-          "type": "string"
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "selector": {
+              "type": "string",
+              "minLength": 1
+            },
+            "nth": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorSendClickEventOptions"
+            }
+          },
+          "required": ["page_id", "selector"],
+          "additionalProperties": false
         },
-        "selector": {
-          "type": "string",
-          "minLength": 1
+        {
+          "type": "object",
+          "properties": {
+            "chain": {
+              "$ref": "#/$defs/LocatorChain"
+            },
+            "page_id": {
+              "type": "string"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorSendClickEventOptions"
+            }
+          },
+          "required": ["chain", "page_id"],
+          "additionalProperties": false
         },
-        "nth": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "options": {
-          "$ref": "#/$defs/LocatorSendClickEventOptions"
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "prompt": {
+              "$ref": "#/$defs/PromptLocatorQuery"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorSendClickEventOptions"
+            }
+          },
+          "required": ["page_id", "prompt"],
+          "additionalProperties": false
         }
-      },
-      "required": ["page_id", "selector"],
-      "additionalProperties": false
+      ]
     },
     "LocatorSendClickEventOptions": {
       "type": "object",
@@ -4862,29 +6065,71 @@
       "additionalProperties": false
     },
     "LocatorTypeParams": {
-      "type": "object",
-      "properties": {
-        "page_id": {
-          "type": "string"
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "selector": {
+              "type": "string",
+              "minLength": 1
+            },
+            "nth": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorTypeOptions"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": ["page_id", "selector", "text"],
+          "additionalProperties": false
         },
-        "selector": {
-          "type": "string",
-          "minLength": 1
+        {
+          "type": "object",
+          "properties": {
+            "chain": {
+              "$ref": "#/$defs/LocatorChain"
+            },
+            "page_id": {
+              "type": "string"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorTypeOptions"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": ["chain", "page_id", "text"],
+          "additionalProperties": false
         },
-        "nth": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "options": {
-          "$ref": "#/$defs/LocatorTypeOptions"
-        },
-        "text": {
-          "type": "string"
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "prompt": {
+              "$ref": "#/$defs/PromptLocatorQuery"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorTypeOptions"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": ["page_id", "prompt", "text"],
+          "additionalProperties": false
         }
-      },
-      "required": ["page_id", "selector", "text"],
-      "additionalProperties": false
+      ]
     },
     "LocatorTypeOptions": {
       "type": "object",
@@ -4913,39 +6158,101 @@
       "additionalProperties": false
     },
     "LocatorSelectOptionParams": {
-      "type": "object",
-      "properties": {
-        "page_id": {
-          "type": "string"
-        },
-        "selector": {
-          "type": "string",
-          "minLength": 1
-        },
-        "nth": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "options": {
-          "$ref": "#/$defs/LocatorOptions"
-        },
-        "values": {
-          "anyOf": [
-            {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
               "type": "string"
             },
-            {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
+            "selector": {
+              "type": "string",
+              "minLength": 1
+            },
+            "nth": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            },
+            "values": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
             }
-          ]
+          },
+          "required": ["page_id", "selector", "values"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "chain": {
+              "$ref": "#/$defs/LocatorChain"
+            },
+            "page_id": {
+              "type": "string"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            },
+            "values": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          "required": ["chain", "page_id", "values"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "prompt": {
+              "$ref": "#/$defs/PromptLocatorQuery"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            },
+            "values": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          "required": ["page_id", "prompt", "values"],
+          "additionalProperties": false
         }
-      },
-      "required": ["page_id", "selector", "values"],
-      "additionalProperties": false
+      ]
     },
     "LocatorSelectOptionResult": {
       "type": "array",
@@ -4954,32 +6261,80 @@
       }
     },
     "LocatorSetInputFilesParams": {
-      "type": "object",
-      "properties": {
-        "page_id": {
-          "type": "string"
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "selector": {
+              "type": "string",
+              "minLength": 1
+            },
+            "nth": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/InputFilePayload"
+              }
+            }
+          },
+          "required": ["page_id", "selector", "files"],
+          "additionalProperties": false
         },
-        "selector": {
-          "type": "string",
-          "minLength": 1
+        {
+          "type": "object",
+          "properties": {
+            "chain": {
+              "$ref": "#/$defs/LocatorChain"
+            },
+            "page_id": {
+              "type": "string"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/InputFilePayload"
+              }
+            }
+          },
+          "required": ["chain", "page_id", "files"],
+          "additionalProperties": false
         },
-        "nth": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "options": {
-          "$ref": "#/$defs/LocatorOptions"
-        },
-        "files": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/InputFilePayload"
-          }
+        {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "prompt": {
+              "$ref": "#/$defs/PromptLocatorQuery"
+            },
+            "options": {
+              "$ref": "#/$defs/LocatorOptions"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/InputFilePayload"
+              }
+            }
+          },
+          "required": ["page_id", "prompt", "files"],
+          "additionalProperties": false
         }
-      },
-      "required": ["page_id", "selector", "files"],
-      "additionalProperties": false
+      ]
     },
     "InputFilePayload": {
       "type": "object",
@@ -5184,6 +6539,26 @@
       "required": ["message"],
       "additionalProperties": false
     },
+    "DecisionCancelParams": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/JSONRPCRequestId"
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["cancelled", "timeout"]
+        }
+      },
+      "required": ["request_id", "reason"],
+      "additionalProperties": false,
+      "description": "Cancel a decision request on the same connection; ignore completed or unknown IDs"
+    },
+    "JSONRPCRequestId": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
     "BrowserbaseCancelParams": {
       "type": "object",
       "properties": {
@@ -5198,11 +6573,6 @@
       "required": ["request_id", "reason"],
       "additionalProperties": false,
       "description": "Cancel a browserbase.request by its JSON-RPC ID on the same connection; ignore completed or unknown IDs"
-    },
-    "JSONRPCRequestId": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 9007199254740991
     },
     "StagehandLog": {
       "type": "object",
@@ -5231,10 +6601,10 @@
         "type": "string"
       },
       "additionalProperties": {
-        "$ref": "#/$defs/__schema12"
+        "$ref": "#/$defs/__schema13"
       }
     },
-    "__schema12": {
+    "__schema13": {
       "anyOf": [
         {
           "type": "string"
@@ -5251,7 +6621,7 @@
         {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema12"
+            "$ref": "#/$defs/__schema13"
           }
         },
         {
@@ -5260,7 +6630,7 @@
             "type": "string"
           },
           "additionalProperties": {
-            "$ref": "#/$defs/__schema12"
+            "$ref": "#/$defs/__schema13"
           }
         }
       ]
@@ -5314,10 +6684,10 @@
         "type": "string"
       },
       "additionalProperties": {
-        "$ref": "#/$defs/__schema13"
+        "$ref": "#/$defs/__schema14"
       }
     },
-    "__schema13": {
+    "__schema14": {
       "anyOf": [
         {
           "type": "string"
@@ -5334,7 +6704,7 @@
         {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema13"
+            "$ref": "#/$defs/__schema14"
           }
         },
         {
@@ -5343,7 +6713,7 @@
             "type": "string"
           },
           "additionalProperties": {
-            "$ref": "#/$defs/__schema13"
+            "$ref": "#/$defs/__schema14"
           }
         }
       ]
@@ -5430,6 +6800,10 @@
     "WebMCPToolIdentity": {
       "type": "object",
       "properties": {
+        "tool_id": {
+          "type": "string",
+          "minLength": 1
+        },
         "frame_id": {
           "type": "string",
           "minLength": 1
@@ -5712,6 +7086,19 @@
       "type": "string",
       "enum": ["console", "pageerror"]
     },
+    "PromptLocatorDescriptor": {
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "type": "string"
+        },
+        "prompt": {
+          "$ref": "#/$defs/PromptLocatorQuery"
+        }
+      },
+      "required": ["page_id", "prompt"],
+      "additionalProperties": false
+    },
     "StagehandRpcRequest": {
       "anyOf": [
         {
@@ -5946,6 +7333,33 @@
             },
             "params": {
               "$ref": "#/$defs/LLMGenerateParams"
+            },
+            "traceparent": {
+              "type": "string"
+            },
+            "tracestate": {
+              "type": "string"
+            }
+          },
+          "required": ["jsonrpc", "id", "method", "params"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "type": "string",
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/JSONRPCRequestId"
+            },
+            "method": {
+              "type": "string",
+              "const": "decision.request"
+            },
+            "params": {
+              "$ref": "#/$defs/DecisionRequestParams"
             },
             "traceparent": {
               "type": "string"
@@ -7295,7 +8709,7 @@
               "const": "locator.hover"
             },
             "params": {
-              "$ref": "#/$defs/LocatorParams"
+              "$ref": "#/$defs/LocatorHoverParams"
             },
             "traceparent": {
               "type": "string"
@@ -7860,6 +9274,24 @@
             },
             "method": {
               "type": "string",
+              "const": "decision.cancel"
+            },
+            "params": {
+              "$ref": "#/$defs/DecisionCancelParams"
+            }
+          },
+          "required": ["jsonrpc", "method", "params"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "type": "string",
+              "const": "2.0"
+            },
+            "method": {
+              "type": "string",
               "const": "browserbase.cancel"
             },
             "params": {
@@ -7933,7 +9365,7 @@
           "const": "2.0"
         },
         "result": {
-          "$ref": "#/$defs/__schema14"
+          "$ref": "#/$defs/__schema15"
         },
         "id": {
           "$ref": "#/$defs/JSONRPCRequestId"
@@ -7942,7 +9374,7 @@
       "required": ["jsonrpc", "result", "id"],
       "additionalProperties": false
     },
-    "__schema14": {
+    "__schema15": {
       "anyOf": [
         {
           "type": "string"
@@ -7959,7 +9391,7 @@
         {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema14"
+            "$ref": "#/$defs/__schema15"
           }
         },
         {
@@ -7968,7 +9400,7 @@
             "type": "string"
           },
           "additionalProperties": {
-            "$ref": "#/$defs/__schema14"
+            "$ref": "#/$defs/__schema15"
           }
         }
       ]
@@ -8002,13 +9434,13 @@
           "type": "string"
         },
         "data": {
-          "$ref": "#/$defs/__schema15"
+          "$ref": "#/$defs/__schema16"
         }
       },
       "required": ["code", "message"],
       "additionalProperties": false
     },
-    "__schema15": {
+    "__schema16": {
       "anyOf": [
         {
           "type": "string"
@@ -8025,7 +9457,7 @@
         {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema15"
+            "$ref": "#/$defs/__schema16"
           }
         },
         {
@@ -8034,7 +9466,7 @@
             "type": "string"
           },
           "additionalProperties": {
-            "$ref": "#/$defs/__schema15"
+            "$ref": "#/$defs/__schema16"
           }
         }
       ]

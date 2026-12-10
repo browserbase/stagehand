@@ -1,3 +1,5 @@
+import { LocatorRequestDescriptorSchema } from "@browserbasehq/stagehand-protocol/schemas";
+import { PromptLocator } from "./promptLocator.js";
 import { browserPlatform, type BrowserApiPlatform } from "./platform.js";
 import type {
   LoadState,
@@ -28,7 +30,8 @@ import {
   StagehandNotifications,
 } from "@browserbasehq/stagehand-protocol/schema-registry";
 import { decodeBase64 } from "./base64.js";
-import { Locator } from "./locator.js";
+import { Locator, type GetByTextOptions, type GetByRoleOptions, type AriaRole } from "./locator.js";
+import { textQueryStep, roleQueryStep } from "@browserbasehq/stagehand-protocol/locatorSelectors";
 import {
   type InitScriptSource,
   normalizeEvaluationExpression,
@@ -342,12 +345,12 @@ export class Page {
         pageId: this.pageId,
         subscriptionId,
         event,
+        ...(event === "toolsadded" || event === "toolsremoved" ? { includeToolIds: true } : {}),
       });
       return subscription;
     } catch (error) {
       removeNotificationListener();
       try {
-        // A failed response does not mean the runtime stopped registering.
         await this.rpcClient.send(StagehandMethods.pageOff, { subscriptionId });
         this.eventSubscriptions.delete(subscription);
       } catch (cleanupError) {
@@ -424,7 +427,11 @@ export class Page {
       pageId: this.pageId,
       options: {
         ...screenshotOptions,
-        ...(mask ? { mask: mask.map((locator) => locator.descriptor) } : {}),
+        ...(mask
+          ? {
+              mask: mask.map((locator) => LocatorRequestDescriptorSchema.parse(locator.descriptor)),
+            }
+          : {}),
       },
     });
     return await decodeCaptureResult(result.data, "screenshot", path, this.rpcClient.platform);
@@ -449,6 +456,7 @@ export class Page {
   async tools(options?: WebMCPToolsOptions): Promise<WebMCPTool[]> {
     const result = await this.rpcClient.send(StagehandMethods.pageWebMCPTools, {
       pageId: this.pageId,
+      includeToolIds: true,
       ...(options ? { options } : {}),
     });
     return result.tools.map(
@@ -479,6 +487,24 @@ export class Page {
     return new Locator(this.rpcClient, {
       pageId: this.pageId,
       selector,
+    });
+  }
+
+  getByPrompt(prompt: string): PromptLocator {
+    return new PromptLocator(this.rpcClient, this.pageId, prompt);
+  }
+
+  getByText(text: string, options?: GetByTextOptions): Locator {
+    return new Locator(this.rpcClient, {
+      pageId: this.pageId,
+      chain: { steps: [textQueryStep(text, options)] },
+    });
+  }
+
+  getByRole(role: AriaRole, options?: GetByRoleOptions): Locator {
+    return new Locator(this.rpcClient, {
+      pageId: this.pageId,
+      chain: { steps: [roleQueryStep(role, options)] },
     });
   }
 }

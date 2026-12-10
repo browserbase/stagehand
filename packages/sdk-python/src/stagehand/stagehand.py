@@ -13,7 +13,6 @@ from pydantic import BaseModel
 from . import client_models as _client_models
 from ._generated import models as _models
 from ._generated.input_types import Action as ActionInput
-from ._generated.input_types import Locator as ProtocolLocator
 from ._generated.input_types import ModelConfig, TelemetryConfig, Variables
 from ._generated.models import (
     Action,
@@ -22,6 +21,7 @@ from ._generated.models import (
     CallbackBatchOptions,
     CallbackBatchParams,
     CallbackBatchResult,
+    ClientDecisionModelReference,
     ClientModelReference,
     EmptyParams,
     ExtractOptions,
@@ -39,6 +39,7 @@ from ._generated.models import (
     StagehandMetrics,
     StagehandObserveParams,
 )
+from ._generated.models import LocatorInput as ProtocolLocator
 from ._generated.protocol_version import STAGEHAND_PROTOCOL_VERSION
 from ._sdk_identity import STAGEHAND_SDK_CLIENT_INFO
 from .browser import (
@@ -61,7 +62,13 @@ from .client_models import (
     _ExtractWireResult,
     _model_config,
 )
-from .client_types import Cache, LLMGenerateCallback, StagehandClientLoggingConfig
+from .client_types import (
+    Cache,
+    ClientDecisionModel,
+    LLMGenerateCallback,
+    StagehandClientLoggingConfig,
+)
+from .decision_rpc import register_decision_handler
 from .locator import Locator
 from .page import Page
 from .rpc_client import RPCClient, RPCError
@@ -79,9 +86,9 @@ _UNAVAILABLE_MESSAGE = (
 def _serialize_locator(locator: Locator, page_id: str, method: str) -> ProtocolLocator:
     if locator.page_id != page_id:
         raise TypeError(f"{method}() locator must belong to the target page")
-    if locator.nth_index is not None:
-        return ProtocolLocator(selector=locator.selector, nth=locator.nth_index)
-    return ProtocolLocator(selector=locator.selector)
+    return ProtocolLocator.model_validate(
+        locator.descriptor.model_dump(exclude={"page_id"}, exclude_none=True, exclude_unset=True)
+    )
 
 
 def _serialize_locators(
@@ -110,6 +117,7 @@ class Stagehand:
         self._create_config = create_config
         self._rpc_client: RPCClient | None = None
         self._remove_notification_listener: Callable[[], None] | None = None
+        self._remove_client_decision_handler: Callable[[], None] | None = None
         self._remove_client_llm_handler: Callable[[], None] | None = None
         self._initialized = False
         self._remove_browserbase_transport: Callable[[], Awaitable[None]] | None = None
@@ -124,8 +132,11 @@ class Stagehand:
         api_key: str | None = None,
         api_url: str | None = None,
         model: str | LLMGenerateCallback | None = None,
+        decision_model: str | ClientDecisionModel | None = None,
         model_api_key: str | None = None,
         model_headers: Mapping[str, str] | None = None,
+        decision_model_api_key: str | None = None,
+        decision_model_headers: Mapping[str, str] | None = None,
         telemetry: TelemetryConfig | None = None,
         system_prompt: str | None = None,
         self_heal: bool | None = None,
@@ -158,10 +169,43 @@ class Stagehand:
         else:
             resolved_model = None
 
+        if isinstance(decision_model, Mapping):
+            # Checked here by name: a validation error would repeat the values, such as an API key.
+            unexpected = sorted(
+                str(key) for key in decision_model if key not in {"decide", "supports", "limits"}
+            )
+            if unexpected:
+                raise TypeError(
+                    f"decision_model does not accept {', '.join(unexpected)}; pass a model name "
+                    "string with decision_model_api_key & decision_model_headers, or a callback "
+                    "with decide, supports, & limits"
+                )
+        decision_connection_options = (decision_model_api_key, decision_model_headers)
+        if any(value is not None for value in decision_connection_options):
+            if decision_model is None:
+                raise TypeError("decision model connection options require a model name")
+            if not isinstance(decision_model, str):
+                raise TypeError(
+                    "decision model connection options cannot be used with a decision callback"
+                )
+        resolved_decision_model: object = decision_model
+        if isinstance(decision_model, str):
+            # Validated on its own: the create config's errors would repeat the key & headers.
+            resolved_decision_model = _models.DecisionModelConfig.model_validate({
+                "model_name": decision_model,
+                **({} if decision_model_api_key is None else {"api_key": decision_model_api_key}),
+                **(
+                    {}
+                    if decision_model_headers is None
+                    else {"headers": dict(decision_model_headers)}
+                ),
+            })
+
         values: dict[str, object] = {
             name: value
             for name, value in (
                 ("api_key", api_key),
+                ("decision_model", resolved_decision_model),
                 ("api_url", api_url),
                 ("system_prompt", system_prompt),
                 ("self_heal", self_heal),
@@ -282,6 +326,12 @@ class Stagehand:
                 LLMGenerateParams,
                 LLMGenerateResult,
                 generate,
+            )
+
+        decision_model = self._create_config.decision_model
+        if isinstance(decision_model, _client_models.ClientDecisionModel):
+            self._remove_client_decision_handler = register_decision_handler(
+                rpc_client, decision_model.decide
             )
 
         init_params = self._worker_init_params(
@@ -511,13 +561,21 @@ class Stagehand:
         if browser_cdp_url is None:
             raise RuntimeError("The browser CDP WebSocket URL is unavailable")
         values = self._create_config.model_dump(
-            exclude={"logging", "model", "api_key", "api_url"},
+            exclude={"logging", "model", "decision_model", "api_key", "api_url"},
             exclude_unset=True,
         )
         if isinstance(self._create_config.model, _client_models.ClientLLM):
             values["model"] = ClientModelReference(source="client")
         elif self._create_config.model is not None:
             values["model"] = self._create_config.model
+        decision_model = self._create_config.decision_model
+        if isinstance(decision_model, _client_models.ClientDecisionModel):
+            values["decision_model"] = ClientDecisionModelReference.model_validate({
+                "source": "client",
+                **decision_model.model_dump(exclude={"decide"}, exclude_unset=True),
+            })
+        elif decision_model is not None:
+            values["decision_model"] = decision_model
         values["protocol_version"] = STAGEHAND_PROTOCOL_VERSION
         values["client_info"] = STAGEHAND_SDK_CLIENT_INFO
         values["browser_cdp_url"] = browser_cdp_url
@@ -550,6 +608,9 @@ class Stagehand:
             dispose = self._remove_browserbase_transport
             self._remove_browserbase_transport = None
             await dispose()
+        if self._remove_client_decision_handler is not None:
+            self._remove_client_decision_handler()
+            self._remove_client_decision_handler = None
         if self._remove_client_llm_handler is not None:
             self._remove_client_llm_handler()
             self._remove_client_llm_handler = None

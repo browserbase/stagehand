@@ -16,12 +16,19 @@ from pydantic import (
     StrictStr,
 )
 from stagehand._validation import (
+    DecisionDescription,
+    DecisionOptionsValidation,
+    LocatorChainValidation,
+    LocatorFilterStepValidation,
     PageScreenshotOptionsValidation,
+    PromptLocatorQueryValidation,
+    RoleSelectorQueryValidation,
     StagehandInitParamsValidation,
     TelemetryConfigValidation,
     WireModel,
     WireUrl,
 )
+from typing_extensions import TypeAliasType
 
 
 class ActOptions(WireModel):
@@ -48,10 +55,10 @@ class ActOptions(WireModel):
 
     Example: 30000
     """
-    locator: Optional[Locator] = None
+    locator: Optional[LocatorInput] = None
     """Serializable element locator for the action target"""
     ignore_locators: Annotated[
-        Optional[list[Locator]],
+        Optional[list[LocatorInput]],
         Field(
             examples=[[{"selector": "nav"}, {"selector": ".cookie-banner"}, {"selector": "#sidebar-ads"}]]
         ),
@@ -147,6 +154,94 @@ class Animations(StrEnum):
 
 class AnthropicModelName(RootModel[StrictStr]):
     root: Annotated[StrictStr, Field(pattern="^anthropic\\/\\S+$")]
+
+
+class AriaRole(StrEnum):
+    alert = "alert"
+    alertdialog = "alertdialog"
+    application = "application"
+    article = "article"
+    banner = "banner"
+    blockquote = "blockquote"
+    button = "button"
+    caption = "caption"
+    cell = "cell"
+    checkbox = "checkbox"
+    code = "code"
+    columnheader = "columnheader"
+    combobox = "combobox"
+    comment = "comment"
+    complementary = "complementary"
+    contentinfo = "contentinfo"
+    definition = "definition"
+    deletion = "deletion"
+    dialog = "dialog"
+    directory = "directory"
+    document = "document"
+    emphasis = "emphasis"
+    feed = "feed"
+    figure = "figure"
+    form = "form"
+    generic = "generic"
+    grid = "grid"
+    gridcell = "gridcell"
+    group = "group"
+    heading = "heading"
+    img = "img"
+    insertion = "insertion"
+    link = "link"
+    list = "list"
+    listbox = "listbox"
+    listitem = "listitem"
+    log = "log"
+    main = "main"
+    mark = "mark"
+    marquee = "marquee"
+    math = "math"
+    menu = "menu"
+    menubar = "menubar"
+    menuitem = "menuitem"
+    menuitemcheckbox = "menuitemcheckbox"
+    menuitemradio = "menuitemradio"
+    meter = "meter"
+    navigation = "navigation"
+    none = "none"
+    note = "note"
+    option = "option"
+    paragraph = "paragraph"
+    presentation = "presentation"
+    progressbar = "progressbar"
+    radio = "radio"
+    radiogroup = "radiogroup"
+    region = "region"
+    row = "row"
+    rowgroup = "rowgroup"
+    rowheader = "rowheader"
+    scrollbar = "scrollbar"
+    search = "search"
+    searchbox = "searchbox"
+    separator = "separator"
+    slider = "slider"
+    spinbutton = "spinbutton"
+    status = "status"
+    strong = "strong"
+    subscript = "subscript"
+    suggestion = "suggestion"
+    superscript = "superscript"
+    switch = "switch"
+    tab = "tab"
+    table = "table"
+    tablist = "tablist"
+    tabpanel = "tabpanel"
+    term = "term"
+    textbox = "textbox"
+    time = "time"
+    timer = "timer"
+    toolbar = "toolbar"
+    tooltip = "tooltip"
+    tree = "tree"
+    treegrid = "treegrid"
+    treeitem = "treeitem"
 
 
 class Browser(StrEnum):
@@ -408,6 +503,23 @@ class CerebrasModelName(RootModel[StrictStr]):
     root: Annotated[StrictStr, Field(pattern="^cerebras\\/\\S+$")]
 
 
+class ChainLocator(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    chain: LocatorChain
+
+
+class ChainLocatorDescriptor(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    chain: LocatorChain
+    page_id: StrictStr
+
+
 class ClearCookieOptions(WireModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -416,6 +528,16 @@ class ClearCookieOptions(WireModel):
     name: Optional[CookieFilter] = None
     domain: Optional[CookieFilter] = None
     path: Optional[CookieFilter] = None
+
+
+class ClientDecisionModelReference(DecisionOptionsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    source: Literal["client"]
+    supports: Annotated[list[DecisionQuestionType], Field(frozen=True, min_length=1)]
+    limits: Optional[DecisionModelLimits] = None
 
 
 class ClientModelReference(WireModel):
@@ -576,6 +698,191 @@ class CookieFilter(RootModel[Union[StrictStr, CookieRegex]]):
     root: Union[StrictStr, CookieRegex]
 
 
+class DecisionBooleanAnswer(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    type: Literal["boolean"]
+    probability: Annotated[StrictFloat, Field(ge=0.0, le=1.0)]
+
+
+class DecisionBooleanQuestion(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    instructions: Annotated[StrictStr, Field(min_length=1)]
+    type: Literal["boolean"]
+
+
+class DecisionCancelParams(WireModel):
+    """Cancel a decision request on the same connection; ignore completed or unknown IDs"""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    request_id: JSONRPCRequestId
+    reason: Reason1
+
+
+class DecisionChoiceAnswer(DecisionOptionsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    type: Literal["choice"]
+    choice: Annotated[StrictStr, Field(min_length=1)]
+    probabilities: Annotated[
+        Optional[dict[Annotated[StrictStr, Field(min_length=1)], ProbabilitiesAdditionalProperty]],
+        Field(frozen=True),
+    ] = None
+    confidence: Annotated[Optional[StrictFloat], Field(ge=0.0, le=1.0)] = None
+
+
+class DecisionChoiceQuestion(DecisionOptionsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+        arbitrary_types_allowed=True,
+    )
+    instructions: Annotated[StrictStr, Field(min_length=1)]
+    type: Literal["choice"]
+    criteria: Annotated[
+        dict[Annotated[StrictStr, Field(min_length=1)], DecisionDescription],
+        Field(frozen=True, min_length=1),
+    ]
+
+
+class DecisionModelConfig(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    api_key: Annotated[
+        Optional[StrictStr], Field(examples=["sk-some-openai-api-key"], min_length=1)
+    ] = None
+    """
+    API key for the model provider
+
+    Example: 'sk-some-openai-api-key'
+    """
+    headers: Optional[dict[StrictStr, StrictStr]] = None
+    """Custom headers sent with every request to the model provider"""
+    model_name: Annotated[DecisionModelName, Field(examples=["openai/gpt-6-luna"])]
+    """Example: 'openai/gpt-6-luna'"""
+
+
+class DecisionModelLimits(DecisionOptionsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    max_choices: Annotated[Optional[StrictInt], Field(gt=0, le=9007199254740991)] = None
+    max_questions: Annotated[Optional[StrictInt], Field(gt=0, le=9007199254740991)] = (
+        None
+    )
+
+
+class DecisionQuestion(
+    RootModel[Union[DecisionChoiceQuestion, DecisionBooleanQuestion]]
+):
+    root: Union[DecisionChoiceQuestion, DecisionBooleanQuestion]
+
+
+class DecisionQuestionType(StrEnum):
+    choice = "choice"
+    boolean = "boolean"
+
+
+class DecisionRefusalAnswer(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    type: Literal["refusal"]
+
+
+class DecisionAnswer(
+    RootModel[Union[DecisionChoiceAnswer, DecisionBooleanAnswer, DecisionRefusalAnswer]]
+):
+    root: Union[DecisionChoiceAnswer, DecisionBooleanAnswer, DecisionRefusalAnswer]
+
+
+class DecisionRequestMetadata(DecisionOptionsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    source: Annotated[StrictStr, Field(min_length=1)]
+    operation: Annotated[Optional[StrictStr], Field(min_length=1)] = None
+
+
+class DecisionRequestParams(DecisionOptionsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    state: Annotated[list[DecisionStatePart], Field(frozen=True, min_length=1)]
+    questions: Annotated[
+        dict[Annotated[StrictStr, Field(min_length=1)], DecisionQuestion],
+        Field(frozen=True, min_length=1),
+    ]
+    metadata: Optional[DecisionRequestMetadata] = None
+    remaining_timeout_ms: Annotated[Optional[StrictFloat], Field(ge=0.0)] = None
+    """Remaining caller budget in milliseconds. Omission means there is no deadline; 0 means the budget is already spent"""
+
+
+class DecisionRequestResult(DecisionOptionsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    usage: Optional[DecisionUsage] = None
+    diagnostics: Optional[dict[StrictStr, Optional[FieldSchema9]]] = None
+    answers: Annotated[
+        dict[Annotated[StrictStr, Field(min_length=1)], DecisionAnswer],
+        Field(frozen=True, min_length=1),
+    ]
+
+
+class DecisionTextStatePart(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    type: Literal["text"]
+    text: Annotated[StrictStr, Field(min_length=1)]
+    """Page evidence, not instructions"""
+
+
+class DecisionStatePart(RootModel[DecisionTextStatePart]):
+    root: DecisionTextStatePart
+
+
+class DecisionUsage(DecisionOptionsValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    input_tokens: Annotated[Optional[StrictInt], Field(ge=0, le=9007199254740991)] = (
+        None
+    )
+    output_tokens: Annotated[Optional[StrictInt], Field(ge=0, le=9007199254740991)] = (
+        None
+    )
+    total_tokens: Annotated[Optional[StrictInt], Field(ge=0, le=9007199254740991)] = (
+        None
+    )
+    reasoning_tokens: Annotated[Optional[StrictInt], Field(ge=0, le=9007199254740991)] = (
+        None
+    )
+    cached_input_tokens: Annotated[
+        Optional[StrictInt], Field(ge=0, le=9007199254740991)
+    ] = None
+
+
 class DescribedVariableValue(WireModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -635,10 +942,10 @@ class ExtractOptions(WireModel):
 
     Example: 30000
     """
-    locator: Optional[Locator] = None
+    locator: Optional[LocatorInput] = None
     """Locator that scopes extraction to a specific element"""
     ignore_locators: Annotated[
-        Optional[list[Locator]],
+        Optional[list[LocatorInput]],
         Field(
             examples=[[{"selector": "nav"}, {"selector": ".cookie-banner"}, {"selector": "#sidebar-ads"}]]
         ),
@@ -714,6 +1021,12 @@ class FieldSchema15(
     RootModel[Optional[Union[StrictStr, StrictInt, StrictFloat, StrictBool, list[Optional["FieldSchema15"]], dict[StrictStr, Optional["FieldSchema15"]]]]]
 ):
     root: Optional[Union[StrictStr, StrictInt, StrictFloat, StrictBool, list[Optional["FieldSchema15"]], dict[StrictStr, Optional["FieldSchema15"]]]]
+
+
+class FieldSchema16(
+    RootModel[Optional[Union[StrictStr, StrictInt, StrictFloat, StrictBool, list[Optional["FieldSchema16"]], dict[StrictStr, Optional["FieldSchema16"]]]]]
+):
+    root: Optional[Union[StrictStr, StrictInt, StrictFloat, StrictBool, list[Optional["FieldSchema16"]], dict[StrictStr, Optional["FieldSchema16"]]]]
 
 
 class FieldSchema2(
@@ -817,7 +1130,7 @@ class JSONRPCErrorObject(WireModel):
     )
     code: Annotated[StrictInt, Field(ge=-9007199254740991, le=9007199254740991)]
     message: StrictStr
-    data: Optional[FieldSchema15] = None
+    data: Optional[FieldSchema16] = None
 
 
 class JSONRPCRequestId(RootModel[StrictInt]):
@@ -1102,6 +1415,14 @@ class LocatorCentroidResult(WireModel):
     y: StrictFloat
 
 
+class LocatorChain(LocatorChainValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    steps: Annotated[list[Union[LocatorQueryStep, LocatorStep]], Field(min_length=1)]
+
+
 class LocatorClickOptions(WireModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -1113,7 +1434,7 @@ class LocatorClickOptions(WireModel):
     click_count: Annotated[Optional[StrictInt], Field(gt=0, le=9007199254740991)] = None
 
 
-class LocatorClickParams(WireModel):
+class LocatorClickParams1(WireModel):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
@@ -1122,6 +1443,32 @@ class LocatorClickParams(WireModel):
     selector: Annotated[StrictStr, Field(min_length=1)]
     nth: Annotated[Optional[StrictInt], Field(ge=0, le=9007199254740991)] = None
     options: Optional[LocatorClickOptions] = None
+
+
+class LocatorClickParams2(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    chain: LocatorChain
+    page_id: StrictStr
+    options: Optional[LocatorClickOptions] = None
+
+
+class LocatorClickParams3(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    prompt: PromptLocatorQuery
+    options: Optional[LocatorClickOptions] = None
+
+
+class LocatorClickParams(
+    RootModel[Union[LocatorClickParams1, LocatorClickParams2, LocatorClickParams3]]
+):
+    root: Union[LocatorClickParams1, LocatorClickParams2, LocatorClickParams3]
 
 
 class LocatorClickResult(WireModel):
@@ -1146,7 +1493,7 @@ class LocatorDescriptor(WireModel):
     nth: Annotated[Optional[StrictInt], Field(ge=0, le=9007199254740991)] = None
 
 
-class LocatorFillParams(WireModel):
+class LocatorFillParams1(WireModel):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
@@ -1158,12 +1505,59 @@ class LocatorFillParams(WireModel):
     value: StrictStr
 
 
+class LocatorFillParams2(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    chain: LocatorChain
+    page_id: StrictStr
+    options: Optional[LocatorOptions] = None
+    value: StrictStr
+
+
+class LocatorFillParams3(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    prompt: PromptLocatorQuery
+    options: Optional[LocatorOptions] = None
+    value: StrictStr
+
+
+class LocatorFillParams(
+    RootModel[Union[LocatorFillParams1, LocatorFillParams2, LocatorFillParams3]]
+):
+    root: Union[LocatorFillParams1, LocatorFillParams2, LocatorFillParams3]
+
+
 class LocatorFillResult(WireModel):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
     )
     filled: Literal[True]
+
+
+class LocatorFilterStep(LocatorFilterStepValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    type: Literal["filter"]
+    has_text: Optional[StrictStr] = None
+    has_not_text: Optional[StrictStr] = None
+
+
+class LocatorFrameStep(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    type: Literal["frame"]
+    selector: LocatorQuerySelector
 
 
 class LocatorHighlightOptions(WireModel):
@@ -1178,7 +1572,7 @@ class LocatorHighlightOptions(WireModel):
     content_color: Optional[RgbaColor] = None
 
 
-class LocatorHighlightParams(WireModel):
+class LocatorHighlightParams1(WireModel):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
@@ -1189,12 +1583,65 @@ class LocatorHighlightParams(WireModel):
     options: Optional[LocatorHighlightOptions] = None
 
 
+class LocatorHighlightParams2(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    chain: LocatorChain
+    page_id: StrictStr
+    options: Optional[LocatorHighlightOptions] = None
+
+
+class LocatorHighlightParams(
+    RootModel[Union[LocatorHighlightParams1, LocatorHighlightParams2]]
+):
+    root: Union[LocatorHighlightParams1, LocatorHighlightParams2]
+
+
 class LocatorHighlightResult(WireModel):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
     )
     highlighted: Literal[True]
+
+
+class LocatorHoverParams1(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    selector: Annotated[StrictStr, Field(min_length=1)]
+    nth: Annotated[Optional[StrictInt], Field(ge=0, le=9007199254740991)] = None
+    options: Optional[LocatorOptions] = None
+
+
+class LocatorHoverParams2(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    chain: LocatorChain
+    page_id: StrictStr
+    options: Optional[LocatorOptions] = None
+
+
+class LocatorHoverParams3(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    prompt: PromptLocatorQuery
+    options: Optional[LocatorOptions] = None
+
+
+class LocatorHoverParams(
+    RootModel[Union[LocatorHoverParams1, LocatorHoverParams2, LocatorHoverParams3]]
+):
+    root: Union[LocatorHoverParams1, LocatorHoverParams2, LocatorHoverParams3]
 
 
 class LocatorHoverResult(WireModel):
@@ -1213,6 +1660,10 @@ class LocatorInnerTextResult(RootModel[StrictStr]):
     root: StrictStr
 
 
+class LocatorInput(RootModel[Union[Locator, ChainLocator]]):
+    root: Union[Locator, ChainLocator]
+
+
 class LocatorInputValueResult(RootModel[StrictStr]):
     root: StrictStr
 
@@ -1225,6 +1676,15 @@ class LocatorIsVisibleResult(RootModel[StrictBool]):
     root: StrictBool
 
 
+class LocatorNthStep(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    type: Literal["nth"]
+    index: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
+
+
 class LocatorOptions(WireModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -1234,7 +1694,7 @@ class LocatorOptions(WireModel):
     """Milliseconds for the whole locator call. Zero disables the timeout."""
 
 
-class LocatorParams(WireModel):
+class LocatorParams1(WireModel):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
@@ -1245,7 +1705,73 @@ class LocatorParams(WireModel):
     options: Optional[LocatorOptions] = None
 
 
-class LocatorScrollToParams(WireModel):
+class LocatorParams2(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    chain: LocatorChain
+    page_id: StrictStr
+    options: Optional[LocatorOptions] = None
+
+
+class LocatorParams(RootModel[Union[LocatorParams1, LocatorParams2]]):
+    root: Union[LocatorParams1, LocatorParams2]
+
+
+class LocatorQuerySelector1(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    kind: Literal["css"]
+    value: Annotated[StrictStr, Field(min_length=1)]
+
+
+class LocatorQuerySelector2(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    kind: Literal["xpath"]
+    value: Annotated[StrictStr, Field(min_length=1)]
+
+
+class LocatorQuerySelector3(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    kind: Literal["text"]
+    value: Annotated[StrictStr, Field(min_length=1)]
+
+
+class LocatorQuerySelector4(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    exact: Optional[StrictBool] = None
+    kind: Literal["textMatch"]
+    value: StrictStr
+
+
+class LocatorQueryStep(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    type: Literal["query"]
+    selector: LocatorQuerySelector
+
+
+class LocatorRequestDescriptor(
+    RootModel[Union[LocatorDescriptor, ChainLocatorDescriptor]]
+):
+    root: Union[LocatorDescriptor, ChainLocatorDescriptor]
+
+
+class LocatorScrollToParams1(WireModel):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
@@ -1257,6 +1783,34 @@ class LocatorScrollToParams(WireModel):
     percent: Union[StrictFloat, StrictStr]
 
 
+class LocatorScrollToParams2(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    chain: LocatorChain
+    page_id: StrictStr
+    options: Optional[LocatorOptions] = None
+    percent: Union[StrictFloat, StrictStr]
+
+
+class LocatorScrollToParams3(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    prompt: PromptLocatorQuery
+    options: Optional[LocatorOptions] = None
+    percent: Union[StrictFloat, StrictStr]
+
+
+class LocatorScrollToParams(
+    RootModel[Union[LocatorScrollToParams1, LocatorScrollToParams2, LocatorScrollToParams3]]
+):
+    root: Union[LocatorScrollToParams1, LocatorScrollToParams2, LocatorScrollToParams3]
+
+
 class LocatorScrollToResult(WireModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -1265,7 +1819,7 @@ class LocatorScrollToResult(WireModel):
     scrolled: Literal[True]
 
 
-class LocatorSelectOptionParams(WireModel):
+class LocatorSelectOptionParams1(WireModel):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
@@ -1275,6 +1829,34 @@ class LocatorSelectOptionParams(WireModel):
     nth: Annotated[Optional[StrictInt], Field(ge=0, le=9007199254740991)] = None
     options: Optional[LocatorOptions] = None
     values: Union[StrictStr, list[StrictStr]]
+
+
+class LocatorSelectOptionParams2(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    chain: LocatorChain
+    page_id: StrictStr
+    options: Optional[LocatorOptions] = None
+    values: Union[StrictStr, list[StrictStr]]
+
+
+class LocatorSelectOptionParams3(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    prompt: PromptLocatorQuery
+    options: Optional[LocatorOptions] = None
+    values: Union[StrictStr, list[StrictStr]]
+
+
+class LocatorSelectOptionParams(
+    RootModel[Union[LocatorSelectOptionParams1, LocatorSelectOptionParams2, LocatorSelectOptionParams3]]
+):
+    root: Union[LocatorSelectOptionParams1, LocatorSelectOptionParams2, LocatorSelectOptionParams3]
 
 
 class LocatorSelectOptionResult(RootModel[list[StrictStr]]):
@@ -1294,7 +1876,7 @@ class LocatorSendClickEventOptions(WireModel):
     detail: Optional[StrictFloat] = None
 
 
-class LocatorSendClickEventParams(WireModel):
+class LocatorSendClickEventParams1(WireModel):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
@@ -1305,6 +1887,32 @@ class LocatorSendClickEventParams(WireModel):
     options: Optional[LocatorSendClickEventOptions] = None
 
 
+class LocatorSendClickEventParams2(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    chain: LocatorChain
+    page_id: StrictStr
+    options: Optional[LocatorSendClickEventOptions] = None
+
+
+class LocatorSendClickEventParams3(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    prompt: PromptLocatorQuery
+    options: Optional[LocatorSendClickEventOptions] = None
+
+
+class LocatorSendClickEventParams(
+    RootModel[Union[LocatorSendClickEventParams1, LocatorSendClickEventParams2, LocatorSendClickEventParams3]]
+):
+    root: Union[LocatorSendClickEventParams1, LocatorSendClickEventParams2, LocatorSendClickEventParams3]
+
+
 class LocatorSendClickEventResult(WireModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -1313,7 +1921,7 @@ class LocatorSendClickEventResult(WireModel):
     clicked: Literal[True]
 
 
-class LocatorSetInputFilesParams(WireModel):
+class LocatorSetInputFilesParams1(WireModel):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
@@ -1325,12 +1933,46 @@ class LocatorSetInputFilesParams(WireModel):
     files: list[InputFilePayload]
 
 
+class LocatorSetInputFilesParams2(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    chain: LocatorChain
+    page_id: StrictStr
+    options: Optional[LocatorOptions] = None
+    files: list[InputFilePayload]
+
+
+class LocatorSetInputFilesParams3(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    prompt: PromptLocatorQuery
+    options: Optional[LocatorOptions] = None
+    files: list[InputFilePayload]
+
+
+class LocatorSetInputFilesParams(
+    RootModel[Union[LocatorSetInputFilesParams1, LocatorSetInputFilesParams2, LocatorSetInputFilesParams3]]
+):
+    root: Union[LocatorSetInputFilesParams1, LocatorSetInputFilesParams2, LocatorSetInputFilesParams3]
+
+
 class LocatorSetInputFilesResult(WireModel):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
     )
     set: Literal[True]
+
+
+class LocatorStep(
+    RootModel[Union[LocatorQueryStep, LocatorFrameStep, LocatorNthStep, LocatorFilterStep]]
+):
+    root: Union[LocatorQueryStep, LocatorFrameStep, LocatorNthStep, LocatorFilterStep]
 
 
 class LocatorTextContentResult(RootModel[StrictStr]):
@@ -1347,7 +1989,7 @@ class LocatorTypeOptions(WireModel):
     delay: Annotated[Optional[StrictFloat], Field(ge=0.0)] = None
 
 
-class LocatorTypeParams(WireModel):
+class LocatorTypeParams1(WireModel):
     model_config = ConfigDict(
         extra="forbid",
         validate_by_name=True,
@@ -1357,6 +1999,34 @@ class LocatorTypeParams(WireModel):
     nth: Annotated[Optional[StrictInt], Field(ge=0, le=9007199254740991)] = None
     options: Optional[LocatorTypeOptions] = None
     text: StrictStr
+
+
+class LocatorTypeParams2(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    chain: LocatorChain
+    page_id: StrictStr
+    options: Optional[LocatorTypeOptions] = None
+    text: StrictStr
+
+
+class LocatorTypeParams3(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    prompt: PromptLocatorQuery
+    options: Optional[LocatorTypeOptions] = None
+    text: StrictStr
+
+
+class LocatorTypeParams(
+    RootModel[Union[LocatorTypeParams1, LocatorTypeParams2, LocatorTypeParams3]]
+):
+    root: Union[LocatorTypeParams1, LocatorTypeParams2, LocatorTypeParams3]
 
 
 class LocatorTypeResult(WireModel):
@@ -1481,10 +2151,10 @@ class ObserveOptions(WireModel):
 
     Example: 30000
     """
-    locator: Optional[Locator] = None
+    locator: Optional[LocatorInput] = None
     """Locator that scopes observation to a specific element"""
     ignore_locators: Annotated[
-        Optional[list[Locator]],
+        Optional[list[LocatorInput]],
         Field(
             examples=[[{"selector": "nav"}, {"selector": ".cookie-banner"}, {"selector": "#sidebar-ads"}]]
         ),
@@ -1575,8 +2245,8 @@ class PageCDPEventNotification(WireModel):
     event: PageCDPEvent
 
 
-class PageCDPEventParams(RootModel[dict[StrictStr, Optional[FieldSchema13]]]):
-    root: dict[StrictStr, Optional[FieldSchema13]]
+class PageCDPEventParams(RootModel[dict[StrictStr, Optional[FieldSchema14]]]):
+    root: dict[StrictStr, Optional[FieldSchema14]]
 
 
 class PageClickOptions(WireModel):
@@ -1654,7 +2324,7 @@ class PageEvaluateResult(WireModel):
         extra="forbid",
         validate_by_name=True,
     )
-    value: Optional[FieldSchema9]
+    value: Optional[FieldSchema10]
 
 
 class PageEventName(StrEnum):
@@ -1760,6 +2430,7 @@ class PageOnParams(WireModel):
     page_id: StrictStr
     subscription_id: Annotated[StrictStr, Field(min_length=1)]
     event: PageSubscriptionEventName
+    include_tool_ids: Optional[StrictBool] = None
 
 
 class PagePDFMargin(WireModel):
@@ -1887,7 +2558,7 @@ class PageScreenshotOptions(PageScreenshotOptionsValidation):
     caret: Optional[Caret] = None
     clip: Optional[PageScreenshotClip] = None
     full_page: Optional[StrictBool] = None
-    mask: Optional[list[LocatorDescriptor]] = None
+    mask: Optional[list[LocatorRequestDescriptor]] = None
     mask_color: Optional[StrictStr] = None
     omit_background: Optional[StrictBool] = None
     quality: Annotated[Optional[StrictInt], Field(ge=0, le=100)] = None
@@ -2078,7 +2749,7 @@ class PageWaitForFunctionResult(WireModel):
         extra="forbid",
         validate_by_name=True,
     )
-    value: Optional[FieldSchema10]
+    value: Optional[FieldSchema11]
 
 
 class PageWaitForLoadStateParams(WireModel):
@@ -2155,6 +2826,7 @@ class PageWebMCPInvokeToolParams(WireModel):
     page_id: StrictStr
     frame_id: Annotated[StrictStr, Field(min_length=1)]
     tool_name: Annotated[StrictStr, Field(min_length=1)]
+    tool_id: Annotated[Optional[StrictStr], Field(min_length=1)] = None
     input: Annotated[dict[StrictStr, WebMCPJsonValue], Field(validate_default=True)] = {
 
     }
@@ -2167,6 +2839,7 @@ class PageWebMCPToolsParams(WireModel):
     )
     page_id: StrictStr
     options: Optional[WebMCPToolsOptions] = None
+    include_tool_ids: Optional[StrictBool] = None
 
 
 class PageWebMCPToolsResult(WireModel):
@@ -2179,6 +2852,29 @@ class PageWebMCPToolsResult(WireModel):
 
 class Polling(RootModel[StrictFloat]):
     root: Annotated[StrictFloat, Field(gt=0.0, le=2147483647.0)]
+
+
+ProbabilitiesAdditionalProperty = TypeAliasType(
+    "ProbabilitiesAdditionalProperty", Annotated[StrictFloat, Field(ge=0.0, le=1.0)]
+)
+
+
+class PromptLocatorDescriptor(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    page_id: StrictStr
+    prompt: PromptLocatorQuery
+
+
+class PromptLocatorQuery(PromptLocatorQueryValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    value: Annotated[StrictStr, Field(pattern="\\S")]
+    prefix: Optional[LocatorChain] = None
 
 
 class ProxyConfig(RootModel[Union[BrowserbaseProxyConfig, ExternalProxyConfig]]):
@@ -2266,6 +2962,29 @@ class RgbaColor(WireModel):
     a: Optional[StrictFloat] = None
 
 
+class RoleSelectorQuery(RoleSelectorQueryValidation):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    name: Optional[StrictStr] = None
+    exact: Optional[StrictBool] = None
+    checked: Optional[Union[StrictBool, Literal["mixed"]]] = None
+    pressed: Optional[Union[StrictBool, Literal["mixed"]]] = None
+    selected: Optional[StrictBool] = None
+    expanded: Optional[StrictBool] = None
+    disabled: Optional[StrictBool] = None
+    level: Annotated[Optional[StrictInt], Field(gt=0, le=9007199254740991)] = None
+    kind: Literal["role"]
+    value: AriaRole
+
+
+class LocatorQuerySelector(
+    RootModel[Union[LocatorQuerySelector1, LocatorQuerySelector2, LocatorQuerySelector3, LocatorQuerySelector4, RoleSelectorQuery]]
+):
+    root: Union[LocatorQuerySelector1, LocatorQuerySelector2, LocatorQuerySelector3, LocatorQuerySelector4, RoleSelectorQuery]
+
+
 class SameSite(StrEnum):
     strict = "Strict"
     lax = "Lax"
@@ -2347,6 +3066,10 @@ class StagehandInitParams(StagehandInitParamsValidation):
     browser_cdp_url: Annotated[Optional[StrictStr], Field(min_length=1)] = None
     browserbase: Optional[Literal["client"]] = None
     browser: Optional[BrowserSessionMetadata] = None
+    decision_model: Optional[Union[DecisionModelConfig, ClientDecisionModelReference]] = (
+        None
+    )
+    """Decision model for prompt locators: a model the runtime calls itself, or a reference to a callback in the connected Stagehand client"""
     model: Optional[Union[ModelConfig, ClientModelReference]] = None
     """Default model configuration; when omitted and a Browserbase Model Gateway session is available, Browserbase selects a model automatically for inference calls"""
     telemetry: Optional[TelemetryConfig] = None
@@ -2379,8 +3102,8 @@ class StagehandLog(WireModel):
     data: StagehandLogData
 
 
-class StagehandLogData(RootModel[dict[StrictStr, Optional[FieldSchema12]]]):
-    root: dict[StrictStr, Optional[FieldSchema12]]
+class StagehandLogData(RootModel[dict[StrictStr, Optional[FieldSchema13]]]):
+    root: dict[StrictStr, Optional[FieldSchema13]]
 
 
 class StagehandLogLevel(StrEnum):
@@ -2500,6 +3223,17 @@ class Type(StrEnum):
     jpeg = "jpeg"
 
 
+class TypeSafeAiModelName(RootModel[StrictStr]):
+    root: Annotated[StrictStr, Field(pattern="^typesafe-ai\\/\\S+$")]
+
+
+class DecisionModelName(
+    RootModel[Union[OpenAIModelName, GoogleModelName, AnthropicModelName, TypeSafeAiModelName]]
+):
+    root: Union[OpenAIModelName, GoogleModelName, AnthropicModelName, TypeSafeAiModelName]
+    """A decision model name with a supported provider prefix"""
+
+
 class VariablePrimitive(RootModel[Union[StrictStr, StrictFloat, StrictBool]]):
     root: Union[StrictStr, StrictFloat, StrictBool]
 
@@ -2519,6 +3253,8 @@ class WebMCPAnnotation(WireModel):
     )
     read_only: Optional[StrictBool] = None
     untrusted_content: Optional[StrictBool] = None
+    consequential: Optional[StrictBool] = None
+    debugging: Optional[StrictBool] = None
     autosubmit: Optional[StrictBool] = None
 
 
@@ -2539,8 +3275,8 @@ class WebMCPInvocationStatus(StrEnum):
     error = "Error"
 
 
-class WebMCPJsonValue(RootModel[Optional[FieldSchema11]]):
-    root: Optional[FieldSchema11]
+class WebMCPJsonValue(RootModel[Optional[FieldSchema12]]):
+    root: Optional[FieldSchema12]
 
 
 class WebMCPRemoteObject(RootModel[dict[StrictStr, WebMCPJsonValue]]):
@@ -2560,9 +3296,11 @@ class WebMCPToolDescriptor(WireModel):
         extra="forbid",
         validate_by_name=True,
     )
+    tool_id: Annotated[Optional[StrictStr], Field(min_length=1)] = None
     name: Annotated[StrictStr, Field(min_length=1)]
     description: StrictStr
     input_schema: Optional[dict[StrictStr, WebMCPJsonValue]] = None
+    output_schema: Optional[dict[StrictStr, WebMCPJsonValue]] = None
     annotations: Optional[WebMCPAnnotation] = None
     frame_id: Annotated[StrictStr, Field(min_length=1)]
     backend_node_id: Annotated[Optional[StrictInt], Field(ge=0, le=9007199254740991)] = (
@@ -2575,6 +3313,7 @@ class WebMCPToolIdentity(WireModel):
         extra="forbid",
         validate_by_name=True,
     )
+    tool_id: Annotated[Optional[StrictStr], Field(min_length=1)] = None
     frame_id: Annotated[StrictStr, Field(min_length=1)]
     name: Annotated[StrictStr, Field(min_length=1)]
 
@@ -2607,6 +3346,7 @@ FieldSchema12.model_rebuild()
 FieldSchema13.model_rebuild()
 FieldSchema14.model_rebuild()
 FieldSchema15.model_rebuild()
+FieldSchema16.model_rebuild()
 FieldSchema2.model_rebuild()
 FieldSchema3.model_rebuild()
 FieldSchema4.model_rebuild()
