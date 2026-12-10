@@ -60,4 +60,13 @@ Do not release this package.
       "invalid.md does not contain valid changeset frontmatter",
     );
   });
+
+  it.each(["{}", "{ }", "{   }", "{\t}", "{\n  }", "{ # empty\n  }", "{ } # empty"])(
+    "accepts empty YAML flow map frontmatter (%j)",
+    (frontmatter) => {
+      expect(() =>
+        validateChangeset(`---\n${frontmatter}\n---\nEmpty release note\n`, "empty.md"),
+      ).not.toThrow();
+    },
+  );
 });

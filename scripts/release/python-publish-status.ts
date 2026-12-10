@@ -1,8 +1,8 @@
-import { scopedChangesets } from "./release-scope.ts";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { readPythonProjectVersion } from "./python-version.ts";
+import { scopedChangesets } from "./release-scope.ts";
 
 type StatusResponse = {
   ok: boolean;
@@ -14,9 +14,15 @@ export type PythonPublishStatusOptions = {
   fetchStatus?: (url: string) => Promise<StatusResponse>;
 };
 
+async function defaultFetchStatus(url: string): Promise<StatusResponse> {
+  const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+  await response.body?.cancel();
+  return { ok: response.ok, status: response.status };
+}
+
 export async function shouldPublishPython({
   repositoryRoot = path.resolve(import.meta.dirname, "../.."),
-  fetchStatus = async (url) => await fetch(url),
+  fetchStatus = defaultFetchStatus,
 }: PythonPublishStatusOptions = {}): Promise<boolean> {
   if ((await scopedChangesets(repositoryRoot, "sdk")).length > 0) return false;
 
@@ -25,7 +31,9 @@ export async function shouldPublishPython({
     "utf8",
   );
   const version = readPythonProjectVersion(pyproject);
-  const response = await fetchStatus(`https://pypi.org/pypi/stagehand/${version}/json`);
+  const response = await fetchStatus(
+    `https://pypi.org/pypi/stagehand/${encodeURIComponent(version)}/json`,
+  );
   if (response.status === 404) {
     return true;
   }

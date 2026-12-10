@@ -178,3 +178,48 @@ it("fails on a registry outage instead of treating the alpha as unpublished", as
   expect(registryState.requests).toEqual([`/browse/0.11.1-alpha-${head}`]);
   expect(git("status", "--porcelain")).toBe("");
 });
+
+it("handles a zero-base push on a single root commit", async () => {
+  const { repositoryRoot, initialCommit, manifestPath, originalManifest, registry, registryState } =
+    await fixture();
+  const version = `0.11.1-alpha-${initialCommit}`;
+
+  expect(await prepareCliAlpha(repositoryRoot, "0".repeat(40), registry)).toBe(version);
+  expect(JSON.parse(await readFile(manifestPath, "utf8"))).toEqual({
+    ...originalManifest,
+    version,
+  });
+  expect(registryState.requests).toEqual([`/browse/${version}`]);
+});
+
+it("skips a zero-base push when packages/cli does not exist in HEAD", async () => {
+  const repositoryRoot = await mkdtemp(path.join(os.tmpdir(), "browse-alpha-no-cli-"));
+  cleanup.push(() => rm(repositoryRoot, { recursive: true, force: true }));
+  await writeFile(path.join(repositoryRoot, "README.md"), "# Repo\n");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: repositoryRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  git("init", "-b", "main");
+  git("config", "user.name", "Release test");
+  git("config", "user.email", "test@example.com");
+  git("add", ".");
+  git("commit", "-m", "Root without CLI");
+
+  const { registry, registryState } = await fixture();
+  expect(await prepareCliAlpha(repositoryRoot, "0".repeat(40), registry)).toBeUndefined();
+  expect(registryState.requests).toEqual([]);
+});
+
+it("detects an earlier CLI change on a multi-commit zero-base push", async () => {
+  const { repositoryRoot, changeCli, commit, registry, registryState } = await fixture();
+  await changeCli();
+  await writeFile(path.join(repositoryRoot, "README.md"), "Later documentation change\n");
+  const head = commit("Update documentation after Browse change");
+  const version = `0.11.1-alpha-${head}`;
+
+  expect(await prepareCliAlpha(repositoryRoot, "0".repeat(40), registry)).toBe(version);
+  expect(registryState.requests).toEqual([`/browse/${version}`]);
+});
