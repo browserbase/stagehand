@@ -1049,6 +1049,8 @@ class PageSetExtraHTTPHeadersParams(TypedDict):
 
 class PageSetViewportSizeOptions(TypedDict):
     device_scale_factor: NotRequired[float]
+    is_mobile: NotRequired[bool]
+    has_touch: NotRequired[bool]
 
 
 class PageSetViewportSizeParams(TypedDict):

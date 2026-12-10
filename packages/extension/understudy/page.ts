@@ -31,6 +31,7 @@ import type {
   PageToolsAddedNotification,
   PageToolsRemovedNotification,
   WebMCPToolIdentity,
+  PageSetViewportSizeParams,
   PageSnapshotOptions,
   PagePDFOptions,
   PagePDFResult,
@@ -1716,22 +1717,32 @@ export class Page {
   async setViewportSize(
     width: number,
     height: number,
-    options?: { deviceScaleFactor?: number },
+    options?: PageSetViewportSizeParams["options"],
   ): Promise<void> {
     const dsf = Math.max(0.01, options?.deviceScaleFactor ?? 1);
-    await this.mainSession
-      .send("Emulation.setDeviceMetricsOverride", {
-        width,
-        height,
-        deviceScaleFactor: dsf,
-        mobile: false,
-        screenWidth: width,
-        screenHeight: height,
-        positionX: 0,
-        positionY: 0,
-        scale: 1,
-      } as Protocol.Emulation.SetDeviceMetricsOverrideRequest)
-      .catch(() => {});
+    const metrics = this.mainSession.send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height,
+      deviceScaleFactor: dsf,
+      mobile: options?.isMobile ?? false,
+      screenWidth: width,
+      screenHeight: height,
+      positionX: 0,
+      positionY: 0,
+      scale: 1,
+    } as Protocol.Emulation.SetDeviceMetricsOverrideRequest);
+    // Existing size-only calls support CDP backends with best-effort resizing.
+    if (options?.isMobile !== undefined || options?.hasTouch !== undefined) {
+      await metrics;
+    } else {
+      await metrics.catch(() => {});
+    }
+
+    if (options?.hasTouch !== undefined) {
+      await this.mainSession.send("Emulation.setTouchEmulationEnabled", {
+        enabled: options.hasTouch,
+      } as Protocol.Emulation.SetTouchEmulationEnabledRequest);
+    }
 
     await this.mainSession.send("Emulation.setVisibleSize", { width, height }).catch(() => {});
   }

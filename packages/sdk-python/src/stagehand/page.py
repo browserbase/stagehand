@@ -534,12 +534,21 @@ class Page:
         height: int,
         *,
         device_scale_factor: float | None = None,
+        is_mobile: bool | None = None,
+        has_touch: bool | None = None,
     ) -> None:
         params = PageSetViewportSizeParams(page_id=self.page_id, width=width, height=height)
-        if device_scale_factor is not None:
-            params.options = PageSetViewportSizeOptions(
-                device_scale_factor=device_scale_factor,
+        options = PageSetViewportSizeOptions.model_validate({
+            name: value
+            for name, value in (
+                ("device_scale_factor", device_scale_factor),
+                ("is_mobile", is_mobile),
+                ("has_touch", has_touch),
             )
+            if value is not None
+        })
+        if options.model_fields_set:
+            params.options = options
         await self._rpc_client.send("page.set_viewport_size", params, PageVoidResult)
 
     async def wait_for_load_state(
