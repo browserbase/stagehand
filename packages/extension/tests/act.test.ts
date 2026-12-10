@@ -12,6 +12,12 @@ import { StagehandLogger } from "../logger.js";
 import * as actService from "../services/actService.js";
 import type { Page } from "../understudy/page.js";
 import { Progress } from "../understudy/progress.js";
+import {
+  realisticAnswer,
+  resetDecisions,
+  scriptDecisions,
+  scriptedPort,
+} from "./decisionsTestUtils.js";
 
 vi.mock("../handlers/handlerUtils/actHandlerUtils.js", () => ({
   performUnderstudyMethod: vi.fn(),
@@ -652,25 +658,16 @@ describe("act service", () => {
     ];
     const get = vi.fn().mockResolvedValue({ hit: true, value: cachedActions, cacheKey: "key" });
     const set = vi.fn().mockResolvedValue({ written: true, cacheKey: "key" });
-    const decisionsFetch = vi.fn(async (_url: string, init: RequestInit) => {
-      const questions = Object.keys(JSON.parse(String(init.body)).questions);
-      const answers = Object.fromEntries(
-        questions.map((key) => [
+    scriptDecisions(({ questions }) =>
+      Object.fromEntries(
+        Object.keys(questions).map((key) => [
           key,
           key === "still_matches"
             ? { type: "noul", noul: 0.03 }
             : { type: "choice", choice: "unsupported", confidence: 0.2, probabilities: {} },
         ]),
-      );
-      return new Response(
-        JSON.stringify({
-          model: "decision-model",
-          answers,
-          usage: { input_tokens: 1, output_tokens: 1 },
-        }),
-      );
-    });
-    vi.stubGlobal("fetch", decisionsFetch);
+      ),
+    );
     const clientLLMGenerate = vi.fn(async (): Promise<LLMGenerateResult> =>
       actGeneration({
         elementId: "0-13",
@@ -692,7 +689,8 @@ describe("act service", () => {
           client: { get, set } as unknown as CacheClient,
           defaultCaching: true as const,
         },
-        decisions: { apiKey: "test", cacheCheck: true },
+        decisions: { cacheCheck: true },
+        decisionPort: scriptedPort,
       });
 
       expect(result.metadata.cache.status).toBe("MISS");
@@ -700,7 +698,7 @@ describe("act service", () => {
       expect(performAction).toHaveBeenCalledTimes(1);
       expect(performAction.mock.calls[0]?.[3]).toBe("xpath=/html/body/form/button");
     } finally {
-      vi.unstubAllGlobals();
+      resetDecisions();
     }
   });
 

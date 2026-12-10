@@ -1,3 +1,4 @@
+import { decideThrough, type DecisionPort } from "./decisions/client.js";
 import { extractionCompleted } from "./decisions/extractCheck.js";
 import { runDecisionsExtract, type JsonSchema } from "./decisions/extract.js";
 import type { DecisionsConfig } from "./decisions/pipeline.js";
@@ -52,6 +53,7 @@ type ExtractServiceOptions = {
   cache?: cacheService.CacheContext;
   gateway?: GatewayContext;
   decisions?: DecisionsConfig;
+  decisionPort?: DecisionPort;
   progress?: Progress;
 };
 
@@ -73,6 +75,7 @@ async function extractWithProgress(
     cache,
     gateway,
     decisions,
+    decisionPort,
   }: ExtractServiceOptions,
   progress: Progress,
 ): Promise<ExtractResult> {
@@ -126,8 +129,9 @@ async function extractWithProgress(
 
     const schema = z.fromJSONSchema(params.schema as Parameters<typeof z.fromJSONSchema>[0]);
 
-    if (decisions?.extract === "pick" && instruction && !screenshot) {
-      const outcome = await runDecisionsExtract(decisions, {
+    if (decisions?.extract === "pick" && instruction && !screenshot && decisionPort) {
+      const outcome = await runDecisionsExtract({
+        decide: decideThrough(decisionPort, progress, "stagehand.experimentalDecisions"),
         logger,
         instruction,
         schema: params.schema as JsonSchema,
@@ -191,13 +195,17 @@ async function extractWithProgress(
           ),
         userProvidedInstructions: systemPrompt,
         screenshot: screenshotContent,
-        ...(decisions && instruction
+        ...(decisions && instruction && decisionPort
           ? {
               judgeCompleted: async (extracted: unknown) => {
                 const trace: Record<string, unknown>[] = [];
                 const verdict = await extractionCompleted(
                   {
-                    config: decisions,
+                    decide: decideThrough(
+                      decisionPort,
+                      progress,
+                      "stagehand.experimentalDecisions",
+                    ),
                     instruction,
                     trace: trace as never,
                     threshold: 0.5,

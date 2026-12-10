@@ -1,3 +1,4 @@
+import { decideThrough, type DecisionPort } from "./decisions/client.js";
 import { runDecisionsObserve } from "./decisions/observe.js";
 import type { DecisionsConfig } from "./decisions/pipeline.js";
 import type {
@@ -35,6 +36,7 @@ type ObserveServiceOptions = {
   gateway?: GatewayContext;
   progress?: Progress;
   decisions?: DecisionsConfig & { observe?: boolean };
+  decisionPort?: DecisionPort;
 };
 
 export async function observe(options: ObserveServiceOptions): Promise<ObserveResult> {
@@ -55,6 +57,7 @@ async function observeWithProgress(
     cache,
     gateway,
     decisions,
+    decisionPort,
   }: ObserveServiceOptions,
   progress: Progress,
 ): Promise<ObserveResult> {
@@ -88,12 +91,13 @@ async function observeWithProgress(
   });
 
   async function runObservation(): Promise<cacheService.CacheExecuteOutcome<ObserveResult>> {
-    if (decisions?.observe && decisions.enabled !== false) {
+    if (decisions?.observe && decisions.enabled !== false && decisionPort) {
       const outcome = await runDecisionsObserve(decisions, {
         page,
         logger,
         instruction,
         variables: options?.variables,
+        decide: decideThrough(decisionPort, progress, "stagehand.experimentalDecisions"),
         snapshotOptions: {
           focusLocator: options?.locator,
           ignoreLocators: options?.ignoreLocators,
