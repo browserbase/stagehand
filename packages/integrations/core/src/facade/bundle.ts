@@ -60,7 +60,7 @@ export const FACADE_BUNDLE_VERSION = 7;
  *     a host must make sure `code` cannot close the callback early and
  *     otherwise fail the call with a SyntaxError; plain concatenation would let
  *     such code run outside the callback. The TS facade parses the whole
- *     callback body, strict mode included, with `AsyncFunction`. A host without
+ *     callback body, strict mode included, with Acorn without executing it. A host without
  *     a JavaScript engine may instead check that `code` parses on its own as an
  *     async function body; conformance cases marked notApplicable record where
  *     the two checks differ.

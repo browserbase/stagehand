@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterAll, beforeAll, describe, it } from "vitest";
 import { chromium, type Browser, type Page } from "playwright";
-import { runCallback, type RunEnvelope, type RunInput } from "../src/facade/batch-sources.js";
+import { runCallbackSource, type RunEnvelope, type RunInput } from "../src/facade/batch-sources.js";
 
 let browser: Browser;
 beforeAll(async () => {
@@ -33,7 +33,9 @@ await page.waitForTimeout(${ms});
 return { waited: Date.now() - startedAt, done: await page.evaluate("document.body.dataset.done ?? null") };`;
 
 async function run(page: Page, code: string, input: RunInput) {
-  const envelope = (await (runCallback(code) as unknown as (...args: unknown[]) => unknown)(
+  const envelope = (await (
+    new Function(`return (${runCallbackSource(code)});`)() as (...args: unknown[]) => unknown
+  )(
     { page, context: { pages: async () => [page], activePage: async () => page } },
     input,
   )) as RunEnvelope;

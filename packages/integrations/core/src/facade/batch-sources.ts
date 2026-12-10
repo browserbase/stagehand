@@ -1,4 +1,4 @@
-import type { ExperimentalBatchCallback } from "@browserbasehq/stagehand";
+import { parse } from "acorn";
 import type { RefAction } from "./contract.js";
 import { createPlaywrightCompatRuntime, type PlaywrightCompatTelemetry } from "./runtime.js";
 
@@ -18,11 +18,7 @@ export type RunEnvelope = {
   batchRuntimeMs: number;
 };
 
-const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (
-  ...args: string[]
-) => (...args: unknown[]) => Promise<unknown>;
-
-/** Source text of `new AsyncFunction(...params, body)`, fixed by ECMA-262 CreateDynamicFunction. */
+// Keep the callback source format stable for facade hosts in other languages.
 const dynamicFunctionHead = (params: string[]) =>
   `async function anonymous(${params.join(",")}\n) {\n`;
 const DYNAMIC_FUNCTION_TAIL = "\n}";
@@ -101,25 +97,24 @@ return {
   batchRuntimeMs: performance.now() - __stagehandBatchStartedAt,
 };`;
 
-export const actionRunner = new AsyncFunction(
-  "stagehand",
-  "input",
-  ACTION_RUNNER_BODY,
-) as ExperimentalBatchCallback<ActionInput, ActionResult>;
-
-export const ACTION_RUNNER_SOURCE = Function.prototype.toString.call(actionRunner);
+export const ACTION_RUNNER_SOURCE =
+  dynamicFunctionHead(["stagehand", "input"]) + ACTION_RUNNER_BODY + DYNAMIC_FUNCTION_TAIL;
 
 export const RUN_PRELUDE = dynamicFunctionHead(RUN_PARAMS) + RUN_PRELUDE_BODY;
 export const RUN_EPILOGUE = RUN_EPILOGUE_BODY + DYNAMIC_FUNCTION_TAIL;
 
-/**
- * Agent code runs with Playwright-shaped page, context and browser in scope and
- * resolves to a RunEnvelope. The AsyncFunction constructor parses `code` as a
- * whole function body, so it cannot close the wrapper early.
- */
-export function runCallback(code: string): ExperimentalBatchCallback<RunInput, RunEnvelope> {
-  return new AsyncFunction(
-    ...RUN_PARAMS,
-    RUN_PRELUDE_BODY + code + RUN_EPILOGUE_BODY,
-  ) as ExperimentalBatchCallback<RunInput, RunEnvelope>;
+/** Parse without executing or constructing a Function in the SDK host. */
+export function runCallbackSource(code: string): string {
+  const source = RUN_PRELUDE + code + RUN_EPILOGUE;
+  const program = parse(source, { ecmaVersion: "latest", sourceType: "script" });
+  const [callback] = program.body;
+  if (
+    program.body.length !== 1 ||
+    callback?.type !== "FunctionDeclaration" ||
+    !callback.async ||
+    callback.end !== source.length
+  ) {
+    throw new SyntaxError("Run code must remain inside the callback body");
+  }
+  return source;
 }

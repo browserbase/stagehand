@@ -56,43 +56,49 @@ describe("experimentalBatch client deadline", () => {
     vi.useRealTimers();
   });
 
-  it("rejects with a typed error when the executor never answers", async () => {
-    vi.useFakeTimers();
-    const transport = new SilentCDPTransport();
-    const client = new RPCClient(transport);
-    const stagehand = createStagehand(client);
+  it.each(["callback", "source"] as const)(
+    "rejects with a typed error when the executor never answers (%s)",
+    async (kind) => {
+      vi.useFakeTimers();
+      const transport = new SilentCDPTransport();
+      const client = new RPCClient(transport);
+      const stagehand = createStagehand(client);
 
-    try {
-      const pending = stagehand.experimentalBatch(async () => "never", undefined, {
-        timeout: 60_000,
-      });
-      const rejection = expect(pending).rejects.toSatisfy((error: unknown) => {
-        expect(error).toBeInstanceOf(StagehandBatchTimeoutError);
-        const typed = error as StagehandBatchTimeoutError;
-        expect(typed.timeout).toBe(60_000);
-        expect(typed.clientTimeout).toBe(60_000 + CALLBACK_BATCH_CLIENT_GRACE_MS);
-        expect(typed.cause).toBeInstanceOf(RPCResponseTimeoutError);
-        expect(typed.cause).toMatchObject({
-          message: `RPC response timed out after 75000ms: ${StagehandMethods.stagehandCallbackBatch.name}`,
-          method: StagehandMethods.stagehandCallbackBatch.name,
-          timeoutMs: 75_000,
+      try {
+        const pending =
+          kind === "callback"
+            ? stagehand.experimentalBatch(async () => "never", undefined, { timeout: 60_000 })
+            : stagehand.experimentalBatch('async () => "never"', undefined, {
+                timeout: 60_000,
+              });
+        const rejection = expect(pending).rejects.toSatisfy((error: unknown) => {
+          expect(error).toBeInstanceOf(StagehandBatchTimeoutError);
+          const typed = error as StagehandBatchTimeoutError;
+          expect(typed.timeout).toBe(60_000);
+          expect(typed.clientTimeout).toBe(60_000 + CALLBACK_BATCH_CLIENT_GRACE_MS);
+          expect(typed.cause).toBeInstanceOf(RPCResponseTimeoutError);
+          expect(typed.cause).toMatchObject({
+            message: `RPC response timed out after 75000ms: ${StagehandMethods.stagehandCallbackBatch.name}`,
+            method: StagehandMethods.stagehandCallbackBatch.name,
+            timeoutMs: 75_000,
+          });
+          return true;
         });
-        return true;
-      });
 
-      await vi.advanceTimersByTimeAsync(60_000 + CALLBACK_BATCH_CLIENT_GRACE_MS - 1);
-      expect(client.pending.size).toBe(1);
-      await vi.advanceTimersByTimeAsync(1);
-      await rejection;
-      expect(client.pending.size).toBe(0);
-      expect(transport.sent).toHaveLength(1);
-      expect((transport.sent[0] as { method: string }).method).toBe(
-        StagehandMethods.stagehandCallbackBatch.name,
-      );
-    } finally {
-      client.close();
-    }
-  });
+        await vi.advanceTimersByTimeAsync(60_000 + CALLBACK_BATCH_CLIENT_GRACE_MS - 1);
+        expect(client.pending.size).toBe(1);
+        await vi.advanceTimersByTimeAsync(1);
+        await rejection;
+        expect(client.pending.size).toBe(0);
+        expect(transport.sent).toHaveLength(1);
+        expect((transport.sent[0] as { method: string }).method).toBe(
+          StagehandMethods.stagehandCallbackBatch.name,
+        );
+      } finally {
+        client.close();
+      }
+    },
+  );
 
   it("keeps the maximum executor timeout within the timer limit", async () => {
     vi.useFakeTimers();

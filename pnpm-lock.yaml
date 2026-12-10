@@ -328,6 +328,9 @@ catalogs:
     '@types/node':
       specifier: ^24
       version: 24.13.2
+    acorn:
+      specifier: 8.18.0
+      version: 8.18.0
     ai:
       specifier: 7.0.187
       version: 7.0.187
@@ -1081,6 +1084,9 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: 'catalog:'
         version: 1.32.2(supports-color@8.1.1)(zod@4.6.6)
+      acorn:
+        specifier: 'catalog:'
+        version: 8.18.0
       zod:
         specifier: 'catalog:'
         version: 4.6.6

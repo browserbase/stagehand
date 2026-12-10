@@ -29,7 +29,7 @@ import {
   type BrowserbaseServicesClient,
 } from "./browserbaseServices.js";
 import { launchLocalBrowser, type LocalBrowserLauncher } from "./localBrowser.js";
-import { STAGEHAND_EXTENSION_DIRECTORY_PATH } from "../extensionAssets.js";
+import { resolveStagehandExtensionDirectoryPath } from "../extensionAssets.js";
 import { abortable } from "../abort.js";
 import { withStagehandInitDeadline } from "../timeouts.js";
 
@@ -99,7 +99,7 @@ function createBrowserFactories(dependencies: BrowserFactoryDependencies = {}): 
             origin: "launched",
             source,
             connectCdp,
-            extension: { extensionDir: STAGEHAND_EXTENSION_DIRECTORY_PATH },
+            extension: { extensionDir: resolveStagehandExtensionDirectoryPath() },
             signal,
             afterConnect:
               options.acceptDownloads === undefined && options.downloadsPath === undefined
@@ -134,7 +134,7 @@ function createBrowserFactories(dependencies: BrowserFactoryDependencies = {}): 
             origin: "connected",
             source,
             connectCdp,
-            extension: { localExtensionDir: STAGEHAND_EXTENSION_DIRECTORY_PATH },
+            extension: { localExtensionDir: resolveStagehandExtensionDirectoryPath() },
             signal,
             headers: parsed.headers,
             workerInitMetadata: { browserCdpUrl: parsed.extensionCdpUrl },

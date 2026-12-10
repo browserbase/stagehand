@@ -145,13 +145,24 @@ export class Stagehand {
     input: Input,
     options?: ExperimentalBatchOptions,
   ): Promise<Awaited<Result>>;
+  async experimentalBatch<Result = unknown>(callbackSource: string): Promise<Awaited<Result>>;
+  async experimentalBatch<Input, Result = unknown>(
+    callbackSource: string,
+    input: Input,
+    options?: ExperimentalBatchOptions,
+  ): Promise<Awaited<Result>>;
   async experimentalBatch<Input, Result>(
-    callback: ExperimentalBatchCallback<Input, Result>,
+    callback: ExperimentalBatchCallback<Input, Result> | string,
     input?: Input,
     options: ExperimentalBatchOptions = {},
   ): Promise<Awaited<Result>> {
-    if (typeof callback !== "function") {
-      throw new TypeError("stagehand.experimentalBatch() requires a callback function");
+    if (typeof callback !== "function" && typeof callback !== "string") {
+      throw new TypeError(
+        "stagehand.experimentalBatch() requires a callback function or source string",
+      );
+    }
+    if (typeof callback === "string" && !callback.trim()) {
+      throw new TypeError("stagehand.experimentalBatch() requires non-empty callback source");
     }
     if (options === null || typeof options !== "object" || Array.isArray(options)) {
       throw new TypeError("stagehand.experimentalBatch() options must be an object");
@@ -166,7 +177,8 @@ export class Stagehand {
         `stagehand.experimentalBatch() timeout must not exceed ${MAX_CALLBACK_BATCH_TIMEOUT_MS} milliseconds`,
       );
     }
-    const callbackSource = Function.prototype.toString.call(callback);
+    const callbackSource =
+      typeof callback === "string" ? callback : Function.prototype.toString.call(callback);
     if (nativeFunctionSourcePattern.test(callbackSource)) {
       throw new TypeError("stagehand.experimentalBatch() callback must be serializable JavaScript");
     }

@@ -136,11 +136,13 @@ function createFakeStagehand(page: FakePage) {
     setActivePage: vi.fn(async () => undefined),
   };
   const experimentalBatch = vi.fn(
-    async (
-      callback: (stagehand: unknown, input: unknown) => Promise<unknown>,
-      input: unknown,
-      _options: { page?: unknown; timeout: number },
-    ) => callback({ page, context }, input),
+    async (callbackSource: string, input: unknown, _options: { page?: unknown; timeout: number }) =>
+      (
+        new Function(`return (${callbackSource});`)() as (
+          stagehand: unknown,
+          input: unknown,
+        ) => Promise<unknown>
+      )({ page, context }, input),
   );
   return {
     stagehand: {
