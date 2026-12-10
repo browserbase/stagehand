@@ -1,3 +1,5 @@
+import { locatorActionDelegates } from "./locator-action-delegates.js";
+import { PromptLocatorDescriptorSchema } from "../../packages/protocol/schemas.js";
 import { sdkSourceFiles } from "./sdk-source-files.js";
 import { readdir, readFile } from "node:fs/promises";
 import { basename } from "node:path";
@@ -91,13 +93,25 @@ describe("Every public TypeScript/Python field participates in the protocol pipe
         ),
       ),
     ].sort();
+    for (const file of exportedModules) {
+      const root = parse(
+        "typescript",
+        await readFile(new URL(file, sources.typescript), "utf8"),
+      ).root();
+      for (const method of root.findAll({ rule: { kind: "method_definition" } })) {
+        if ((await locatorActionDelegates(method, "typescript")).length) {
+          discoveredPages.push(snakeCase(basename(file, ".ts")).replaceAll("_", "-"));
+          break;
+        }
+      }
+    }
     const referencePages = (await readdir(referenceUrl))
       .filter((file) => file.endsWith(".mdx"))
       .map((file) => basename(file, ".mdx"))
       .sort();
 
     expect(
-      discoveredPages,
+      [...new Set(discoveredPages)].sort(),
       "Every source file containing a public RPC-backed TypeScript method must have a reference page, and stale reference pages must be removed or classified elsewhere",
     ).toStrictEqual(referencePages);
   });
@@ -252,9 +266,10 @@ function missingRequestFields(
     const scopeText = call.scope.text();
     const extendedText = `${scopeText}\n${relatedHelperBodies(call.scope, call.language, helperBodies)}`;
     const tokens = semanticTokens(extendedText);
-    const descriptorFields = Object.keys(
-      schemaProperties(protocol, protocol.$defs.LocatorRequestDescriptor ?? {}),
-    );
+    const descriptorFields = [
+      ...Object.keys(schemaProperties(protocol, protocol.$defs.LocatorRequestDescriptor ?? {})),
+      ...Object.keys(PromptLocatorDescriptorSchema.shape),
+    ];
     const forwardsDescriptor =
       call.wireMethod.startsWith("locator.") &&
       (/\.\.\.this\.descriptor\b/u.test(scopeText) ||

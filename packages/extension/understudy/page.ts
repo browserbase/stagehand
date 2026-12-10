@@ -147,6 +147,8 @@ function webMCPAnnotation(annotation: Protocol.WebMCP.Annotation): WebMCPAnnotat
     ...(annotation.untrustedContent === undefined
       ? {}
       : { untrustedContent: annotation.untrustedContent }),
+    ...(annotation.consequential === undefined ? {} : { consequential: annotation.consequential }),
+    ...(annotation.debugging === undefined ? {} : { debugging: annotation.debugging }),
     ...(annotation.autosubmit === undefined ? {} : { autosubmit: annotation.autosubmit }),
   };
 }
@@ -159,6 +161,9 @@ function webMCPTool(tool: CDPWebMCPTool<Protocol.WebMCP.Tool>): WebMCPToolDescri
     ...(tool.inputSchema === undefined
       ? {}
       : { inputSchema: tool.inputSchema as Record<string, unknown> }),
+    ...(tool.outputSchema === undefined
+      ? {}
+      : { outputSchema: tool.outputSchema as Record<string, unknown> }),
     ...(tool.annotations === undefined ? {} : { annotations: webMCPAnnotation(tool.annotations) }),
     frameId: tool.frameId,
     ...(tool.backendNodeId === undefined ? {} : { backendNodeId: tool.backendNodeId }),
@@ -1925,6 +1930,17 @@ export class Page {
 
       await runLocatorStep(progress, "updating cursor", () =>
         this.updateCursor(toX, toY, progress),
+      );
+      // The first move can initiate the native drag without delivering dragover.
+      // Move at the destination again so the target can accept the drop before release.
+      await runLocatorStep(progress, "dragging mouse", () =>
+        this.mainSession.send<never>("Input.dispatchMouseEvent", {
+          type: "mouseMoved",
+          x: toX,
+          y: toY,
+          button,
+          buttons: buttonMask(button),
+        } as Protocol.Input.DispatchMouseEventRequest),
       );
       await runLocatorStep(progress, "releasing mouse", () => {
         pressed = false;
