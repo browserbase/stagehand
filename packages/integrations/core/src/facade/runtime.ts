@@ -378,7 +378,7 @@ export async function createPlaywrightCompatRuntime(
       const target = normalize(expected.value);
       return expected.exact
         ? normalized === target
-        : normalized.toLocaleLowerCase().includes(target.toLocaleLowerCase());
+        : normalized.toLowerCase().includes(target.toLowerCase());
     };
     const visible = (element: Element): boolean => {
       const style = getComputedStyle(element);
@@ -585,7 +585,7 @@ export async function createPlaywrightCompatRuntime(
     const implicitRole = (element: Element): string | undefined => {
       const explicit = element.getAttribute("role")?.trim().split(/\s+/u)[0];
       if (explicit) return explicit;
-      const tag = element.tagName.toLocaleLowerCase();
+      const tag = element.tagName.toLowerCase();
       if (tag === "button") return "button";
       if (tag === "a" && element.hasAttribute("href")) return "link";
       if (tag === "img") return "img";
@@ -603,7 +603,7 @@ export async function createPlaywrightCompatRuntime(
       if (tag === "main") return "main";
       if (tag === "form") return "form";
       if (tag === "input") {
-        const type = (element.getAttribute("type") || "text").toLocaleLowerCase();
+        const type = (element.getAttribute("type") || "text").toLowerCase();
         if (["button", "submit", "reset", "image"].includes(type)) return "button";
         if (type === "checkbox") return "checkbox";
         if (type === "radio") return "radio";
