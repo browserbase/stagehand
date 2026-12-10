@@ -189,7 +189,7 @@ export const StagehandMethods = {
     paramsWire: {
       opaqueKeys: ["inputSchema", "outputSchema", "input", "structuredContent", "schema"],
     },
-    resultWire: { opaqueKeys: ["structuredContent"] },
+    resultWire: { opaqueKeys: ["input", "structuredContent"] },
   },
   decisionRequest: {
     name: "decision.request",
