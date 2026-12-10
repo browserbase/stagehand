@@ -147,6 +147,25 @@ describe("decideThrough", () => {
     );
   });
 
+  it("stops the other chunks of an ask once one has failed", async () => {
+    const signals: AbortSignal[] = [];
+    const model: DecisionPort = {
+      maxQuestions: 1,
+      decide: async (request, _progress, signal) => {
+        signals.push(signal);
+        if ("a" in request.questions) throw new Error("decision request failed (500)");
+        return new Promise(() => {});
+      },
+    };
+    const questions = Object.fromEntries(
+      ["a", "b"].map((key) => [key, { type: "noul" as const, instructions: key }]),
+    );
+
+    await expect(decideThrough(model, progress, "test")({}, questions)).rejects.toThrow("500");
+    expect(signals).toHaveLength(2);
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+  });
+
   it("carries the declared choice limit for the pick to size its shards", () => {
     const { port: model } = port(() => ({}), { maxChoices: 50 });
     expect(decideThrough(model, progress, "test").maxChoices).toBe(50);
