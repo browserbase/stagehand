@@ -29,6 +29,7 @@ export interface RemoteInitErrorClassification {
 
 export interface DriverInitHints {
   chromeNotFound: string;
+  remoteAuthFailure: string;
   repeatedInitFailure: string;
 }
 
