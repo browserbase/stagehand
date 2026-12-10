@@ -24,6 +24,9 @@ from stagehand._generated.protocol_version import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+# Keep transport logging independent of application logger configuration.
+_WEBSOCKET_LOGGER = logging.Logger(f"{__name__}.websocket")
+_WEBSOCKET_LOGGER.disabled = True
 
 STAGEHAND_SEND_TO_HOST_BINDING = "__stagehandSendToHost"
 _RUNTIME_NAME = "stagehand"
@@ -934,7 +937,11 @@ async def _connect_web_socket(url: str, *, headers: Mapping[str, str] | None = N
     return cast(
         _WebSocket,
         await _CDPWebSocketConnect(
-            url, open_timeout=None, max_size=None, additional_headers=headers
+            url,
+            open_timeout=None,
+            max_size=None,
+            additional_headers=headers,
+            logger=_WEBSOCKET_LOGGER,
         ),
     )
 

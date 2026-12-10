@@ -10,8 +10,11 @@ from urllib.request import Request
 
 import pytest
 from typing_extensions import override
+from websockets.asyncio.client import connect as websocket_connect
+from websockets.asyncio.server import ServerConnection, serve
 from websockets.datastructures import Headers
 from websockets.exceptions import InvalidStatus
+from websockets.http11 import Request as WebSocketRequest
 from websockets.http11 import Response
 
 from stagehand import cdp_client
@@ -207,6 +210,54 @@ async def test_websocket_without_headers_preserves_cross_host_redirects() -> Non
     connector = cdp_client._CDPWebSocketConnect("wss://gw/start")
     response = Response(302, "Found", Headers({"Location": "wss://elsewhere/final"}))
     assert connector.process_redirect(InvalidStatus(response)) == "wss://elsewhere/final"
+
+
+@pytest.mark.parametrize("rejected", [False, True])
+async def test_websocket_connection_logging(
+    caplog: pytest.LogCaptureFixture, rejected: bool
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="websockets.client")
+    caplog.set_level(logging.DEBUG, logger=cdp_client.__name__)
+    received: list[tuple[str, str | None]] = []
+
+    async def echo(socket: ServerConnection) -> None:
+        async for message in socket:
+            await socket.send(message)
+
+    def process_request(connection: ServerConnection, request: WebSocketRequest) -> Response | None:
+        received.append((request.path, request.headers.get("X-Fixture")))
+        return connection.respond(403, "Fixture response") if rejected else None
+
+    async with serve(echo, "127.0.0.1", 0, process_request=process_request) as server:
+        port = server.sockets[0].getsockname()[1]
+        url = f"ws://127.0.0.1:{port}/fixture?mode=fixture"
+        connect = cdp_client._connect_web_socket(url, headers={"X-Fixture": "fixture"})
+        if rejected:
+            with pytest.raises(InvalidStatus) as error:
+                await asyncio.wait_for(connect, timeout=2)
+            assert error.value.response.status_code == 403
+        else:
+            socket = await asyncio.wait_for(connect, timeout=2)
+            try:
+                await socket.send("fixture message")
+                assert await asyncio.wait_for(socket.recv(), timeout=2) == "fixture message"
+            finally:
+                await socket.close()
+
+        assert received == [("/fixture?mode=fixture", "fixture")]
+        assert not caplog.records
+
+        logging.getLogger(cdp_client.__name__).debug("Fixture SDK diagnostic")
+        assert [record.getMessage() for record in caplog.records] == ["Fixture SDK diagnostic"]
+        caplog.clear()
+
+        if rejected:
+            with pytest.raises(InvalidStatus):
+                await websocket_connect(url, open_timeout=2)
+        else:
+            async with websocket_connect(url, open_timeout=2):
+                pass
+        assert any(record.name == "websockets.client" for record in caplog.records)
 
 
 @pytest.mark.parametrize("status", [401, 403])
