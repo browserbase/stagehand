@@ -1,9 +1,12 @@
+import type { DecisionCallback } from "./decisionRpc.js";
 import { z } from "zod/v4";
 import type Browserbase from "@browserbasehq/sdk";
 import type { ClientOptions } from "@browserbasehq/sdk";
 import type { StagehandLog } from "@browserbasehq/stagehand-protocol/types";
 import {
   BrowserbaseRegionSchema,
+  ClientDecisionModelReferenceSchema,
+  DecisionModelConfigSchema,
   LLMGenerateParamsSchema,
   LLMGenerateResultSchema,
   ModelConfigSchema,
@@ -274,6 +277,48 @@ export const ClientLLMSchema = z
   })
   .meta({ id: "ClientLLM" });
 
+export const ClientDecisionModelSchema = z
+  .strictObject({
+    supports: ClientDecisionModelReferenceSchema.shape.supports.default(["choice", "boolean"]),
+    limits: ClientDecisionModelReferenceSchema.shape.limits,
+    decide: z.custom<DecisionCallback>(
+      (value) => typeof value === "function",
+      "decide must be a function",
+    ),
+  })
+  .meta({ id: "ClientDecisionModel" });
+
+/**
+ * Calls `decide` on the caller's own object. A class instance keeps its `this` & may hold other
+ * fields, such as a provider client; an object literal is still checked for unknown options.
+ */
+function callDecideOnOwner(value: unknown): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  const model = value as Record<string, unknown>;
+  const decide = model.decide;
+  const bound =
+    typeof decide === "function"
+      ? (...args: unknown[]) => Reflect.apply(decide, value, args)
+      : decide;
+  // A plain object's prototype has no parent of its own, whichever realm created it.
+  const prototype: unknown = Object.getPrototypeOf(value);
+  if (prototype === null || Object.getPrototypeOf(prototype) === null)
+    return { ...model, decide: bound };
+  return Object.fromEntries(
+    Object.entries({ supports: model.supports, limits: model.limits, decide: bound }).filter(
+      ([, field]) => field !== undefined,
+    ),
+  );
+}
+
+const BoundClientDecisionModelSchema = z.preprocess(
+  callDecideOnOwner,
+  ClientDecisionModelSchema,
+) as unknown as z.ZodType<
+  z.output<typeof ClientDecisionModelSchema>,
+  z.input<typeof ClientDecisionModelSchema>
+>;
+
 export const StagehandClientLogLevelSchema = z
   .union([StagehandLogLevelSchema, z.literal("off")])
   .meta({ id: "StagehandClientLogLevel" });
@@ -328,6 +373,8 @@ export const StagehandClientCreateConfigSchema = z
           "Stagehand API base URL override for managed services such as Model Gateway and server-side caching",
       }),
     model: z.union([ModelConfigSchema, ClientLLMSchema]).optional(),
+    // The callback form is tried first, so an object with `decide` is never read as a model config.
+    decisionModel: z.union([BoundClientDecisionModelSchema, DecisionModelConfigSchema]).optional(),
     logging: StagehandClientLoggingConfigSchema.default({
       level: "info",
       format: "pretty",
@@ -347,6 +394,7 @@ export const StagehandCreateOptionsSchema = StagehandClientCreateConfigSchema.ex
   browser: StagehandBrowserSchema,
 }).meta({ id: "StagehandCreateOptions" });
 
+export type ClientDecisionModel = z.input<typeof ClientDecisionModelSchema>;
 export type ClientLLM = z.infer<typeof ClientLLMSchema>;
 export type StagehandClientLoggingConfig = z.input<typeof StagehandClientLoggingConfigSchema>;
 export type ResolvedStagehandClientLoggingConfig = z.output<
