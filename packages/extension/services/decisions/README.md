@@ -34,16 +34,16 @@ per model (`EVAL_DECISION_MODEL=<provider>/<model>`).
 
 ## Flow
 
-| Step           | Who                                                           | Notes                                                                                                                                                                                                                                                                                                          |
-| -------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Modifier check | code                                                          | `ctrl+a`, `shift+click` go straight to the LLM.                                                                                                                                                                                                                                                                |
-| Intent         | the decision model, 1 request, no snapshot                    | Action family, key, scroll scope, mouse button, checkbox end state, which quoted string is the text to type, whether a suggestion must be picked after typing. `click`/`select` and `click`/`double_click` splits are merged.                                                                                  |
-| Arguments      | code, else argument-only LLM                                  | Quoted strings, `%variables%`, percentages and keys are parsed. Unquoted text comes from a tiny LLM call that must return text lifted from the instruction.                                                                                                                                                    |
-| Candidates     | code                                                          | Role view per family, then every named element. Described with name, ancestors, heading, card/row text for twins, `n of m`, iframe flag, DOM attributes for nameless controls. Lists over 40 are first cut to the 30 sharing words with the instruction; one exact quoted-name match skips the decision model. |
-| Pick           | the decision model, 1 request (parallel shards on huge lists) | One exact quoted-name match is confirmed with a single small request instead of ranking the list. `best` (no none option) + `strict` (none vetoes above 0.9). A pick strict is uneasy about is held while the next tier tries. Indistinguishable twins share their vote.                                       |
-| Act            | code                                                          | Same `Action` shape as the LLM path, so caching and replay are unchanged. Detached fill targets are re-picked once.                                                                                                                                                                                            |
-| Checks         | code                                                          | Fill read-back, native `<select>` `[selected]` flag, no-effect retry on a credible runner-up. `verify: "full"` adds a logged-only decision-model yes/no.                                                                                                                                                       |
-| No target      | the decision model, 1 request                                 | Page-state signals; access-denied / captcha fail fast. Otherwise the LLM gets the decision model's shortlist (with each item's card/row) before the whole tree.                                                                                                                                                |
+| Step           | Who                                                           | Notes                                                                                                                                                                                                                                                                                                                                                    |
+| -------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Modifier check | code                                                          | `ctrl+a`, `shift+click` go straight to the LLM.                                                                                                                                                                                                                                                                                                          |
+| Intent         | the decision model, 1 request, no snapshot                    | Action family, key, scroll scope, mouse button, checkbox end state, which quoted string is the text to type, whether a suggestion must be picked after typing. `click`/`select` and `click`/`double_click` splits are merged.                                                                                                                            |
+| Arguments      | code, else argument-only LLM                                  | Quoted strings, `%variables%`, percentages and keys are parsed. Unquoted text comes from a tiny LLM call that must return text lifted from the instruction.                                                                                                                                                                                              |
+| Candidates     | code                                                          | Role view per family, then every named element. Described with name, ancestors, heading, card/row text for twins, `n of m`, iframe flag, DOM attributes for nameless controls. Lists over 40 are first cut to the 30 sharing words with the instruction; one exact quoted-name match skips the decision model.                                           |
+| Pick           | the decision model, 1 request (parallel shards on huge lists) | One exact quoted-name match is confirmed with a single small request instead of ranking the list. `best` picks among the candidates and `match`, a yes/no in the same request, says whether any of them fits (below 0.1 it vetoes). A pick `match` doubts (below 0.5) is not used, and the next tier is tried. Indistinguishable twins share their vote. |
+| Act            | code                                                          | Same `Action` shape as the LLM path, so caching and replay are unchanged. Detached fill targets are re-picked once.                                                                                                                                                                                                                                      |
+| Checks         | code                                                          | Fill read-back, native `<select>` `[selected]` flag, no-effect retry on a credible runner-up. `verify: "full"` adds a logged-only decision-model yes/no.                                                                                                                                                                                                 |
+| No target      | the decision model, 1 request                                 | Page-state signals; access-denied / captcha fail fast. Otherwise the LLM gets the decision model's shortlist (with each item's card/row) before the whole tree.                                                                                                                                                                                          |
 
 Steps that do not depend on each other overlap: the intent request needs no page, so it is asked
 while `act()` waits for the DOM to settle (500 ms of network quiet, or `domSettleTimeoutMs` if that
@@ -60,7 +60,7 @@ replayed, so a selector that now resolves to a different control is re-inferred 
 ## Files
 
 - `pipeline.ts` — orchestration per family (`press`, pointer, `fill`, `select`, scroll, `drag`).
-- `pick.ts` — tiers, pruning, shards, best/strict acceptance.
+- `pick.ts` — tiers, pruning, shards, best/match acceptance.
 - `tree.ts` — outline parsing, views, candidate descriptions, focus outline, page digest.
 - `args.ts` — deterministic argument parsing and grounding.
 - `pageState.ts`, `cacheCheck.ts`, `client.ts`, `providers.ts`.
@@ -166,7 +166,7 @@ the decision model for 79% of requests at 99% precision; arguments filled by the
 
 ## What leaves the process
 
-Sent to the decision provider: the instruction, candidate descriptions built from the accessibility outline
+Sent to the decision model: the instruction, candidate descriptions built from the accessibility outline
 (names, nearby text, card/row text, DOM attributes of nameless controls), the page URL without
 query string or fragment, a digest of the first visible content (page state), and — only with
 their own opt-ins — extracted data (`extract`) and cached action descriptions (`cacheCheck`).
@@ -180,7 +180,7 @@ logs its instruction and a trace of candidate descriptions at info level.
 - Decision-model usage is logged but not part of `result.metadata.usage`. With `tools`, an argument LLM call
   started speculatively and not used finishes after the act has returned, and its tokens are not
   counted anywhere.
-- Thresholds (0.7 accept, 0.9 none veto, 0.7 held-pick cap) were set on the act and breadth suites.
+- Thresholds (0.7 accept, 0.1 match veto, 0.5 match doubt) were set on the act and breadth suites with a none-of-the-above entry and carried over to the yes/no.
   The cache-check threshold (0.35) comes from direct API probes; no eval exercises the cache path.
 - No eval exercises page-state fail-fast or `retryNoEffect` end to end; both have unit tests only.
 - Modifier chords, file upload and unquoted `<select>` options on selects with more than 254
