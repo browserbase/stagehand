@@ -252,6 +252,28 @@ describe("pointer actions hit-test their target", () => {
       expect(await clicked(page)).toEqual(["modal"]);
     });
 
+    it.each(["rotate(30deg)", "scale(1.5)"])(
+      "clicks off-center on a button transformed with %s",
+      async (transform) => {
+        const page = await open(
+          html(`
+            <button id="target" style="margin: 150px; width: 200px; height: 60px; transform: ${transform}">Target</button>
+            <div id="badge" style="position: absolute; width: 16px; height: 16px; background: red"></div>
+            <script>
+              const r = document.getElementById("target").getBoundingClientRect();
+              const badge = document.getElementById("badge");
+              badge.style.left = r.left + r.width / 2 - 8 + "px";
+              badge.style.top = r.top + r.height / 2 - 8 + "px";
+              ${record(["target", "badge"])}
+            </script>
+          `),
+        );
+        expect(await topAtCenterOf(page, "target")).toBe("badge");
+        await page.locator("#target").click();
+        expect(await clicked(page)).toEqual(["target"]);
+      },
+    );
+
     it("does not scroll when nothing covers the target", async () => {
       const page = await open(
         html(`

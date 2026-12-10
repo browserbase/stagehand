@@ -890,11 +890,19 @@ export class Locator {
     }
 
     if (hitTest?.status === "covered") {
-      this.frame.logger.warn("Element is covered at every point tried; clicking its center", {
-        category: "locator",
-        selector: this.description,
-        coveredBy: hitTest.coveredBy ?? "unknown",
-      });
+      // No element at the point means it is outside the viewport, not covered.
+      if (hitTest.coveredBy) {
+        this.frame.logger.warn("Element is covered at every point tried; clicking its center", {
+          category: "locator",
+          selector: this.description,
+          coveredBy: hitTest.coveredBy,
+        });
+      } else {
+        this.frame.logger.warn("Element could not be scrolled into view; clicking its center", {
+          category: "locator",
+          selector: this.description,
+        });
+      }
     }
 
     const { cx, cy } = this.centerFromBoxContent(box.model.content);

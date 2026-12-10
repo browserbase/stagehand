@@ -228,6 +228,19 @@ describe("click point", () => {
     );
   });
 
+  it("logs that an element is out of view when nothing covers it", async () => {
+    const { locator, warn, points } = createHitTestLocator(() => ({
+      status: "covered",
+      coveredBy: null,
+    }));
+    await locator.click();
+    expect(points()).toEqual([contentCenter, contentCenter, contentCenter]);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("into view"), {
+      category: "locator",
+      selector: "button",
+    });
+  });
+
   it.each([
     ["null", () => null],
     ["malformed", () => ({ status: "ok", fx: "left" })],
