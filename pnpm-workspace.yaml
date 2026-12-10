@@ -57,6 +57,7 @@ catalog:
   "@ai-sdk/anthropic": 4.0.113
   "@ai-sdk/google": 4.0.130
   "@ai-sdk/typesafe-ai": 3.0.46
+  "@ai-sdk/perplexity": 5.0.41
   "@ai-sdk/groq": ^4.0.5
   "@ai-sdk/cerebras": ^3.0.5
   camelcase-keys: ^10.0.2

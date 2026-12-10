@@ -1159,9 +1159,19 @@ export const TypeSafeAiModelNameSchema = z
   .templateLiteral(["typesafe-ai/", TypeSafeAiModelIdSchema])
   .meta({ id: "TypeSafeAiModelName" });
 
-/** The providers whose AI SDK package offers a decision model. */
+export const PerplexityModelIdSchema = ModelIdSchema.meta({ id: "PerplexityModelId" });
+export const PerplexityModelNameSchema = z
+  .templateLiteral(["perplexity/", PerplexityModelIdSchema])
+  .meta({ id: "PerplexityModelName" });
+
+export const CloudflareModelIdSchema = ModelIdSchema.meta({ id: "CloudflareModelId" });
+export const CloudflareModelNameSchema = z
+  .templateLiteral(["cloudflare/", CloudflareModelIdSchema])
+  .meta({ id: "CloudflareModelName" });
+
+/** The providers with a decision model: an AI SDK package's, or Cloudflare's own in the runtime. */
 export const DecisionModelProviderSchema = z
-  .enum(["openai", "google", "anthropic", "typesafe-ai"])
+  .enum(["openai", "google", "anthropic", "typesafe-ai", "perplexity", "cloudflare"])
   .meta({ id: "DecisionModelProvider" });
 
 export const DecisionModelNameSchema = z
@@ -1170,6 +1180,8 @@ export const DecisionModelNameSchema = z
     GoogleModelNameSchema,
     AnthropicModelNameSchema,
     TypeSafeAiModelNameSchema,
+    PerplexityModelNameSchema,
+    CloudflareModelNameSchema,
   ])
   .meta({
     id: "DecisionModelName",
@@ -1182,7 +1194,17 @@ export const DecisionModelConfigSchema = ModelConnectionSchema.extend({
     description: "A decision model name with a supported provider prefix",
     example: "openai/gpt-6-luna",
   }),
-}).meta({ id: "DecisionModelConfig" });
+  accountId: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,64}$/)
+    .optional()
+    .meta({ description: "Cloudflare account id; required for cloudflare/ models" }),
+})
+  .refine(
+    (config) => !config.modelName.startsWith("cloudflare/") || config.accountId !== undefined,
+    { message: "cloudflare/ decision models require accountId", path: ["accountId"] },
+  )
+  .meta({ id: "DecisionModelConfig" });
 
 /** Serializable reference to an LLM implemented by the connected Stagehand client. */
 export const ClientModelReferenceSchema = z
