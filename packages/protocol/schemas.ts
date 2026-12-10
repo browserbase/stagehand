@@ -2055,13 +2055,6 @@ export const StagehandInitParamsSchema = z
     }),
     experimentalDecisions: z
       .strictObject({
-        apiKey: z.string().min(1),
-        model: z.string().min(1).optional(),
-        apiUrl: z
-          .string()
-          // A regex (not a refine) so the constraint reaches the generated JSON schema and SDK types.
-          .regex(/^https:\/\/[^\s?#]+$/, "TypeSafe apiUrl must be https, without query or fragment")
-          .optional(),
         enabled: z.boolean().optional(),
         retryNoEffect: z.boolean().optional(),
         focusFallback: z.boolean().optional(),
@@ -2079,7 +2072,7 @@ export const StagehandInitParamsSchema = z
       .optional()
       .meta({
         description:
-          "Experimental: resolve act() through TypeSafe Jev decisions before falling back to the LLM pipeline",
+          "Experimental: resolve act() through the configured decisionModel before falling back to the LLM pipeline",
       }),
   })
   .refine((params) => params.browserbase === undefined || params.browser !== undefined, {

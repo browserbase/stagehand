@@ -61,6 +61,13 @@ function createStagehandOnLog(logger: EvalLogger): (event: StagehandLogEvent) =>
 
 let decisionsBridgeSetByEvals = false;
 
+const DECISION_MODEL_API_KEY_ENV: Record<string, string> = {
+  "typesafe-ai": "TYPESAFE_API_KEY",
+  openai: "OPENAI_API_KEY",
+  google: "GEMINI_API_KEY",
+  anthropic: "ANTHROPIC_API_KEY",
+};
+
 export async function initStagehand({
   logger,
   modelName,
@@ -79,17 +86,11 @@ export async function initStagehand({
 
   let experimentalDecisions: Record<string, unknown> | undefined;
   if (process.env.EVAL_DECISIONS !== "1" && process.env.EVAL_DECISIONS_INSTRUMENT === "1") {
-    experimentalDecisions = { apiKey: "instrument-only", enabled: false };
+    experimentalDecisions = { enabled: false };
   }
   if (process.env.EVAL_DECISIONS === "1") {
-    const typesafeApiKey = resolveKey("TYPESAFE_API_KEY").value;
-    if (!typesafeApiKey) {
-      throw new Error("Stagehand init: EVAL_DECISIONS=1 requires TYPESAFE_API_KEY");
-    }
     const actConfidence = Number(process.env.EVAL_DECISIONS_CONFIDENCE);
     experimentalDecisions = {
-      apiKey: typesafeApiKey,
-      ...(process.env.EVAL_DECISIONS_MODEL ? { model: process.env.EVAL_DECISIONS_MODEL } : {}),
       ...(Number.isFinite(actConfidence) && process.env.EVAL_DECISIONS_CONFIDENCE
         ? { actConfidence }
         : {}),
@@ -111,6 +112,23 @@ export async function initStagehand({
       ...(process.env.EVAL_DECISIONS_RETRY === "1" ? { retryNoEffect: true } : {}),
       ...(process.env.EVAL_DECISIONS_FOCUS === "1" ? { focusFallback: true } : {}),
     };
+  }
+
+  const decisionModelName =
+    process.env.EVAL_DECISION_MODEL ??
+    (process.env.EVAL_DECISIONS === "1" ? "typesafe-ai/jev-latest" : undefined);
+  let decisionModel: StagehandCreateOptions["decisionModel"];
+  if (decisionModelName) {
+    const keyName = DECISION_MODEL_API_KEY_ENV[decisionModelName.split("/")[0]!];
+    const decisionApiKey = keyName ? resolveKey(keyName).value : undefined;
+    if (!decisionApiKey) {
+      throw new Error(
+        `Stagehand init: decision model "${decisionModelName}" requires ${keyName ?? "a supported provider prefix"}`,
+      );
+    }
+    decisionModel = { modelName: decisionModelName, apiKey: decisionApiKey } as NonNullable<
+      StagehandCreateOptions["decisionModel"]
+    >;
   }
 
   if (experimentalDecisions) {
@@ -169,6 +187,7 @@ export async function initStagehand({
       selfHeal: true,
       model: { modelName, apiKey } as NonNullable<StagehandCreateOptions["model"]>,
       logging: { onLog: createStagehandOnLog(logger) },
+      ...(decisionModel ? { decisionModel } : {}),
     });
   } catch (error) {
     await cleanup();

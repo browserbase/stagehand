@@ -6,7 +6,7 @@ confident. The decision model is a System One model: it answers typed questions 
 probabilities, cannot generate text, and costs roughly 100–300 ms and a few thousand input tokens
 per request.
 
-Off unless `experimentalDecisions` is present in the init params. The TypeScript SDK sets it from the
+Off unless `experimentalDecisions` is present in the init params and a `decisionModel` is configured: every question goes to that model through `Runtime.decide`. The TypeScript SDK sets it from the
 `STAGEHAND_EXPERIMENTAL_DECISIONS` environment variable (the config below, as JSON); it is
 deliberately not a field of the public create config. Evals build that variable from
 `EVAL_DECISIONS=1` and the other `EVAL_DECISIONS_*` switches in `packages/evals/initStagehand.ts`.
@@ -42,13 +42,12 @@ replayed, so a selector that now resolves to a different control is re-inferred 
 - `pick.ts` — tiers, pruning, shards, best/strict acceptance.
 - `tree.ts` — outline parsing, views, candidate descriptions, focus outline, page digest.
 - `args.ts` — deterministic argument parsing and grounding.
-- `pageState.ts`, `cacheCheck.ts`, `typesafeClient.ts`.
+- `pageState.ts`, `cacheCheck.ts`, `client.ts` (the adapter onto `Runtime.decide`).
 
 ## Configuration (`experimentalDecisions`)
 
 | Field             | Default    | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ----------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apiKey`          | required   | TypeSafe key. `apiUrl` (https only) and `model` are optional.                                                                                                                                                                                                                                                                                                                                                                     |
 | `enabled`         | `true`     | `false` keeps only the per-act timing log (eval baselines).                                                                                                                                                                                                                                                                                                                                                                       |
 | `actConfidence`   | `0.7`      | Minimum confidence to act on a node's answer.                                                                                                                                                                                                                                                                                                                                                                                     |
 | `verify`          | `"checks"` | `"checks"`: fill read-back + native-select flag. `"full"` adds a logged-only the decision model yes/no. `"off"`: none.                                                                                                                                                                                                                                                                                                            |
@@ -129,7 +128,7 @@ for pages you trust.
 
 ```ts
 // TypeScript SDK; Chrome needs its WebMCP features on, which localBrowser.launch() does.
-process.env.STAGEHAND_EXPERIMENTAL_DECISIONS = JSON.stringify({ apiKey, tools: true });
+process.env.STAGEHAND_EXPERIMENTAL_DECISIONS = JSON.stringify({ tools: true });
 const stagehand = await Stagehand.create({ browser, model });
 await page.goto("https://browserbase.github.io/stagehand-eval-sites/sites/webmcp-test/");
 
