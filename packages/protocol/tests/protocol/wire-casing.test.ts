@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod/v4";
 import { encodeWireValue, toWireJsonSchema, wireSchema } from "../../json-rpc/wire-casing.js";
 import {
@@ -852,6 +852,37 @@ describe("JSON-RPC wire casing", () => {
       const envelope = resolveSchema(variant, protocol);
       expect(envelope.required).toContain("params");
       expectDeclaredPropertiesToBeSnakeCase(envelope, "jsonrpc.notification", protocol);
+    }
+  });
+
+  it("produces the same wire names under a Turkish default locale", () => {
+    // Browsers lowercase with the user's locale when no locale is given; in Turkish, "I" becomes "ı".
+    const toLocaleLowerCase = String.prototype.toLocaleLowerCase;
+    const spy = vi.spyOn(String.prototype, "toLocaleLowerCase").mockImplementation(function (
+      this: string,
+      locales?: Intl.LocalesArgument,
+    ) {
+      return toLocaleLowerCase.call(this, locales ?? "tr-TR");
+    });
+
+    try {
+      expect("I".toLocaleLowerCase()).toBe("ı");
+      expect(encodeWireValue({ pages: [{ pageId: "page-1", frameId: "frame-1" }] })).toStrictEqual({
+        pages: [{ page_id: "page-1", frame_id: "frame-1" }],
+      });
+      expect(
+        toWireJsonSchema({
+          type: "object",
+          properties: { pageId: { type: "string" } },
+          required: ["pageId"],
+        }),
+      ).toStrictEqual({
+        type: "object",
+        properties: { page_id: { type: "string" } },
+        required: ["page_id"],
+      });
+    } finally {
+      spy.mockRestore();
     }
   });
 });
