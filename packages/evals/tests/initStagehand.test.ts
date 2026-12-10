@@ -176,7 +176,7 @@ describe("native Stagehand evaluation initialization", () => {
     it("names the key a model is missing, before anything is launched", async () => {
       vi.stubEnv("EVAL_DECISION_MODEL", "google/gemini-3.8-flash");
       await expect(init()).rejects.toThrow(
-        'decision model "google/gemini-3.8-flash" requires GEMINI_API_KEY',
+        'decision model "google/gemini-3.8-flash" requires GOOGLE_GENERATIVE_AI_API_KEY or GEMINI_API_KEY',
       );
       expect(mocks.launchLocal).not.toHaveBeenCalled();
     });
