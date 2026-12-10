@@ -1,5 +1,13 @@
 # @browserbasehq/stagehand
 
+## 3.7.5
+
+### Patch Changes
+
+- [#3683](https://github.com/browserbase/stagehand/pull/3683) [`b69810c`](https://github.com/browserbase/stagehand/commit/b69810c3dfe9a144f9ef8fb51959c2912077253c) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Fix `act` and locators failing on XPaths that `observe` returns for SVG elements.
+
+- [#3683](https://github.com/browserbase/stagehand/pull/3683) [`b69810c`](https://github.com/browserbase/stagehand/commit/b69810c3dfe9a144f9ef8fb51959c2912077253c) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Fix XPaths using `local-name()` or `name()` resolving to the wrong element on pages with a shadow root.
+
 ## 3.7.4
 
 ### Patch Changes
