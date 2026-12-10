@@ -202,6 +202,72 @@ describe("scoped APC candidates", () => {
     expect((await query([elementScope(main, 10)])).tree).not.toContain("Account settings");
   });
 
+  it("drops structure with nothing in it & wrappers around a single thing", async () => {
+    const bare = (
+      type: NonNullable<ApcContentNode["contentAttributes"]>["attributeType"],
+      ...childrenNodes: ApcContentNode[]
+    ): ApcContentNode => ({ contentAttributes: { attributeType: type }, childrenNodes });
+    const words = (textContent: string): ApcContentNode => ({
+      contentAttributes: { attributeType: "CONTENT_ATTRIBUTE_TEXT", textData: { textContent } },
+    });
+    content.rootNode = bare(
+      "CONTENT_ATTRIBUTE_ROOT",
+      bare(
+        "CONTENT_ATTRIBUTE_CONTAINER",
+        // Nothing printed beneath any of these.
+        bare("CONTENT_ATTRIBUTE_CONTAINER", bare("CONTENT_ATTRIBUTE_PARAGRAPH")),
+        bare("CONTENT_ATTRIBUTE_TABLE", bare("CONTENT_ATTRIBUTE_TABLE_ROW")),
+        // A chain of wrappers around one heading.
+        bare(
+          "CONTENT_ATTRIBUTE_CONTAINER",
+          bare("CONTENT_ATTRIBUTE_CONTAINER", bare("CONTENT_ATTRIBUTE_HEADING", words("Billing"))),
+        ),
+        // A row groups its cells, even when it holds one.
+        bare(
+          "CONTENT_ATTRIBUTE_TABLE",
+          bare(
+            "CONTENT_ATTRIBUTE_TABLE_ROW",
+            bare("CONTENT_ATTRIBUTE_TABLE_CELL"),
+            bare("CONTENT_ATTRIBUTE_TABLE_CELL", bare("CONTENT_ATTRIBUTE_CONTAINER", control(1))),
+          ),
+        ),
+        // A wrapper around two things stays.
+        bare("CONTENT_ATTRIBUTE_CONTAINER", words("Total"), control(2)),
+      ),
+    );
+    const result = await query([documentScope()]);
+    const [first, second] = result.candidates;
+    expect(result.tree).toBe(
+      [
+        // The root wraps one container & goes; that container holds three things & stays.
+        "container",
+        "  heading",
+        '    text: "Billing"',
+        "  table",
+        "    table_row",
+        "      table_cell",
+        `        [${first!.id}] button_button: "Control 1"`,
+        "  container",
+        '    text: "Total"',
+        `    [${second!.id}] button_button: "Control 2"`,
+      ].join("\n"),
+    );
+  });
+
+  it("keeps a target that has no text of its own", async () => {
+    content.rootNode = {
+      contentAttributes: { attributeType: "CONTENT_ATTRIBUTE_ROOT" },
+      childrenNodes: [
+        {
+          contentAttributes: { attributeType: "CONTENT_ATTRIBUTE_CONTAINER" },
+          childrenNodes: [{ contentAttributes: { ...control(1).contentAttributes, label: "" } }],
+        },
+      ],
+    };
+    const result = await query([documentScope()]);
+    expect(result.tree).toMatch(/^\[\d+\] button_button$/u);
+  });
+
   it("uses label metadata when Chromium supplies an unknown attribute enum", async () => {
     content.rootNode!.childrenNodes!.unshift({
       contentAttributes: {

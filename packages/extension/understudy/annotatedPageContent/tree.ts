@@ -33,9 +33,10 @@ export function formatApcCandidateTree(
   const framesWithTargets = new Set(
     [...idsByNode.keys()].flatMap((node) => frameIdsByDocument.get(node.document) ?? []),
   );
-  const linesByFrame = new Map<string, string[]>();
+  const entries: TreeEntry[] = [];
+  // The entry a node's children hang from: its own, or its nearest printed ancestor's.
+  const entryByNode = new Map<PreparedApcNode, number | undefined>();
   const inScope = new Map<PreparedApcNode, boolean>();
-  const depths = new Map<PreparedApcNode, number>();
   const omittedControls = new Set<PreparedApcNode>();
   for (const node of nodes) {
     progress.throwIfStopped();
@@ -64,8 +65,8 @@ export function formatApcCandidateTree(
         isHiddenFromView(attributes) ||
         (parent !== undefined && omittedControls.has(parent)));
     if (omitted) omittedControls.add(node);
-    const depth = parent ? (depths.get(parent) ?? 0) : 0;
-    depths.set(node, depth);
+    const parentEntry = parent ? entryByNode.get(parent) : undefined;
+    entryByNode.set(node, parentEntry);
     // A selectable ancestor's description already carries this text.
     const repeated = node.labelSource !== undefined && idsByNode.has(node.labelSource);
     if (!included || node.internal || omitted || repeated) continue;
@@ -78,16 +79,55 @@ export function formatApcCandidateTree(
     const description = selectable
       ? node.description
       : describeApcNode(attributes, collapseWhitespace(text), progress);
-    const lines = linesByFrame.get(frameId) ?? [];
-    const prefix = "  ".repeat(depth);
-    description.split("\n").forEach((line, index) => {
-      lines.push(`${prefix}${selectable && index === 0 ? `[${id}] ` : ""}${line}`);
+    // Only a type word: no ID, no text, & no state.
+    const bare = !selectable && /^[a-z_]+$/u.test(description);
+    entryByNode.set(node, entries.length);
+    entries.push({
+      frameId,
+      parent: parentEntry,
+      lines: description
+        .split("\n")
+        .map((line, index) => `${selectable && index === 0 ? `[${id}] ` : ""}${line}`),
+      bare,
+      collapsible: bare && collapsibleTypes.has(description),
     });
-    linesByFrame.set(frameId, lines);
-    depths.set(node, depth + 1);
+  }
+
+  // An entry is printed when it says something itself or something beneath it does.
+  const printedChildren = entries.map(() => 0);
+  const kept = entries.map(() => false);
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]!;
+    kept[i] = !entry.bare || printedChildren[i]! > 0;
+    if (kept[i] && entry.parent !== undefined) printedChildren[entry.parent]!++;
+  }
+  const linesByFrame = new Map<string, string[]>();
+  const childDepths: number[] = [];
+  for (const [i, entry] of entries.entries()) {
+    progress.throwIfStopped();
+    const depth = entry.parent === undefined ? 0 : childDepths[entry.parent]!;
+    // A wrapper around one thing adds a level & nothing else.
+    const skipped = !kept[i] || (entry.collapsible && printedChildren[i] === 1);
+    childDepths[i] = skipped ? depth : depth + 1;
+    if (skipped) continue;
+    const lines = linesByFrame.get(entry.frameId) ?? [];
+    const prefix = "  ".repeat(depth);
+    for (const line of entry.lines) lines.push(`${prefix}${line}`);
+    linesByFrame.set(entry.frameId, lines);
   }
   return [...framesWithTargets]
     .map((frameId) => linesByFrame.get(frameId)?.join("\n") ?? "")
     .filter(Boolean)
     .join("\n\n");
 }
+
+type TreeEntry = {
+  frameId: string;
+  parent: number | undefined;
+  lines: string[];
+  bare: boolean;
+  collapsible: boolean;
+};
+
+/** Structure that says nothing about its contents. Rows, lists, forms & labels group theirs. */
+const collapsibleTypes = new Set(["root", "container"]);
