@@ -106,16 +106,20 @@ export const scriptedPort: DecisionPort = {
       answers: Object.fromEntries(
         Object.entries(raw).map(([key, answer]) => [
           key,
-          typeof answer.choice === "string"
-            ? {
-                type: "choice" as const,
-                choice: answer.choice,
-                ...(answer.probabilities
-                  ? { probabilities: answer.probabilities as Record<string, number> }
-                  : {}),
-                ...(typeof answer.confidence === "number" ? { confidence: answer.confidence } : {}),
-              }
-            : { type: "boolean" as const, probability: answer.noul as number },
+          answer.type === "refusal"
+            ? { type: "refusal" as const }
+            : typeof answer.choice === "string"
+              ? {
+                  type: "choice" as const,
+                  choice: answer.choice,
+                  ...(answer.probabilities
+                    ? { probabilities: answer.probabilities as Record<string, number> }
+                    : {}),
+                  ...(typeof answer.confidence === "number"
+                    ? { confidence: answer.confidence }
+                    : {}),
+                }
+              : { type: "boolean" as const, probability: answer.noul as number },
         ]),
       ),
       usage: { ...USAGE },

@@ -521,18 +521,19 @@ async function runFill(
   if (isLoneVariable(values)) {
     value = values[0];
   } else if (values.length > 0) {
-    const answer = choiceAnswer(intent, "fill_value");
     const none = noMatch(intent, "fill_value_match");
+    // Read before the pick: a model may refuse to choose when the text is not among the options.
+    const answer = none > NO_MATCH ? undefined : choiceAnswer(intent, "fill_value");
     ctx.trace.push({
       node: "fill_value",
       ms: 0,
-      choice: answer.choice,
-      confidence: answer.confidence,
+      choice: answer?.choice ?? null,
+      confidence: answer?.confidence ?? null,
       none,
     });
-    if (1 - none >= ctx.threshold && answer.confidence >= ctx.threshold) {
+    if (answer && 1 - none >= ctx.threshold && answer.confidence >= ctx.threshold) {
       value = values[Number(answer.choice.slice("value_".length))];
-    } else if (none <= NO_MATCH) {
+    } else if (answer) {
       return fallback(`fill_value_unsure:${answer.choice}@${answer.confidence}`);
     }
   }

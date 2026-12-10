@@ -89,7 +89,8 @@ export function decideThrough(port: DecisionPort, progress: Progress, source: st
     for (let start = 0; start < asked.length; start += size) {
       chunks.push(asked.slice(start, start + size));
     }
-    const signal = AbortSignal.timeout(ASK_TIMEOUT_MS);
+    const failed = new AbortController();
+    const signal = AbortSignal.any([AbortSignal.timeout(ASK_TIMEOUT_MS), failed.signal]);
     const results = await Promise.all(
       chunks.map((chunk) =>
         port.decide(
@@ -102,7 +103,11 @@ export function decideThrough(port: DecisionPort, progress: Progress, source: st
           signal,
         ),
       ),
-    );
+    ).catch((error: unknown) => {
+      // The other chunks of this ask are of no use once one has failed.
+      failed.abort();
+      throw error;
+    });
     const result = {
       answers: Object.assign({}, ...results.map((part) => part.answers)) as Record<
         string,
