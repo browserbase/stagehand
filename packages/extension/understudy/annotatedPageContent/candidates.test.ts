@@ -288,6 +288,22 @@ describe("APC candidate preparation", () => {
       expect(describe(link(label, text("fix the click point")))).toBe(`anchor: "${label}"`);
     });
 
+    it("keeps a long label when the only text beneath the node is whitespace", () => {
+      expect(describe(link("y".repeat(300), text(" \n\t ")))).toBe(`anchor: "${"y".repeat(300)}"`);
+    });
+
+    it("uses a node's own rendered text in place of its long label", () => {
+      const icon: ApcContentNode = {
+        contentAttributes: {
+          attributeType: "CONTENT_ATTRIBUTE_SVG_ROOT",
+          interactionInfo: { clickabilityReasons: ["CLICKABILITY_REASON_CURSOR_POINTER"] },
+          label: "tooltip ".repeat(60),
+          svgRootData: { innerText: "Revenue by month" },
+        },
+      };
+      expect(describe(icon)).toBe('svg_root: "Revenue by month"');
+    });
+
     it("cuts a long label when the node has no visible text to use", () => {
       const description = describe(link("y".repeat(5000)));
       expect(description).toBe(`anchor: "${"y".repeat(499)}…"`);

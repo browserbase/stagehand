@@ -131,15 +131,17 @@ export function prepareAnnotatedPageContent(
     progress.throwIfStopped();
     const node = nodes[i]!;
     const attributes = node.source.contentAttributes;
-    const visible = childText[i]!.reverse().join(" ");
-    const oversized = !!visible && collapseWhitespace(attributes?.label).length > OVERSIZED_LABEL;
-    if (attributes?.label && !oversized) node.label = attributes.label;
-    const ownText =
-      node.label ||
+    const rendered =
       attributes?.textData?.textContent ||
       attributes?.svgRootData?.innerText ||
       attributes?.imageData?.imageCaption;
-    text[i] = ownText || visible;
+    const fromDescendants = childText[i]!.reverse().join(" ");
+    const oversized =
+      !!collapseWhitespace(rendered || fromDescendants) &&
+      collapseWhitespace(attributes?.label).length > OVERSIZED_LABEL;
+    if (attributes?.label && !oversized) node.label = attributes.label;
+    const ownText = node.label || rendered;
+    text[i] = ownText || fromDescendants;
     fromChildren[i] = !ownText;
     const parent = parents[i];
     contributed[i] =
