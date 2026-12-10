@@ -13,14 +13,15 @@ from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from typing import Any
 
+import langchain_openai
 from deepagents import create_deep_agent
 from deepagents._models import get_model_identifier, get_model_provider
-from langchain.chat_models import init_chat_model
 from deepagents.profiles import (
     GeneralPurposeSubagentProfile,
     HarnessProfile,
     register_harness_profile,
 )
+from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_mcp_adapters.client import MultiServerMCPClient
@@ -39,7 +40,9 @@ def _env_float(name: str, default: float) -> float:
         value = float(raw)
     except ValueError:
         return default
-    return value if math.isfinite(value) and value >= 0 else default
+    if math.isfinite(value) and value >= 0:
+        return 0.0 if value == 0 else value
+    return default
 
 
 INACTIVITY_TIMEOUT_S = _env_float("DEEPAGENTS_INACTIVITY_TIMEOUT_S", 240.0)
@@ -55,7 +58,7 @@ class _WatchdogExpired(TimeoutError):
 async def _with_optional_timeout(coro: Any, timeout: float) -> Any:
     # AnyIO cancel scopes (including MCP ClientSession) must be entered and
     # exited by the same task. wait_for(coro) creates a new task on every call.
-    deadline = asyncio.timeout(timeout if timeout > 0 else None)
+    deadline = asyncio.timeout(timeout if math.isfinite(timeout) and timeout > 0 else None)
     try:
         async with deadline:
             return await coro
@@ -78,6 +81,13 @@ async def _aclose_quietly(stream: object) -> None:
         return
     try:
         await _with_optional_timeout(aclose(), CLEANUP_TIMEOUT_S)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def _close_exit_stack(stack: AsyncExitStack) -> None:
+    try:
+        await _with_optional_timeout(stack.aclose(), CLEANUP_TIMEOUT_S)
     except Exception:  # noqa: BLE001
         pass
 
@@ -164,15 +174,18 @@ def parse_config(raw: dict[str, Any]) -> RunnerConfig:
     result_schema = raw.get("result_schema")
     if result_schema is not None and not isinstance(result_schema, dict):
         raise ValueError("result_schema must be an object or null")
+    model = str(_require_string(raw.get("model"), "model"))
+    if not model.strip():
+        raise ValueError("model must be a non-empty string")
     return RunnerConfig(
         prompt=str(_require_string(raw.get("prompt"), "prompt")),
         system_prompt=_require_string(raw.get("system_prompt"), "system_prompt", nullable=True),
-        model=str(_require_string(raw.get("model"), "model")),
+        model=model,
         mcp_servers=servers,
         recursion_limit=_require_positive_int(raw.get("recursion_limit"), "recursion_limit"),
         max_tool_steps=_require_positive_int(raw.get("max_tool_steps"), "max_tool_steps"),
         reasoning_summary=reasoning_summary,
-        result_schema=result_schema,
+        result_schema=dict(result_schema) if result_schema is not None else None,
     )
 
 
@@ -186,14 +199,17 @@ def _reasoning_text(block: Mapping[str, object]) -> str:
     """Text of a provider reasoning block (OpenAI `summary`, Anthropic `thinking`)."""
     summary = block.get("summary")
     if isinstance(summary, list):
-        return "\n".join(
+        parts = [
             item["text"]
             for item in summary
-            if isinstance(item, dict) and isinstance(item.get("text"), str)
-        )
+            if isinstance(item, dict) and isinstance(item.get("text"), str) and item["text"]
+        ]
+        if parts:
+            return "\n".join(parts)
     for key in ("reasoning", "thinking", "text"):
-        if isinstance(block.get(key), str):
-            return block[key]  # type: ignore[return-value]
+        value = block.get(key)
+        if isinstance(value, str) and value:
+            return value
     return ""
 
 
@@ -233,16 +249,24 @@ def flatten_text(content: object) -> str:
             continue
         else:
             try:
-                parts.append(json.dumps(block, separators=(",", ":"), default=str))
+                parts.append(
+                    json.dumps(block, separators=(",", ":"), default=str, allow_nan=False)
+                )
             except (TypeError, ValueError):
                 parts.append(str(block))
     return "\n".join(parts)
 
 
 def _image_from_block(block: Mapping[str, object]) -> dict[str, str] | None:
-    data = block.get("base64", block.get("data"))
-    mime_type = block.get("mime_type", block.get("mimeType"))
-    if block.get("type") == "image" and isinstance(data, str) and isinstance(mime_type, str):
+    if block.get("type") != "image":
+        return None
+    data = block.get("base64")
+    if not isinstance(data, str):
+        data = block.get("data")
+    mime_type = block.get("mime_type")
+    if not isinstance(mime_type, str):
+        mime_type = block.get("mimeType")
+    if isinstance(data, str) and isinstance(mime_type, str):
         return {"data": data, "mime_type": mime_type}
     return None
 
@@ -259,7 +283,29 @@ def extract_images(content: object) -> list[dict[str, str]]:
 
 def _json_safe(value: object) -> object:
     try:
-        json.dumps(value)
+        json.dumps(value, allow_nan=False)
+        return value
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def _json_safe_value(value: object, _seen: set[int] | None = None) -> object:
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, (dict, list, tuple)):
+        seen = set() if _seen is None else _seen
+        obj_id = id(value)
+        if obj_id in seen:
+            return str(value)
+        seen.add(obj_id)
+        try:
+            if isinstance(value, dict):
+                return {str(key): _json_safe_value(item, seen) for key, item in value.items()}
+            return [_json_safe_value(item, seen) for item in value]
+        finally:
+            seen.discard(obj_id)
+    try:
+        json.dumps(value, allow_nan=False)
         return value
     except (TypeError, ValueError):
         return str(value)
@@ -267,14 +313,21 @@ def _json_safe(value: object) -> object:
 
 def message_events(message: object, tool_servers: Mapping[str, str]) -> list[Event]:
     if isinstance(message, AIMessage):
-        calls = [
-            {
-                "id": str(call.get("id", "")),
-                "name": str(call.get("name", "")),
-                "args": call.get("args") if isinstance(call.get("args"), dict) else {},
-            }
-            for call in message.tool_calls
-        ]
+        calls = []
+        for call in message.tool_calls:
+            if not isinstance(call, Mapping):
+                continue
+            call_id = call.get("id")
+            call_name = call.get("name")
+            raw_args = call.get("args")
+            safe_args = _json_safe_value(raw_args) if isinstance(raw_args, dict) else {}
+            calls.append(
+                {
+                    "id": "" if call_id is None else str(call_id),
+                    "name": "" if call_name is None else str(call_name),
+                    "args": safe_args,
+                }
+            )
         events: list[Event] = [
             {
                 "type": "assistant",
@@ -327,7 +380,7 @@ def aggregate_usage(usages: list[Mapping[str, object] | None]) -> dict[str, int 
     }
     reported = False
     for usage in usages:
-        if not usage:
+        if not isinstance(usage, Mapping) or not usage:
             continue
         reported = reported or any(
             isinstance(usage.get(key), int)
@@ -348,20 +401,22 @@ def aggregate_usage(usages: list[Mapping[str, object] | None]) -> dict[str, int 
 
 
 def _integer(value: object) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
 
 def sanitize_error(message: str) -> str:
-    for name, value in os.environ.items():
-        if (
-            len(value) >= 6
-            and re.search(
-                r"(?:API[_-]?KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH)",
-                name,
-                flags=re.IGNORECASE,
-            )
-        ):
-            message = message.replace(value, "[redacted]")
+    env_secrets = [
+        value
+        for name, value in os.environ.items()
+        if len(value) >= 6
+        and re.search(
+            r"(?:API[_-]?KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH)",
+            name,
+            flags=re.IGNORECASE,
+        )
+    ]
+    for value in sorted(env_secrets, key=len, reverse=True):
+        message = message.replace(value, "[redacted]")
     message = re.sub(
         r"\b((?:https?|wss?)://)[^/@\s:]+:[^/@\s]+@",
         r"\1[redacted]@",
@@ -408,8 +463,13 @@ def _sanitize_strings(value: object) -> object:
         return sanitize_error(value)
     if isinstance(value, list):
         return [_sanitize_strings(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_sanitize_strings(item) for item in value)
     if isinstance(value, dict):
-        return {key: _sanitize_strings(item) for key, item in value.items()}
+        return {
+            (sanitize_error(key) if isinstance(key, str) else key): _sanitize_strings(item)
+            for key, item in value.items()
+        }
     return value
 
 
@@ -418,7 +478,13 @@ def _sanitize_event(event: Event) -> Event:
 
 
 def print_line(event: Event) -> None:
-    sys.stdout.write(json.dumps(event, separators=(",", ":"), default=str) + "\n")
+    try:
+        serialized = json.dumps(event, separators=(",", ":"), default=str, allow_nan=False)
+    except ValueError:
+        serialized = json.dumps(
+            _json_safe_value(event), separators=(",", ":"), default=str, allow_nan=False
+        )
+    sys.stdout.write(serialized + "\n")
     sys.stdout.flush()
 
 
@@ -470,19 +536,19 @@ def build_eval_model(config: RunnerConfig) -> str | BaseChatModel:
     """
     # xAI's API is OpenAI-compatible; langchain has no xai provider here, so route
     # grok through ChatOpenAI against api.x.ai (no new dependency, no gateway).
-    if config.model.startswith("xai/") or config.model.startswith("xai:"):
-        from langchain_openai import ChatOpenAI
-
+    if config.model.startswith(("xai/", "xai:")):
         api_key = os.environ.get("XAI_API_KEY")
         if not api_key or not api_key.strip():
             # ChatOpenAI otherwise falls back to OPENAI_API_KEY, including when
             # base_url selects another provider. Never send that key to xAI.
             raise ValueError("XAI_API_KEY is required for xAI models.")
-        model_id = config.model.split("/", 1)[-1].split(":", 1)[-1]
-        return ChatOpenAI(
+        model_id = config.model[4:].strip()
+        if not model_id:
+            raise ValueError("xAI model name must not be empty.")
+        return langchain_openai.ChatOpenAI(
             model=model_id,
             base_url="https://api.x.ai/v1",
-            api_key=api_key,
+            api_key=api_key.strip(),
         )
     if config.reasoning_summary is None or not config.model.startswith("openai:"):
         return config.model
@@ -526,7 +592,15 @@ def _is_answer_event(
 
 
 def _final_text(last_text: str, structured: object) -> str:
-    return json.dumps(structured) if structured is not None else last_text
+    if structured is None:
+        return last_text
+    try:
+        return json.dumps(structured, allow_nan=False)
+    except (TypeError, ValueError):
+        try:
+            return json.dumps(structured, default=str, allow_nan=False)
+        except (TypeError, ValueError):
+            return json.dumps(_json_safe_value(structured), default=str, allow_nan=False)
 
 
 async def run(
@@ -553,6 +627,7 @@ async def run(
         emit({**event, "ts": time.time()})
 
     stack = AsyncExitStack()
+    stream: object = None
     try:
         tools: list[object] = []
         tool_servers: dict[str, str] = {}
@@ -600,7 +675,11 @@ async def run(
         )
         iterator = stream.__aiter__()
         loop = asyncio.get_running_loop()
-        run_deadline = (loop.time() + WALL_TIMEOUT_S) if WALL_TIMEOUT_S > 0 else None
+        run_deadline = (
+            (loop.time() + WALL_TIMEOUT_S)
+            if math.isfinite(WALL_TIMEOUT_S) and WALL_TIMEOUT_S > 0
+            else None
+        )
         while True:
             remaining = run_deadline - loop.time() if run_deadline is not None else None
             if remaining is not None and remaining <= 0:
@@ -622,7 +701,7 @@ async def run(
                         (remaining, "wall_timeout"),
                         (INACTIVITY_TIMEOUT_S, "inactivity_timeout"),
                     )
-                    if value is not None and value > 0
+                    if value is not None and math.isfinite(value) and value > 0
                 ]
                 next_timeout, watchdog_kind = (
                     min(limits, key=lambda item: item[0]) if limits else (0, None)
@@ -690,7 +769,6 @@ async def run(
                     }
                 )
                 break
-        await _aclose_quietly(stream)
     except GraphRecursionError as error:
         emit_event(
             {
@@ -711,9 +789,10 @@ async def run(
         return 1
     finally:
         try:
-            await _with_optional_timeout(stack.aclose(), CLEANUP_TIMEOUT_S)
-        except Exception:  # noqa: BLE001
-            pass
+            if stream is not None:
+                await _aclose_quietly(stream)
+        finally:
+            await _close_exit_stack(stack)
 
     emit_event({"type": "final", "text": _final_text(last_text, structured)})
     emit_event({"type": "usage", **aggregate_usage(usages)})
