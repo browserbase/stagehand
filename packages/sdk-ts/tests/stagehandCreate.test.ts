@@ -12,6 +12,7 @@ import {
   StagehandCreateOptionsSchema,
   type StagehandBrowser,
   type ClientDecisionModel,
+  type DecisionModelConfig,
   type DecisionResult,
 } from "../src/index.js";
 import { createBrowserFactoriesForTest } from "../src/browser/factories.js";
@@ -518,6 +519,67 @@ describe("Stagehand.create", () => {
     },
   );
 
+  it("sends a decision model config to the runtime & registers no callback", async () => {
+    const cdp = new FakeCDPClient();
+    const { localBrowser } = createBrowserFactoriesForTest({
+      connectCdp: async () => cdp as unknown as CDPClient,
+    });
+    const browser = await localBrowser.connect({ cdpUrl: cdp.webSocketDebuggerUrl });
+    const decisionModel: DecisionModelConfig = {
+      modelName: "openai/gpt-6-luna",
+      apiKey: "test-key",
+      headers: { "X-Trace": "abc" },
+    };
+    const stagehand = await Stagehand.create({ browser, decisionModel });
+    expect(cdp.requestsFor("stagehand.init")[0]).toMatchObject({
+      params: {
+        decision_model: {
+          model_name: "openai/gpt-6-luna",
+          api_key: "test-key",
+          headers: { "X-Trace": "abc" },
+        },
+      },
+    });
+    expect(JSON.stringify(cdp.requestsFor("stagehand.init")[0])).not.toContain('"source"');
+    await cdp.emit({
+      jsonrpc: "2.0",
+      id: 99,
+      method: "decision.request",
+      params: {
+        state: [{ type: "text", text: "Save" }],
+        questions: {
+          target: { type: "choice", instructions: "Choose one", criteria: { none: "None" } },
+        },
+      },
+    });
+    expect(cdp.requests).toContainEqual(
+      expect.objectContaining({ id: 99, error: expect.objectContaining({ code: -32601 }) }),
+    );
+    await stagehand.close();
+    await browser.close();
+  });
+
+  it.each([
+    { modelName: "typesafe-ai/jev-latest" },
+    { modelName: "anthropic/claude-haiku-4-5-20251001", apiKey: "test-key" },
+  ])("accepts a decision model config: %j", (decisionModel) => {
+    expect(StagehandCreateOptionsSchema.shape.decisionModel.parse(decisionModel)).toEqual(
+      decisionModel,
+    );
+  });
+
+  it.each([
+    { modelName: "groq/some-model" },
+    { modelName: "gpt-6-luna" },
+    { apiKey: "test-key" },
+    { modelName: "openai/gpt-6-luna", supports: ["choice"] },
+    { modelName: "openai/gpt-6-luna", decide: () => ({ answers: {} }) },
+  ])("rejects an invalid decision model config: %j", (decisionModel) => {
+    expect(StagehandCreateOptionsSchema.shape.decisionModel.safeParse(decisionModel).success).toBe(
+      false,
+    );
+  });
+
   it("defaults decision capabilities without requiring them on the public input type", () => {
     const decisionModel: ClientDecisionModel = {
       decide: () => ({ answers: { target: { type: "refusal" } } }),
@@ -546,7 +608,12 @@ describe("Stagehand.create", () => {
     };
     const context = { requestId: 1, signal: new AbortController().signal, remainingMs: () => 1 };
     const request = { state: [{ type: "text" as const, text: "tree" }], questions: {} };
-    const fromClass = StagehandCreateOptionsSchema.shape.decisionModel.parse(new ProviderModel())!;
+    const parse = (value: unknown) => {
+      const parsed = StagehandCreateOptionsSchema.shape.decisionModel.parse(value);
+      if (!parsed || !("decide" in parsed)) throw new Error("expected the callback form");
+      return parsed;
+    };
+    const fromClass = parse(new ProviderModel());
     expect(fromClass).toEqual({
       decide: expect.any(Function),
       supports: ["choice", "boolean"],
@@ -555,7 +622,7 @@ describe("Stagehand.create", () => {
     expect(await fromClass.decide(request, context)).toEqual({
       answers: { target: { type: "choice", choice: "from-client" } },
     });
-    const fromLiteral = StagehandCreateOptionsSchema.shape.decisionModel.parse(literal)!;
+    const fromLiteral = parse(literal);
     expect(await fromLiteral.decide(request, context)).toEqual({
       answers: { target: { type: "choice", choice: "choice" } },
     });

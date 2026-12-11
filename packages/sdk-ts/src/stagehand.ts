@@ -219,7 +219,7 @@ export class Stagehand {
         );
       }
 
-      if (createConfig.decisionModel) {
+      if (createConfig.decisionModel && "decide" in createConfig.decisionModel) {
         this.removeClientDecisionHandler = registerDecisionHandler(
           rpcClient,
           createConfig.decisionModel.decide,
@@ -393,6 +393,14 @@ function stagehandCreateParamsForWorker(
     ...protocolParams
   } = createConfig;
   const protocolModel = model && "generate" in model ? { source: "client" as const } : model;
+  const protocolDecisionModel =
+    decisionModel && "decide" in decisionModel
+      ? {
+          source: "client" as const,
+          supports: decisionModel.supports,
+          ...(decisionModel.limits === undefined ? {} : { limits: decisionModel.limits }),
+        }
+      : decisionModel;
 
   return StagehandInitParamsSchema.parse({
     protocolVersion: STAGEHAND_PROTOCOL_VERSION,
@@ -406,15 +414,7 @@ function stagehandCreateParamsForWorker(
       : { browser: browser.workerInitMetadata.browser }),
     ...(hasBrowserbaseConnection ? { browserbase: "client" } : {}),
     ...(protocolModel === undefined ? {} : { model: protocolModel }),
-    ...(decisionModel === undefined
-      ? {}
-      : {
-          decisionModel: {
-            source: "client",
-            supports: decisionModel.supports,
-            ...(decisionModel.limits === undefined ? {} : { limits: decisionModel.limits }),
-          },
-        }),
+    ...(protocolDecisionModel === undefined ? {} : { decisionModel: protocolDecisionModel }),
   });
 }
 

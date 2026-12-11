@@ -4,6 +4,7 @@ from typing import Literal, NotRequired, TypedDict
 import httpx
 
 from ._generated.input_types import (
+    DecisionModelConfig,
     DecisionModelLimits,
     DecisionQuestionType,
     ModelConfig,
@@ -114,7 +115,7 @@ class StagehandClientCreateConfig(TypedDict, total=False):
     api_key: str
     api_url: str
     model: ModelConfig | ClientLLM
-    decision_model: ClientDecisionModel
+    decision_model: DecisionModelConfig | ClientDecisionModel
     telemetry: TelemetryConfig
     system_prompt: str
     self_heal: bool

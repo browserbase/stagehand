@@ -1,98 +1,41 @@
-import type { RPCMethod } from "@browserbasehq/stagehand-protocol/json-rpc/schemas";
+// Service-worker side of callback batches. The callback never runs here: an executor hands
+// its source to an isolated realm (the sandboxed run page), and every browser operation that
+// realm asks for comes back through `bridge`, which validates it before routing.
 import { encodeWireValue } from "@browserbasehq/stagehand-protocol/json-rpc/wire-casing";
 import {
   StagehandMethods,
   StagehandRpcRequestSchema,
+  getStagehandMethod,
 } from "@browserbasehq/stagehand-protocol/schema-registry";
 import type {
-  Action,
+  CallbackBatchOptions,
   CallbackBatchParams,
   CallbackBatchResult,
-  LocatorRequestDescriptor,
-  StagehandMetrics,
-  StagehandRpcNotification,
 } from "@browserbasehq/stagehand-protocol/types";
+import { LocatorRequestDescriptorSchema } from "@browserbasehq/stagehand-protocol/schemas";
 import { z } from "zod/v4";
-import type { ExperimentalBatchBrowserContext } from "@browserbasehq/stagehand-browser-api/batch";
-import { BrowserContext } from "@browserbasehq/stagehand-browser-api/browserContext";
+import type { CallbackRealmTransport } from "./callbackRealm.js";
 import {
-  StagehandClientActOptionsSchema,
-  StagehandClientExtractOptionsSchema,
-  StagehandClientObserveOptionsSchema,
-  type StagehandClientActOptions,
-  type StagehandClientExtractOptions,
-  type StagehandClientObserveOptions,
-} from "@browserbasehq/stagehand-browser-api/schemas";
-import { serializeClientLocatorOptions } from "@browserbasehq/stagehand-browser-api/clientLocatorOptions";
-import type { StagehandCommandClient } from "@browserbasehq/stagehand-browser-api/commandClient";
-import { Page } from "@browserbasehq/stagehand-browser-api/page";
-import { browserPlatform } from "@browserbasehq/stagehand-browser-api/platform";
+  dragPointOptionsSchema,
+  mouseEventSchema,
+  type BatchMouseEvent,
+  type MouseButton,
+  type MousePoint,
+} from "./callbackDrag.js";
+import { assertBridgeAllows } from "./bridgePolicy.js";
 import type { HandlerContext, RPCRouter } from "./rpcRouter.js";
 import { Progress, runWithProgress } from "./understudy/progress.js";
 
-export type CallbackBatchFunction = (batch: CallbackStagehand, input: unknown) => unknown;
+export type { CallbackBatchFunction, CallbackStagehand } from "./callbackRealm.js";
 
 export type CallbackBatchRuntimeAttachments = {
   callback?: unknown;
 };
 
-class InProcessCommandClient implements StagehandCommandClient {
-  readonly platform = browserPlatform;
-
-  #nextRequestId = 1;
-
-  constructor(
-    private readonly router: RPCRouter,
-    private readonly signal: AbortSignal,
-    private readonly traceContext: NonNullable<HandlerContext["traceContext"]>,
-  ) {}
-
-  async send<Method extends RPCMethod>(
-    method: Method,
-    params: z.input<Method["params"]>,
-  ): Promise<z.output<Method["result"]>> {
-    this.throwIfAborted();
-    const parsedParams = method.params.parse(params);
-    const request = StagehandRpcRequestSchema.parse({
-      jsonrpc: "2.0",
-      id: this.#nextRequestId++,
-      method: method.name,
-      params: encodeWireValue(parsedParams, method.paramsWire),
-      ...this.traceContext,
-    });
-    const result = await this.router.handle(request);
-    this.throwIfAborted();
-    return method.result.parse(result) as z.output<Method["result"]>;
-  }
-
-  onNotification(_listener: (notification: StagehandRpcNotification) => void): () => void {
-    throw new Error("Stagehand callback batches do not support page event subscriptions");
-  }
-
-  private throwIfAborted(): void {
-    if (!this.signal.aborted) return;
-    throw this.signal.reason instanceof Error
-      ? this.signal.reason
-      : new Error("Stagehand callback batch was canceled");
-  }
-}
-
-type MousePoint = {
-  x: number;
-  y: number;
-};
-type MouseButton = "left" | "middle" | "right";
-type BatchMouseEvent = MousePoint & {
-  buttons: number;
-} & (
-    | { type: "mouseMoved"; button: MouseButton | "none" }
-    | { type: "mousePressed" | "mouseReleased"; button: MouseButton; clickCount: number }
-    | { type: "mouseWheel"; deltaX: number; deltaY: number }
-  );
 const mouseButtonMasks = { left: 1, right: 2, middle: 4 } as const;
 
 function createCallbackMouseInput(
-  dispatch: CallbackStagehand["dispatchMouseEvent"],
+  dispatch: (pageId: string, event: BatchMouseEvent) => Promise<void>,
   signal: AbortSignal,
 ) {
   type PageMouseState = {
@@ -152,219 +95,126 @@ function createCallbackMouseInput(
   };
 }
 
-export type CallbackStagehand = {
-  page: Page;
-  dispatchMouseEvent(pageId: string, event: BatchMouseEvent): Promise<void>;
-  frameDragPoint(
-    descriptor: LocatorRequestDescriptor,
-    functionSource: string,
-    options: { position?: MousePoint; force: boolean; timeout: number },
-  ): Promise<MousePoint | null>;
+/** What the isolated realm may ask the service worker to do while its batch runs. */
+export type CallbackBatchBridge = CallbackRealmTransport & {
+  /** Routes one JSON-RPC request and returns its result in wire casing. */
+  request(request: unknown): Promise<unknown>;
   evaluateWithShadowRoots(pageId: string, functionSource: string): Promise<unknown>;
-  context: ExperimentalBatchBrowserContext;
-  act(instruction: string | Action, options?: StagehandClientActOptions): Promise<unknown>;
-  observe(instruction?: string, options?: StagehandClientObserveOptions): Promise<unknown>;
-  extract(
-    instruction: string,
-    schemaOrOptions?: unknown,
-    options?: StagehandClientExtractOptions,
-  ): Promise<unknown>;
-  metrics(): Promise<StagehandMetrics>;
 };
 
-export function createCallbackBatchController(router: RPCRouter) {
+export type CallbackBatchJob = {
+  source: string;
+  input: unknown;
+  options: CallbackBatchOptions;
+  signal: AbortSignal;
+  bridge: CallbackBatchBridge;
+};
+
+/**
+ * Runs a batch's source in an isolated realm. `attachments` carry a callback the host compiled in
+ * this realm; production executors ignore them, and only in-process test executors read them.
+ */
+export type CallbackBatchExecutor = (
+  job: CallbackBatchJob,
+  attachments?: CallbackBatchRuntimeAttachments,
+) => Promise<CallbackBatchResult>;
+
+export const missingCallbackBatchExecutor: CallbackBatchExecutor = async () => {
+  throw new Error("Stagehand callback batches are not available: no isolated run host is set up");
+};
+
+export function createCallbackBatchController(
+  router: RPCRouter,
+  executor: CallbackBatchExecutor = missingCallbackBatchExecutor,
+) {
   async function run(
     params: CallbackBatchParams,
     { runtimeAttachments, traceContext = {} }: HandlerContext,
   ): Promise<CallbackBatchResult> {
-    const callback = runtimeAttachments?.callback;
     const { input, options } = params;
-    if (typeof callback !== "function") {
-      throw new TypeError(
-        "Stagehand callback batch request is missing its runtime callback attachment",
-      );
-    }
-
     const controller = new AbortController();
+    const { signal } = controller;
     const timeoutId = setTimeout(() => {
       controller.abort(new Error(`Stagehand callback batch timed out after ${options.timeout}ms`));
     }, options.timeout);
 
+    const throwIfAborted = () => {
+      if (!signal.aborted) return;
+      throw signal.reason instanceof Error
+        ? signal.reason
+        : new Error("Stagehand callback batch was canceled");
+    };
+
     const mouse = createCallbackMouseInput(
       (pageId, event) => router.runtime.dispatchMouseEvent(pageId, event),
-      controller.signal,
+      signal,
     );
-    try {
-      const client = new InProcessCommandClient(router, controller.signal, traceContext);
-      const context = new BrowserContext(client);
-      const page = options.pageId
-        ? (await context.pages()).find((candidate) => candidate.pageId === options.pageId)
-        : await context.activePage();
-      if (!page) {
-        throw new Error(
-          options.pageId
-            ? `Stagehand callback batch page was not found: ${options.pageId}`
-            : "Stagehand has no active page.",
+    const bridge: CallbackBatchBridge = {
+      async dispatchMouseEvent(pageId, event) {
+        throwIfAborted();
+        assertBridgeAllows(StagehandMethods.pageClick.name);
+        await mouse.dispatch(z.string().parse(pageId), mouseEventSchema.parse(event));
+        throwIfAborted();
+      },
+      async frameDragPoint(descriptor, functionSource, options) {
+        throwIfAborted();
+        assertBridgeAllows(StagehandMethods.pageEvaluate.name);
+        const locator = router.runtime.resolveLocator(
+          LocatorRequestDescriptorSchema.parse(descriptor),
         );
-      }
+        const source = z.string().parse(functionSource);
+        const { timeout, ...pointOptions } = dragPointOptionsSchema.parse(options);
+        const result = await runWithProgress(
+          { name: "resolving frame drag point", timeout, signal },
+          (progress) => {
+            if (!locator.frameDragPoint)
+              throw new Error("Frame drag is unavailable for this locator");
+            return locator.frameDragPoint(source, pointOptions, progress);
+          },
+        );
+        throwIfAborted();
+        return result;
+      },
+      async request(raw) {
+        throwIfAborted();
+        assertBridgeAllows((raw as { method?: unknown } | null)?.method);
+        const request = StagehandRpcRequestSchema.parse(raw);
+        const method = getStagehandMethod(request.method);
+        if (!method) throw new Error(`Unknown Stagehand method: ${request.method}`);
+        const result = await router.handle({ ...request, ...traceContext });
+        throwIfAborted();
+        return encodeWireValue(method.result.parse(result), method.resultWire);
+      },
+      async evaluateWithShadowRoots(pageId, functionSource) {
+        throwIfAborted();
+        // Runs page code with the same reach as page.evaluate, so it follows that method's policy.
+        assertBridgeAllows(StagehandMethods.pageEvaluate.name);
+        if (typeof pageId !== "string" || typeof functionSource !== "string") {
+          throw new TypeError("evaluateWithShadowRoots expects a page id and a function source");
+        }
+        const result = await router.runtime.evaluateWithShadowRoots(pageId, functionSource);
+        throwIfAborted();
+        return result;
+      },
+    };
 
-      const resolveOperationPage = async (operationPage?: Page): Promise<Page> => {
-        if (operationPage) return operationPage;
-        const activePage = await context.activePage();
-        if (!activePage) throw new Error("Stagehand has no active page.");
-        return activePage;
-      };
-
-      const stagehand: CallbackStagehand = {
-        page,
-        context: createCallbackContextFacade(context),
-        dispatchMouseEvent: (pageId, event) => mouse.dispatch(pageId, event),
-        frameDragPoint: async (descriptor, functionSource, { timeout, ...options }) => {
-          controller.signal.throwIfAborted();
-          const locator = router.runtime.resolveLocator(descriptor);
-          return runWithProgress(
-            { name: "resolving frame drag point", timeout, signal: controller.signal },
-            (progress) => {
-              if (!locator.frameDragPoint)
-                throw new Error("Frame drag is unavailable for this locator");
-              return locator.frameDragPoint(functionSource, options, progress);
-            },
-          );
-        },
-        evaluateWithShadowRoots: async (pageId, functionSource) => {
-          if (controller.signal.aborted) throw controller.signal.reason;
-          const result = await router.runtime.evaluateWithShadowRoots(pageId, functionSource);
-          if (controller.signal.aborted) throw controller.signal.reason;
-          return result;
-        },
-        act: async (instruction, operationOptions) => {
-          const { page: operationPage, ...clientOptions } = StagehandClientActOptionsSchema.parse(
-            operationOptions ?? {},
-          );
-          const targetPage = await resolveOperationPage(operationPage);
-          const protocolOptions = serializeClientLocatorOptions(
-            "act",
-            targetPage.pageId,
-            clientOptions,
-          );
-          return await client.send(StagehandMethods.stagehandAct, {
-            pageId: targetPage.pageId,
-            instruction,
-            ...(operationOptions === undefined ? {} : { options: protocolOptions }),
-          });
-        },
-        observe: async (instruction, operationOptions) => {
-          const { page: operationPage, ...clientOptions } =
-            StagehandClientObserveOptionsSchema.parse(operationOptions ?? {});
-          const targetPage = await resolveOperationPage(operationPage);
-          const protocolOptions = serializeClientLocatorOptions(
-            "observe",
-            targetPage.pageId,
-            clientOptions,
-          );
-          return await client.send(StagehandMethods.stagehandObserve, {
-            pageId: targetPage.pageId,
-            ...(instruction === undefined ? {} : { instruction }),
-            ...(operationOptions === undefined ? {} : { options: protocolOptions }),
-          });
-        },
-        extract: async (...args) => {
-          const [instruction, schemaOrOptions, explicitOptions] = args;
-          const optionsOnly =
-            args.length < 3 &&
-            schemaOrOptions !== undefined &&
-            StagehandClientExtractOptionsSchema.safeParse(schemaOrOptions).success;
-          const schema = optionsOnly ? undefined : schemaOrOptions;
-          const clientOptions = optionsOnly
-            ? StagehandClientExtractOptionsSchema.parse(schemaOrOptions)
-            : explicitOptions === undefined
-              ? undefined
-              : StagehandClientExtractOptionsSchema.parse(explicitOptions);
-          const { page: operationPage, ...optionsWithoutPage } = clientOptions ?? {};
-          const targetPage = await resolveOperationPage(operationPage);
-          const protocolOptions =
-            clientOptions === undefined
-              ? undefined
-              : serializeClientLocatorOptions("extract", targetPage.pageId, optionsWithoutPage);
-          return await client.send(StagehandMethods.stagehandExtract, {
-            pageId: targetPage.pageId,
-            instruction,
-            ...(schema === undefined ? {} : { schema: z.json().parse(schema) }),
-            ...(protocolOptions === undefined ? {} : { options: protocolOptions }),
-          });
-        },
-        metrics: async () => await client.send(StagehandMethods.stagehandMetrics, {}),
-      };
-
-      const callbackPromise = Promise.resolve().then(() =>
-        (callback as CallbackBatchFunction)(stagehand, input),
+    try {
+      const execution = executor(
+        { source: params.callbackSource, input, options, signal, bridge },
+        runtimeAttachments,
       );
-      const result = await Promise.race([
-        callbackPromise,
+      return await Promise.race([
+        execution,
         new Promise<never>((_, reject) => {
-          controller.signal.addEventListener("abort", () => reject(controller.signal.reason), {
-            once: true,
-          });
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
         }),
       ]);
-      if (result === undefined) return {};
-      return { value: jsonRoundTrip(result) };
     } finally {
       clearTimeout(timeoutId);
-      if (!controller.signal.aborted) {
-        controller.abort(new Error("Stagehand callback batch has completed"));
-      }
-      // A timeout can end the batch before the facade's own finally block runs.
+      if (!signal.aborted) controller.abort(new Error("Stagehand callback batch has completed"));
       await mouse.releaseHeldButtons();
     }
   }
 
   return { run };
-}
-
-function createCallbackContextFacade(context: BrowserContext): ExperimentalBatchBrowserContext {
-  const facade = Object.create(null) as Record<PropertyKey, unknown>;
-  const descriptors = Object.getOwnPropertyDescriptors(BrowserContext.prototype);
-
-  for (const [property, descriptor] of Object.entries(descriptors)) {
-    if (property === "constructor" || property === "close") continue;
-
-    if (typeof descriptor.value === "function") {
-      const method = descriptor.value as (...args: unknown[]) => unknown;
-      Object.defineProperty(facade, property, {
-        configurable: false,
-        enumerable: descriptor.enumerable,
-        value: (...args: unknown[]) => Reflect.apply(method, context, args),
-        writable: false,
-      });
-      continue;
-    }
-
-    if (descriptor.get) {
-      // oxlint-disable-next-line typescript/unbound-method
-      const getter = descriptor.get;
-      Object.defineProperty(facade, property, {
-        configurable: false,
-        enumerable: descriptor.enumerable,
-        get: () => Reflect.apply(getter, context, []),
-      });
-    }
-  }
-
-  return Object.freeze(facade) as ExperimentalBatchBrowserContext;
-}
-
-function jsonRoundTrip(value: unknown): z.output<ReturnType<typeof z.json>> {
-  let serialized: string | undefined;
-  try {
-    serialized = JSON.stringify(value);
-  } catch (error) {
-    throw new TypeError("Stagehand callback batch result must be JSON-serializable", {
-      cause: error,
-    });
-  }
-  if (serialized === undefined) {
-    throw new TypeError("Stagehand callback batch result must be JSON-serializable");
-  }
-  return z.json().parse(JSON.parse(serialized));
 }

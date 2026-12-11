@@ -297,6 +297,12 @@ describe("terminal prompt action dispatch", () => {
       message: "No element matched the prompt: the decision model gave a match probability of 0.49",
     },
     {
+      status: "no_match with a refused target",
+      answers: { target: { type: "refusal" }, match: { type: "boolean", probability: 0.49 } },
+      error: "PromptLocatorNoMatchError",
+      message: "No element matched the prompt: the decision model gave a match probability of 0.49",
+    },
+    {
       status: "target refused",
       answers: { target: { type: "refusal" }, match: { type: "boolean", probability: 1 } },
       error: "PromptLocatorRefusedError",

@@ -355,7 +355,7 @@ describe("prompt target resolution", () => {
       answers: { target: { type: "refusal" }, match: { type: "boolean", probability: 1 } },
     },
     {
-      answers: { target: { type: "refusal" }, match: { type: "boolean", probability: 0 } },
+      answers: { target: { type: "refusal" }, match: { type: "boolean", probability: 0.5 } },
     },
     {
       answers: { target: { type: "choice", choice: "first" }, match: { type: "refusal" } },
@@ -363,11 +363,27 @@ describe("prompt target resolution", () => {
     {
       answers: { target: { type: "refusal" }, match: { type: "refusal" } },
     },
-  ])("treats either refused question as refusal: $answers", async ({ answers }) => {
+  ])("treats a refusal without a low match as refusal: $answers", async ({ answers }) => {
     const decision = { answers, diagnostics: { reason: "provider refusal" } };
     choose.mockResolvedValue(decision);
     expect(await resolver.resolve(request, progress)).toEqual({ status: "refused", decision });
   });
+
+  it.each([0, 0.4999])(
+    "reports no match when the target is refused & the match probability is %s",
+    async (probability) => {
+      const decision: DecisionRequestResult = {
+        answers: { target: { type: "refusal" }, match: { type: "boolean", probability } },
+      };
+      choose.mockResolvedValue(decision);
+      expect(await resolver.resolve(request, progress)).toEqual({
+        status: "no_match",
+        reason: "below_match_threshold",
+        matchProbability: probability,
+        decision,
+      });
+    },
+  );
 
   it("treats zero as an ordinary candidate ID without adding a synthetic choice", async () => {
     const target = candidates.targetsById.get("first")!;
