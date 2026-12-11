@@ -11,10 +11,6 @@ import {
 } from "./helpers/fake-browserbase-server.js";
 import { runCli } from "./helpers/run-cli.js";
 
-// Integration coverage: these exercise the built CLI end-to-end (real
-// command_not_found hook, real telemetry transport against a dummy server),
-// as opposed to the pure-function unit tests in cli-command-not-found.test.ts.
-
 const cleanupPaths: string[] = [];
 
 afterEach(async () => {
@@ -44,6 +40,47 @@ describe("command_not_found hook (built CLI)", () => {
       '"browse frobnicate" is not a browse command. Run browse --help for all commands.',
     );
     expect(result.stderr).not.toContain("Did you mean");
+  });
+
+  it.each([
+    [["screenshot", "shot.png"], "browse screenshot", "shot.png"],
+    [["tab", "list", "all"], "browse tab list", "all"],
+    [["cloud", "contexts:list", "name:one"], "browse cloud contexts list", "name:one"],
+  ])("reports the stray argument in %j", async (argv, command, argument) => {
+    const result = await runCli(argv);
+
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain(
+      `"${command}" takes no positional arguments. Run ${command} --help for usage.`,
+    );
+    expect(result.stderr).toContain(`Unexpected argument: ${argument}`);
+    expect(result.stderr).not.toContain("is not a browse command");
+  });
+
+  it("lists every stray argument after a command that takes none", async () => {
+    const result = await runCli(["screenshot", "a", "b"]);
+
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("Unexpected arguments: a, b");
+  });
+
+  it.each([{ argv: ["tab:list:all"] }, { argv: ["tab", "list:all"] }])(
+    "preserves the unknown command error for $argv",
+    async ({ argv }) => {
+      const result = await runCli(argv);
+
+      expect(result.exitCode).toBe(2);
+      expect(result.stderr).toContain("command tab:list:all not found");
+      expect(result.stderr).not.toContain("Unexpected argument");
+    },
+  );
+
+  it("keeps the not-found error for a command that takes arguments", async () => {
+    const result = await runCli(["get:title"]);
+
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("command get:title not found");
+    expect(result.stderr).not.toContain("takes no positional arguments");
   });
 
   it("emits cli.command_not_found telemetry before the process exits", async () => {

@@ -115,10 +115,18 @@ describe("typed page events", () => {
     },
     required: ["queryText"],
   };
+  const outputSchema = {
+    type: "object",
+    properties: {
+      resultCount: { type: "number" },
+      nested_output: { properties: { pageURL: { type: "string" } } },
+    },
+  };
   const descriptor = {
     ...identity,
     description: "Search the page",
     inputSchema,
+    outputSchema,
     annotations: { readOnly: true, untrustedContent: true },
     backendNodeId: 42,
   };
@@ -155,7 +163,9 @@ describe("typed page events", () => {
       expect(PageEventNotificationSchema.safeParse(invalid).success).toBe(false);
     }
     for (const event of ["toolsadded", "toolsremoved"]) {
-      expect(PageEventNotificationSchema.parse({ ...routing, event, tools: [] }).tools).toEqual([]);
+      const parsed = PageEventNotificationSchema.parse({ ...routing, event, tools: [] });
+      if (parsed.event === "response") throw new Error("Expected a tool event");
+      expect(parsed.tools).toEqual([]);
     }
   });
 
@@ -176,6 +186,7 @@ describe("typed page events", () => {
           frame_id: identity.frameId,
           description: descriptor.description,
           input_schema: inputSchema,
+          output_schema: outputSchema,
           annotations: { read_only: true, untrusted_content: true },
           backend_node_id: 42,
         },
@@ -202,4 +213,32 @@ describe("typed page events", () => {
       ),
     ).toStrictEqual(removed);
   });
+});
+
+it("roundtrips response notifications without rewriting HTTP header names", () => {
+  const event = {
+    event: "response" as const,
+    subscriptionId: "s",
+    pageId: "p",
+    sessionId: "child",
+    targetId: "child",
+    response: {
+      responseId: "r",
+      url: "https://example.test/api",
+      status: 200,
+      statusText: "OK",
+      headers: { "X-Request-ID": "abc", customHeader: "preserved" },
+      fromServiceWorker: false,
+    },
+  };
+  expect(PageSubscriptionEventNameSchema.parse("response")).toBe("response");
+  const wire = encodeWireValue(event, StagehandNotifications.pageEvent.paramsWire);
+  expect(
+    wireSchema(PageEventNotificationSchema, StagehandNotifications.pageEvent.paramsWire).parse(
+      wire,
+    ),
+  ).toEqual(event);
+  expect(() =>
+    PageEventNotificationSchema.parse({ ...event, response: { status: 200 } }),
+  ).toThrow();
 });

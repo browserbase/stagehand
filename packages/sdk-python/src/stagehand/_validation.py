@@ -1,6 +1,6 @@
 import re
 from collections.abc import Mapping
-from typing import Annotated, cast
+from typing import Annotated, Self, cast
 from urllib.parse import urlparse
 
 from pydantic import (
@@ -8,10 +8,13 @@ from pydantic import (
     AnyUrl,
     BaseModel,
     ConfigDict,
+    Field,
+    StrictStr,
     TypeAdapter,
     ValidationError,
     ValidatorFunctionWrapHandler,
     WrapValidator,
+    field_validator,
     model_validator,
 )
 from typing_extensions import override
@@ -25,6 +28,7 @@ def _validate_url(value: str) -> str:
 
 
 WireUrl = Annotated[str, AfterValidator(_validate_url)]
+DecisionDescription = Annotated[StrictStr, Field(min_length=1)] | None
 
 # RFC 9110 field names are tokens. Restrict values to ASCII so HTTP discovery
 # and WebSocket handshakes encode them identically; allow only internal whitespace.
@@ -94,11 +98,136 @@ class WireModel(BaseModel):
     @override
     def model_post_init(self, context: object, /) -> None:
         super().model_post_init(context)
-        # Protocol defaults must survive `model_dump(exclude_unset=True)` at the wire boundary.
         for name, field in type(self).model_fields.items():
             value = getattr(self, name)
             if name not in self.model_fields_set and not field.is_required() and value is not None:
                 self.model_fields_set.add(name)
+
+
+class PromptLocatorQueryValidation(WireModel):
+    @field_validator("prefix", mode="before", check_fields=False)
+    @classmethod
+    def reject_null_prefix(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Prompt prefix must be omitted rather than null")
+        return value
+
+
+class DecisionOptionsValidation(WireModel):
+    @field_validator(
+        "description",
+        "remaining_timeout_ms",
+        "usage",
+        "diagnostics",
+        "input_tokens",
+        "output_tokens",
+        "total_tokens",
+        "reasoning_tokens",
+        "cached_input_tokens",
+        "metadata",
+        "operation",
+        "probabilities",
+        "confidence",
+        "limits",
+        "max_choices",
+        "max_questions",
+        mode="before",
+        check_fields=False,
+    )
+    @classmethod
+    def reject_null_options(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Decision options must be omitted rather than null")
+        return value
+
+
+class RoleSelectorQueryValidation(WireModel):
+    @field_validator(
+        "name",
+        "exact",
+        "checked",
+        "pressed",
+        "selected",
+        "expanded",
+        "disabled",
+        "level",
+        mode="before",
+        check_fields=False,
+    )
+    @classmethod
+    def reject_null_options(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("role query options cannot be null")
+        return value
+
+    @model_validator(mode="after")
+    def validate_role_options(self) -> Self:
+        query = self.model_dump(mode="json", exclude_unset=True)
+        role = query["value"]
+        support = {
+            "checked": {
+                "checkbox",
+                "menuitemcheckbox",
+                "menuitemradio",
+                "option",
+                "radio",
+                "switch",
+                "treeitem",
+            },
+            "pressed": {"button"},
+            "selected": {
+                "columnheader",
+                "gridcell",
+                "option",
+                "row",
+                "rowheader",
+                "tab",
+                "treeitem",
+            },
+            "expanded": {
+                "application",
+                "button",
+                "checkbox",
+                "columnheader",
+                "combobox",
+                "gridcell",
+                "link",
+                "listbox",
+                "menuitem",
+                "menuitemcheckbox",
+                "menuitemradio",
+                "row",
+                "rowheader",
+                "switch",
+                "tab",
+                "treeitem",
+            },
+            "level": {"heading", "listitem", "row", "treeitem"},
+        }
+        for option, roles in support.items():
+            if query.get(option) is not None and role not in roles:
+                raise ValueError(f"{option} is not supported for role {role}")
+        if query.get("checked") == "mixed" and role in {"radio", "menuitemradio", "switch"}:
+            raise ValueError(f"Mixed checked state is not supported for role {role}")
+        return self
+
+
+class LocatorFilterStepValidation(WireModel):
+    @field_validator("has_text", "has_not_text", mode="before", check_fields=False)
+    @classmethod
+    def reject_null_filters(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("text filters cannot be null")
+        return value
+
+
+class LocatorChainValidation(WireModel):
+    @field_validator("steps", mode="after", check_fields=False)
+    @classmethod
+    def require_leading_query(cls, steps: list[BaseModel]) -> list[BaseModel]:
+        if steps and steps[0].model_dump().get("type") != "query":
+            raise ValueError("locator chains must start with a query")
+        return steps
 
 
 class PageScreenshotOptionsValidation(WireModel):

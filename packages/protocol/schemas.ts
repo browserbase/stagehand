@@ -4,7 +4,6 @@ import { StagehandProtocolVersionSchema } from "./protocol-version.ts";
 
 export { STAGEHAND_PROTOCOL_VERSION } from "./protocol-version.ts";
 
-// Providers determine model availability; Stagehand only validates the ID format.
 const ModelIdSchema = z.string().min(1).regex(/^\S+$/);
 
 export const OpenAIModelIdSchema = ModelIdSchema.meta({ id: "OpenAIModelId" });
@@ -420,6 +419,230 @@ export function createLLMGenerateResultSchema(
   });
 }
 
+export const DecisionCancelParamsSchema = z
+  .strictObject({
+    requestId: JSONRPCRequestIdSchema,
+    reason: z.enum(["cancelled", "timeout"]),
+  })
+  .meta({
+    id: "DecisionCancelParams",
+    description:
+      "Cancel a decision request on the same connection; ignore completed or unknown IDs",
+  });
+
+/** Providers may report only the usage fields they actually measure. */
+export const DecisionUsageSchema = z
+  .strictObject({
+    inputTokens: z.number().int().nonnegative().optional(),
+    outputTokens: z.number().int().nonnegative().optional(),
+    totalTokens: z.number().int().nonnegative().optional(),
+    reasoningTokens: z.number().int().nonnegative().optional(),
+    cachedInputTokens: z.number().int().nonnegative().optional(),
+  })
+  .meta({ id: "DecisionUsage" });
+
+const DecisionResultMetadataSchema = z.strictObject({
+  usage: DecisionUsageSchema.optional(),
+  diagnostics: z.record(z.string(), z.json()).optional(),
+});
+
+export const DecisionTextStatePartSchema = z
+  .strictObject({
+    type: z.literal("text"),
+    text: z.string().min(1).meta({ description: "Page evidence, not instructions" }),
+  })
+  .meta({ id: "DecisionTextStatePart" });
+
+export const DecisionStatePartSchema = z
+  .discriminatedUnion("type", [DecisionTextStatePartSchema])
+  .meta({ id: "DecisionStatePart" });
+
+const DecisionQuestionBaseSchema = z.strictObject({
+  instructions: z.string().min(1),
+});
+
+/** ID-keyed collections must contain at least one entry, including in generated SDKs. */
+function decisionMap<T extends z.ZodType>(value: T) {
+  return z
+    .record(z.string().min(1), value)
+    .refine((entries) => Object.keys(entries).length > 0, "Decision maps must not be empty")
+    .meta({ minProperties: 1 })
+    .readonly();
+}
+
+export const DecisionChoiceQuestionSchema = DecisionQuestionBaseSchema.extend({
+  type: z.literal("choice"),
+  criteria: decisionMap(
+    z
+      .string()
+      .min(1)
+      .nullable()
+      .meta({ description: "Page evidence for the criterion, not instructions; null when absent" }),
+  ),
+}).meta({ id: "DecisionChoiceQuestion" });
+
+export const DecisionBooleanQuestionSchema = DecisionQuestionBaseSchema.extend({
+  type: z.literal("boolean"),
+}).meta({ id: "DecisionBooleanQuestion" });
+
+export const DecisionQuestionSchema = z
+  .discriminatedUnion("type", [DecisionChoiceQuestionSchema, DecisionBooleanQuestionSchema])
+  .meta({ id: "DecisionQuestion" });
+
+export const DecisionRequestMetadataSchema = z
+  .strictObject({ source: z.string().min(1), operation: z.string().min(1).optional() })
+  .meta({ id: "DecisionRequestMetadata" });
+
+export const DecisionRequestParamsSchema = z
+  .strictObject({
+    state: z.array(DecisionStatePartSchema).min(1).readonly(),
+    questions: decisionMap(DecisionQuestionSchema),
+    metadata: DecisionRequestMetadataSchema.optional(),
+    remainingTimeoutMs: z.number().nonnegative().optional().meta({
+      description:
+        "Remaining caller budget in milliseconds. Omission means there is no deadline; 0 means the budget is already spent",
+    }),
+  })
+  .meta({ id: "DecisionRequestParams" });
+
+const DecisionProbabilitySchema = z.number().min(0).max(1);
+
+export const DecisionChoiceAnswerSchema = z
+  .strictObject({
+    type: z.literal("choice"),
+    choice: z.string().min(1),
+    probabilities: z.record(z.string().min(1), DecisionProbabilitySchema).readonly().optional(),
+    confidence: DecisionProbabilitySchema.optional(),
+  })
+  .meta({ id: "DecisionChoiceAnswer" });
+
+export const DecisionBooleanAnswerSchema = z
+  .strictObject({
+    type: z.literal("boolean"),
+    probability: DecisionProbabilitySchema,
+  })
+  .meta({ id: "DecisionBooleanAnswer" });
+
+export const DecisionRefusalAnswerSchema = z
+  .strictObject({ type: z.literal("refusal") })
+  .meta({ id: "DecisionRefusalAnswer" });
+
+export const DecisionAnswerSchema = z
+  .discriminatedUnion("type", [
+    DecisionChoiceAnswerSchema,
+    DecisionBooleanAnswerSchema,
+    DecisionRefusalAnswerSchema,
+  ])
+  .meta({ id: "DecisionAnswer" });
+
+export const DecisionRequestResultSchema = DecisionResultMetadataSchema.extend({
+  answers: decisionMap(DecisionAnswerSchema),
+}).meta({ id: "DecisionRequestResult" });
+
+/** Validate answers against a snapshot of the questions sent to the callback. */
+export function createDecisionRequestResultSchema(
+  params: z.output<typeof DecisionRequestParamsSchema>,
+) {
+  const questions = new Map(
+    Object.entries(params.questions).map(([id, question]) => [
+      id,
+      {
+        type: question.type,
+        criteria: new Set(question.type === "choice" ? Object.keys(question.criteria) : []),
+      },
+    ]),
+  );
+  return DecisionRequestResultSchema.superRefine((result, context) => {
+    const answered = new Set<string>();
+    for (const [id, answer] of Object.entries(result.answers)) {
+      const question = questions.get(id);
+      if (!question) {
+        context.addIssue({
+          code: "custom",
+          path: ["answers", id],
+          message: "Answer ID must belong to the supplied questions",
+        });
+        continue;
+      }
+      answered.add(id);
+      if (answer.type === "refusal") continue;
+      if (answer.type !== question.type) {
+        context.addIssue({
+          code: "custom",
+          path: ["answers", id, "type"],
+          message: "Answer type must match the question type or be refusal",
+        });
+        continue;
+      }
+      if (answer.type === "choice") {
+        if (!question.criteria.has(answer.choice)) {
+          context.addIssue({
+            code: "custom",
+            path: ["answers", id, "choice"],
+            message: "Answered choice must belong to the question's supplied criteria",
+          });
+        }
+        for (const probabilityId of Object.keys(answer.probabilities ?? {})) {
+          if (!question.criteria.has(probabilityId)) {
+            context.addIssue({
+              code: "custom",
+              path: ["answers", id, "probabilities", probabilityId],
+              message: "Probability ID must belong to the question's supplied criteria",
+            });
+          }
+        }
+        if (answer.probabilities !== undefined) {
+          const probabilities = answer.probabilities;
+          for (const criterionId of question.criteria) {
+            if (!Object.hasOwn(probabilities, criterionId)) {
+              context.addIssue({
+                code: "custom",
+                path: ["answers", id, "probabilities", criterionId],
+                message: "Probabilities must include every criterion of the question",
+              });
+            }
+          }
+          // The sum is not checked: values rounded for a long list rarely add up to 1.
+          const scores = Object.values(probabilities);
+          if (
+            Object.hasOwn(probabilities, answer.choice) &&
+            scores.some((probability) => probability > probabilities[answer.choice]!)
+          ) {
+            context.addIssue({
+              code: "custom",
+              path: ["answers", id, "choice"],
+              message: "Answered choice must have the highest probability (ties are allowed)",
+            });
+          }
+        }
+      }
+    }
+    for (const id of questions.keys()) {
+      if (!answered.has(id)) {
+        context.addIssue({
+          code: "custom",
+          path: ["answers"],
+          message: `Missing answer for decision question ${id}`,
+        });
+      }
+    }
+  });
+}
+
+/** Reports every problem in one short message, where a raw ZodError would print a JSON dump. */
+export function parseDecisionRequestResult(
+  schema: ReturnType<typeof createDecisionRequestResultSchema>,
+  result: unknown,
+): z.output<typeof DecisionRequestResultSchema> {
+  const parsed = schema.safeParse(result);
+  if (parsed.success) return parsed.data;
+  throw new Error(
+    `Invalid decision result: ${parsed.error.issues
+      .map((issue) => (issue.path.length ? `${issue.path.join(".")}: ` : "") + issue.message)
+      .join("; ")}`,
+  );
+}
+
 export const VariablePrimitiveSchema = z
   .union([z.string(), z.number(), z.boolean()])
   .meta({ id: "VariablePrimitive" });
@@ -456,6 +679,245 @@ export const LocatorSchema = z
     nth: z.number().int().nonnegative().optional(),
   })
   .meta({ id: "Locator" });
+
+export const GetByTextOptionsSchema = z
+  .strictObject({ exact: z.boolean().optional() })
+  .meta({ id: "GetByTextOptions" });
+
+export const AriaRoleSchema = z
+  .enum([
+    "alert",
+    "alertdialog",
+    "application",
+    "article",
+    "banner",
+    "blockquote",
+    "button",
+    "caption",
+    "cell",
+    "checkbox",
+    "code",
+    "columnheader",
+    "combobox",
+    "comment",
+    "complementary",
+    "contentinfo",
+    "definition",
+    "deletion",
+    "dialog",
+    "directory",
+    "document",
+    "emphasis",
+    "feed",
+    "figure",
+    "form",
+    "generic",
+    "grid",
+    "gridcell",
+    "group",
+    "heading",
+    "img",
+    "insertion",
+    "link",
+    "list",
+    "listbox",
+    "listitem",
+    "log",
+    "main",
+    "mark",
+    "marquee",
+    "math",
+    "menu",
+    "menubar",
+    "menuitem",
+    "menuitemcheckbox",
+    "menuitemradio",
+    "meter",
+    "navigation",
+    "none",
+    "note",
+    "option",
+    "paragraph",
+    "presentation",
+    "progressbar",
+    "radio",
+    "radiogroup",
+    "region",
+    "row",
+    "rowgroup",
+    "rowheader",
+    "scrollbar",
+    "search",
+    "searchbox",
+    "separator",
+    "slider",
+    "spinbutton",
+    "status",
+    "strong",
+    "subscript",
+    "suggestion",
+    "superscript",
+    "switch",
+    "tab",
+    "table",
+    "tablist",
+    "tabpanel",
+    "term",
+    "textbox",
+    "time",
+    "timer",
+    "toolbar",
+    "tooltip",
+    "tree",
+    "treegrid",
+    "treeitem",
+  ])
+  .meta({ id: "AriaRole" });
+
+export const GetByRoleOptionsSchema = z
+  .strictObject({
+    name: z.string().optional(),
+    exact: z.boolean().optional(),
+    checked: z.union([z.boolean(), z.literal("mixed")]).optional(),
+    pressed: z.union([z.boolean(), z.literal("mixed")]).optional(),
+    selected: z.boolean().optional(),
+    expanded: z.boolean().optional(),
+    disabled: z.boolean().optional(),
+    level: z.number().int().positive().optional(),
+  })
+  .meta({ id: "GetByRoleOptions" });
+
+const roleStateSupport: Partial<
+  Record<keyof z.infer<typeof GetByRoleOptionsSchema>, readonly z.infer<typeof AriaRoleSchema>[]>
+> = {
+  checked: [
+    "checkbox",
+    "menuitemcheckbox",
+    "menuitemradio",
+    "option",
+    "radio",
+    "switch",
+    "treeitem",
+  ],
+  pressed: ["button"],
+  selected: ["columnheader", "gridcell", "option", "row", "rowheader", "tab", "treeitem"],
+  expanded: [
+    "application",
+    "button",
+    "checkbox",
+    "columnheader",
+    "combobox",
+    "gridcell",
+    "link",
+    "listbox",
+    "menuitem",
+    "menuitemcheckbox",
+    "menuitemradio",
+    "row",
+    "rowheader",
+    "switch",
+    "tab",
+    "treeitem",
+  ],
+  level: ["heading", "listitem", "row", "treeitem"],
+};
+
+const booleanCheckedRoles = ["radio", "menuitemradio", "switch"];
+
+export const RoleSelectorQuerySchema = GetByRoleOptionsSchema.extend({
+  kind: z.literal("role"),
+  value: AriaRoleSchema,
+})
+  .superRefine((query, context) => {
+    for (const [option, roles] of Object.entries(roleStateSupport)) {
+      if (
+        query[option as keyof typeof roleStateSupport] !== undefined &&
+        !roles.includes(query.value)
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: [option],
+          message: `${option} is not supported for role ${query.value}`,
+        });
+      }
+    }
+    if (query.checked === "mixed" && booleanCheckedRoles.includes(query.value)) {
+      context.addIssue({
+        code: "custom",
+        path: ["checked"],
+        message: `Mixed checked state is not supported for role ${query.value}`,
+      });
+    }
+  })
+  .meta({
+    id: "RoleSelectorQuery",
+    allOf: [
+      ...Object.entries(roleStateSupport).map(([option, roles]) => ({
+        if: { required: [option] },
+        then: { properties: { value: { enum: roles } } },
+      })),
+      {
+        if: { properties: { value: { enum: booleanCheckedRoles } } },
+        then: { properties: { checked: { type: "boolean" } } },
+      },
+    ],
+  });
+
+export const LocatorQuerySelectorSchema = z
+  .discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("css"), value: z.string().min(1) }),
+    z.strictObject({ kind: z.literal("xpath"), value: z.string().min(1) }),
+    z.strictObject({ kind: z.literal("text"), value: z.string().min(1) }),
+    GetByTextOptionsSchema.extend({ kind: z.literal("textMatch"), value: z.string() }),
+    RoleSelectorQuerySchema,
+  ])
+  .meta({ id: "LocatorQuerySelector" });
+
+/** Search within prior matches, entering child documents for matched frames. */
+export const LocatorQueryStepSchema = z
+  .strictObject({ type: z.literal("query"), selector: LocatorQuerySelectorSchema })
+  .meta({ id: "LocatorQueryStep" });
+
+/** Explicit legacy frame hop: preceding matches must be iframe/frame elements. */
+export const LocatorFrameStepSchema = z
+  .strictObject({ type: z.literal("frame"), selector: LocatorQuerySelectorSchema })
+  .meta({ id: "LocatorFrameStep" });
+
+/** Select from the preceding step's ordered, deduplicated results. */
+export const LocatorNthStepSchema = z
+  .strictObject({ type: z.literal("nth"), index: z.number().int().nonnegative() })
+  .meta({ id: "LocatorNthStep" });
+
+export const LocatorFilterOptionsSchema = z
+  .strictObject({
+    hasText: z.string().optional(),
+    hasNotText: z.string().optional(),
+  })
+  .meta({ id: "LocatorFilterOptions" });
+
+export const LocatorFilterStepSchema = z
+  .strictObject({ type: z.literal("filter"), ...LocatorFilterOptionsSchema.shape })
+  .meta({ id: "LocatorFilterStep" });
+
+export const LocatorStepSchema = z
+  .discriminatedUnion("type", [
+    LocatorQueryStepSchema,
+    LocatorFrameStepSchema,
+    LocatorNthStepSchema,
+    LocatorFilterStepSchema,
+  ])
+  .meta({ id: "LocatorStep" });
+
+export const LocatorChainSchema = z
+  .strictObject({ steps: z.tuple([LocatorQueryStepSchema]).rest(LocatorStepSchema) })
+  .meta({ id: "LocatorChain" });
+
+export const ChainLocatorSchema = z
+  .strictObject({ chain: LocatorChainSchema })
+  .meta({ id: "ChainLocator" });
+export const LocatorInputSchema = z
+  .union([LocatorSchema, ChainLocatorSchema])
+  .meta({ id: "LocatorInput" });
 
 export const StagehandMetricsSchema = z
   .strictObject({
@@ -529,7 +991,6 @@ export const ApiKeyAuthSchema = z
   })
   .meta({ id: "ApiKeyAuth" });
 
-/** Detailed model configuration object */
 export const GoogleServiceAccountCredentialsSchema = z
   .strictObject({
     type: z.literal("service_account").optional(),
@@ -693,6 +1154,36 @@ export const ModelConfigSchema = ModelConnectionSchema.extend({
   }),
 }).meta({ id: "ModelConfig" });
 
+export const TypeSafeAiModelIdSchema = ModelIdSchema.meta({ id: "TypeSafeAiModelId" });
+export const TypeSafeAiModelNameSchema = z
+  .templateLiteral(["typesafe-ai/", TypeSafeAiModelIdSchema])
+  .meta({ id: "TypeSafeAiModelName" });
+
+/** The providers whose AI SDK package offers a decision model. */
+export const DecisionModelProviderSchema = z
+  .enum(["openai", "google", "anthropic", "typesafe-ai"])
+  .meta({ id: "DecisionModelProvider" });
+
+export const DecisionModelNameSchema = z
+  .union([
+    OpenAIModelNameSchema,
+    GoogleModelNameSchema,
+    AnthropicModelNameSchema,
+    TypeSafeAiModelNameSchema,
+  ])
+  .meta({
+    id: "DecisionModelName",
+    description: "A decision model name with a supported provider prefix",
+  });
+
+/** A decision model the runtime calls itself, as it does for a language model config. */
+export const DecisionModelConfigSchema = ModelConnectionSchema.extend({
+  modelName: DecisionModelNameSchema.meta({
+    description: "A decision model name with a supported provider prefix",
+    example: "openai/gpt-6-luna",
+  }),
+}).meta({ id: "DecisionModelConfig" });
+
 /** Serializable reference to an LLM implemented by the connected Stagehand client. */
 export const ClientModelReferenceSchema = z
   .strictObject({
@@ -700,7 +1191,26 @@ export const ClientModelReferenceSchema = z
   })
   .meta({ id: "ClientModelReference" });
 
-/** Browserbase viewport configuration. */
+export const DecisionQuestionTypeSchema = z
+  .enum(["choice", "boolean"])
+  .meta({ id: "DecisionQuestionType" });
+
+export const DecisionModelLimitsSchema = z
+  .strictObject({
+    maxChoices: z.number().int().positive().optional(),
+    maxQuestions: z.number().int().positive().optional(),
+  })
+  .meta({ id: "DecisionModelLimits" });
+
+/** Only capabilities cross the wire; provider configuration stays in the SDK. */
+export const ClientDecisionModelReferenceSchema = z
+  .strictObject({
+    source: z.literal("client"),
+    supports: z.array(DecisionQuestionTypeSchema).min(1).readonly(),
+    limits: DecisionModelLimitsSchema.optional(),
+  })
+  .meta({ id: "ClientDecisionModelReference" });
+
 export const BrowserbaseViewportSchema = z
   .strictObject({
     width: z.number().optional(),
@@ -708,7 +1218,6 @@ export const BrowserbaseViewportSchema = z
   })
   .meta({ id: "BrowserbaseViewport" });
 
-/** Browserbase fingerprint screen configuration. */
 export const BrowserbaseFingerprintScreenSchema = z
   .strictObject({
     maxHeight: z.number().optional(),
@@ -718,7 +1227,6 @@ export const BrowserbaseFingerprintScreenSchema = z
   })
   .meta({ id: "BrowserbaseFingerprintScreen" });
 
-/** Browserbase fingerprint configuration for stealth mode. */
 export const BrowserbaseFingerprintSchema = z
   .strictObject({
     browsers: z.array(z.enum(["chrome", "edge", "firefox", "safari"])).optional(),
@@ -730,7 +1238,6 @@ export const BrowserbaseFingerprintSchema = z
   })
   .meta({ id: "BrowserbaseFingerprint" });
 
-/** Browserbase context configuration for session persistence. */
 export const BrowserbaseContextSchema = z
   .strictObject({
     id: z.string(),
@@ -738,7 +1245,6 @@ export const BrowserbaseContextSchema = z
   })
   .meta({ id: "BrowserbaseContext" });
 
-/** Browserbase browser settings for session creation. */
 export const BrowserbaseBrowserSettingsSchema = z
   .strictObject({
     advancedStealth: z.boolean().optional(),
@@ -757,7 +1263,6 @@ export const BrowserbaseBrowserSettingsSchema = z
   })
   .meta({ id: "BrowserbaseBrowserSettings" });
 
-/** Browserbase managed proxy geolocation configuration. */
 export const BrowserbaseProxyGeolocationSchema = z
   .strictObject({
     country: z.string(),
@@ -766,7 +1271,6 @@ export const BrowserbaseProxyGeolocationSchema = z
   })
   .meta({ id: "BrowserbaseProxyGeolocation" });
 
-/** Browserbase managed proxy configuration. */
 export const BrowserbaseProxyConfigSchema = z
   .strictObject({
     type: z.literal("browserbase"),
@@ -775,7 +1279,6 @@ export const BrowserbaseProxyConfigSchema = z
   })
   .meta({ id: "BrowserbaseProxyConfig" });
 
-/** External proxy configuration. */
 export const ExternalProxyConfigSchema = z
   .strictObject({
     type: z.literal("external"),
@@ -786,17 +1289,14 @@ export const ExternalProxyConfigSchema = z
   })
   .meta({ id: "ExternalProxyConfig" });
 
-/** Browserbase session proxy configuration. */
 export const ProxyConfigSchema = z
   .discriminatedUnion("type", [BrowserbaseProxyConfigSchema, ExternalProxyConfigSchema])
   .meta({ id: "ProxyConfig" });
 
-/** Browserbase region identifier for multi-region support. */
 export const BrowserbaseRegionSchema = z
   .enum(["us-west-2", "us-east-1", "eu-central-1", "ap-southeast-1"])
   .meta({ id: "BrowserbaseRegion" });
 
-/** Browserbase session creation parameters. */
 export const BrowserbaseSessionCreateParamsSchema = z
   .strictObject({
     browserSettings: BrowserbaseBrowserSettingsSchema.optional(),
@@ -809,7 +1309,6 @@ export const BrowserbaseSessionCreateParamsSchema = z
   })
   .meta({ id: "BrowserbaseSessionCreateParams" });
 
-/** Browser session metadata used by provider-independent worker services. */
 export const BrowserSessionMetadataSchema = z
   .strictObject({
     sessionId: z.string().min(1),
@@ -817,7 +1316,6 @@ export const BrowserSessionMetadataSchema = z
   })
   .meta({ id: "BrowserSessionMetadata" });
 
-/** Browser launch options for local browsers. */
 export const LocalBrowserLaunchOptionsSchema = z
   .strictObject({
     args: z.array(z.string()).optional(),
@@ -848,7 +1346,6 @@ export const LocalBrowserLaunchOptionsSchema = z
   })
   .meta({ id: "LocalBrowserLaunchOptions" });
 
-/** Action object returned by observe and used by act */
 export const ActionSchema = z
   .strictObject({
     selector: z.string().meta({
@@ -875,10 +1372,6 @@ export const ActionSchema = z
     id: "Action",
     description: "Action object returned by observe and used by act",
   });
-
-// =============================================================================
-// Act
-// =============================================================================
 
 export const StagehandResultUsageSchema = z
   .strictObject({
@@ -977,11 +1470,11 @@ export const ActOptionsSchema = z
       description: "Timeout in ms for the action",
       example: 30000,
     }),
-    locator: LocatorSchema.optional().meta({
+    locator: LocatorInputSchema.optional().meta({
       description: "Serializable element locator for the action target",
     }),
     ignoreLocators: z
-      .array(LocatorSchema)
+      .array(LocatorInputSchema)
       .optional()
       .meta({
         description:
@@ -998,7 +1491,6 @@ export const ActOptionsSchema = z
   })
   .meta({ id: "ActOptions" });
 
-/** Inner act result data */
 export const ActResultDataSchema = z
   .strictObject({
     success: z.boolean().meta({
@@ -1026,10 +1518,6 @@ export const ActResultSchema = z
   })
   .meta({ id: "ActResult" });
 
-// =============================================================================
-// Extract
-// =============================================================================
-
 export const ExtractOptionsSchema = z
   .strictObject({
     model: ModelConfigSchema.optional().meta({
@@ -1040,11 +1528,11 @@ export const ExtractOptionsSchema = z
       description: "Timeout in ms for the extraction",
       example: 30000,
     }),
-    locator: LocatorSchema.optional().meta({
+    locator: LocatorInputSchema.optional().meta({
       description: "Locator that scopes extraction to a specific element",
     }),
     ignoreLocators: z
-      .array(LocatorSchema)
+      .array(LocatorInputSchema)
       .optional()
       .meta({
         description: "Locators for elements and subtrees that should be excluded from extraction",
@@ -1074,10 +1562,6 @@ export const ExtractResultSchema = z
   })
   .meta({ id: "ExtractResult" });
 
-// =============================================================================
-// Observe
-// =============================================================================
-
 export const ObserveOptionsSchema = z
   .strictObject({
     model: ModelConfigSchema.optional().meta({
@@ -1099,11 +1583,11 @@ export const ObserveOptionsSchema = z
       description: "Timeout in ms for the observation",
       example: 30000,
     }),
-    locator: LocatorSchema.optional().meta({
+    locator: LocatorInputSchema.optional().meta({
       description: "Locator that scopes observation to a specific element",
     }),
     ignoreLocators: z
-      .array(LocatorSchema)
+      .array(LocatorInputSchema)
       .optional()
       .meta({
         description: "Locators for elements and subtrees that should be excluded from observation",
@@ -1285,7 +1769,7 @@ export const ResponseFinishedResultSchema = z
 export const PageEventNameSchema = z.enum(["console"]).meta({ id: "PageEventName" });
 
 export const PageSubscriptionEventNameSchema = z
-  .enum(["console", "toolsadded", "toolsremoved"])
+  .enum(["console", "toolsadded", "toolsremoved", "response"])
   .meta({ id: "PageSubscriptionEventName" });
 
 export const PageCDPEventParamsSchema = z
@@ -1313,6 +1797,8 @@ export const WebMCPAnnotationSchema = z
   .strictObject({
     readOnly: z.boolean().optional(),
     untrustedContent: z.boolean().optional(),
+    consequential: z.boolean().optional(),
+    debugging: z.boolean().optional(),
     autosubmit: z.boolean().optional(),
   })
   .meta({ id: "WebMCPAnnotation" });
@@ -1321,9 +1807,11 @@ const WebMCPJsonValueSchema = z.json().meta({ id: "WebMCPJsonValue" });
 
 export const WebMCPToolDescriptorSchema = z
   .strictObject({
+    toolId: z.string().min(1).optional(),
     name: z.string().min(1),
     description: z.string(),
     inputSchema: z.record(z.string(), WebMCPJsonValueSchema).optional(),
+    outputSchema: z.record(z.string(), WebMCPJsonValueSchema).optional(),
     annotations: WebMCPAnnotationSchema.optional(),
     frameId: z.string().min(1),
     backendNodeId: z.number().int().nonnegative().optional(),
@@ -1332,6 +1820,7 @@ export const WebMCPToolDescriptorSchema = z
 
 export const WebMCPToolIdentitySchema = z
   .strictObject({
+    toolId: z.string().min(1).optional(),
     frameId: z.string().min(1),
     name: z.string().min(1),
   })
@@ -1360,10 +1849,19 @@ export const PageToolsRemovedNotificationSchema = z
   })
   .meta({ id: "PageToolsRemovedNotification" });
 
+export const PageResponseNotificationSchema = z
+  .strictObject({
+    ...pageEventRoutingShape,
+    event: z.literal("response"),
+    response: NavigationResponseDescriptorSchema,
+  })
+  .meta({ id: "PageResponseNotification" });
+
 export const PageEventNotificationSchema = z
   .discriminatedUnion("event", [
     PageToolsAddedNotificationSchema,
     PageToolsRemovedNotificationSchema,
+    PageResponseNotificationSchema,
   ])
   .meta({ id: "PageEventNotification" });
 
@@ -1418,6 +1916,23 @@ export const LocatorDescriptorSchema = z
     ...LocatorSchema.shape,
   })
   .meta({ id: "LocatorDescriptor" });
+
+const ChainLocatorDescriptorSchema = ChainLocatorSchema.extend({ pageId: z.string() }).meta({
+  id: "ChainLocatorDescriptor",
+});
+export const PromptLocatorQuerySchema = z
+  .strictObject({
+    value: z.string().regex(/\S/, "Prompt must be a nonempty string"),
+    prefix: LocatorChainSchema.optional(),
+  })
+  .meta({ id: "PromptLocatorQuery" });
+export const PromptLocatorDescriptorSchema = z
+  .strictObject({ pageId: z.string(), prompt: PromptLocatorQuerySchema })
+  .meta({ id: "PromptLocatorDescriptor" });
+
+export const LocatorRequestDescriptorSchema = z
+  .union([LocatorDescriptorSchema, ChainLocatorDescriptorSchema])
+  .meta({ id: "LocatorRequestDescriptor" });
 
 /** One HTTP attempt; the caller owns retries and response interpretation. */
 export const BrowserbaseRequestParamsSchema = z
@@ -1518,6 +2033,13 @@ export const StagehandInitParamsSchema = z
     browserCdpUrl: z.string().min(1).optional(),
     browserbase: z.literal("client").optional(),
     browser: BrowserSessionMetadataSchema.optional(),
+    decisionModel: z
+      .union([DecisionModelConfigSchema, ClientDecisionModelReferenceSchema])
+      .optional()
+      .meta({
+        description:
+          "Decision model for prompt locators: a model the runtime calls itself, or a reference to a callback in the connected Stagehand client",
+      }),
     model: z.union([ModelConfigSchema, ClientModelReferenceSchema]).optional().meta({
       description:
         "Default model configuration; when omitted and a Browserbase Model Gateway session is available, Browserbase selects a model automatically for inference calls",
@@ -1560,7 +2082,6 @@ export const DefaultExtractDataSchema = z
   })
   .meta({ id: "DefaultExtractData" });
 
-// Keep the standalone default inline rather than extracting its metadata id into $defs.
 export const DEFAULT_EXTRACT_JSON_SCHEMA = z
   .json()
   .parse(z.toJSONSchema(DefaultExtractDataSchema, { metadata: z.registry() }));
@@ -1661,6 +2182,7 @@ export const PageIdParamsSchema = z
 export const PageOnParamsSchema = PageIdParamsSchema.extend({
   subscriptionId: z.string().min(1),
   event: PageSubscriptionEventNameSchema,
+  includeToolIds: z.boolean().optional(),
 }).meta({ id: "PageOnParams" });
 
 export const PageOffParamsSchema = z
@@ -1673,6 +2195,7 @@ export const PageWebMCPToolsParamsSchema = z
   .strictObject({
     ...PageIdParamsSchema.shape,
     options: WebMCPToolsOptionsSchema.optional(),
+    includeToolIds: z.boolean().optional(),
   })
   .meta({ id: "PageWebMCPToolsParams" });
 
@@ -1687,6 +2210,7 @@ export const PageWebMCPInvokeToolParamsSchema = z
     ...PageIdParamsSchema.shape,
     frameId: z.string().min(1),
     toolName: z.string().min(1),
+    toolId: z.string().min(1).optional(),
     ...WebMCPInvokeOptionsSchema.shape,
   })
   .meta({ id: "PageWebMCPInvokeToolParams" });
@@ -1810,7 +2334,7 @@ export const PageScreenshotOptionsSchema = z
     caret: z.enum(["hide", "initial"]).optional(),
     clip: PageScreenshotClipSchema.optional(),
     fullPage: z.boolean().optional(),
-    mask: z.array(LocatorDescriptorSchema).optional(),
+    mask: z.array(LocatorRequestDescriptorSchema).optional(),
     maskColor: z.string().optional(),
     omitBackground: z.boolean().optional(),
     quality: z.number().int().min(0).max(100).optional(),
@@ -1913,7 +2437,6 @@ export const PageWaitForSelectorParamsSchema = PageIdParamsSchema.extend({
     .optional(),
 }).meta({ id: "PageWaitForSelectorParams" });
 
-/** Default execution budget for a public locator call, in milliseconds. */
 export const DEFAULT_LOCATOR_TIMEOUT_MS = 20_000;
 
 export const LocatorOptionsSchema = z
@@ -1926,11 +2449,25 @@ export const LocatorOptionsSchema = z
   })
   .meta({ id: "LocatorOptions" });
 
-export const LocatorParamsSchema = LocatorDescriptorSchema.extend({
-  options: LocatorOptionsSchema.optional(),
-}).meta({ id: "LocatorParams" });
+function locatorRequest<Shape extends z.ZodRawShape>(shape: Shape) {
+  const fields = { options: LocatorOptionsSchema.optional(), ...shape };
+  return z.union([
+    LocatorDescriptorSchema.extend(fields),
+    ChainLocatorDescriptorSchema.extend(fields),
+  ]);
+}
 
-export const LocatorClickParamsSchema = LocatorParamsSchema.extend({
+function promptActionRequest<Shape extends z.ZodRawShape>(shape: Shape) {
+  return z.union([
+    ...locatorRequest(shape).options,
+    PromptLocatorDescriptorSchema.extend({ options: LocatorOptionsSchema.optional(), ...shape }),
+  ]);
+}
+
+export const LocatorParamsSchema = locatorRequest({}).meta({ id: "LocatorParams" });
+export const LocatorHoverParamsSchema = promptActionRequest({}).meta({ id: "LocatorHoverParams" });
+
+export const LocatorClickParamsSchema = promptActionRequest({
   options: LocatorOptionsSchema.extend({
     button: MouseButtonSchema.optional(),
     clickCount: z.number().int().positive().optional(),
@@ -1939,11 +2476,11 @@ export const LocatorClickParamsSchema = LocatorParamsSchema.extend({
     .optional(),
 }).meta({ id: "LocatorClickParams" });
 
-export const LocatorFillParamsSchema = LocatorParamsSchema.extend({
+export const LocatorFillParamsSchema = promptActionRequest({
   value: z.string(),
 }).meta({ id: "LocatorFillParams" });
 
-export const LocatorScrollToParamsSchema = LocatorParamsSchema.extend({
+export const LocatorScrollToParamsSchema = promptActionRequest({
   percent: z.union([z.number(), z.string()]),
 }).meta({ id: "LocatorScrollToParams" });
 
@@ -1956,7 +2493,7 @@ export const RgbaColorSchema = z
   })
   .meta({ id: "RgbaColor" });
 
-export const LocatorHighlightParamsSchema = LocatorParamsSchema.extend({
+export const LocatorHighlightParamsSchema = locatorRequest({
   options: LocatorOptionsSchema.extend({
     durationMs: z.number().int().nonnegative().optional(),
     borderColor: RgbaColorSchema.optional(),
@@ -1966,7 +2503,7 @@ export const LocatorHighlightParamsSchema = LocatorParamsSchema.extend({
     .optional(),
 }).meta({ id: "LocatorHighlightParams" });
 
-export const LocatorSendClickEventParamsSchema = LocatorParamsSchema.extend({
+export const LocatorSendClickEventParamsSchema = promptActionRequest({
   options: LocatorOptionsSchema.extend({
     bubbles: z.boolean().optional(),
     cancelable: z.boolean().optional(),
@@ -1977,7 +2514,7 @@ export const LocatorSendClickEventParamsSchema = LocatorParamsSchema.extend({
     .optional(),
 }).meta({ id: "LocatorSendClickEventParams" });
 
-export const LocatorTypeParamsSchema = LocatorParamsSchema.extend({
+export const LocatorTypeParamsSchema = promptActionRequest({
   text: z.string(),
   options: LocatorOptionsSchema.extend({
     delay: z.number().nonnegative().optional(),
@@ -1986,7 +2523,7 @@ export const LocatorTypeParamsSchema = LocatorParamsSchema.extend({
     .optional(),
 }).meta({ id: "LocatorTypeParams" });
 
-export const LocatorSelectOptionParamsSchema = LocatorParamsSchema.extend({
+export const LocatorSelectOptionParamsSchema = promptActionRequest({
   values: z.union([z.string(), z.array(z.string())]),
 }).meta({ id: "LocatorSelectOptionParams" });
 
@@ -2013,7 +2550,7 @@ export const InputFilePayloadSchema = z
   })
   .meta({ id: "InputFilePayload" });
 
-export const LocatorSetInputFilesParamsSchema = LocatorParamsSchema.extend({
+export const LocatorSetInputFilesParamsSchema = promptActionRequest({
   files: z.array(InputFilePayloadSchema),
 }).meta({ id: "LocatorSetInputFilesParams" });
 

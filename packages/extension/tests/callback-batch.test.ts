@@ -3,8 +3,20 @@ import type {
   CallbackBatchOptions,
   StagehandRpcRequest,
 } from "@browserbasehq/stagehand-protocol/types";
-import { createCallbackBatchController, type CallbackBatchFunction } from "../callbackBatch.js";
+import { assertBridgeAllows } from "../bridgePolicy.js";
+import {
+  createCallbackBatchController,
+  type CallbackBatchExecutor,
+  type CallbackBatchFunction,
+} from "../callbackBatch.js";
+import { inProcessCallbackExecutor } from "./helpers/inProcessCallbackExecutor.js";
 import type { HandlerContext, RPCRouter } from "../rpcRouter.js";
+
+// Wraps the real policy check so tests can see which method a bridge call was gated on.
+vi.mock("../bridgePolicy.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../bridgePolicy.js")>();
+  return { ...actual, assertBridgeAllows: vi.fn(actual.assertBridgeAllows) };
+});
 
 const traceparent = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01";
 const zeroMetadata = {
@@ -24,7 +36,7 @@ async function runCallbackBatch(
   input: unknown,
   options: CallbackBatchOptions,
 ) {
-  return await createCallbackBatchController(router).run(
+  return await createCallbackBatchController(router, inProcessCallbackExecutor).run(
     {
       callbackSource: Function.prototype.toString.call(callback),
       input: input as never,
@@ -38,14 +50,217 @@ async function runCallbackBatch(
 }
 
 describe("callback batch runner", () => {
-  it("rejects a registered request without its runtime callback attachment", async () => {
+  it.each(["upload", "page script", "context script", "screenshot", "pdf"] as const)(
+    "rejects filesystem paths for %s inside a callback even when hosted in Node",
+    async (operation) => {
+      const router = {
+        handle: vi.fn(async (request: StagehandRpcRequest) => {
+          if (request.method === "context.active_page")
+            return { pageId: "page-1", url: "about:blank" };
+          if (request.method === "page.screenshot" || request.method === "page.pdf")
+            return { data: "aGVsbG8=" };
+          throw new Error(`Unexpected method: ${request.method}`);
+        }),
+      } as unknown as RPCRouter;
+      await expect(
+        runCallbackBatch(
+          router,
+          async ({ page, context }) => {
+            switch (operation) {
+              case "upload":
+                return page.locator("input").nth(1).setInputFiles("example.txt");
+              case "page script":
+                return page.addInitScript({ path: "init.js" });
+              case "context script":
+                return context.addInitScript({ path: "init.js" });
+              case "screenshot":
+                return page.screenshot({ path: "capture.png" });
+              case "pdf":
+                return page.pdf({ path: "capture.pdf" });
+            }
+          },
+          null,
+          { timeout: 1_000 },
+        ),
+      ).rejects.toThrow("only supported in Node.js");
+    },
+  );
+
+  it("supports in-memory files, scripts, and captures through the batch browser adapter", async () => {
+    const requests: StagehandRpcRequest[] = [];
+    const router = {
+      handle: vi.fn(async (request: StagehandRpcRequest) => {
+        requests.push(request);
+        if (request.method === "context.active_page")
+          return { pageId: "page-1", url: "about:blank" };
+        if (request.method === "context.pages") return [{ pageId: "page-2", url: "about:blank" }];
+        if (request.method === "locator.set_input_files") return { set: true };
+        if (
+          request.method === "page.add_init_script" ||
+          request.method === "context.add_init_script"
+        )
+          return { ok: true };
+        if (request.method === "page.screenshot" || request.method === "page.pdf")
+          return { data: "aGVsbG8=" };
+        throw new Error(`Unexpected method: ${request.method}`);
+      }),
+    } as unknown as RPCRouter;
+    const result = await runCallbackBatch(
+      router,
+      async ({ context }) => {
+        const page = (await context.pages())[0]!;
+        await page
+          .locator("input")
+          .nth(1)
+          .setInputFiles([
+            { name: "bytes.bin", buffer: new Uint8Array([0, 127, 255]) },
+            { name: "hello.txt", buffer: "hello" },
+          ]);
+        await page.addInitScript({ content: "globalThis.ready = true" });
+        await context.addInitScript({ content: "globalThis.ready = true" });
+        return {
+          screenshot: Array.from(await page.screenshot()),
+          pdf: Array.from(await page.pdf()),
+        };
+      },
+      null,
+      { timeout: 1_000 },
+    );
+    expect(result).toEqual({
+      value: { screenshot: [104, 101, 108, 108, 111], pdf: [104, 101, 108, 108, 111] },
+    });
+    expect(
+      requests.find((request) => request.method === "locator.set_input_files")?.params,
+    ).toEqual({
+      pageId: "page-2",
+      selector: "input",
+      nth: 1,
+      files: [
+        { name: "bytes.bin", data: "AH//" },
+        { name: "hello.txt", data: "aGVsbG8=" },
+      ],
+    });
+  });
+
+  it("rejects callback batches when no isolated run host is set up", async () => {
     const router = {} as RPCRouter;
     await expect(
       createCallbackBatchController(router).run(
-        {
-          callbackSource: "async () => undefined",
-          options: { timeout: 1_000 },
-        },
+        { callbackSource: "async () => undefined", options: { timeout: 1_000 } },
+        { runtimeAttachments: { callback: async () => undefined } } as HandlerContext,
+      ),
+    ).rejects.toThrow("no isolated run host");
+  });
+
+  it("hands the executor the callback source, input and options", async () => {
+    const router = {} as RPCRouter;
+    const executor = vi.fn<CallbackBatchExecutor>(async () => ({ value: "done" }));
+    await expect(
+      createCallbackBatchController(router, executor).run(
+        { callbackSource: "async () => 1", input: { a: 1 }, options: { timeout: 1_000 } },
+        {} as HandlerContext,
+      ),
+    ).resolves.toEqual({ value: "done" });
+    expect(executor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: "async () => 1",
+        input: { a: 1 },
+        options: { timeout: 1_000 },
+      }),
+      undefined,
+    );
+  });
+
+  it.each([
+    "stagehand.callback_batch",
+    "stagehand.init",
+    "stagehand.close",
+    "browserbase.request",
+    "llm.generate",
+    "decision.request",
+    "page.on",
+    "page.off",
+    "page.event",
+    "not.a_method",
+  ])("does not let a batch call %s through its bridge", async (method) => {
+    const handle = vi.fn();
+    const router = { handle } as unknown as RPCRouter;
+    const executor: CallbackBatchExecutor = async ({ bridge }) => {
+      await bridge.request({ jsonrpc: "2.0", id: 1, method, params: {} });
+      return {};
+    };
+    await expect(
+      createCallbackBatchController(router, executor).run(
+        { callbackSource: "async () => 1", options: { timeout: 1_000 } },
+        {} as HandlerContext,
+      ),
+    ).rejects.toThrow("not available inside callback batches");
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it("routes allowed methods through the bridge", async () => {
+    const handle = vi.fn(async () => ({ pageId: "page-1", url: "about:blank" }));
+    const router = { handle } as unknown as RPCRouter;
+    const executor: CallbackBatchExecutor = async ({ bridge }) => ({
+      value: (await bridge.request({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "context.active_page",
+        params: {},
+      })) as never,
+    });
+    await expect(
+      createCallbackBatchController(router, executor).run(
+        { callbackSource: "async () => 1", options: { timeout: 1_000 } },
+        {} as HandlerContext,
+      ),
+    ).resolves.toEqual({ value: { page_id: "page-1", url: "about:blank" } });
+    expect(handle).toHaveBeenCalledWith(expect.objectContaining({ method: "context.active_page" }));
+  });
+
+  it("gates shadow-root evaluation on the page.evaluate policy", async () => {
+    const evaluateWithShadowRoots = vi.fn(async () => 3);
+    const router = { runtime: { evaluateWithShadowRoots } } as unknown as RPCRouter;
+    const executor: CallbackBatchExecutor = async ({ bridge }) => ({
+      value: (await bridge.evaluateWithShadowRoots("page-1", "roots => roots.length")) as never,
+    });
+    const run = () =>
+      createCallbackBatchController(router, executor).run(
+        { callbackSource: "async () => 1", options: { timeout: 1_000 } },
+        {} as HandlerContext,
+      );
+    const gate = vi.mocked(assertBridgeAllows);
+    gate.mockClear();
+    await expect(run()).resolves.toEqual({ value: 3 });
+    expect(gate).toHaveBeenCalledWith("page.evaluate");
+    // Were page.evaluate denied, shadow-root evaluation would be denied with it.
+    gate.mockImplementationOnce(() => {
+      throw new Error("page.evaluate is not available inside callback batches");
+    });
+    evaluateWithShadowRoots.mockClear();
+    await expect(run()).rejects.toThrow("page.evaluate is not available");
+    expect(evaluateWithShadowRoots).not.toHaveBeenCalled();
+  });
+
+  it("rejects bridge calls once the batch has finished", async () => {
+    const handle = vi.fn(async () => ({ pageId: "page-1", url: "about:blank" }));
+    const router = { handle } as unknown as RPCRouter;
+    let bridge: Parameters<CallbackBatchExecutor>[0]["bridge"] | undefined;
+    await createCallbackBatchController(router, async (job) => {
+      bridge = job.bridge;
+      return {};
+    }).run({ callbackSource: "async () => 1", options: { timeout: 1_000 } }, {} as HandlerContext);
+    await expect(
+      bridge!.request({ jsonrpc: "2.0", id: 1, method: "context.active_page", params: {} }),
+    ).rejects.toThrow("has completed");
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it("requires the runtime callback attachment when running in-process", async () => {
+    const router = {} as RPCRouter;
+    await expect(
+      createCallbackBatchController(router, inProcessCallbackExecutor).run(
+        { callbackSource: "async () => undefined", options: { timeout: 1_000 } },
         {} as HandlerContext,
       ),
     ).rejects.toThrow("runtime callback attachment");
@@ -210,7 +425,7 @@ describe("callback batch runner", () => {
         throw new Error(`Unexpected method: ${request.method}`);
       }),
     } as unknown as RPCRouter;
-    const controller = createCallbackBatchController(router);
+    const controller = createCallbackBatchController(router, inProcessCallbackExecutor);
     let releaseFirst: (() => void) | undefined;
     const firstGate = new Promise<void>((resolve) => {
       releaseFirst = resolve;

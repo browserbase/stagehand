@@ -1,3 +1,5 @@
+import { locatorActionDelegates } from "./locator-action-delegates.js";
+import { sdkSourceFiles } from "./sdk-source-files.js";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,10 +12,11 @@ registerDynamicLanguage({ python });
 
 const sdkObjects = [
   ["Stagehand", "stagehand.ts", "stagehand.py"],
-  ["BrowserContext", "browserContext.ts", "browser_context.py"],
-  ["BrowserClipboard", "browserClipboard.ts", "browser_clipboard.py"],
-  ["Page", "page.ts", "page.py"],
-  ["Locator", "locator.ts", "locator.py"],
+  ["BrowserContext", "../../shared/browser-api/src/browserContext.ts", "browser_context.py"],
+  ["BrowserClipboard", "../../shared/browser-api/src/browserClipboard.ts", "browser_clipboard.py"],
+  ["Page", "../../shared/browser-api/src/page.ts", "page.py"],
+  ["Locator", "../../shared/browser-api/src/locator.ts", "locator.py"],
+  ["PromptLocator", "../../shared/browser-api/src/promptLocator.ts", "prompt_locator.py"],
 ] as const;
 
 const typescriptSource = new URL("../../packages/sdk-ts/src/", import.meta.url);
@@ -22,8 +25,6 @@ const extensionRouterUrl = new URL("../../packages/extension/rpcRouter.ts", impo
 const protocolUrl = new URL("../../packages/protocol/stagehand.v4.json", import.meta.url);
 const registryUrl = new URL("../../packages/protocol/schema-registry.ts", import.meta.url);
 
-// Extracted JSON is intentionally decoded through a dedicated wire model so
-// Pydantic receives raw JSON values instead of the generated JSON union.
 const pythonWireResultModels: Readonly<Record<string, string>> = {
   "page.webmcp_invocation_result": "WireWebMCPToolResponse",
   "stagehand.extract": "_ExtractWireResult",
@@ -73,9 +74,6 @@ type PythonRpcCall = {
   scope: SgNode;
 };
 
-// Browser lifecycle construction is language-specific only in surface syntax now that both active
-// v4 clients use create(); the legacy init() lifecycles are gone. RPC-backed
-// feature methods remain subject to strict cross-language parity below.
 const stagehandLifecycleMethods = new Set(["create", "init"]);
 const internalTypescriptMethods = new Set(["create_with_client_for_test"]);
 
@@ -128,12 +126,12 @@ describe("TypeScript and Python SDK operations remain in sync", () => {
     }
   });
 
-  it("references every registered protocol operation in each client", async () => {
+  it("references every active protocol operation in each client", async () => {
     const registry = await stagehandMethodNames();
     await assertOperationCoverage(registry, { typescript: typescriptSource, python: pythonSource });
   });
 
-  it("routes every protocol operation to exactly one receiving endpoint", async () => {
+  it("routes every active protocol operation to exactly one receiving endpoint", async () => {
     const registry = await stagehandMethodNames();
     const [extensionInbound, typescriptInbound] = await Promise.all([
       extensionRouterOperations(),
@@ -151,7 +149,7 @@ describe("TypeScript and Python SDK operations remain in sync", () => {
     ).toEqual([]);
     expect(
       handledOperations,
-      "Every StagehandMethods operation must have exactly one receiving endpoint",
+      "Every active StagehandMethods operation must have exactly one receiving endpoint",
     ).toStrictEqual(registeredOperations);
 
     for (const [language, source] of [
@@ -456,7 +454,7 @@ describe("active SDK operation coverage regressions", () => {
         const check = assertOperationCoverage(new Map([["fresh", "page.fresh"]]), sources);
         if (missing !== "none")
           await expect(check).rejects.toThrow(
-            `${missing} must reference every StagehandMethods operation`,
+            `${missing} must reference every active StagehandMethods operation`,
           );
         else await expect(check).resolves.toBeUndefined();
       } finally {
@@ -470,11 +468,11 @@ async function assertOperationCoverage(
   registry: ReadonlyMap<string, string>,
   sources: Record<SdkLanguage, URL>,
 ): Promise<void> {
-  const registeredOperations = [...registry.values()].sort();
   for (const language of ["typescript", "python"] as const) {
+    const registeredOperations = [...registry.values()].sort();
     expect(
       await protocolOperations(language, sources[language], registry),
-      `${language} must reference every StagehandMethods operation`,
+      `${language} must reference every active StagehandMethods operation`,
     ).toStrictEqual(registeredOperations);
   }
 }
@@ -491,26 +489,27 @@ async function publicOperations(
   expect(classNode, `${className} must exist in ${file.pathname}`).toBeDefined();
   if (!classNode) return [];
 
-  const operations = directClassMethods(classNode, language, className)
-    .filter((method) => isPublicCallable(method, language))
-    .flatMap((method) => {
-      const publicMethod = methodName(method.node, language);
-      if (!publicMethod) return [];
-      const normalizedMethod = snakeCase(publicMethod.text());
-      if (!participatesInSurfaceParity(className, language, normalizedMethod)) return [];
-
-      return protocolCalls(method.node, language).map((call) => {
+  const operations: Array<{ publicMethod: string; wireMethod: string }> = [];
+  for (const method of directClassMethods(classNode, language, className)) {
+    if (!isPublicCallable(method, language)) continue;
+    const publicMethod = methodName(method.node, language);
+    if (!publicMethod) continue;
+    const normalizedMethod = snakeCase(publicMethod.text());
+    if (!participatesInSurfaceParity(className, language, normalizedMethod)) continue;
+    for (const implementation of [
+      method.node,
+      ...(await locatorActionDelegates(method.node, language)),
+    ]) {
+      for (const call of protocolCalls(implementation, language)) {
         const methodNode = protocolMethodNode(call);
         if (!methodNode) throw new Error(`${publicMethod.text()} has an RPC call without a method`);
-
-        const wireMethod = wireMethodForCall(methodNode, language, registry);
-
-        return {
+        operations.push({
           publicMethod: normalizedMethod,
-          wireMethod,
-        };
-      });
-    });
+          wireMethod: wireMethodForCall(methodNode, language, registry),
+        });
+      }
+    }
+  }
 
   return operations.sort((left, right) =>
     `${left.publicMethod}:${left.wireMethod}`.localeCompare(
@@ -601,7 +600,7 @@ async function protocolOperations(
   boundary?: RequestBoundary,
 ): Promise<string[]> {
   const extension = language === "typescript" ? ".ts" : ".py";
-  const files = (await readdir(source, { recursive: true }))
+  const files = (await sdkSourceFiles(source))
     .filter(
       (file) =>
         file.endsWith(extension) &&
@@ -680,9 +679,7 @@ async function clientProtocolNotifications(
   registry: ReadonlyMap<string, string>,
 ): Promise<string[]> {
   const extension = language === "typescript" ? ".ts" : ".py";
-  const files = (await readdir(source, { recursive: true }))
-    .filter((file) => file.endsWith(extension))
-    .sort();
+  const files = (await sdkSourceFiles(source)).filter((file) => file.endsWith(extension)).sort();
   const notifications = new Set<string>();
 
   for (const file of files) {
@@ -732,7 +729,6 @@ async function pythonNotificationBindings(): Promise<
 function pythonNotificationArguments(call: SgNode): SgNode[] {
   const calledFunction = namedChildren(call)[0]?.text();
   if (calledFunction?.endsWith(".on_notification")) return callArguments(call);
-  // Page's typed adapters pass their notification name and model through this helper.
   if (calledFunction === "self._subscribe") return callArguments(call).slice(1);
   return [];
 }
@@ -761,13 +757,18 @@ async function publicRpcMethods(
 
     for (const candidate of directClassMethods(classNode, language, className)) {
       if (!isPublicCallable(candidate, language)) continue;
-      for (const call of protocolCalls(candidate.node, language)) {
-        const methodNode = protocolMethodNode(call);
-        if (!methodNode) continue;
-        methods.push({
-          method: candidate.node,
-          wireMethod: wireMethodForCall(methodNode, language, registry),
-        });
+      for (const implementation of [
+        candidate.node,
+        ...(await locatorActionDelegates(candidate.node, language)),
+      ]) {
+        for (const call of protocolCalls(implementation, language)) {
+          const methodNode = protocolMethodNode(call);
+          if (!methodNode) continue;
+          methods.push({
+            method: candidate.node,
+            wireMethod: wireMethodForCall(methodNode, language, registry),
+          });
+        }
       }
     }
   }

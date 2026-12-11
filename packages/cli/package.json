@@ -1,6 +1,6 @@
 {
   "name": "browse",
-  "version": "0.11.3",
+  "version": "0.12.0",
   "private": false,
   "description": "Browser automation CLI for AI agents: local Chrome, Browserbase cloud, snapshots, and skills.",
   "keywords": [
@@ -62,8 +62,8 @@
     "prepublishOnly": "pnpm build"
   },
   "dependencies": {
-    "@browserbasehq/sdk": "^2.14.0",
-    "@browserbasehq/stagehand": "4.4.0",
+    "@browserbasehq/sdk": "^2.28.0",
+    "@browserbasehq/stagehand": "4.5.0",
     "@hpke/core": "^1.9.0",
     "@hpke/dhkem-x25519": "^1.8.0",
     "@inquirer/password": "^4.0.23",
@@ -78,7 +78,7 @@
     "node-html-markdown": "^1.3.0",
     "semver": "^7.7.4",
     "tsx": "^4.20.6",
-    "ws": "^8.18.3",
+    "ws": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

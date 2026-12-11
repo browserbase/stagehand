@@ -4,6 +4,7 @@ import { createStagehandRuntime } from "../runtime.js";
 import {
   assignFilePayloadsToInputElement,
   fillElementValue,
+  findClickablePoint,
   prepareElementForTyping,
 } from "../dom/locatorScripts/scripts.js";
 import type { Frame } from "./frame.js";
@@ -42,8 +43,7 @@ function createLocator(selector = "button") {
   const send = vi.fn(async (method: string, params?: object): Promise<unknown> => {
     if (method === "DOM.getBoxModel") return { model: { content: [0, 0, 10, 0, 10, 10, 0, 10] } };
     if (method === "DOM.describeNode") return { node: { backendNodeId: 1 } };
-    if (method === "Runtime.evaluate")
-      return { result: { value: selector.startsWith("text=") ? { count: 2 } : 2 } };
+    if (method === "Runtime.evaluate") return { result: { value: 2 } };
     if (method === "Runtime.callFunctionOn") {
       const functionDeclaration = (params as { functionDeclaration?: string } | undefined)
         ?.functionDeclaration;
@@ -188,6 +188,113 @@ describe("count narrowing by nth()", () => {
   });
 });
 
+describe("click point", () => {
+  const box = {
+    content: [12, 22, 108, 22, 108, 58, 12, 58],
+    border: [10, 20, 110, 20, 110, 60, 10, 60],
+  };
+  const contentCenter = { x: 60, y: 40 };
+
+  function createHitTestLocator(hitTest: () => unknown) {
+    const fixture = createLocator();
+    const warn = vi.fn();
+    (fixture.frame as { logger: unknown }).logger = { warn };
+    const respond = fixture.send.getMockImplementation()!;
+    fixture.send.mockImplementation(async (method, params) => {
+      if (method === "DOM.getBoxModel") return { model: box };
+      const declaration = (params as { functionDeclaration?: string } | undefined)
+        ?.functionDeclaration;
+      if (declaration === findClickablePoint.toString())
+        return { result: { value: await hitTest() } };
+      return respond(method, params);
+    });
+    const points = () =>
+      fixture.send.mock.calls
+        .filter(([name]) => name === "Input.dispatchMouseEvent")
+        .map(([, params]) => {
+          const { x, y } = params as { x: number; y: number };
+          return { x, y };
+        });
+    return { ...fixture, warn, points };
+  }
+
+  it.each(["click", "hover"] as const)(
+    "maps a reachable point onto the border box in %s",
+    async (method) => {
+      const { locator, warn, points } = createHitTestLocator(() => ({
+        status: "ok",
+        fx: 0.25,
+        fy: 0.75,
+      }));
+      await locator[method]();
+      expect(new Set(points().map((point) => JSON.stringify(point)))).toEqual(
+        new Set([JSON.stringify({ x: 35, y: 50 })]),
+      );
+      expect(warn).not.toHaveBeenCalled();
+    },
+  );
+
+  it("clicks the content center of a covered element & logs what covers it", async () => {
+    const { locator, warn, points } = createHitTestLocator(() => ({
+      status: "covered",
+      coveredBy: "div#modal",
+    }));
+    await locator.click();
+    expect(points()).toEqual([contentCenter, contentCenter, contentCenter]);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      expect.objectContaining({ selector: "button", coveredBy: "div#modal" }),
+    );
+  });
+
+  it("logs that an element is out of view when nothing covers it", async () => {
+    const { locator, warn, points } = createHitTestLocator(() => ({
+      status: "covered",
+      coveredBy: null,
+    }));
+    await locator.click();
+    expect(points()).toEqual([contentCenter, contentCenter, contentCenter]);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("into view"), {
+      category: "locator",
+      selector: "button",
+    });
+  });
+
+  it.each([
+    ["null", () => null],
+    ["malformed", () => ({ status: "ok", fx: "left" })],
+    ["failed", () => Promise.reject(new Error("context gone"))],
+  ] as const)("clicks the content center after a %s hit test", async (_, hitTest) => {
+    const { locator, warn, points } = createHitTestLocator(hitTest);
+    await locator.click();
+    expect(points()).toEqual([contentCenter, contentCenter, contentCenter]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("propagates a closed connection from the hit test", async () => {
+    const closed = new Error("CDP connection closed: gone");
+    const { locator, points } = createHitTestLocator(() => Promise.reject(closed));
+    await expect(
+      runWithProgress({ name: "click", timeout: 1000 }, (progress) =>
+        locator.click(undefined, progress),
+      ),
+    ).rejects.toBe(closed);
+    expect(points()).toEqual([]);
+  });
+
+  it("propagates a failed scroll from click", async () => {
+    const { locator, send, points } = createHitTestLocator(() => null);
+    const error = new Error("no layout object");
+    const respond = send.getMockImplementation()!;
+    send.mockImplementation(async (method, params) => {
+      if (method === "DOM.scrollIntoViewIfNeeded") throw error;
+      return respond(method, params);
+    });
+    await expect(locator.click()).rejects.toBe(error);
+    expect(points()).toEqual([]);
+  });
+});
+
 function deferred() {
   let resolve!: (value: unknown) => void;
   const promise = new Promise<unknown>((done) => {
@@ -221,8 +328,13 @@ describe("locator action deadlines", () => {
       "Overlay.highlightNode",
     ],
     type: ["Runtime.callFunctionOn", "Input.insertText"],
-    click: ["DOM.scrollIntoViewIfNeeded", "DOM.getBoxModel", "Input.dispatchMouseEvent"],
-    hover: ["DOM.getBoxModel", "Input.dispatchMouseEvent"],
+    click: [
+      "DOM.scrollIntoViewIfNeeded",
+      "Runtime.callFunctionOn",
+      "DOM.getBoxModel",
+      "Input.dispatchMouseEvent",
+    ],
+    hover: ["Runtime.callFunctionOn", "DOM.getBoxModel", "Input.dispatchMouseEvent"],
     centroid: ["DOM.getBoxModel"],
     backendNodeId: ["DOM.enable", "DOM.describeNode"],
     count: ["Runtime.enable", "DOM.enable", "Runtime.evaluate"],
@@ -518,6 +630,37 @@ describe("locator action deadlines", () => {
     if (failure === "closed") await expect(pending).rejects.toBe(closed);
     else await expect(pending).rejects.toThrow(TimeoutError);
     expect(type).not.toHaveBeenCalled();
+    expect(send.mock.calls.some(([method]) => method.startsWith("Input."))).toBe(false);
+  });
+
+  it.each(["hello", ""])(
+    "fails %j without touching the keyboard when the target cannot be resolved again",
+    async (value) => {
+      const { locator, send, resolveNode } = createFillLocator();
+      const type = vi.spyOn(locator, "type");
+      resolveNode
+        .mockResolvedValueOnce({ objectId: "node-1", nodeId: 1 })
+        .mockRejectedValueOnce(
+          new Error("Selected prompt target is no longer attached to its document"),
+        );
+      await expect(locator.fill(value, createProgress())).rejects.toThrow("no longer attached");
+      expect(type).not.toHaveBeenCalled();
+      expect(send.mock.calls.some(([method]) => method.startsWith("Input."))).toBe(false);
+    },
+  );
+
+  it("does not clear with a bare key press when preparing the target failed", async () => {
+    const { locator, send } = createFillLocator();
+    const respond = send.getMockImplementation()!;
+    send.mockImplementation(async (method, params) => {
+      if (
+        (params as { functionDeclaration?: string })?.functionDeclaration ===
+        prepareElementForTyping.toString()
+      )
+        throw new Error("preparation failed");
+      return respond(method, params);
+    });
+    await expect(locator.fill("", createProgress())).rejects.toThrow("preparation failed");
     expect(send.mock.calls.some(([method]) => method.startsWith("Input."))).toBe(false);
   });
 

@@ -52,7 +52,7 @@
     "sharp": "^0.35.4",
     "stagehand-v3": "npm:@browserbasehq/stagehand@3.7.1",
     "tsx": "catalog:",
-    "ws": "^8.21.0",
+    "ws": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
