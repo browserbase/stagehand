@@ -1839,6 +1839,11 @@ export class Page {
     );
   }
 
+  async dispatchMouseEvent(event: Protocol.Input.DispatchMouseEventRequest): Promise<void> {
+    if (event.type === "mouseMoved") await this.updateCursor(event.x, event.y);
+    await this.mainSession.send("Input.dispatchMouseEvent", event);
+  }
+
   async dragAndDrop(
     fromX: number,
     fromY: number,

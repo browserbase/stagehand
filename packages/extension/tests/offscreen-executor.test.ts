@@ -49,6 +49,8 @@ function job(overrides: Partial<CallbackBatchJob> = {}) {
   const bridge = {
     request: vi.fn<CallbackBatchBridge["request"]>(async () => ({ ok: true })),
     evaluateWithShadowRoots: vi.fn<CallbackBatchBridge["evaluateWithShadowRoots"]>(async () => 2),
+    dispatchMouseEvent: vi.fn<CallbackBatchBridge["dispatchMouseEvent"]>(async () => {}),
+    frameDragPoint: vi.fn<CallbackBatchBridge["frameDragPoint"]>(async () => null),
   };
   return {
     bridge,

@@ -3,6 +3,7 @@
 // per run and removes it when the run ends, which also ends anything the run left behind.
 import type { CallbackBatchFunction, CallbackRealmTransport } from "../callbackRealm.js";
 import { runCallbackInRealm } from "../callbackRealm.js";
+import { mousePointSchema } from "../callbackDrag.js";
 import {
   RUN_PAGE_PORT_MESSAGE,
   deserializeError,
@@ -51,6 +52,11 @@ function serve(port: MessagePort): void {
     request: (request) => call({ kind: "request", request }),
     evaluateWithShadowRoots: (pageId, functionSource) =>
       call({ kind: "evaluateWithShadowRoots", pageId, functionSource }),
+    dispatchMouseEvent: async (...args) => {
+      await call({ kind: "dispatchMouseEvent", args });
+    },
+    frameDragPoint: async (...args) =>
+      mousePointSchema.nullable().parse(await call({ kind: "frameDragPoint", args })),
   };
 
   port.onmessage = (event: MessageEvent<RunHostToPageMessage>) => {

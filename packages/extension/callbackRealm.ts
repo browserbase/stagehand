@@ -33,10 +33,11 @@ import { serializeClientLocatorOptions } from "@browserbasehq/stagehand-browser-
 import type { StagehandCommandClient } from "@browserbasehq/stagehand-browser-api/commandClient";
 import { Page } from "@browserbasehq/stagehand-browser-api/page";
 import { browserPlatform } from "@browserbasehq/stagehand-browser-api/platform";
+import type { CallbackDragTransport } from "./callbackDrag.js";
 
 export type CallbackBatchFunction = (batch: CallbackStagehand, input: unknown) => unknown;
 
-export type CallbackStagehand = {
+export type CallbackStagehand = CallbackDragTransport & {
   page: Page;
   evaluateWithShadowRoots(pageId: string, functionSource: string): Promise<unknown>;
   context: ExperimentalBatchBrowserContext;
@@ -51,7 +52,7 @@ export type CallbackStagehand = {
 };
 
 /** How the realm reaches the service worker. Results come back in wire casing. */
-export type CallbackRealmTransport = {
+export type CallbackRealmTransport = CallbackDragTransport & {
   request(request: StagehandRpcRequest): Promise<unknown>;
   evaluateWithShadowRoots(pageId: string, functionSource: string): Promise<unknown>;
 };
@@ -129,6 +130,17 @@ export async function runCallbackInRealm(job: {
     const stagehand: CallbackStagehand = {
       page,
       context: createCallbackContextFacade(context),
+      dispatchMouseEvent: async (pageId, event) => {
+        operationSignal.throwIfAborted();
+        await transport.dispatchMouseEvent(pageId, event);
+        operationSignal.throwIfAborted();
+      },
+      frameDragPoint: async (descriptor, functionSource, options) => {
+        operationSignal.throwIfAborted();
+        const point = await transport.frameDragPoint(descriptor, functionSource, options);
+        operationSignal.throwIfAborted();
+        return point;
+      },
       evaluateWithShadowRoots: async (pageId, functionSource) => {
         if (operationSignal.aborted) throw operationSignal.reason;
         const result = await transport.evaluateWithShadowRoots(pageId, functionSource);

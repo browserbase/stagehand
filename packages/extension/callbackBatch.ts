@@ -12,8 +12,19 @@ import type {
   CallbackBatchParams,
   CallbackBatchResult,
 } from "@browserbasehq/stagehand-protocol/types";
+import { LocatorRequestDescriptorSchema } from "@browserbasehq/stagehand-protocol/schemas";
+import { z } from "zod/v4";
+import type { CallbackRealmTransport } from "./callbackRealm.js";
+import {
+  dragPointOptionsSchema,
+  mouseEventSchema,
+  type BatchMouseEvent,
+  type MouseButton,
+  type MousePoint,
+} from "./callbackDrag.js";
 import { assertBridgeAllows } from "./bridgePolicy.js";
 import type { HandlerContext, RPCRouter } from "./rpcRouter.js";
+import { Progress, runWithProgress } from "./understudy/progress.js";
 
 export type { CallbackBatchFunction, CallbackStagehand } from "./callbackRealm.js";
 
@@ -21,8 +32,71 @@ export type CallbackBatchRuntimeAttachments = {
   callback?: unknown;
 };
 
+const mouseButtonMasks = { left: 1, right: 2, middle: 4 } as const;
+
+function createCallbackMouseInput(
+  dispatch: (pageId: string, event: BatchMouseEvent) => Promise<void>,
+  signal: AbortSignal,
+) {
+  type PageMouseState = {
+    pending: Promise<void>;
+    held: Map<MouseButton, number>;
+    point: MousePoint;
+  };
+  const pages = new Map<string, PageMouseState>();
+
+  return {
+    async dispatch(pageId: string, event: BatchMouseEvent): Promise<void> {
+      signal.throwIfAborted();
+      const page = pages.get(pageId) ?? {
+        pending: Promise.resolve(),
+        held: new Map<MouseButton, number>(),
+        point: { x: 0, y: 0 },
+      };
+      pages.set(pageId, page);
+      const { held } = page;
+      const operation = page.pending.then(async () => {
+        signal.throwIfAborted();
+        page.point = { x: event.x, y: event.y };
+        // A failed request may already have reached Chrome.
+        if (event.type === "mousePressed") held.set(event.button, event.clickCount);
+        await dispatch(pageId, event);
+        if (event.type === "mouseReleased") held.delete(event.button);
+      });
+      page.pending = operation.catch(() => undefined);
+      return operation;
+    },
+    async releaseHeldButtons(): Promise<void> {
+      if (![...pages.values()].some(({ held }) => held.size > 0)) return;
+      await new Progress("callback mouse cleanup", 0).cleanup(async () => {
+        await Promise.all(
+          [...pages].map(async ([pageId, page]) => {
+            const { pending, held } = page;
+            if (held.size === 0) return;
+            await pending;
+            let buttons = [...held.keys()].reduce(
+              (mask, button) => mask | mouseButtonMasks[button],
+              0,
+            );
+            for (const [button, clickCount] of [...held].reverse()) {
+              buttons &= ~mouseButtonMasks[button];
+              await dispatch(pageId, {
+                type: "mouseReleased",
+                ...page.point,
+                button,
+                buttons,
+                clickCount,
+              }).catch(() => undefined);
+            }
+          }),
+        );
+      });
+    },
+  };
+}
+
 /** What the isolated realm may ask the service worker to do while its batch runs. */
-export type CallbackBatchBridge = {
+export type CallbackBatchBridge = CallbackRealmTransport & {
   /** Routes one JSON-RPC request and returns its result in wire casing. */
   request(request: unknown): Promise<unknown>;
   evaluateWithShadowRoots(pageId: string, functionSource: string): Promise<unknown>;
@@ -71,7 +145,36 @@ export function createCallbackBatchController(
         : new Error("Stagehand callback batch was canceled");
     };
 
+    const mouse = createCallbackMouseInput(
+      (pageId, event) => router.runtime.dispatchMouseEvent(pageId, event),
+      signal,
+    );
     const bridge: CallbackBatchBridge = {
+      async dispatchMouseEvent(pageId, event) {
+        throwIfAborted();
+        assertBridgeAllows(StagehandMethods.pageClick.name);
+        await mouse.dispatch(z.string().parse(pageId), mouseEventSchema.parse(event));
+        throwIfAborted();
+      },
+      async frameDragPoint(descriptor, functionSource, options) {
+        throwIfAborted();
+        assertBridgeAllows(StagehandMethods.pageEvaluate.name);
+        const locator = router.runtime.resolveLocator(
+          LocatorRequestDescriptorSchema.parse(descriptor),
+        );
+        const source = z.string().parse(functionSource);
+        const { timeout, ...pointOptions } = dragPointOptionsSchema.parse(options);
+        const result = await runWithProgress(
+          { name: "resolving frame drag point", timeout, signal },
+          (progress) => {
+            if (!locator.frameDragPoint)
+              throw new Error("Frame drag is unavailable for this locator");
+            return locator.frameDragPoint(source, pointOptions, progress);
+          },
+        );
+        throwIfAborted();
+        return result;
+      },
       async request(raw) {
         throwIfAborted();
         assertBridgeAllows((raw as { method?: unknown } | null)?.method);
@@ -109,6 +212,7 @@ export function createCallbackBatchController(
     } finally {
       clearTimeout(timeoutId);
       if (!signal.aborted) controller.abort(new Error("Stagehand callback batch has completed"));
+      await mouse.releaseHeldButtons();
     }
   }
 

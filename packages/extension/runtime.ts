@@ -14,6 +14,7 @@ import { getStagehandMethod } from "@browserbasehq/stagehand-protocol/schema-reg
 import { resolvePromptLocator } from "./understudy/promptLocator.js";
 import type { ApcLocatorOperation } from "./understudy/annotatedPageContent/query.js";
 import { ChainLocatorDelegate } from "./understudy/chainLocator.js";
+import type { DeepLocatorDelegate } from "./understudy/deepLocator.js";
 import type { ClientBrowserbaseRequest } from "./clients/browserbaseClient.js";
 import { DEFAULT_LOCATOR_TIMEOUT_MS } from "@browserbasehq/stagehand-protocol/schemas";
 import { runWithProgress, type Progress } from "./understudy/progress.js";
@@ -193,6 +194,7 @@ export type UnderstudyRuntimePage = {
   type(text: string, options?: PageTypeParams["options"]): Promise<void>;
   keyPress(key: string, options?: PageKeyPressParams["options"]): Promise<void>;
   evaluate(expression: string): Promise<unknown>;
+  dispatchMouseEvent?: Page["dispatchMouseEvent"];
   evaluateWithShadowRoots?(functionSource: string): Promise<unknown>;
   addInitScript(source: string): Promise<void>;
   setExtraHTTPHeaders(headers: PageSetExtraHTTPHeadersParams["headers"]): Promise<void>;
@@ -272,6 +274,7 @@ export type UnderstudyRuntimeClipboard = {
 };
 
 export type UnderstudyRuntimeLocator = {
+  frameDragPoint?: DeepLocatorDelegate["frameDragPoint"];
   click(options?: LocatorClickParams["options"], progress?: Progress): Promise<void> | void;
   hover(progress?: Progress): Promise<void> | void;
   fill(value: string, progress?: Progress): Promise<void> | void;
@@ -858,6 +861,15 @@ export class StagehandRuntime {
   async pageKeyPress(params: PageKeyPressParams): Promise<PageVoidResult> {
     await this.resolvePage(params.pageId).keyPress(params.key, params.options);
     return { ok: true };
+  }
+
+  async dispatchMouseEvent(
+    pageId: string,
+    event: Parameters<Page["dispatchMouseEvent"]>[0],
+  ): Promise<void> {
+    const page = this.resolvePage(pageId);
+    if (!page.dispatchMouseEvent) throw new Error("Mouse input is unavailable for this page");
+    await page.dispatchMouseEvent(event);
   }
 
   async evaluateWithShadowRoots(pageId: string, functionSource: string): Promise<unknown> {
