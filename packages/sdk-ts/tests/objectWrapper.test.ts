@@ -1486,6 +1486,10 @@ describe("Stagehand TS object wrapper", () => {
             type: "object",
             properties: { searchQuery: { type: "string" } },
           },
+          outputSchema: {
+            type: "object",
+            properties: { resultCount: { type: "number" } },
+          },
           annotations: { readOnly: true },
           frameId: "frame-1",
           backendNodeId: 42,
@@ -1524,6 +1528,10 @@ describe("Stagehand TS object wrapper", () => {
       inputSchema: {
         type: "object",
         properties: { searchQuery: { type: "string" } },
+      },
+      outputSchema: {
+        type: "object",
+        properties: { resultCount: { type: "number" } },
       },
       annotations: { readOnly: true },
       frameId: "frame-1",

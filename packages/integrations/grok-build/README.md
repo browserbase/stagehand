@@ -71,10 +71,11 @@ Sign in and trust the project when prompted. Open `/mcps` to check the Stagehand
 
 ## Security model
 
-The `run` tool executes model-authored JavaScript inside the Stagehand browser extension's service
-worker. Use Browserbase for untrusted tasks so the browser environment is disposable.
-The Agent SDK example gives the facade process standard MCP launch variables and the
-`STAGEHAND_*` and `BROWSERBASE_*` configuration. Grok Build credentials stay in the agent process.
+The `run` tool executes model-authored JavaScript in a sandboxed page in the Stagehand browser
+extension. Use Browserbase for untrusted tasks so the browser environment is disposable.
+The stdio launcher keeps standard MCP launch variables and `STAGEHAND_*` and `BROWSERBASE_*`
+configuration. It removes Grok Build credentials and unrelated environment variables before loading
+the facade.
 
 ## Evals harness adapter
 

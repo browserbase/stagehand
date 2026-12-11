@@ -19,11 +19,21 @@ const artifactsDir = path.join(root, "artifacts");
 const extensionArchivePath = path.join(artifactsDir, "stagehand-extension.zip");
 const deterministicZipModifiedAt = new Date(1980, 0, 1);
 
-// Content scripts are classic scripts, so they cannot import chunks shared with
-// the module service worker. Bundle this entry independently, including its scope.
-function standaloneContentScript(): Plugin {
+// `build.minify` turns minification on and this object adds keepNames, so stack traces and logs
+// stay readable. To turn minification off, set `build.minify: false` and drop this object from
+// each build; either one alone still minifies.
+const minifyKeepingNames = {
+  compress: { keepNames: { function: true, class: true } },
+  mangle: { keepNames: { function: true, class: true } },
+};
+
+// Content scripts are classic scripts, so they cannot import chunks shared with the module
+// service worker. The sandboxed run page has an opaque origin, so it loads one classic script
+// too, and so does its offscreen host, which keeps the service worker free of shared chunks.
+// Bundle each of these entries independently, including its scope.
+function standaloneScript(options: { entry: string; fileName: string; name: string }): Plugin {
   return {
-    name: "stagehand-extension-content-script",
+    name: `stagehand-extension-standalone-${options.name}`,
     async generateBundle() {
       const result = await build({
         configFile: false,
@@ -32,15 +42,17 @@ function standaloneContentScript(): Plugin {
           minify: "oxc",
           target: "es2022",
           lib: {
-            entry: path.join(root, "content-script.ts"),
+            entry: path.join(root, options.entry),
             formats: ["iife"],
-            name: "StagehandContentScript",
-            fileName: () => "content-script.js",
+            name: options.name,
+            fileName: () => options.fileName,
           },
+          // Callback source runs in these bundles, so their stack traces need names too.
+          rolldownOptions: { output: { minify: minifyKeepingNames } },
         },
       });
       for (const output of Array.isArray(result) ? result : [result]) {
-        if (!("output" in output)) throw new Error("Unexpected content script build result");
+        if (!("output" in output)) throw new Error(`Unexpected ${options.name} build result`);
         for (const file of output.output) {
           this.emitFile({
             type: "asset",
@@ -88,6 +100,8 @@ function buildExtensionArtifacts(): Plugin {
         path.join(root, "service-worker-lifecycle/heartbeat.html"),
         path.join(outDir, "offscreen/service-worker-heartbeat.html"),
       );
+      await mkdir(path.join(outDir, "sandbox"), { recursive: true });
+      await cp(path.join(root, "sandbox/run.html"), path.join(outDir, "sandbox/run.html"));
 
       await stampBuildId(outDir);
       await validateExtension(outDir);
@@ -156,6 +170,9 @@ async function validateExtension(directory: string): Promise<void> {
     manifest.options_page,
     "offscreen/service-worker-heartbeat.html",
     "offscreen/service-worker-heartbeat.js",
+    "offscreen/run-host.js",
+    "sandbox/run.html",
+    "sandbox/run.js",
   ];
   for (const relativePath of referencedFiles) {
     if (typeof relativePath !== "string" || relativePath.length === 0) {
@@ -209,15 +226,27 @@ export default defineConfig({
       },
       output: {
         entryFileNames: "[name].js",
-        // `build.minify` turns minification on and this object adds keepNames, so stack traces
-        // and logs stay readable. To turn minification off, set `build.minify: false` and remove
-        // this object; either one alone still minifies.
-        minify: {
-          compress: { keepNames: { function: true, class: true } },
-          mangle: { keepNames: { function: true, class: true } },
-        },
+        minify: minifyKeepingNames,
       },
     },
   },
-  plugins: [instrumentedDecoratorBuild(), standaloneContentScript(), buildExtensionArtifacts()],
+  plugins: [
+    instrumentedDecoratorBuild(),
+    standaloneScript({
+      entry: "content-script.ts",
+      fileName: "content-script.js",
+      name: "StagehandContentScript",
+    }),
+    standaloneScript({
+      entry: "sandbox/runHost.ts",
+      fileName: "offscreen/run-host.js",
+      name: "StagehandRunHost",
+    }),
+    standaloneScript({
+      entry: "sandbox/run.ts",
+      fileName: "sandbox/run.js",
+      name: "StagehandRunPage",
+    }),
+    buildExtensionArtifacts(),
+  ],
 });

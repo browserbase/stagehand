@@ -56,5 +56,7 @@ Direct-provider estimates use the dated checked-in price map and include
 These are list-price estimates, not invoice reconciliation or current-price claims.
 
 Grok Build runs use `@cursor/sdk` through `--harness grok_build` and record
-adapter and SDK versions. Historical `cursor` and `cursor_sdk` records remain
+adapter and SDK versions. The eval adapter uses the same underlying SDK version
+as the Grok Build Agent SDK example, but keeps Stagehand's own task, tool-surface,
+and cleanup controls. Historical `cursor` and `cursor_sdk` records remain
 readable. Records without implementation metadata have unknown provenance.
