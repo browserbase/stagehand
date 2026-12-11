@@ -37,7 +37,7 @@ describe("normalizeUsage", () => {
     expect(usage.input_total + usage.output + usage.reasoning).toBe(1250);
   });
 
-  it.each(["eve", "mastra", "pi", "codex", "cursor", "cursor_sdk"])(
+  it.each(["eve", "mastra", "pi", "codex", "grok_build", "cursor", "cursor_sdk"])(
     "treats zero-filled %s telemetry with no presence flag as unknown",
     (harness) => {
       const raw = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
@@ -48,20 +48,23 @@ describe("normalizeUsage", () => {
     },
   );
 
-  it("keeps explicit missing Cursor telemetry unknown even when stale counts are nonzero", () => {
-    const raw = {
-      inputTokens: 10,
-      cachedInputTokens: 100,
-      outputTokens: 20,
-      totalTokens: 130,
-      reported: false,
-    };
-    expect(normalizeUsage({ harness: "cursor", raw }).convention).toBe("unreported");
-    expect(normalizeUsage({ harness: "cursor", raw: { ...raw, reported: true } })).toMatchObject({
-      input_total: 110,
-      convention: "uncached_only",
-    });
-  });
+  it.each(["grok_build", "cursor"])(
+    "keeps explicit missing %s telemetry unknown even when stale counts are nonzero",
+    (harness) => {
+      const raw = {
+        inputTokens: 10,
+        cachedInputTokens: 100,
+        outputTokens: 20,
+        totalTokens: 130,
+        reported: false,
+      };
+      expect(normalizeUsage({ harness, raw }).convention).toBe("unreported");
+      expect(normalizeUsage({ harness, raw: { ...raw, reported: true } })).toMatchObject({
+        input_total: 110,
+        convention: "uncached_only",
+      });
+    },
+  );
 
   it("uses cache-only counts only for conventions where cache is a separate billable bucket", () => {
     const raw = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 100, totalTokens: 100 };
@@ -242,9 +245,9 @@ describe("normalizeUsage", () => {
     });
   });
 
-  it("marks cursor usage as unreported instead of zero", () => {
+  it("marks Grok Build usage as unreported instead of zero", () => {
     const usage = normalizeUsage({
-      harness: "cursor",
+      harness: "grok_build",
       raw: { inputTokens: 0, outputTokens: 0, totalTokens: 0, reported: false },
     });
     expect(usage.convention).toBe("unreported");

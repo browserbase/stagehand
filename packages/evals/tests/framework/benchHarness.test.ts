@@ -12,7 +12,7 @@ import {
   listBenchHarnessesForToolSurface,
   mastraHarness,
   piHarness,
-  cursorHarness,
+  grokBuildHarness,
   fxHarness,
   deepagentsHarness,
   eveHarness,
@@ -39,7 +39,7 @@ describe("bench harness registry", () => {
       "eve",
       "deepagents",
       "fx",
-      "cursor",
+      "grok_build",
       "claude_cua",
       "gemini_cua",
     ]);
@@ -49,7 +49,7 @@ describe("bench harness registry", () => {
     expect(parseBenchHarness(undefined)).toBe("stagehand");
     expect(parseBenchHarness("codex")).toBe("codex");
     expect(() => parseBenchHarness("nope")).toThrow(
-      /Unknown harness "nope"\. Supported: stagehand, claude_code, codex, mastra, pi, eve, deepagents, fx, cursor, claude_cua, gemini_cua\./,
+      /Unknown harness "nope"\. Supported: stagehand, claude_code, codex, mastra, pi, eve, deepagents, fx, grok_build, claude_cua, gemini_cua\./,
     );
   });
 
@@ -169,12 +169,12 @@ describe("bench harness registry", () => {
     expect(isExecutableBenchHarness("fx")).toBe(true);
   });
 
-  it("registers cursor as a concrete executable harness", () => {
-    const harness = getBenchHarness("cursor");
+  it("registers Grok Build as a concrete executable harness", () => {
+    const harness = getBenchHarness("grok_build");
 
-    expect(harness).toBe(cursorHarness);
-    expect(parseBenchHarness("cursor")).toBe("cursor");
-    expect(isExecutableBenchHarness("cursor")).toBe(true);
+    expect(harness).toBe(grokBuildHarness);
+    expect(parseBenchHarness("grok_build")).toBe("grok_build");
+    expect(isExecutableBenchHarness("grok_build")).toBe(true);
     expect(harness.supportedTaskKinds).toEqual(["agent", "suite"]);
     expect(harness.supportsApi).toBe(false);
     expect(harness.execute).toBeDefined();
@@ -189,7 +189,7 @@ describe("bench harness registry", () => {
     expect(harness.supportedToolSurfaces[0]).toBe("stagehand_facade");
     expect(harness.supportedToolSurfaces).not.toContain("browse_cli");
     expect(harness.supportedToolSurfaces).not.toContain("stagehand_code");
-    expect(harness.defaultModels).toEqual(["cursor/auto"]);
+    expect(harness.defaultModels).toEqual(["grok-build/grok-4.7"]);
   });
 
   it("registers a new harness and rejects duplicate ids", () => {

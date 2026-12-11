@@ -11,7 +11,7 @@ Stagehand is the SDK for building browser agents. The right path depends on whet
 | You want to... | Use | Requirements |
 | --- | --- | --- |
 | Build a browser agent application | TypeScript/Python/Go SDK | Node.js 22.18+ or Python 3.11+, Chrome or Browserbase |
-| Give your coding agent (Claude Code, Cursor, Codex) a browser | `browse` CLI + skill | Node.js 22.18+, Chrome |
+| Give your coding agent (Claude Code, Grok Build, Codex) a browser | `browse` CLI + skill | Node.js 22.18+, Chrome |
 | Add browser tools to an MCP client without installing anything | Hosted Browserbase MCP | Browserbase API key |
 
 ## SDK for building agent applications
@@ -49,7 +49,7 @@ go get github.com/browserbase/stagehand/packages/sdk-go/v4@v4.0.0
 
 ## Browse CLI for coding agents
 
-The `browse` CLI gives Claude Code, Cursor, Codex, or any terminal agent a local browser. No LLM key or Browserbase account required for local use.
+The `browse` CLI gives Claude Code, Grok Build, Codex, or any terminal agent a local browser. No LLM key or Browserbase account required for local use.
 
 ```bash
 npm install -g browse
@@ -72,7 +72,7 @@ The skill teaches your agent the CLI's commands, best practices, and troubleshoo
 
 ### When to use the CLI
 
-- You are using Claude Code, Cursor, Codex, or another coding agent interactively
+- You are using Claude Code, Grok Build, Codex, or another coding agent interactively
 - You want a local browser without API keys
 - You need to inspect pages, fill forms, click elements, or capture screenshots from the terminal
 - You want access to the [Browse.sh skills catalog](https://browse.sh) for site-specific automation
@@ -96,7 +96,7 @@ claude mcp add --transport http browserbase https://mcp.browserbase.com/mcp \
   --header "Authorization: Bearer $BROWSERBASE_API_KEY"
 ```
 
-<Accordion title="Cursor, Codex, and other MCP clients">
+<Accordion title="Grok Build, Codex, and other MCP clients">
 ```json
 {
   "mcpServers": {
