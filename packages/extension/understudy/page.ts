@@ -190,6 +190,11 @@ function webMCPToolResponse(event: Protocol.WebMCP.ToolRespondedEvent): WebMCPTo
 
 export class Page {
   readonly sessions = new Map<string, CDPSessionLike>();
+  /**
+   * Dedicated workers this page's frames started. They send requests from a session of their
+   * own, which `sessions` does not list, so header updates have to be sent there too.
+   */
+  readonly workerSessions = new Map<string, CDPSessionLike>();
 
   readonly registry: FrameRegistry;
 
@@ -505,6 +510,30 @@ export class Page {
       this.frameCache.delete(fid);
     }
     this.networkManager.untrackSession(sessionId);
+  }
+
+  /**
+   * Makes later header updates reach a worker. The headers for its first request are sent by
+   * the context, which resumes the worker only after that.
+   */
+  adoptWorkerSession(session: CDPSessionLike): void {
+    if (this.disposed || !session.id) return;
+    this.workerSessions.set(session.id, session);
+  }
+
+  detachWorkerSession(sessionId: string): void {
+    this.workerSessions.delete(sessionId);
+  }
+
+  /**
+   * A worker can finish at any moment, so a failed write to one is not the caller's failure.
+   */
+  async applyExtraHTTPHeadersToWorkers(): Promise<void> {
+    await Promise.all(
+      [...this.workerSessions.values()].map((session) =>
+        this.applyExtraHTTPHeadersToSession(session).catch(() => {}),
+      ),
+    );
   }
 
   public getSessionForFrame(frameId: string): CDPSessionLike {
@@ -1157,6 +1186,7 @@ export class Page {
     for (const session of this.webMCPToolSessions.keys()) this.stopWebMCPToolTracking(session);
     this.teardownWebMCPInvocations();
     this.networkManager.dispose();
+    this.workerSessions.clear();
   }
 
   public async close(): Promise<void> {
@@ -1575,6 +1605,7 @@ export class Page {
         await this.applyExtraHTTPHeadersToSession(session);
       }),
     );
+    await this.applyExtraHTTPHeadersToWorkers();
 
     const pairs = results.map((result, index) => ({
       result,
