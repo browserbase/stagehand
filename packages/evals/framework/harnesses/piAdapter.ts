@@ -138,12 +138,26 @@ function normalizeResult(value: unknown): {
       }
     }
   }
-  const joined = text.join("\n");
+  // Pi may truncate the model-facing text and keep the complete MCP response here.
+  const mcpResult = isRecord(value.structuredContent) ? value.structuredContent : undefined;
+  const wireContent = mcpResult?.content;
+  const joined =
+    Array.isArray(wireContent) &&
+    wireContent.length > 0 &&
+    wireContent.every(
+      (block) => isRecord(block) && block.type === "text" && typeof block.text === "string",
+    )
+      ? wireContent.map((block) => block.text).join("\n")
+      : text.join("\n");
   const hasStructuredDetails =
     value.details !== undefined &&
     (!isRecord(value.details) || Object.keys(value.details).length > 0);
   return {
-    result: hasStructuredDetails ? value.details : joined || value,
+    result: mcpResult
+      ? (mcpResult.structuredContent ?? (joined || mcpResult))
+      : hasStructuredDetails
+        ? value.details
+        : joined || value,
     text: joined,
     images,
   };
