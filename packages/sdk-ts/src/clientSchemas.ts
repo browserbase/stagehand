@@ -6,6 +6,7 @@ import type { StagehandLog } from "@browserbasehq/stagehand-protocol/types";
 import {
   BrowserbaseRegionSchema,
   ClientDecisionModelReferenceSchema,
+  DecisionModelConfigSchema,
   LLMGenerateParamsSchema,
   LLMGenerateResultSchema,
   ModelConfigSchema,
@@ -371,7 +372,8 @@ export const StagehandClientCreateConfigSchema = z
           "Stagehand API base URL override for managed services such as Model Gateway and server-side caching",
       }),
     model: z.union([ModelConfigSchema, ClientLLMSchema]).optional(),
-    decisionModel: BoundClientDecisionModelSchema.optional(),
+    // The callback form is tried first, so an object with `decide` is never read as a model config.
+    decisionModel: z.union([BoundClientDecisionModelSchema, DecisionModelConfigSchema]).optional(),
     logging: StagehandClientLoggingConfigSchema.default({
       level: "info",
       format: "pretty",

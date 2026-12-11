@@ -2,8 +2,10 @@ import { Protocol } from "devtools-protocol";
 import { isCdpClosedError } from "./cdp.js";
 import {
   assignFilePayloadsToInputElement,
+  type ClickablePointResult,
   dispatchDomClick,
   ensureFileInputElement,
+  findClickablePoint,
   fillElementValue,
   focusElement,
   isElementChecked,
@@ -174,6 +176,7 @@ export class Locator {
     const session = this.frame.session;
     const { objectId } = await this.resolveNode(progress);
     try {
+      // Not getClickPoint: centroid promises the box center, even when it is covered.
       await runLocatorStep(progress, "scrolling into view", () =>
         session.send("DOM.scrollIntoViewIfNeeded", { objectId }).catch((error) => {
           progress?.throwIfStopped();
@@ -310,26 +313,13 @@ export class Locator {
     const session = this.frame.session;
     const { objectId } = await this.resolveNode(progress);
     try {
-      await runLocatorStep(progress, "scrolling into view", () =>
-        session.send("DOM.scrollIntoViewIfNeeded", { objectId }).catch((error) => {
-          progress?.throwIfStopped();
-          if (progress && isCdpClosedError(error)) throw error;
-        }),
-      );
-
-      const box = await runLocatorStep(progress, "reading element geometry", () =>
-        session.send<Protocol.DOM.GetBoxModelResponse>("DOM.getBoxModel", {
-          objectId,
-        }),
-      );
-      if (!box.model) throw new Error(`Element not visible (no box model): ${this.description}`);
-      const { cx, cy } = this.centerFromBoxContent(box.model.content);
+      const { x, y } = await this.getClickPoint(objectId, progress, { bestEffortScroll: true });
 
       await runLocatorStep(progress, "dispatching mouse events", () =>
         session.send<never>("Input.dispatchMouseEvent", {
           type: "mouseMoved",
-          x: cx,
-          y: cy,
+          x,
+          y,
           button: "none",
         } as Protocol.Input.DispatchMouseEventRequest),
       );
@@ -350,40 +340,17 @@ export class Locator {
     const clickCount = options?.clickCount ?? 1;
 
     try {
-      await runLocatorStep(progress, "scrolling into view", () =>
-        session.send("DOM.scrollIntoViewIfNeeded", { objectId }),
-      );
-
-      const box = await runLocatorStep(progress, "reading element geometry", () =>
-        session.send<Protocol.DOM.GetBoxModelResponse>("DOM.getBoxModel", {
-          objectId,
-        }),
-      );
-      if (!box.model) throw new Error(`Element not visible (no box model): ${this.description}`);
-      let point = this.centerFromBoxContent(box.model.content);
-      if (options?.position) {
-        // The CDP quad includes transforms; offsets are measured in untransformed CSS pixels.
-        const size = await runLocatorStep(progress, "reading padding box dimensions", () =>
-          session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
-            objectId,
-            functionDeclaration: readElementPaddingSize.toString(),
-            returnByValue: true,
-          }),
-        );
-        if (size.exceptionDetails || !size.result.value) {
-          throw new Error(`Unable to read element padding box: ${this.description}`);
-        }
-        point = this.pointFromBoxQuad(box.model.padding, options.position, size.result.value);
-      }
-      const { cx, cy } = point;
+      const { x, y } = await this.getClickPoint(objectId, progress, {
+        position: options?.position,
+      });
 
       const dispatches: Array<Promise<unknown>> = [];
       dispatches.push(
         runLocatorStep(progress, "dispatching mouse events", () =>
           session.send<never>("Input.dispatchMouseEvent", {
             type: "mouseMoved",
-            x: cx,
-            y: cy,
+            x,
+            y,
             button: "none",
           } as Protocol.Input.DispatchMouseEventRequest),
         ),
@@ -394,8 +361,8 @@ export class Locator {
           runLocatorStep(progress, "dispatching mouse events", () =>
             session.send<never>("Input.dispatchMouseEvent", {
               type: "mousePressed",
-              x: cx,
-              y: cy,
+              x,
+              y,
               button,
               clickCount: i,
             } as Protocol.Input.DispatchMouseEventRequest),
@@ -405,8 +372,8 @@ export class Locator {
           runLocatorStep(progress, "dispatching mouse events", () =>
             session.send<never>("Input.dispatchMouseEvent", {
               type: "mouseReleased",
-              x: cx,
-              y: cy,
+              x,
+              y,
               button,
               clickCount: i,
             } as Protocol.Input.DispatchMouseEventRequest),
@@ -865,6 +832,104 @@ export class Locator {
     return batch;
   }
 
+  /**
+   * Scroll the element into view and return the point pointer input should
+   * target. An explicit offset is used as-is; otherwise find a reachable point
+   * or fall back to the center of the content box.
+   */
+  private async getClickPoint(
+    objectId: Protocol.Runtime.RemoteObjectId,
+    progress: Progress | undefined,
+    options?: { bestEffortScroll?: boolean; position?: LocatorClickPosition },
+  ): Promise<{ x: number; y: number }> {
+    const session = this.frame.session;
+    const ignoreUnlessStopped = (error: unknown) => {
+      progress?.throwIfStopped();
+      if (progress && isCdpClosedError(error)) throw error;
+    };
+
+    await runLocatorStep(progress, "scrolling into view", () => {
+      const scrolled = session.send("DOM.scrollIntoViewIfNeeded", { objectId });
+      return options?.bestEffortScroll ? scrolled.catch(ignoreUnlessStopped) : scrolled;
+    });
+
+    const position = options?.position;
+    const hitTest = position
+      ? undefined
+      : await runLocatorStep(progress, "finding a clickable point", () =>
+          session
+            .send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
+              objectId,
+              functionDeclaration: findClickablePoint.toString(),
+              returnByValue: true,
+            })
+            .then(
+              (response) => response.result?.value as ClickablePointResult | null | undefined,
+              ignoreUnlessStopped,
+            ),
+        );
+
+    const box = await runLocatorStep(progress, "reading element geometry", () =>
+      session.send<Protocol.DOM.GetBoxModelResponse>("DOM.getBoxModel", {
+        objectId,
+      }),
+    );
+    if (!box.model) throw new Error(`Element not visible (no box model): ${this.description}`);
+
+    if (position) {
+      // The CDP quad includes transforms; offsets are measured in untransformed CSS pixels.
+      const size = await runLocatorStep(progress, "reading padding box dimensions", () =>
+        session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
+          objectId,
+          functionDeclaration: readElementPaddingSize.toString(),
+          returnByValue: true,
+        }),
+      );
+      if (size.exceptionDetails || !size.result.value) {
+        throw new Error(`Unable to read element padding box: ${this.description}`);
+      }
+      return this.pointFromBoxQuad(box.model.padding, position, size.result.value);
+    }
+
+    if (
+      hitTest?.status === "ok" &&
+      Number.isFinite(hitTest.fx) &&
+      Number.isFinite(hitTest.fy) &&
+      box.model.border?.length >= 8
+    ) {
+      // The page measured with getBoundingClientRect; the border quad's
+      // bounding box is the same rect in this session's input coordinates.
+      const { border } = box.model;
+      const xs = [border[0], border[2], border[4], border[6]];
+      const ys = [border[1], border[3], border[5], border[7]];
+      const left = Math.min(...xs);
+      const top = Math.min(...ys);
+      return {
+        x: left + (Math.max(...xs) - left) * hitTest.fx,
+        y: top + (Math.max(...ys) - top) * hitTest.fy,
+      };
+    }
+
+    if (hitTest?.status === "covered") {
+      // No element at the point means it is outside the viewport, not covered.
+      if (hitTest.coveredBy) {
+        this.frame.logger.warn("Element is covered at every point tried; clicking its center", {
+          category: "locator",
+          selector: this.description,
+          coveredBy: hitTest.coveredBy,
+        });
+      } else {
+        this.frame.logger.warn("Element could not be scrolled into view; clicking its center", {
+          category: "locator",
+          selector: this.description,
+        });
+      }
+    }
+
+    const { cx, cy } = this.centerFromBoxContent(box.model.content);
+    return { x: cx, y: cy };
+  }
+
   centerFromBoxContent(content: number[]): { cx: number; cy: number } {
     // content is [x1,y1, x2,y2, x3,y3, x4,y4]
     if (!content || content.length < 8) {
@@ -881,7 +946,7 @@ export class Locator {
     quad: number[],
     position: LocatorClickPosition,
     size: { width: number; height: number },
-  ): { cx: number; cy: number } {
+  ): { x: number; y: number } {
     if (!quad || quad.length < 8) {
       throw new Error("Invalid box model padding quad");
     }
@@ -900,8 +965,8 @@ export class Locator {
     }
 
     return {
-      cx: x1 + (topX / width) * position.x + (leftX / height) * position.y,
-      cy: y1 + (topY / width) * position.x + (leftY / height) * position.y,
+      x: x1 + (topX / width) * position.x + (leftX / height) * position.y,
+      y: y1 + (topY / width) * position.x + (leftY / height) * position.y,
     };
   }
 }

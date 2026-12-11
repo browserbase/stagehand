@@ -115,5 +115,76 @@
         "Profile_Save-2": "Save button in profile settings"
       }
     }
-  ]
+  ],
+  "modelConfigs": {
+    "valid": [
+      {
+        "model_name": "openai/gpt-6-luna"
+      },
+      {
+        "model_name": "google/gemini-decision-1",
+        "api_key": "key"
+      },
+      {
+        "model_name": "anthropic/claude-haiku-4-5-20251001",
+        "api_key": "key",
+        "headers": {
+          "X-Custom_Header": "value"
+        }
+      },
+      {
+        "model_name": "typesafe-ai/jev-latest",
+        "api_key": "key"
+      },
+      {
+        "model_name": "openai/a-model-released-later"
+      }
+    ],
+    "invalid": [
+      {},
+      {
+        "api_key": "key"
+      },
+      {
+        "model_name": "gpt-6-luna"
+      },
+      {
+        "model_name": "openai/"
+      },
+      {
+        "model_name": "openai/has a space"
+      },
+      {
+        "model_name": "groq/some-model"
+      },
+      {
+        "model_name": "cerebras/some-model"
+      },
+      {
+        "model_name": "perplexity/pplx-decider-latest"
+      },
+      {
+        "model_name": "openai/gpt-6-luna",
+        "api_key": ""
+      },
+      {
+        "model_name": "openai/gpt-6-luna",
+        "source": "client"
+      },
+      {
+        "model_name": "openai/gpt-6-luna",
+        "supports": ["choice"]
+      },
+      {
+        "model_name": "openai/gpt-6-luna",
+        "limits": {
+          "max_choices": 10
+        }
+      },
+      {
+        "model_name": "openai/gpt-6-luna",
+        "decide": "callback"
+      }
+    ]
+  }
 }

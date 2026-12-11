@@ -177,6 +177,8 @@ export type {
   DecisionStatePart,
   DecisionRequestMetadata,
   DecisionQuestionType,
+  DecisionModelConfig,
   DecisionModelLimits,
+  DecisionModelName,
   DecisionUsage,
 } from "@browserbasehq/stagehand-protocol/types";

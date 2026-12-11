@@ -5,7 +5,7 @@ import importlib
 import inspect
 import json
 from collections.abc import Awaitable, Callable
-from typing import TypeVar, assert_type, cast, overload
+from typing import Any, TypeVar, assert_type, cast, overload
 
 import pytest
 from pydantic import BaseModel, RootModel, StrictInt, ValidationError
@@ -915,6 +915,81 @@ async def test_stagehand_prints_logs_and_calls_structured_callback(
     assert received == [info]
 
 
+async def test_decision_model_config_is_sent_to_the_runtime_without_a_callback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recording = _recording()
+    _install_rpc_client(monkeypatch, recording)
+    browser, _ = _browser_handle()
+
+    stagehand = await Stagehand.create(
+        browser=browser,
+        decision_model="openai/gpt-6-luna",
+        decision_model_api_key="test-key",
+        decision_model_headers={"X-Trace": "abc"},
+    )
+    params = cast(StagehandInitParams, recording.calls[0][1])
+    assert params.model_dump(mode="json", exclude_unset=True)["decision_model"] == {
+        "model_name": "openai/gpt-6-luna",
+        "api_key": "test-key",
+        "headers": {"X-Trace": "abc"},
+    }
+    assert "decision.request" not in recording.requests
+    await stagehand.close()
+
+
+async def test_decision_model_connection_options_need_a_model_name() -> None:
+    browser, _ = _browser_handle()
+
+    def decide(_: DecisionRequest, __: DecisionContext) -> DecisionResult:
+        return DecisionResult.model_validate({"answers": {}})
+
+    with pytest.raises(TypeError, match="require a model name"):
+        await Stagehand.create(browser=browser, decision_model_api_key="test-key")
+    with pytest.raises(TypeError, match="cannot be used with a decision callback"):
+        await Stagehand.create(
+            browser=browser,
+            decision_model={"decide": decide},
+            decision_model_headers={"X-Trace": "abc"},
+        )
+
+
+@pytest.mark.parametrize(
+    ("config", "named"),
+    [
+        ({"model_name": "openai/gpt-6-luna", "api_key": "secret-key"}, "api_key, model_name"),
+        ({"model_name": "groq/some-model", "api_key": "secret-key"}, "api_key, model_name"),
+        ({"api_key": "secret-key"}, "api_key"),
+        ({"headers": {"X-Auth": "secret-header"}}, "headers"),
+        ({"decide": lambda *_: None, "api_key": "secret-key"}, "api_key"),
+        ({"decide": lambda *_: None, "suports": ["secret-value"]}, "suports"),
+    ],
+)
+async def test_unexpected_decision_model_keys_are_named_without_their_values(
+    config: dict[str, object], named: str
+) -> None:
+    browser, _ = _browser_handle()
+    with pytest.raises(TypeError, match=f"does not accept {named};") as raised:
+        await Stagehand.create(browser=browser, decision_model=cast(Any, config))
+    assert "secret" not in str(raised.value)
+
+
+@pytest.mark.parametrize("model_name", ["groq/some-model", "gpt-6-luna", ""])
+async def test_invalid_decision_model_name_does_not_reveal_connection_options(
+    model_name: str,
+) -> None:
+    browser, _ = _browser_handle()
+    with pytest.raises(ValidationError, match="model_name") as raised:
+        await Stagehand.create(
+            browser=browser,
+            decision_model=model_name,
+            decision_model_api_key="secret-key",
+            decision_model_headers={"X-Auth": "secret-header"},
+        )
+    assert "secret" not in str(raised.value)
+    assert "secret" not in repr(raised.value.errors())
+
+
 @pytest.mark.parametrize("outcome", ["answered", "refused", "unknown", "error"])
 async def test_client_decision_configuration_and_answers(
     monkeypatch: pytest.MonkeyPatch,
@@ -1278,6 +1353,44 @@ async def test_stagehand_observe_and_extract_serialize_active_page_locators(
         (locator.model_dump()["selector"], locator.model_dump()["nth"])
         for locator in extract_params.options.ignore_locators
     ] == [("aside.ads", 0)]
+
+
+@pytest.mark.asyncio
+async def test_observe_omits_unset_instruction_from_the_wire(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    action = Action(selector="a", description="More information")
+    usage = StagehandResultUsage(input_tokens=1, output_tokens=1, reasoning_tokens=0)
+    recording = _recording({
+        "context.active_page": PageRef(page_id="active-page"),
+        "stagehand.observe": ObserveResult.model_validate({
+            "data": [action],
+            "metadata": {"cache": {"status": "DISABLED"}, "usage": usage},
+        }),
+    })
+    _install_rpc_client(monkeypatch, recording)
+    browser, _ = _browser_handle()
+    stagehand = await Stagehand.create(browser=browser)
+
+    await stagehand.observe()
+    await stagehand.observe("Find the link")
+
+    # RPCClient.send serializes with exclude_unset, so an explicit None becomes null on the wire.
+    observe_payloads = [
+        json.loads(
+            cast(StagehandObserveParams, params).model_dump_json(
+                by_alias=True,
+                exclude_unset=True,
+                warnings="none",
+            )
+        )
+        for method, params, _ in recording.calls
+        if method == "stagehand.observe"
+    ]
+    assert observe_payloads == [
+        {"page_id": "active-page"},
+        {"page_id": "active-page", "instruction": "Find the link"},
+    ]
 
 
 @pytest.mark.asyncio

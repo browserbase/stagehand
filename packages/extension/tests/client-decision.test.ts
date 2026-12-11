@@ -27,6 +27,7 @@ import { createStagehandRuntime } from "../runtime.js";
 import { Progress, runWithProgress } from "../understudy/progress.js";
 import { RPCRouter } from "../rpcRouter.js";
 import { createCallbackBatchController } from "../callbackBatch.js";
+import { inProcessCallbackExecutor } from "./helpers/inProcessCallbackExecutor.js";
 import * as apc from "../understudy/annotatedPageContent/query.js";
 import type { CDPSessionLike } from "../understudy/cdp.js";
 import { Frame } from "../understudy/frame.js";
@@ -396,7 +397,7 @@ describe("client decision requests", () => {
           const callback = async ({ page }: import("../callbackBatch.js").CallbackStagehand) => {
             await page.getByPrompt("save settings").click({ timeout: 1000 });
           };
-          await createCallbackBatchController(bridge.router).run(
+          await createCallbackBatchController(bridge.router, inProcessCallbackExecutor).run(
             { callbackSource: callback.toString(), input: null, options: { timeout: 1500 } },
             {
               logger: bridge.runtime.logger,
