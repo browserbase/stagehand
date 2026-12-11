@@ -99,7 +99,7 @@ message ContentNode {
   ContentAttributes content_attributes = 2 [features = { field_presence: EXPLICIT }];
 }
 
-// Next ID: 31
+// Next ID: 32
 message ContentAttributes {
   oneof content_data {
     // Only set if attribute_type is CONTENT_ATTRIBUTE_TEXT.
@@ -197,6 +197,11 @@ message ContentAttributes {
 
   // Redaction decision for the node.
   RedactionDecision redaction_decision = 29 [features = { field_presence: EXPLICIT }];
+
+  // Range bounds, step, and numeric value metadata for native
+  // `<input type="range">`, `<input type="number">`, and ARIA range widgets
+  // (`slider`, `spinbutton`, `progressbar`, `meter`, `scrollbar`).
+  RangeData range_data = 31 [features = { field_presence: EXPLICIT }];
 
   reserved 5, 6, 7, 17, 18, 1, 22;
 }
@@ -517,7 +522,7 @@ message FormInfo {
   string action_url = 2 [features = { field_presence: EXPLICIT }];
 }
 
-// Next ID: 12
+// Next ID: 14
 message FormControlData {
   // The name for the field.
   string field_name = 1 [features = { field_presence: EXPLICIT }];
@@ -562,6 +567,12 @@ message FormControlData {
 
   // Whether the field is readonly.
   bool is_readonly = 11 [features = { field_presence: EXPLICIT }];
+
+  // Whether an `<input>` is associated with a `<datalist>` element.
+  bool has_datalist = 12 [features = { field_presence: EXPLICIT }];
+
+  // Explicit `aria-autocomplete` attribute value if specified on the control.
+  AriaAutocomplete aria_autocomplete = 13 [features = { field_presence: EXPLICIT }];
 }
 
 // Represents an option in a select field. See below for example.
@@ -708,6 +719,8 @@ message Selection {
 }
 
 // Directs the action to a specific Document in a frame in Chrome.
+// Note: the MES server rejects DocumentIdentifier messages whose serialized
+// size exceeds 160 bytes; revisit that cap before adding new fields.
 // Next ID: 3
 message DocumentIdentifier {
   // A unique identifier for a Document loaded in the browser. This ID is
@@ -833,6 +846,31 @@ message MathData {
   // computed style, so CSS `display: block math` without a `display="block"`
   // attribute is also covered).
   bool is_block = 2 [features = { field_presence: EXPLICIT }];
+}
+
+// Range bounds and numeric value metadata shared across native
+// `<input type="range">`, `<input type="number">`, and ARIA range widgets
+// (`slider`, `spinbutton`, `progressbar`, `meter`, `scrollbar`). Non-finite
+// values are never populated.
+// Next ID: 5
+message RangeData {
+  // Minimum bound (`min` or `aria-valuemin`).
+  double min_value = 1 [features = { field_presence: EXPLICIT }];
+
+  // Maximum bound (`max` or `aria-valuemax`).
+  double max_value = 2 [features = { field_presence: EXPLICIT }];
+
+  // Numeric current value (`aria-valuenow`, or finite unredacted numeric
+  // value for `<input type="range">` / `<input type="number">`). Native
+  // controls and ARIA `slider`/`spinbutton` controls also carry their string
+  // value in `FormControlData.field_value`, which can differ when
+  // `aria-valuetext` is set (e.g. `"Monday"` in `field_value` vs. `1.0` here).
+  double current_value = 3 [features = { field_presence: EXPLICIT }];
+
+  // Numeric step increment for `<input type="range">` and
+  // `<input type="number">`. Unset when `step="any"` or for ARIA range
+  // widgets.
+  double step = 4 [features = { field_presence: EXPLICIT }];
 }
 
 // Represents the interaction information for the page. This is for top-level
@@ -1431,7 +1469,7 @@ enum AnnotatedPageContentMode {
 // When adding new types, please also update AIPageContentAttributeType in
 // third_party/blink/public/mojom/content_extraction/ai_page_content.mojom.
 // See crrev.com/c/6072788 for an example.
-// Next ID: 31
+// Next ID: 32
 enum ContentAttributeType {
   // Unknown is not a valid attribute type and should never be used by the
   // client. You can consider discarding ContentNodes with this attribute type.
@@ -1486,6 +1524,9 @@ enum ContentAttributeType {
 
   // MathML formulas.
   CONTENT_ATTRIBUTE_MATH = 30;
+
+  // Labels, captions, and legends (e.g. <legend>, <caption>, <label>).
+  CONTENT_ATTRIBUTE_LABEL = 31;
 
   reserved 12, 13, 14, 15, 16, 17, 18, 19;
 }
@@ -1765,6 +1806,19 @@ enum CoarseAutofillFieldType {
   COARSE_AUTOFILL_FIELD_TYPE_CREDIT_CARD = 2;
 
   COARSE_AUTOFILL_FIELD_TYPE_OTP = 3;
+}
+
+// Explicit `aria-autocomplete` attribute values for a form control.
+enum AriaAutocomplete {
+  ARIA_AUTOCOMPLETE_UNSPECIFIED = 0;
+
+  ARIA_AUTOCOMPLETE_NONE = 1;
+
+  ARIA_AUTOCOMPLETE_INLINE = 2;
+
+  ARIA_AUTOCOMPLETE_LIST = 3;
+
+  ARIA_AUTOCOMPLETE_BOTH = 4;
 }
 
 // Indicates the type of media in the media data.

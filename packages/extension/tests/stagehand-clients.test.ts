@@ -1,4 +1,5 @@
 import { trace } from "@opentelemetry/api";
+import { inProcessCallbackExecutor } from "./helpers/inProcessCallbackExecutor.js";
 import { describe, expect, it, vi } from "vitest";
 import {
   JSONRPCRequestSchema,
@@ -650,7 +651,7 @@ function createHandle(adapters: StagehandRuntimeAdapters = {}) {
       resolveResponse = undefined;
     },
   };
-  startStagehandServiceWorker(scope, runtime);
+  startStagehandServiceWorker(scope, runtime, inProcessCallbackExecutor);
 
   return async (
     input: unknown,

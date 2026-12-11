@@ -29,7 +29,7 @@
     },
     "@browserbasehq/stagehand#build": {
       "dependsOn": ["@browserbasehq/stagehand-extension#build"],
-      "inputs": ["$TURBO_DEFAULT$", "!dist/**"],
+      "inputs": ["$TURBO_DEFAULT$", "!dist/**", "!examples/**"],
       "outputs": ["dist/**"]
     },
     "browse#build": {

@@ -240,7 +240,7 @@ jobs:
           APC_UPSTREAM: ${{ runner.temp }}/apc-upstream.proto
         run: |
           curl --fail --location --retry 3 \
-            https://raw.githubusercontent.com/chromium/chromium/de0f42384e7b53ba61eefe0ecda7f17f406bde13/components/optimization_guide/proto/features/common_quality_data.proto \
+            https://raw.githubusercontent.com/chromium/chromium/f3f4f62b40d2cac3bee9d8e2ccb941c6c2beb039/components/optimization_guide/proto/features/common_quality_data.proto \
             --output "$APC_UPSTREAM"
           pnpm --filter ./packages/extension generate:apc --check
           pnpm --filter ./packages/extension generate:apc --check --upstream="$APC_UPSTREAM"

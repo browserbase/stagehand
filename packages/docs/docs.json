@@ -120,7 +120,8 @@
               "v4/reference/page",
               "v4/reference/webmcp",
               "v4/reference/response",
-              "v4/reference/locator"
+              "v4/reference/locator",
+              "v4/reference/prompt-locator"
             ]
           }
         ]
@@ -408,6 +409,10 @@
     "options": ["copy", "chatgpt", "claude", "view"]
   },
   "redirects": [
+    {
+      "source": "/v4/integrations/cli-agents/cursor",
+      "destination": "/v4/integrations/cli-agents/grok-build"
+    },
     {
       "source": "/v2/:slug*",
       "destination": "/v2-retired"
