@@ -1,6 +1,6 @@
 # Pi + Stagehand over MCP/stdio
 
-This example uses Pi 1.7.0's built-in MCP support to mount Stagehand's `run`,
+This example uses Pi 1.9.1's built-in MCP support to mount Stagehand's `run`,
 `snapshot`, and `screenshot` tools. The project `.pi/mcp.json` sets `exposure` to
 `direct`, so Pi declares the tools as `mcp__stagehand__*` rather than requiring
 Pi's default codemode scripts.
@@ -36,6 +36,8 @@ pnpm start "Open https://example.com and report the page title." </dev/null
 The script runs `pi --approve --no-session -p`. `--approve` loads trusted project
 files without an interactive prompt. `</dev/null` prevents print mode from
 waiting for piped input. Run `pnpm exec pi --approve` for an interactive session.
+In that session, use `/mcp` to check that `stagehand` is connected and exposes
+all three tools.
 
 To mount the server for other projects:
 
@@ -58,6 +60,6 @@ The child inherits the shell environment, including Pi's model credentials.
 Only `STAGEHAND_*` and `BROWSERBASE_*` settings configure the browser tools;
 the tools are deterministic and do not need Pi's model credentials.
 
-The `run` tool executes model-authored JavaScript in the browser extension's
-service worker. Use Browserbase for untrusted tasks and review the
+The `run` tool executes model-authored JavaScript in a sandboxed page in the
+browser extension. Use Browserbase for untrusted tasks and review the
 [integration security boundary](https://docs.stagehand.dev/v4/integrations/cli-agents/overview#security-boundary).

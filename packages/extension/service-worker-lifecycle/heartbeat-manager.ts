@@ -62,8 +62,9 @@ export function createServiceWorkerHeartbeatManager(
     creatingDocument ??= offscreen
       .createDocument({
         url: STAGEHAND_SERVICE_WORKER_HEARTBEAT_PATH,
-        reasons: ["BLOBS"],
-        justification: "Maintain service worker liveness for long-running sessions.",
+        reasons: ["BLOBS", "IFRAME_SCRIPTING"],
+        justification:
+          "Maintain service worker liveness for long-running sessions, and host the sandboxed pages that run callback batches.",
       })
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
@@ -106,9 +107,11 @@ export function createServiceWorkerHeartbeatManager(
   return { ensure, install };
 }
 
-export function installServiceWorkerHeartbeat(): void {
+export function installServiceWorkerHeartbeat(): ServiceWorkerHeartbeatManager | undefined {
   const chromeApi = (globalThis as typeof globalThis & { chrome?: ServiceWorkerHeartbeatChrome })
     .chrome;
-  if (chromeApi == null) return;
-  createServiceWorkerHeartbeatManager(chromeApi).install();
+  if (chromeApi == null) return undefined;
+  const manager = createServiceWorkerHeartbeatManager(chromeApi);
+  manager.install();
+  return manager;
 }

@@ -14,7 +14,7 @@ import {
 import { trimApcSchema } from "./trim-apc-schema.mjs";
 
 // Chromium source for the APC dependency subset (copyright & adjacent LICENSE retained):
-// https://chromium.googlesource.com/chromium/src/+/de0f42384e7b53ba61eefe0ecda7f17f406bde13/components/optimization_guide/proto/features/common_quality_data.proto
+// https://chromium.googlesource.com/chromium/src/+/f3f4f62b40d2cac3bee9d8e2ccb941c6c2beb039/components/optimization_guide/proto/features/common_quality_data.proto
 // Requires protoc 35.0; protoc-gen-es is pinned in the workspace catalog.
 // Run: pnpm --filter @browserbasehq/stagehand-extension generate:apc [--check] [--upstream=<path>]
 // --upstream rebuilds the subset from a downloaded copy of the pinned source; otherwise generation is offline.
@@ -43,7 +43,7 @@ try {
     const source = readFileSync(upstream, "utf8");
     if (
       createHash("sha256").update(source).digest("hex") !==
-      "b3050692e363e4538b8d40c4d81c84d172cfd407d3b719d6c6787d6f2c7dec1c"
+      "7c43c7777e1606e9a660b8c28423dbb6f3afe139b62f3ca4e98f249086243a64"
     ) {
       throw new Error("APC upstream schema differs from the pinned Chromium source");
     }
