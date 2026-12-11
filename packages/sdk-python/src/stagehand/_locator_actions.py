@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Literal
 
 from pydantic import BaseModel
@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from ._generated.models import (
     LocatorClickOptions,
     LocatorClickParams,
+    LocatorClickPosition,
     LocatorClickResult,
     LocatorFillParams,
     LocatorFillResult,
@@ -45,6 +46,7 @@ class LocatorActions:
         *,
         button: MouseButton | Literal["left", "right", "middle"] | None = None,
         click_count: int | None = None,
+        position: LocatorClickPosition | Mapping[str, float] | None = None,
         timeout: float | None = None,
     ) -> None:
         values = self._params(timeout)
@@ -53,6 +55,7 @@ class LocatorActions:
             for name, value in (
                 ("button", button),
                 ("click_count", click_count),
+                ("position", position),
                 ("timeout", timeout),
             )
             if value is not None

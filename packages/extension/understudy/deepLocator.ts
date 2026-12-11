@@ -8,7 +8,7 @@ import {
   planLegacySelector,
   type LegacySelectorPlan,
 } from "./selectorQuery.js";
-import type { MouseButton } from "@browserbasehq/stagehand-protocol/types";
+import type { LocatorClickOptions } from "@browserbasehq/stagehand-browser-api/locator";
 import type { SetInputFilesArgument } from "../types/private/fileUpload.js";
 
 export { planDeepXPathTarget } from "./selectorQuery.js";
@@ -67,7 +67,7 @@ export class DeepLocatorDelegate {
     return this.nthIndex < 0 ? base : base.nth(this.nthIndex);
   }
 
-  async click(options?: { button?: MouseButton; clickCount?: number }, progress?: Progress) {
+  async click(options?: LocatorClickOptions, progress?: Progress) {
     return (await this.real(progress)).click(options, progress);
   }
   async count(progress?: Progress) {

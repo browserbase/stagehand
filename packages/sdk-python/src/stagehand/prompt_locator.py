@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Literal
 
 from ._generated.models import (
     LocatorChain,
+    LocatorClickPosition,
     MouseButton,
     PromptLocatorDescriptor,
     PromptLocatorQuery,
@@ -35,9 +36,12 @@ class PromptLocator:
         *,
         button: MouseButton | Literal["left", "right", "middle"] | None = None,
         click_count: int | None = None,
+        position: LocatorClickPosition | Mapping[str, float] | None = None,
         timeout: float | None = None,
     ) -> None:
-        return await self._actions.click(button=button, click_count=click_count, timeout=timeout)
+        return await self._actions.click(
+            button=button, click_count=click_count, position=position, timeout=timeout
+        )
 
     async def hover(self, *, timeout: float | None = None) -> None:
         return await self._actions.hover(timeout=timeout)

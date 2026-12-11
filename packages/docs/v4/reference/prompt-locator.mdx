@@ -123,6 +123,10 @@ await locator.click();
   <ParamField path="options.clickCount" type="number" optional>
     The number of clicks to dispatch.
   </ParamField>
+
+  <ParamField path="options.position" type="LocatorClickPosition" optional>
+    The `{ x, y }` offset in CSS pixels from the top-left of the element's padding box.
+  </ParamField>
 </ParamField>
 
 <ResponseField name="result" type="Promise<void>">
@@ -374,6 +378,10 @@ await locator.click()
 
 <ParamField path="click_count" type="int | None" optional>
   The number of clicks to dispatch.
+</ParamField>
+
+<ParamField path="position" type="LocatorClickPosition | Mapping[str, float] | None" optional>
+  The `{"x": ..., "y": ...}` offset in CSS pixels from the top-left of the element's padding box.
 </ParamField>
 
 <ParamField path="timeout" type="float | None" optional>

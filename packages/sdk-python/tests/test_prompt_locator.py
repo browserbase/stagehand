@@ -59,8 +59,17 @@ async def test_prompt_is_lazy_and_snapshots_the_deterministic_prefix() -> None:
     [
         (
             "click",
-            lambda p: p.click(button="right", click_count=2, timeout=50),
-            {"options": {"button": "right", "click_count": 2, "timeout": 50}},
+            lambda p: p.click(
+                button="right", click_count=2, position={"x": 0, "y": 10}, timeout=50
+            ),
+            {
+                "options": {
+                    "button": "right",
+                    "click_count": 2,
+                    "position": {"x": 0, "y": 10},
+                    "timeout": 50,
+                }
+            },
             {"clicked": True},
         ),
         ("hover", lambda p: p.hover(timeout=0), {"options": {"timeout": 0}}, {"hovered": True}),

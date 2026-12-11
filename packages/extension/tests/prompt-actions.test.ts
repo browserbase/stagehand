@@ -109,8 +109,8 @@ const actions = [
     operation: "click",
     decisionOperation: "click",
     method: "locator.click",
-    fields: { options: { button: "right", clickCount: 2 } },
-    args: [{ button: "right", clickCount: 2 }],
+    fields: { options: { button: "right", clickCount: 2, position: { x: 0, y: 10 } } },
+    args: [{ button: "right", clickCount: 2, position: { x: 0, y: 10 } }],
     result: { clicked: true },
   },
   {
