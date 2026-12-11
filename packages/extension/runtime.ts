@@ -303,6 +303,10 @@ export type StagehandBrowserSession = {
   readonly connected: boolean;
   prepareForInitialization?(): Promise<void>;
   pages(): UnderstudyRuntimePage[];
+  /** Tabs that existed at connect and have not finished setup. */
+  pendingPages?(): PageRef[];
+  /** Resolves once a pending tab has finished setup, failed, or closed. */
+  waitForPage?(pageId: string): Promise<void>;
   newPage(url?: string): Promise<UnderstudyRuntimePage>;
   activePage(): Promise<UnderstudyRuntimePage | undefined>;
   setActivePage(page: UnderstudyRuntimePage): Promise<void>;
@@ -658,9 +662,18 @@ export class StagehandRuntime {
   }
 
   async contextPages(): Promise<ContextPagesResult> {
-    const pages = this.requireBrowserSession().pages();
+    const session = this.requireBrowserSession();
+    const pages = session.pages();
     this.refreshPageRegistry(pages);
-    return pages.map((page) => this.pageRefForId(page.targetId()));
+    return [
+      ...pages.map((page) => this.pageRefForId(page.targetId())),
+      ...(session.pendingPages?.() ?? []),
+    ];
+  }
+
+  async waitForPage(pageId: string): Promise<void> {
+    if (this.pagesById.has(pageId) || !this.browserSession?.connected) return;
+    await this.browserSession.waitForPage?.(pageId);
   }
 
   async contextNewPage(params: ContextNewPageParams): Promise<PageRef> {
@@ -861,6 +874,7 @@ export class StagehandRuntime {
   }
 
   async evaluateWithShadowRoots(pageId: string, functionSource: string): Promise<unknown> {
+    await this.waitForPage(pageId);
     const page = this.resolvePage(pageId);
     this.logger.debug("page.evaluateWithShadowRoots", { pageId });
     if (!page.evaluateWithShadowRoots) throw new ShadowRootEvaluationUnavailableError();
