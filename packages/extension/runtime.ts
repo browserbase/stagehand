@@ -7,9 +7,15 @@ import {
 import {
   createAiSdkDecisionModel,
   decideWithAiSdk,
+  decisionModelProvider,
   supportedDecisionQuestionTypes,
   type AiSdkDecisionModel,
 } from "./llm/aiSdkDecisionClient.js";
+import {
+  decisionLimitsForCallback,
+  decisionLimitsForProvider,
+  type DecisionRequestLimits,
+} from "./llm/decisionModelLimits.js";
 import { getStagehandMethod } from "@browserbasehq/stagehand-protocol/schema-registry";
 import { resolvePromptLocator } from "./understudy/promptLocator.js";
 import type { ApcLocatorOperation } from "./understudy/annotatedPageContent/query.js";
@@ -566,15 +572,15 @@ export class StagehandRuntime {
     progress: Progress,
     signal?: AbortSignal,
   ): Promise<DecisionRequestResult> {
-    const { limits, request } = this.requireDecisionCapabilities(input.questions);
+    const { rejectAbove, request } = this.requireDecisionCapabilities(input.questions);
     for (const [id, question] of Object.entries(input.questions)) {
       if (
         question.type === "choice" &&
-        limits?.maxChoices !== undefined &&
-        Object.keys(question.criteria).length > limits.maxChoices
+        rejectAbove?.maxChoices !== undefined &&
+        Object.keys(question.criteria).length > rejectAbove.maxChoices
       ) {
         throw new DecisionModelConfigurationError(
-          `Decision question "${id}" has ${Object.keys(question.criteria).length} choices, exceeding the configured decision model maxChoices limit of ${limits.maxChoices}`,
+          `Decision question "${id}" has ${Object.keys(question.criteria).length} choices, exceeding the configured decision model maxChoices limit of ${rejectAbove.maxChoices}`,
         );
       }
     }
@@ -590,7 +596,13 @@ export class StagehandRuntime {
 
   private decisionModel(): {
     supports: readonly DecisionQuestionType[];
-    limits?: DecisionModelLimits;
+    /** What a request to this model may hold. */
+    limits: DecisionRequestLimits;
+    /**
+     * The counts a request is rejected for exceeding: a provider's, or those a callback
+     * declared. A callback that declared none is sent whatever the request holds.
+     */
+    rejectAbove?: DecisionModelLimits;
     request: ClientDecisionRequest;
   } {
     const state = this.state.getState();
@@ -601,7 +613,8 @@ export class StagehandRuntime {
     if ("source" in configured)
       return {
         supports: configured.supports,
-        limits: configured.limits,
+        limits: decisionLimitsForCallback(configured.limits),
+        rejectAbove: configured.limits,
         request: this.adapters.clientDecisionRequest,
       };
     let model = this.configuredDecisionModels.get(configured);
@@ -610,8 +623,11 @@ export class StagehandRuntime {
       this.configuredDecisionModels.set(configured, model);
     }
     const decisionModel = model;
+    const limits = decisionLimitsForProvider(decisionModelProvider(configured));
     return {
       supports: supportedDecisionQuestionTypes(decisionModel),
+      limits,
+      rejectAbove: limits,
       request: (params, signal) => decideWithAiSdk(decisionModel, params, signal),
     };
   }
@@ -620,10 +636,13 @@ export class StagehandRuntime {
     questions: Readonly<Record<string, Pick<DecisionQuestion, "type">>>,
   ): ReturnType<StagehandRuntime["decisionModel"]> {
     const decisionModel = this.decisionModel();
-    const { supports, limits } = decisionModel;
-    if (limits?.maxQuestions !== undefined && Object.keys(questions).length > limits.maxQuestions) {
+    const { supports, rejectAbove } = decisionModel;
+    if (
+      rejectAbove?.maxQuestions !== undefined &&
+      Object.keys(questions).length > rejectAbove.maxQuestions
+    ) {
       throw new DecisionModelConfigurationError(
-        `Decision request has ${Object.keys(questions).length} questions, exceeding the configured decision model maxQuestions limit of ${limits.maxQuestions}`,
+        `Decision request has ${Object.keys(questions).length} questions, exceeding the configured decision model maxQuestions limit of ${rejectAbove.maxQuestions}`,
       );
     }
     for (const [id, question] of Object.entries(questions)) {

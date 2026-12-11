@@ -253,6 +253,95 @@ describe("a decision model the runtime calls itself", () => {
     await Promise.resolve();
   });
 
+  describe("provider limits", () => {
+    const choices = (count: number): Omit<DecisionRequestParams, "remainingTimeoutMs"> => ({
+      state: [{ type: "text", text: "tree" }],
+      questions: {
+        target: {
+          type: "choice",
+          instructions: "Which element?",
+          criteria: Object.fromEntries(
+            Array.from({ length: count }, (_, index) => [String(index + 1), null]),
+          ),
+        },
+      },
+    });
+    const decide = (
+      runtime: ReturnType<typeof setup>["runtime"],
+      input: Omit<DecisionRequestParams, "remainingTimeoutMs">,
+    ) =>
+      runWithProgress({ name: "decide", timeout: 1000 }, (progress) =>
+        runtime.decide(input, progress),
+      );
+    const picked = async () => answered({ target: { type: "choice", choice: "1" } });
+
+    it("rejects more choices than the provider allows, before calling the model", async () => {
+      const { runtime, model } = setup(picked);
+      await expect(decide(runtime, choices(256))).rejects.toMatchObject({
+        name: "DecisionModelConfigurationError",
+        message:
+          'Decision question "target" has 256 choices, exceeding the configured decision model maxChoices limit of 255',
+      });
+      expect(model).not.toHaveBeenCalled();
+    });
+
+    it("sends as many choices as the provider allows", async () => {
+      const { runtime, model } = setup(picked);
+      await expect(decide(runtime, choices(255))).resolves.toMatchObject({
+        answers: { target: { choice: "1" } },
+      });
+      expect(model).toHaveBeenCalledOnce();
+    });
+
+    it("rejects more questions than the provider allows", async () => {
+      const { runtime, model } = setup(picked);
+      const questions = Object.fromEntries(
+        Array.from({ length: 401 }, (_, index) => [
+          `q${index}`,
+          { type: "boolean" as const, instructions: "Does it match?" },
+        ]),
+      );
+      await expect(decide(runtime, { ...request, questions })).rejects.toMatchObject({
+        name: "DecisionModelConfigurationError",
+        message:
+          "Decision request has 401 questions, exceeding the configured decision model maxQuestions limit of 400",
+      });
+      expect(model).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["no limits", undefined, 300, true],
+      ["its own limit", { maxChoices: 300 }, 300, true],
+      ["its own limit", { maxChoices: 40 }, 41, false],
+    ] as const)(
+      "leaves a callback that declared %s to its declaration (%j, %i choices)",
+      async (_, limits, count, accepted) => {
+        const { runtime, clientDecisionRequest } = setup();
+        runtime.state.setState({
+          status: "initialized",
+          initParams: {
+            protocolVersion: STAGEHAND_PROTOCOL_VERSION,
+            clientInfo: { name: "test", version: "1" },
+            logLevel: "off",
+            decisionModel: {
+              source: "client",
+              supports: ["choice", "boolean"],
+              ...(limits ? { limits } : {}),
+            },
+          },
+        });
+        clientDecisionRequest.mockResolvedValue({
+          answers: { target: { type: "choice", choice: "1" } },
+        } as never);
+        const pending = decide(runtime, choices(count));
+        if (accepted) await expect(pending).resolves.toMatchObject({ answers: {} });
+        else
+          await expect(pending).rejects.toMatchObject({ name: "DecisionModelConfigurationError" });
+        expect(clientDecisionRequest).toHaveBeenCalledTimes(accepted ? 1 : 0);
+      },
+    );
+  });
+
   it("still uses the client callback when one is configured", async () => {
     const { runtime, create, clientDecisionRequest } = setup();
     runtime.state.setState({
