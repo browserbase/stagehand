@@ -289,7 +289,7 @@ go get github.com/browserbase/stagehand/packages/sdk-go/v4@v4.0.0
 Local runs need [Chrome](https://www.google.com/chrome/) installed. Full setup: [Quickstart](https://docs.stagehand.dev/v4/first-steps/quickstart).
 
 <details>
-<summary><b>Using a coding agent? (Claude Code, Cursor, Codex)</b></summary>
+<summary><b>Using a coding agent? (Claude Code, Grok Build, Codex)</b></summary>
 
 Install the `browse` CLI and skill instead of using the SDK directly:
 
@@ -402,7 +402,7 @@ claude mcp add --transport http browserbase https://mcp.browserbase.com/mcp \
 ```
 
 <details>
-<summary><b>Cursor, Codex, and other MCP clients</b></summary>
+<summary><b>Grok Build, Codex, and other MCP clients</b></summary>
 
 ```json
 {
