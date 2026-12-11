@@ -5,7 +5,7 @@ import importlib
 import inspect
 import json
 from collections.abc import Awaitable, Callable
-from typing import Any, TypeVar, assert_type, cast, overload
+from typing import Any, Literal, TypeVar, assert_type, cast, overload
 
 import pytest
 from pydantic import BaseModel, RootModel, StrictInt, ValidationError
@@ -879,9 +879,40 @@ async def test_close_failure_retains_browser_claim(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("format_", ["pretty", "json"])
+@pytest.mark.parametrize(
+    ("message", "rendered"),
+    [
+        pytest.param("Page opened", "Page opened", id="single-line"),
+        pytest.param(
+            "First line\nSecond line\rThird line",
+            r"First line\nSecond line\rThird line",
+            id="newlines",
+        ),
+        pytest.param(
+            "Left\tMiddle\bRight\fEnd",
+            r"Left\tMiddle\bRight\fEnd",
+            id="spacing",
+        ),
+        pytest.param(
+            "First\x00\x1b\x7f\x85\x9bLast",
+            r"First\u0000\u001b\u007f\u0085\u009bLast",
+            id="controls",
+        ),
+        pytest.param(
+            "First\u2028Second\u2029Last",
+            r"First\u2028Second\u2029Last",
+            id="line-separators",
+        ),
+        pytest.param('Café "quoted" \\ path 😀', 'Café "quoted" \\ path 😀', id="unicode"),
+    ],
+)
 async def test_stagehand_prints_logs_and_calls_structured_callback(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    format_: Literal["pretty", "json"],
+    message: str,
+    rendered: str,
 ) -> None:
     recording = _recording()
     _install_rpc_client(monkeypatch, recording)
@@ -893,7 +924,7 @@ async def test_stagehand_prints_logs_and_calls_structured_callback(
 
     await Stagehand.create(
         browser=browser,
-        logging={"level": "info", "on_log": on_log},
+        logging={"level": "info", "format": format_, "on_log": on_log},
     )
     _, listener = recording.notifications["stagehand.log"]
     notification_listener = cast(Callable[[StagehandLog], Awaitable[None]], listener)
@@ -904,15 +935,25 @@ async def test_stagehand_prints_logs_and_calls_structured_callback(
     })
     info = StagehandLog.model_validate({
         "level": "info",
-        "message": "Page opened",
+        "message": message,
         "data": {"pageId": "page-1"},
     })
 
     await notification_listener(debug)
     await notification_listener(info)
 
-    assert capsys.readouterr().err == '[stagehand] INFO Page opened {"pageId":"page-1"}\n'
+    output = capsys.readouterr().err
+    if format_ == "pretty":
+        assert output == f'[stagehand] INFO {rendered} {{"pageId":"page-1"}}\n'
+    else:
+        assert json.loads(output) == {
+            "level": "info",
+            "message": message,
+            "data": {"pageId": "page-1"},
+        }
+    assert len(output.splitlines()) == 1
     assert received == [info]
+    assert received[0].message == message
 
 
 async def test_decision_model_config_is_sent_to_the_runtime_without_a_callback(

@@ -4,6 +4,7 @@ import asyncio
 import builtins
 import inspect
 import json
+import re
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from typing import TypeVar, cast, overload
@@ -672,5 +673,11 @@ def _render_stagehand_log(notification: StagehandLog, format_: str) -> str:
     if format_ == "json":
         return json.dumps(record, separators=(",", ":"))
 
+    # Keep plain-text messages on one line while preserving readable characters.
+    message = re.sub(
+        r"[\x00-\x1f\x7f-\x9f\u2028\u2029]",
+        lambda match: json.dumps(match.group())[1:-1],
+        notification.message,
+    )
     suffix = "" if not data else f" {json.dumps(data, separators=(',', ':'))}"
-    return f"[stagehand] {notification.level.value.upper()} {notification.message}{suffix}"
+    return f"[stagehand] {notification.level.value.upper()} {message}{suffix}"
