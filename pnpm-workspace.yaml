@@ -74,6 +74,18 @@ catalog:
   smol-toml: 1.9.0
   "@playwright/mcp": ^0.0.82
   ffmpeg-static: ^5.3.0
+  "@earendil-works/chord": 1.7.0
+  "@earendil-works/pi-ai": 1.7.0
+  "@earendil-works/pi-durable": 1.7.0
+  "@opencode/client": 2.0.22
+  "@opencode/core": 2.0.22
+  "@opencode/schema": 2.0.22
+  "@opencode/server": 2.0.22
+  "@types/proper-lockfile": 4.1.4
+  "@workflow/world-local": 5.6.1
+  "durable-harness": 0.0.2
+  "libfx": 0.0.18
+  "proper-lockfile": 4.1.2
   "@browserbasehq/sdk-functions": 1.0.2
   cross-spawn: ^7.1.2
   "@types/cross-spawn": ^6.0.6
@@ -95,6 +107,7 @@ allowBuilds:
   "@parcel/watcher": false
   "@scarf/scarf": false
   braintrust: false
+  cbor-extract: false
   bufferutil: false
   esbuild: true
   ffmpeg-static: true
@@ -102,6 +115,9 @@ allowBuilds:
   protobufjs: false
   puppeteer: false
   sharp: true
+  msgpackr-extract: false
+  tree-sitter-bash: false
+  tree-sitter-powershell: false
 minimumReleaseAgeExclude:
   - "@cursor/sdk-darwin-arm64@1.0.36"
   - "@cursor/sdk-darwin-x64@1.0.36"
@@ -131,3 +147,6 @@ minimumReleaseAgeExclude:
   - "@oxfmt/binding-win32-x64-msvc@0.76.0"
   - oxfmt@0.76.0
   - "@browserbasehq/stagehand@4.5.0"
+  - '@workflow/errors@5.2.1'
+  - '@workflow/world-local@5.6.1'
+  - '@workflow/world@5.4.1'
