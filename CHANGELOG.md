@@ -3,6 +3,111 @@
 This changelog covers the public Stagehand TypeScript and Python SDKs. Entries before 4.0.0
 describe the TypeScript SDK.
 
+## TypeScript SDK 4.6.0
+
+### Minor Changes
+
+- [#3623](https://github.com/browserbase/stagehand/pull/3623) [`f8f90a4`](https://github.com/browserbase/stagehand/commit/f8f90a4166a1da4761083148977faab990527109) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add `Locator.filter()` to match locators by included or excluded text.
+
+- [#3606](https://github.com/browserbase/stagehand/pull/3606) [`018d7c9`](https://github.com/browserbase/stagehand/commit/018d7c95f14a4ef0161aaa47c57d53d7dcd632d2) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add `decisionModel` / `decision_model` callbacks for running decision models in your own process.
+
+- [#3644](https://github.com/browserbase/stagehand/pull/3644) [`738e792`](https://github.com/browserbase/stagehand/commit/738e7928774e72b200201480a7b42e1cc989d27f) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add model configs for `decisionModel` / `decision_model`, so Stagehand can call a decision model directly.
+
+- [#3608](https://github.com/browserbase/stagehand/pull/3608) [`67f427a`](https://github.com/browserbase/stagehand/commit/67f427a7af15eccfbde602caa4da81bf8aba2141) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add `getByPrompt()` and `get_by_prompt()` to locate elements with natural language.
+
+- [#3643](https://github.com/browserbase/stagehand/pull/3643) [`75c4ead`](https://github.com/browserbase/stagehand/commit/75c4eada3f223abb7c42fe8f10c38e3e3385d4fc) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Expose `consequential` and `debugging` annotations and `outputSchema` on WebMCP tools.
+
+### Patch Changes
+
+- [#3647](https://github.com/browserbase/stagehand/pull/3647) [`555fc94`](https://github.com/browserbase/stagehand/commit/555fc947b0287722a296a8593101f7da9051f57b) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Fix `click()` and `hover()` missing elements that are partly covered or whose text wraps onto multiple lines.
+
+- [#3460](https://github.com/browserbase/stagehand/pull/3460) [`d33673b`](https://github.com/browserbase/stagehand/commit/d33673b766883b64027c2320594dbf4981dd4f10) Thanks [@EsawAdhana](https://github.com/EsawAdhana)! - Fix context and page HTTP headers overwriting each other, including during concurrent updates.
+
+- [#3657](https://github.com/browserbase/stagehand/pull/3657) [`18481c2`](https://github.com/browserbase/stagehand/commit/18481c2eb0bfb4c0287a0400aedc0da0ad7cc5a7) Thanks [@sharvaribrowserbase](https://github.com/sharvaribrowserbase)! - Refresh default launch settings for local Chrome sessions.
+
+- [#3596](https://github.com/browserbase/stagehand/pull/3596) [`3d901dc`](https://github.com/browserbase/stagehand/commit/3d901dc9ed8fb6ddba7e0cc9080b6d47f6172dcf) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Fix `Page.dragAndDrop()` intermittently failing to drop on native HTML drag targets.
+
+- [#3648](https://github.com/browserbase/stagehand/pull/3648) [`4065660`](https://github.com/browserbase/stagehand/commit/4065660ec1efd6ce995a3c06f95a1199cf3dcd89) Thanks [@charlypoly](https://github.com/charlypoly)! - Run `experimentalBatch()` callbacks in an isolated sandboxed page instead of the extension service worker.
+
+- [#3658](https://github.com/browserbase/stagehand/pull/3658) [`55e99b4`](https://github.com/browserbase/stagehand/commit/55e99b462d9c60823bb87bc1564934c0099475d6) Thanks [@sharvaribrowserbase](https://github.com/sharvaribrowserbase)! - Improve DOM traversal during page snapshots.
+
+## Python SDK 4.6.0
+
+### Minor Changes
+
+- [#3623](https://github.com/browserbase/stagehand/pull/3623) [`f8f90a4`](https://github.com/browserbase/stagehand/commit/f8f90a4166a1da4761083148977faab990527109) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add `Locator.filter()` to match locators by included or excluded text.
+
+- [#3606](https://github.com/browserbase/stagehand/pull/3606) [`018d7c9`](https://github.com/browserbase/stagehand/commit/018d7c95f14a4ef0161aaa47c57d53d7dcd632d2) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add `decisionModel` / `decision_model` callbacks for running decision models in your own process.
+
+- [#3644](https://github.com/browserbase/stagehand/pull/3644) [`738e792`](https://github.com/browserbase/stagehand/commit/738e7928774e72b200201480a7b42e1cc989d27f) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add model configs for `decisionModel` / `decision_model`, so Stagehand can call a decision model directly.
+
+- [#3608](https://github.com/browserbase/stagehand/pull/3608) [`67f427a`](https://github.com/browserbase/stagehand/commit/67f427a7af15eccfbde602caa4da81bf8aba2141) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add `getByPrompt()` and `get_by_prompt()` to locate elements with natural language.
+
+- [#3643](https://github.com/browserbase/stagehand/pull/3643) [`75c4ead`](https://github.com/browserbase/stagehand/commit/75c4eada3f223abb7c42fe8f10c38e3e3385d4fc) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Expose `consequential` and `debugging` annotations and `outputSchema` on WebMCP tools.
+
+### Patch Changes
+
+- [#3647](https://github.com/browserbase/stagehand/pull/3647) [`555fc94`](https://github.com/browserbase/stagehand/commit/555fc947b0287722a296a8593101f7da9051f57b) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Fix `click()` and `hover()` missing elements that are partly covered or whose text wraps onto multiple lines.
+
+- [#3460](https://github.com/browserbase/stagehand/pull/3460) [`d33673b`](https://github.com/browserbase/stagehand/commit/d33673b766883b64027c2320594dbf4981dd4f10) Thanks [@EsawAdhana](https://github.com/EsawAdhana)! - Fix context and page HTTP headers overwriting each other, including during concurrent updates.
+
+- [#3692](https://github.com/browserbase/stagehand/pull/3692) [`51350c7`](https://github.com/browserbase/stagehand/commit/51350c7584017628b3d17f92b9698c73066c8b5e) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Omit `instruction` from Python `observe()` when the caller does not provide one, instead of sending `null`
+
+- [#3657](https://github.com/browserbase/stagehand/pull/3657) [`18481c2`](https://github.com/browserbase/stagehand/commit/18481c2eb0bfb4c0287a0400aedc0da0ad7cc5a7) Thanks [@sharvaribrowserbase](https://github.com/sharvaribrowserbase)! - Refresh default launch settings for local Chrome sessions.
+
+- [#3596](https://github.com/browserbase/stagehand/pull/3596) [`3d901dc`](https://github.com/browserbase/stagehand/commit/3d901dc9ed8fb6ddba7e0cc9080b6d47f6172dcf) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Fix `Page.dragAndDrop()` intermittently failing to drop on native HTML drag targets.
+
+- [#3658](https://github.com/browserbase/stagehand/pull/3658) [`55e99b4`](https://github.com/browserbase/stagehand/commit/55e99b462d9c60823bb87bc1564934c0099475d6) Thanks [@sharvaribrowserbase](https://github.com/sharvaribrowserbase)! - Improve DOM traversal during page snapshots.
+
+- [#3663](https://github.com/browserbase/stagehand/pull/3663) [`7a4dcac`](https://github.com/browserbase/stagehand/commit/7a4dcac0dfb61978b08f8eb85ecd58c5c1254cd9) Thanks [@sharvaribrowserbase](https://github.com/sharvaribrowserbase)! - Improve request header handling in the Python SDK.
+
+## Extension Runtime 1.5.0
+
+### Minor Changes
+
+- [#3623](https://github.com/browserbase/stagehand/pull/3623) [`f8f90a4`](https://github.com/browserbase/stagehand/commit/f8f90a4166a1da4761083148977faab990527109) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add `Locator.filter()` to match locators by included or excluded text.
+
+- [#3606](https://github.com/browserbase/stagehand/pull/3606) [`018d7c9`](https://github.com/browserbase/stagehand/commit/018d7c95f14a4ef0161aaa47c57d53d7dcd632d2) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add `decisionModel` / `decision_model` callbacks for running decision models in your own process.
+
+- [#3644](https://github.com/browserbase/stagehand/pull/3644) [`738e792`](https://github.com/browserbase/stagehand/commit/738e7928774e72b200201480a7b42e1cc989d27f) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add model configs for `decisionModel` / `decision_model`, so Stagehand can call a decision model directly.
+
+- [#3608](https://github.com/browserbase/stagehand/pull/3608) [`67f427a`](https://github.com/browserbase/stagehand/commit/67f427a7af15eccfbde602caa4da81bf8aba2141) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add `getByPrompt()` and `get_by_prompt()` to locate elements with natural language.
+
+- [#3643](https://github.com/browserbase/stagehand/pull/3643) [`75c4ead`](https://github.com/browserbase/stagehand/commit/75c4eada3f223abb7c42fe8f10c38e3e3385d4fc) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Expose `consequential` and `debugging` annotations and `outputSchema` on WebMCP tools.
+
+### Patch Changes
+
+- [#3647](https://github.com/browserbase/stagehand/pull/3647) [`555fc94`](https://github.com/browserbase/stagehand/commit/555fc947b0287722a296a8593101f7da9051f57b) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Fix `click()` and `hover()` missing elements that are partly covered or whose text wraps onto multiple lines.
+
+- [#3460](https://github.com/browserbase/stagehand/pull/3460) [`d33673b`](https://github.com/browserbase/stagehand/commit/d33673b766883b64027c2320594dbf4981dd4f10) Thanks [@EsawAdhana](https://github.com/EsawAdhana)! - Fix context and page HTTP headers overwriting each other, including during concurrent updates.
+
+- [#3596](https://github.com/browserbase/stagehand/pull/3596) [`3d901dc`](https://github.com/browserbase/stagehand/commit/3d901dc9ed8fb6ddba7e0cc9080b6d47f6172dcf) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Fix `Page.dragAndDrop()` intermittently failing to drop on native HTML drag targets.
+
+- [#3648](https://github.com/browserbase/stagehand/pull/3648) [`4065660`](https://github.com/browserbase/stagehand/commit/4065660ec1efd6ce995a3c06f95a1199cf3dcd89) Thanks [@charlypoly](https://github.com/charlypoly)! - Run `experimentalBatch()` callbacks in an isolated sandboxed page instead of the extension service worker.
+
+- [#3658](https://github.com/browserbase/stagehand/pull/3658) [`55e99b4`](https://github.com/browserbase/stagehand/commit/55e99b462d9c60823bb87bc1564934c0099475d6) Thanks [@sharvaribrowserbase](https://github.com/sharvaribrowserbase)! - Improve DOM traversal during page snapshots.
+
+## Protocol 3.3.0
+
+### Minor Changes
+
+- [#3623](https://github.com/browserbase/stagehand/pull/3623) [`f8f90a4`](https://github.com/browserbase/stagehand/commit/f8f90a4166a1da4761083148977faab990527109) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add `Locator.filter()` to match locators by included or excluded text.
+
+- [#3606](https://github.com/browserbase/stagehand/pull/3606) [`018d7c9`](https://github.com/browserbase/stagehand/commit/018d7c95f14a4ef0161aaa47c57d53d7dcd632d2) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add `decisionModel` / `decision_model` callbacks for running decision models in your own process.
+
+- [#3644](https://github.com/browserbase/stagehand/pull/3644) [`738e792`](https://github.com/browserbase/stagehand/commit/738e7928774e72b200201480a7b42e1cc989d27f) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add model configs for `decisionModel` / `decision_model`, so Stagehand can call a decision model directly.
+
+- [#3608](https://github.com/browserbase/stagehand/pull/3608) [`67f427a`](https://github.com/browserbase/stagehand/commit/67f427a7af15eccfbde602caa4da81bf8aba2141) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Add `getByPrompt()` and `get_by_prompt()` to locate elements with natural language.
+
+- [#3643](https://github.com/browserbase/stagehand/pull/3643) [`75c4ead`](https://github.com/browserbase/stagehand/commit/75c4eada3f223abb7c42fe8f10c38e3e3385d4fc) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Expose `consequential` and `debugging` annotations and `outputSchema` on WebMCP tools.
+
+## Eve Extension 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [[`f8f90a4`](https://github.com/browserbase/stagehand/commit/f8f90a4166a1da4761083148977faab990527109), [`018d7c9`](https://github.com/browserbase/stagehand/commit/018d7c95f14a4ef0161aaa47c57d53d7dcd632d2), [`738e792`](https://github.com/browserbase/stagehand/commit/738e7928774e72b200201480a7b42e1cc989d27f), [`555fc94`](https://github.com/browserbase/stagehand/commit/555fc947b0287722a296a8593101f7da9051f57b), [`67f427a`](https://github.com/browserbase/stagehand/commit/67f427a7af15eccfbde602caa4da81bf8aba2141), [`d33673b`](https://github.com/browserbase/stagehand/commit/d33673b766883b64027c2320594dbf4981dd4f10), [`18481c2`](https://github.com/browserbase/stagehand/commit/18481c2eb0bfb4c0287a0400aedc0da0ad7cc5a7), [`3d901dc`](https://github.com/browserbase/stagehand/commit/3d901dc9ed8fb6ddba7e0cc9080b6d47f6172dcf), [`4065660`](https://github.com/browserbase/stagehand/commit/4065660ec1efd6ce995a3c06f95a1199cf3dcd89), [`55e99b4`](https://github.com/browserbase/stagehand/commit/55e99b462d9c60823bb87bc1564934c0099475d6), [`75c4ead`](https://github.com/browserbase/stagehand/commit/75c4eada3f223abb7c42fe8f10c38e3e3385d4fc)]:
+  - @browserbasehq/stagehand@4.6.0
+
 ## TypeScript SDK 4.5.0
 
 ### Minor Changes
