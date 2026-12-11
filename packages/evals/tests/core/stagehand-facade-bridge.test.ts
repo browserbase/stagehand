@@ -40,6 +40,12 @@ process.stdin.on("data", (chunk) => {
       const name = request.params.name;
       if (name === "__delayed") {
         setTimeout(() => result(request.id, text("late")), 60);
+      } else if (name === "__split_utf8") {
+        // Write one reply in two chunks split inside the 3-byte "日".
+        const line = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: text("日本語 ✓") }) + "\n");
+        const cut = line.indexOf(Buffer.from("日")) + 1;
+        process.stdout.write(line.subarray(0, cut));
+        setTimeout(() => process.stdout.write(line.subarray(cut)), 50);
       } else if (name === "__loss") {
         process.stderr.write('stagehand_facade_session_lost ' + JSON.stringify({cause: "CDP closed https://x.test?apiKey=secret123", tool: "snapshot"}) + "\n");
         result(request.id, {content:[{type:"text", text:"Browser session lost (CDP closed). Stop."}], isError:true});
@@ -225,6 +231,13 @@ describe("stagehand facade bridge", () => {
     await expect(bridge.callTool("__tool_error", {})).resolves.toEqual({
       content: [{ type: "text", text: "explicit tool error" }],
       isError: true,
+    });
+  });
+
+  it("keeps multi-byte characters split across facade stdout chunks intact", async () => {
+    const bridge = await startBridge();
+    await expect(bridge.callTool("__split_utf8", {})).resolves.toEqual({
+      content: [{ type: "text", text: "日本語 ✓" }],
     });
   });
 
