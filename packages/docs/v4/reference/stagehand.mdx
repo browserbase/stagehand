@@ -124,14 +124,14 @@ await browser.close();
 
 ## experimentalBatch()
 
-Run a trusted, self-contained JavaScript callback inside the Stagehand extension service worker.
-Operations made through the supplied batch context route directly through the worker, avoiding an
+Run a trusted, self-contained JavaScript callback inside a sandboxed Stagehand extension page.
+Operations made through the supplied batch context route directly through the extension's service worker, avoiding an
 SDK-to-browser round trip for every command.
 
 <Note>
   This API is experimental and can change in patch releases.
 
-  Batch callbacks execute in the Stagehand service worker, not the webpage. Treat callback source
+  Batch callbacks execute in a sandboxed Stagehand extension page, not the webpage. Treat callback source
   as application code rather than untrusted input.
 </Note>
 
@@ -152,7 +152,7 @@ const result = await stagehand.experimentalBatch(
 
 ### Callback arguments
 
-Stagehand invokes the function in the service worker with two arguments: a worker-local
+Stagehand invokes the function in the sandboxed page with two arguments: a worker-local
 `ExperimentalBatchContext` and the JSON input supplied to `experimentalBatch()`.
 
 ```typescript
@@ -189,7 +189,7 @@ Callbacks may ignore arguments they do not need. For example,
 `await stagehand.experimentalBatch(async () => "done")` is valid.
 
 <ParamField path="callback" type="ExperimentalBatchCallback&lt;Input, Result&gt;">
-  A self-contained callback executed in the extension service worker. It receives the batch
+  A self-contained callback executed in a sandboxed extension page. It receives the batch
   context first and `input` second. Values from the caller's lexical scope are not captured.
 </ParamField>
 
@@ -227,8 +227,8 @@ The callback receives an `ExperimentalBatchContext`, not the outer SDK `Stagehan
 
 The context intentionally does not expose `context.close()`, Stagehand lifecycle methods, nested
 callback batches, or page event subscriptions. Host-only behavior such as local file paths and
-screenshot output paths is also unavailable because the callback runs in a browser service worker,
-not Node.js.
+screenshot output paths is also unavailable because the callback runs in a browser page, not
+Node.js. Each run gets its own sandboxed page with no network access and no extension APIs.
 
 ### Passing data across the worker boundary
 
@@ -239,7 +239,7 @@ variables from the calling process. Pass external data through `input`, similarl
 ```typescript
 const selector = "button[type=submit]";
 
-// Incorrect: selector is not defined in the service worker.
+// Incorrect: selector is not defined in the sandboxed page.
 await stagehand.experimentalBatch(async ({ page }) => {
   await page.locator(selector).click();
 });
@@ -1001,15 +1001,15 @@ await browser.close()
 
 ## experimental_batch()
 
-Run trusted, self-contained JavaScript source inside the Stagehand extension service worker.
-Operations made through the supplied batch context route directly through the worker, avoiding a
+Run trusted, self-contained JavaScript source inside a sandboxed Stagehand extension page.
+Operations made through the supplied batch context route directly through the extension's service worker, avoiding a
 Python-to-browser round trip for every command. Python source is not translated to JavaScript;
 this method accepts an explicit JavaScript function string.
 
 <Note>
   This API is experimental and can change in patch releases.
 
-  Batch callbacks execute in the Stagehand service worker, not the webpage. Treat callback source
+  Batch callbacks execute in a sandboxed Stagehand extension page, not the webpage. Treat callback source
   as application code rather than untrusted input.
 </Note>
 
@@ -1026,7 +1026,7 @@ result = await stagehand.experimental_batch(
 )
 ```
 
-Stagehand evaluates the function in the service worker and calls it with two JavaScript arguments:
+Stagehand evaluates the function in a sandboxed extension page and calls it with two JavaScript arguments:
 
 1. a worker-local batch context containing `page`, `context`, `act`, `observe`, `extract`, and
    `metrics`;
@@ -1036,7 +1036,7 @@ JavaScript destructuring such as `async ({ page, act }, input) => { ... }` only 
 variables from that context. It does not select a page or tell Stagehand which values to inject.
 
 <ParamField path="source" type="str">
-  Self-contained JavaScript function source executed in the extension service worker. Python
+  Self-contained JavaScript function source executed in a sandboxed extension page. Python
   variables and closures are not captured.
 </ParamField>
 
@@ -1070,7 +1070,8 @@ The first JavaScript argument is a batch context, not the outer Python `Stagehan
 
 The context does not expose `context.close()`, Stagehand lifecycle methods, nested batches, or page
 event subscriptions. Node.js APIs, local filesystem paths, screenshot output paths, and other
-host-only behavior are unavailable in the browser service worker.
+host-only behavior are unavailable in the browser page. Each run gets its own sandboxed page with no
+network access and no extension APIs.
 
 ### Passing input instead of capturing variables
 
@@ -1095,7 +1096,7 @@ Both input and output must be JSON-serializable.
 
 ### Selecting and targeting pages
 
-Passing `page=my_page` transfers the Python page's ID. The service worker reconstructs it as
+Passing `page=my_page` transfers the Python page's ID. Stagehand reconstructs it as
 `batch.page`; the Python `Page` object itself is not available inside the JavaScript source.
 
 ```python
@@ -1829,15 +1830,15 @@ if err := client.Close(ctx); err != nil {
 
 ## ExperimentalBatch()
 
-Run trusted, self-contained JavaScript source inside the Stagehand extension service worker.
-Operations made through the supplied batch context route directly through the worker, avoiding a
+Run trusted, self-contained JavaScript source inside a sandboxed Stagehand extension page.
+Operations made through the supplied batch context route directly through the extension's service worker, avoiding a
 Go-to-browser round trip for every command. Go source is not translated to JavaScript; this method
 accepts an explicit JavaScript function string.
 
 <Note>
   This API is experimental and can change in patch releases.
 
-  Batch callbacks execute in the Stagehand service worker, not the webpage. Treat callback source
+  Batch callbacks execute in a sandboxed Stagehand extension page, not the webpage. Treat callback source
   as application code rather than untrusted input.
 </Note>
 
@@ -1865,7 +1866,7 @@ if err != nil {
 }
 ```
 
-Stagehand evaluates the function in the service worker and calls it with two JavaScript arguments:
+Stagehand evaluates the function in a sandboxed extension page and calls it with two JavaScript arguments:
 
 1. a worker-local batch context containing `page`, `context`, `act`, `observe`, `extract`, and
    `metrics`;
@@ -1875,7 +1876,7 @@ JavaScript destructuring such as `async ({ page, act }, input) => { ... }` only 
 variables from that context. It does not select a page or tell Stagehand which values to inject.
 
 <ParamField path="source" type="string">
-  Self-contained JavaScript function source executed in the extension service worker. Go variables
+  Self-contained JavaScript function source executed in a sandboxed extension page. Go variables
   are not captured.
 </ParamField>
 
@@ -1919,7 +1920,8 @@ The first JavaScript argument is a batch context, not the outer Go `Stagehand` c
 
 The context does not expose `context.close()`, Stagehand lifecycle methods, nested batches, or page
 event subscriptions. Node.js APIs, local filesystem paths, screenshot output paths, and other
-host-only behavior are unavailable in the browser service worker.
+host-only behavior are unavailable in the browser page. Each run gets its own sandboxed page with no
+network access and no extension APIs.
 
 ### Passing input instead of capturing variables
 
@@ -1951,7 +1953,7 @@ Both input and output must be JSON-serializable.
 
 ### Selecting and targeting pages
 
-Passing `Page` in the options transfers the Go page's ID. The service worker reconstructs it as
+Passing `Page` in the options transfers the Go page's ID. Stagehand reconstructs it as
 `batch.page`; the Go `Page` object itself is not available inside the JavaScript source.
 
 ```go
