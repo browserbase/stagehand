@@ -90,7 +90,7 @@ Keep the agent model and Stagehand model configuration separate. Credential forw
 
 ## Security boundary
 
-`run` executes model-authored JavaScript inside the Stagehand browser extension's service worker, not in the agent host process. That code can control the browser and access anything available in its session.
+`run` executes model-authored JavaScript inside a sandboxed Stagehand browser extension page, not in the agent host process. That code can control the browser and access anything available in its session.
 
 <Warning>
 Use Browserbase as the isolation boundary for untrusted tasks. Treat authenticated browser sessions and any data reachable from them as privileged.
