@@ -84,6 +84,11 @@ export class BrowserContext {
   mainFrameToTarget = new Map<string, TargetId>();
   sessionOwnerPage = new Map<SessionId, Page>();
   frameOwnerPage = new Map<string, Page>();
+  /**
+   * Dedicated workers by session, with the session that reported them and the page that started
+   * them. The page is missing while it is still being created and is filled in once it registers.
+   */
+  private readonly workerSessions = new Map<SessionId, { reportedBy?: SessionId; owner?: Page }>();
   private readonly pendingNetworkCaptures = new Map<
     SessionId,
     { targetId: TargetId; capture: SessionNetworkCapture }
@@ -131,7 +136,7 @@ export class BrowserContext {
     this._targetSessionListeners.add(sessionId);
 
     session.on<Protocol.Target.AttachedToTargetEvent>("Target.attachedToTarget", (evt) => {
-      void this.onAttachedToTarget(evt.targetInfo, evt.sessionId);
+      void this.onAttachedToTarget(evt.targetInfo, evt.sessionId, sessionId);
     });
     session.on<Protocol.Target.DetachedFromTargetEvent>("Target.detachedFromTarget", (evt) => {
       this.onDetachedFromTarget(evt.sessionId, evt.targetId ?? null);
@@ -291,6 +296,20 @@ export class BrowserContext {
       const session = this.conn.getSession(sessionId);
       if (session) sessions.push(session);
     }
+
+    // Workers send from sessions of their own. One can finish at any moment, so a failed write
+    // to a worker is not the caller's failure.
+    await Promise.allSettled(
+      [...this.workerSessions].map(async ([sessionId, worker]) => {
+        const session = this.conn.getSession(sessionId);
+        if (!session) return;
+        await session.send("Network.enable");
+        const ownerHeaders = worker.owner?.mergedExtraHTTPHeaders();
+        await session.send("Network.setExtraHTTPHeaders", {
+          headers: ownerHeaders ?? nextHeaders,
+        });
+      }),
+    );
 
     if (!sessions.length) return;
 
@@ -469,6 +488,7 @@ export class BrowserContext {
           this.domainPolicyClosingTargets.clear();
           this.domainPolicyClosePromises.clear();
           this._sessionInit.clear();
+          this.workerSessions.clear();
         }
       }
     });
@@ -536,18 +556,25 @@ export class BrowserContext {
     await this.waitForInitialTopLevelTargets(topLevelTargetIds);
   }
 
-  async onAttachedToTarget(info: Protocol.Target.TargetInfo, sessionId: SessionId): Promise<void> {
+  async onAttachedToTarget(
+    info: Protocol.Target.TargetInfo,
+    sessionId: SessionId,
+    reportedBy?: SessionId,
+  ): Promise<void> {
     if ((await this.closePopupIfBlockedByDomainPolicy(info, "attached")) || this.closing) {
       return;
     }
 
-    // Skip non-web targets (workers, chrome extensions, background pages, etc.).
-    // They still need to be resumed so we don't leave them paused by
-    // waitForDebuggerOnStart. Trying to initialize these targets can throw or
-    // corrupt their internal state (e.g. Chrome's PDF viewer).
+    // Non-web targets (workers, chrome extensions, background pages, etc.) only get resumed
+    // so we don't leave them paused by waitForDebuggerOnStart. Trying to initialize them can
+    // throw or corrupt their internal state (e.g. Chrome's PDF viewer). A dedicated worker is
+    // the one exception: it only needs the page's headers before it runs.
     if (isNonWebTarget(info)) {
       const session = this.conn.getSession(sessionId);
       if (session) {
+        if (info.type === "worker") {
+          this.attachWorker(info, session, sessionId, reportedBy);
+        }
         await session.send("Runtime.runIfWaitingForDebugger").catch(() => {});
       }
       return;
@@ -804,10 +831,73 @@ export class BrowserContext {
       throw error;
     }
     this.adoptedOopifSessionByFrame.set(childMainId, session.id);
-    this.sessionOwnerPage.set(session.id, owner);
+    this.wireSessionToOwnerPage(session.id, owner);
     this.frameOwnerPage.set(childMainId, owner);
     this.installFrameEventBridges(session.id, owner);
     void executionContexts.waitForMainWorld(session, childMainId).catch(() => {});
+  }
+
+  /**
+   * A dedicated worker loads its script through its page's session but sends its own requests
+   * from a session of its own, which stays paused until it is resumed. The session that reports
+   * the attach and the root connection both pass through here, so the second report only finds
+   * the worker already known.
+   */
+  private attachWorker(
+    info: Protocol.Target.TargetInfo,
+    session: CDPSessionLike,
+    sessionId: SessionId,
+    reportedBy?: SessionId,
+  ): void {
+    if (this.workerSessions.has(sessionId)) return;
+    const owner = this.findWorkerOwner(info, reportedBy);
+    this.workerSessions.set(sessionId, { reportedBy, owner });
+    owner?.adoptWorkerSession(session);
+    this.sendExtraHTTPHeaders(
+      session,
+      owner ? owner.mergedExtraHTTPHeaders() : (this.extraHTTPHeaders ?? {}),
+    );
+  }
+
+  /** The page that started a worker: the one that owns the reporting session or its frame. */
+  private findWorkerOwner(
+    info: Protocol.Target.TargetInfo,
+    reportedBy?: SessionId,
+  ): Page | undefined {
+    if (reportedBy) {
+      const owner = this.sessionOwnerPage.get(reportedBy);
+      if (owner) return owner;
+    }
+    return info.parentFrameId ? this.findPageOwningFrame(info.parentFrameId) : undefined;
+  }
+
+  /**
+   * A worker that started while its page was still being created could only get the context's
+   * headers. Once the page registers, the worker belongs to it and its header updates reach it.
+   */
+  private adoptWorkersOfSession(sessionId: SessionId, owner: Page): void {
+    for (const [workerSessionId, worker] of this.workerSessions) {
+      if (worker.owner || worker.reportedBy !== sessionId) continue;
+      const session = this.conn.getSession(workerSessionId);
+      if (!session) {
+        this.workerSessions.delete(workerSessionId);
+        continue;
+      }
+      worker.owner = owner;
+      owner.adoptWorkerSession(session);
+    }
+  }
+
+  /**
+   * Sends the headers without waiting for the replies: a backend may only answer
+   * `Network.enable` once the target runs, and a paused worker must not wait for them. The
+   * commands still go out ahead of the resume that follows, so the first request already has
+   * the headers. Nothing is sent when there are none.
+   */
+  private sendExtraHTTPHeaders(session: CDPSessionLike, headers: Record<string, string>): void {
+    if (Object.keys(headers).length === 0) return;
+    void session.send("Network.enable").catch(() => {});
+    void session.send("Network.setExtraHTTPHeaders", { headers }).catch(() => {});
   }
 
   private disposePendingNetworkCapture(sessionId: SessionId): void {
@@ -931,6 +1021,11 @@ export class BrowserContext {
   }
 
   onDetachedFromTarget(sessionId: SessionId, targetId: string | null): void {
+    const worker = this.workerSessions.get(sessionId);
+    if (worker) {
+      worker.owner?.detachWorkerSession(sessionId);
+      this.workerSessions.delete(sessionId);
+    }
     this.disposePendingNetworkCapture(sessionId);
     const closingPage = targetId ? this.pagesByTarget.get(targetId) : undefined;
     if (closingPage) this.removePendingOopifsForPage(closingPage);
@@ -978,6 +1073,9 @@ export class BrowserContext {
 
     for (const [sid, p] of Array.from(this.sessionOwnerPage.entries())) {
       if (p === page) this.sessionOwnerPage.delete(sid);
+    }
+    for (const [sid, worker] of Array.from(this.workerSessions.entries())) {
+      if (worker.owner === page) this.workerSessions.delete(sid);
     }
 
     this.pagesByTarget.delete(targetId);
@@ -1057,6 +1155,7 @@ export class BrowserContext {
 
   wireSessionToOwnerPage(sessionId: SessionId, owner: Page): void {
     this.sessionOwnerPage.set(sessionId, owner);
+    this.adoptWorkersOfSession(sessionId, owner);
   }
 
   findTargetIdByPage(page: Page): TargetId | undefined {
