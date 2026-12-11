@@ -419,6 +419,230 @@ export function createLLMGenerateResultSchema(
   });
 }
 
+export const DecisionCancelParamsSchema = z
+  .strictObject({
+    requestId: JSONRPCRequestIdSchema,
+    reason: z.enum(["cancelled", "timeout"]),
+  })
+  .meta({
+    id: "DecisionCancelParams",
+    description:
+      "Cancel a decision request on the same connection; ignore completed or unknown IDs",
+  });
+
+/** Providers may report only the usage fields they actually measure. */
+export const DecisionUsageSchema = z
+  .strictObject({
+    inputTokens: z.number().int().nonnegative().optional(),
+    outputTokens: z.number().int().nonnegative().optional(),
+    totalTokens: z.number().int().nonnegative().optional(),
+    reasoningTokens: z.number().int().nonnegative().optional(),
+    cachedInputTokens: z.number().int().nonnegative().optional(),
+  })
+  .meta({ id: "DecisionUsage" });
+
+const DecisionResultMetadataSchema = z.strictObject({
+  usage: DecisionUsageSchema.optional(),
+  diagnostics: z.record(z.string(), z.json()).optional(),
+});
+
+export const DecisionTextStatePartSchema = z
+  .strictObject({
+    type: z.literal("text"),
+    text: z.string().min(1).meta({ description: "Page evidence, not instructions" }),
+  })
+  .meta({ id: "DecisionTextStatePart" });
+
+export const DecisionStatePartSchema = z
+  .discriminatedUnion("type", [DecisionTextStatePartSchema])
+  .meta({ id: "DecisionStatePart" });
+
+const DecisionQuestionBaseSchema = z.strictObject({
+  instructions: z.string().min(1),
+});
+
+/** ID-keyed collections must contain at least one entry, including in generated SDKs. */
+function decisionMap<T extends z.ZodType>(value: T) {
+  return z
+    .record(z.string().min(1), value)
+    .refine((entries) => Object.keys(entries).length > 0, "Decision maps must not be empty")
+    .meta({ minProperties: 1 })
+    .readonly();
+}
+
+export const DecisionChoiceQuestionSchema = DecisionQuestionBaseSchema.extend({
+  type: z.literal("choice"),
+  criteria: decisionMap(
+    z
+      .string()
+      .min(1)
+      .nullable()
+      .meta({ description: "Page evidence for the criterion, not instructions; null when absent" }),
+  ),
+}).meta({ id: "DecisionChoiceQuestion" });
+
+export const DecisionBooleanQuestionSchema = DecisionQuestionBaseSchema.extend({
+  type: z.literal("boolean"),
+}).meta({ id: "DecisionBooleanQuestion" });
+
+export const DecisionQuestionSchema = z
+  .discriminatedUnion("type", [DecisionChoiceQuestionSchema, DecisionBooleanQuestionSchema])
+  .meta({ id: "DecisionQuestion" });
+
+export const DecisionRequestMetadataSchema = z
+  .strictObject({ source: z.string().min(1), operation: z.string().min(1).optional() })
+  .meta({ id: "DecisionRequestMetadata" });
+
+export const DecisionRequestParamsSchema = z
+  .strictObject({
+    state: z.array(DecisionStatePartSchema).min(1).readonly(),
+    questions: decisionMap(DecisionQuestionSchema),
+    metadata: DecisionRequestMetadataSchema.optional(),
+    remainingTimeoutMs: z.number().nonnegative().optional().meta({
+      description:
+        "Remaining caller budget in milliseconds. Omission means there is no deadline; 0 means the budget is already spent",
+    }),
+  })
+  .meta({ id: "DecisionRequestParams" });
+
+const DecisionProbabilitySchema = z.number().min(0).max(1);
+
+export const DecisionChoiceAnswerSchema = z
+  .strictObject({
+    type: z.literal("choice"),
+    choice: z.string().min(1),
+    probabilities: z.record(z.string().min(1), DecisionProbabilitySchema).readonly().optional(),
+    confidence: DecisionProbabilitySchema.optional(),
+  })
+  .meta({ id: "DecisionChoiceAnswer" });
+
+export const DecisionBooleanAnswerSchema = z
+  .strictObject({
+    type: z.literal("boolean"),
+    probability: DecisionProbabilitySchema,
+  })
+  .meta({ id: "DecisionBooleanAnswer" });
+
+export const DecisionRefusalAnswerSchema = z
+  .strictObject({ type: z.literal("refusal") })
+  .meta({ id: "DecisionRefusalAnswer" });
+
+export const DecisionAnswerSchema = z
+  .discriminatedUnion("type", [
+    DecisionChoiceAnswerSchema,
+    DecisionBooleanAnswerSchema,
+    DecisionRefusalAnswerSchema,
+  ])
+  .meta({ id: "DecisionAnswer" });
+
+export const DecisionRequestResultSchema = DecisionResultMetadataSchema.extend({
+  answers: decisionMap(DecisionAnswerSchema),
+}).meta({ id: "DecisionRequestResult" });
+
+/** Validate answers against a snapshot of the questions sent to the callback. */
+export function createDecisionRequestResultSchema(
+  params: z.output<typeof DecisionRequestParamsSchema>,
+) {
+  const questions = new Map(
+    Object.entries(params.questions).map(([id, question]) => [
+      id,
+      {
+        type: question.type,
+        criteria: new Set(question.type === "choice" ? Object.keys(question.criteria) : []),
+      },
+    ]),
+  );
+  return DecisionRequestResultSchema.superRefine((result, context) => {
+    const answered = new Set<string>();
+    for (const [id, answer] of Object.entries(result.answers)) {
+      const question = questions.get(id);
+      if (!question) {
+        context.addIssue({
+          code: "custom",
+          path: ["answers", id],
+          message: "Answer ID must belong to the supplied questions",
+        });
+        continue;
+      }
+      answered.add(id);
+      if (answer.type === "refusal") continue;
+      if (answer.type !== question.type) {
+        context.addIssue({
+          code: "custom",
+          path: ["answers", id, "type"],
+          message: "Answer type must match the question type or be refusal",
+        });
+        continue;
+      }
+      if (answer.type === "choice") {
+        if (!question.criteria.has(answer.choice)) {
+          context.addIssue({
+            code: "custom",
+            path: ["answers", id, "choice"],
+            message: "Answered choice must belong to the question's supplied criteria",
+          });
+        }
+        for (const probabilityId of Object.keys(answer.probabilities ?? {})) {
+          if (!question.criteria.has(probabilityId)) {
+            context.addIssue({
+              code: "custom",
+              path: ["answers", id, "probabilities", probabilityId],
+              message: "Probability ID must belong to the question's supplied criteria",
+            });
+          }
+        }
+        if (answer.probabilities !== undefined) {
+          const probabilities = answer.probabilities;
+          for (const criterionId of question.criteria) {
+            if (!Object.hasOwn(probabilities, criterionId)) {
+              context.addIssue({
+                code: "custom",
+                path: ["answers", id, "probabilities", criterionId],
+                message: "Probabilities must include every criterion of the question",
+              });
+            }
+          }
+          // The sum is not checked: values rounded for a long list rarely add up to 1.
+          const scores = Object.values(probabilities);
+          if (
+            Object.hasOwn(probabilities, answer.choice) &&
+            scores.some((probability) => probability > probabilities[answer.choice]!)
+          ) {
+            context.addIssue({
+              code: "custom",
+              path: ["answers", id, "choice"],
+              message: "Answered choice must have the highest probability (ties are allowed)",
+            });
+          }
+        }
+      }
+    }
+    for (const id of questions.keys()) {
+      if (!answered.has(id)) {
+        context.addIssue({
+          code: "custom",
+          path: ["answers"],
+          message: `Missing answer for decision question ${id}`,
+        });
+      }
+    }
+  });
+}
+
+/** Reports every problem in one short message, where a raw ZodError would print a JSON dump. */
+export function parseDecisionRequestResult(
+  schema: ReturnType<typeof createDecisionRequestResultSchema>,
+  result: unknown,
+): z.output<typeof DecisionRequestResultSchema> {
+  const parsed = schema.safeParse(result);
+  if (parsed.success) return parsed.data;
+  throw new Error(
+    `Invalid decision result: ${parsed.error.issues
+      .map((issue) => (issue.path.length ? `${issue.path.join(".")}: ` : "") + issue.message)
+      .join("; ")}`,
+  );
+}
+
 export const VariablePrimitiveSchema = z
   .union([z.string(), z.number(), z.boolean()])
   .meta({ id: "VariablePrimitive" });
@@ -930,12 +1154,62 @@ export const ModelConfigSchema = ModelConnectionSchema.extend({
   }),
 }).meta({ id: "ModelConfig" });
 
+export const TypeSafeAiModelIdSchema = ModelIdSchema.meta({ id: "TypeSafeAiModelId" });
+export const TypeSafeAiModelNameSchema = z
+  .templateLiteral(["typesafe-ai/", TypeSafeAiModelIdSchema])
+  .meta({ id: "TypeSafeAiModelName" });
+
+/** The providers whose AI SDK package offers a decision model. */
+export const DecisionModelProviderSchema = z
+  .enum(["openai", "google", "anthropic", "typesafe-ai"])
+  .meta({ id: "DecisionModelProvider" });
+
+export const DecisionModelNameSchema = z
+  .union([
+    OpenAIModelNameSchema,
+    GoogleModelNameSchema,
+    AnthropicModelNameSchema,
+    TypeSafeAiModelNameSchema,
+  ])
+  .meta({
+    id: "DecisionModelName",
+    description: "A decision model name with a supported provider prefix",
+  });
+
+/** A decision model the runtime calls itself, as it does for a language model config. */
+export const DecisionModelConfigSchema = ModelConnectionSchema.extend({
+  modelName: DecisionModelNameSchema.meta({
+    description: "A decision model name with a supported provider prefix",
+    example: "openai/gpt-6-luna",
+  }),
+}).meta({ id: "DecisionModelConfig" });
+
 /** Serializable reference to an LLM implemented by the connected Stagehand client. */
 export const ClientModelReferenceSchema = z
   .strictObject({
     source: z.literal("client"),
   })
   .meta({ id: "ClientModelReference" });
+
+export const DecisionQuestionTypeSchema = z
+  .enum(["choice", "boolean"])
+  .meta({ id: "DecisionQuestionType" });
+
+export const DecisionModelLimitsSchema = z
+  .strictObject({
+    maxChoices: z.number().int().positive().optional(),
+    maxQuestions: z.number().int().positive().optional(),
+  })
+  .meta({ id: "DecisionModelLimits" });
+
+/** Only capabilities cross the wire; provider configuration stays in the SDK. */
+export const ClientDecisionModelReferenceSchema = z
+  .strictObject({
+    source: z.literal("client"),
+    supports: z.array(DecisionQuestionTypeSchema).min(1).readonly(),
+    limits: DecisionModelLimitsSchema.optional(),
+  })
+  .meta({ id: "ClientDecisionModelReference" });
 
 export const BrowserbaseViewportSchema = z
   .strictObject({
@@ -1523,6 +1797,8 @@ export const WebMCPAnnotationSchema = z
   .strictObject({
     readOnly: z.boolean().optional(),
     untrustedContent: z.boolean().optional(),
+    consequential: z.boolean().optional(),
+    debugging: z.boolean().optional(),
     autosubmit: z.boolean().optional(),
   })
   .meta({ id: "WebMCPAnnotation" });
@@ -1535,6 +1811,7 @@ export const WebMCPToolDescriptorSchema = z
     name: z.string().min(1),
     description: z.string(),
     inputSchema: z.record(z.string(), WebMCPJsonValueSchema).optional(),
+    outputSchema: z.record(z.string(), WebMCPJsonValueSchema).optional(),
     annotations: WebMCPAnnotationSchema.optional(),
     frameId: z.string().min(1),
     backendNodeId: z.number().int().nonnegative().optional(),
@@ -1643,6 +1920,16 @@ export const LocatorDescriptorSchema = z
 const ChainLocatorDescriptorSchema = ChainLocatorSchema.extend({ pageId: z.string() }).meta({
   id: "ChainLocatorDescriptor",
 });
+export const PromptLocatorQuerySchema = z
+  .strictObject({
+    value: z.string().regex(/\S/, "Prompt must be a nonempty string"),
+    prefix: LocatorChainSchema.optional(),
+  })
+  .meta({ id: "PromptLocatorQuery" });
+export const PromptLocatorDescriptorSchema = z
+  .strictObject({ pageId: z.string(), prompt: PromptLocatorQuerySchema })
+  .meta({ id: "PromptLocatorDescriptor" });
+
 export const LocatorRequestDescriptorSchema = z
   .union([LocatorDescriptorSchema, ChainLocatorDescriptorSchema])
   .meta({ id: "LocatorRequestDescriptor" });
@@ -1746,6 +2033,13 @@ export const StagehandInitParamsSchema = z
     browserCdpUrl: z.string().min(1).optional(),
     browserbase: z.literal("client").optional(),
     browser: BrowserSessionMetadataSchema.optional(),
+    decisionModel: z
+      .union([DecisionModelConfigSchema, ClientDecisionModelReferenceSchema])
+      .optional()
+      .meta({
+        description:
+          "Decision model for prompt locators: a model the runtime calls itself, or a reference to a callback in the connected Stagehand client",
+      }),
     model: z.union([ModelConfigSchema, ClientModelReferenceSchema]).optional().meta({
       description:
         "Default model configuration; when omitted and a Browserbase Model Gateway session is available, Browserbase selects a model automatically for inference calls",
@@ -2163,9 +2457,17 @@ function locatorRequest<Shape extends z.ZodRawShape>(shape: Shape) {
   ]);
 }
 
-export const LocatorParamsSchema = locatorRequest({}).meta({ id: "LocatorParams" });
+function promptActionRequest<Shape extends z.ZodRawShape>(shape: Shape) {
+  return z.union([
+    ...locatorRequest(shape).options,
+    PromptLocatorDescriptorSchema.extend({ options: LocatorOptionsSchema.optional(), ...shape }),
+  ]);
+}
 
-export const LocatorClickParamsSchema = locatorRequest({
+export const LocatorParamsSchema = locatorRequest({}).meta({ id: "LocatorParams" });
+export const LocatorHoverParamsSchema = promptActionRequest({}).meta({ id: "LocatorHoverParams" });
+
+export const LocatorClickParamsSchema = promptActionRequest({
   options: LocatorOptionsSchema.extend({
     button: MouseButtonSchema.optional(),
     clickCount: z.number().int().positive().optional(),
@@ -2174,11 +2476,11 @@ export const LocatorClickParamsSchema = locatorRequest({
     .optional(),
 }).meta({ id: "LocatorClickParams" });
 
-export const LocatorFillParamsSchema = locatorRequest({
+export const LocatorFillParamsSchema = promptActionRequest({
   value: z.string(),
 }).meta({ id: "LocatorFillParams" });
 
-export const LocatorScrollToParamsSchema = locatorRequest({
+export const LocatorScrollToParamsSchema = promptActionRequest({
   percent: z.union([z.number(), z.string()]),
 }).meta({ id: "LocatorScrollToParams" });
 
@@ -2201,7 +2503,7 @@ export const LocatorHighlightParamsSchema = locatorRequest({
     .optional(),
 }).meta({ id: "LocatorHighlightParams" });
 
-export const LocatorSendClickEventParamsSchema = locatorRequest({
+export const LocatorSendClickEventParamsSchema = promptActionRequest({
   options: LocatorOptionsSchema.extend({
     bubbles: z.boolean().optional(),
     cancelable: z.boolean().optional(),
@@ -2212,7 +2514,7 @@ export const LocatorSendClickEventParamsSchema = locatorRequest({
     .optional(),
 }).meta({ id: "LocatorSendClickEventParams" });
 
-export const LocatorTypeParamsSchema = locatorRequest({
+export const LocatorTypeParamsSchema = promptActionRequest({
   text: z.string(),
   options: LocatorOptionsSchema.extend({
     delay: z.number().nonnegative().optional(),
@@ -2221,7 +2523,7 @@ export const LocatorTypeParamsSchema = locatorRequest({
     .optional(),
 }).meta({ id: "LocatorTypeParams" });
 
-export const LocatorSelectOptionParamsSchema = locatorRequest({
+export const LocatorSelectOptionParamsSchema = promptActionRequest({
   values: z.union([z.string(), z.array(z.string())]),
 }).meta({ id: "LocatorSelectOptionParams" });
 
@@ -2248,7 +2550,7 @@ export const InputFilePayloadSchema = z
   })
   .meta({ id: "InputFilePayload" });
 
-export const LocatorSetInputFilesParamsSchema = locatorRequest({
+export const LocatorSetInputFilesParamsSchema = promptActionRequest({
   files: z.array(InputFilePayloadSchema),
 }).meta({ id: "LocatorSetInputFilesParams" });
 
