@@ -302,16 +302,16 @@ describe("terminal prompt action dispatch", () => {
       status: "no_match",
       answers: {
         target: { type: "choice", choice: "save", confidence: 1 },
-        match: { type: "boolean", probability: 0.49 },
+        match: { type: "boolean", probability: 0.09 },
       },
       error: "PromptLocatorNoMatchError",
-      message: "No element matched the prompt: the decision model gave a match probability of 0.49",
+      message: "No element matched the prompt: the decision model gave a match probability of 0.09",
     },
     {
       status: "no_match with a refused target",
-      answers: { target: { type: "refusal" }, match: { type: "boolean", probability: 0.49 } },
+      answers: { target: { type: "refusal" }, match: { type: "boolean", probability: 0.09 } },
       error: "PromptLocatorNoMatchError",
-      message: "No element matched the prompt: the decision model gave a match probability of 0.49",
+      message: "No element matched the prompt: the decision model gave a match probability of 0.09",
     },
     {
       status: "target refused",
@@ -328,7 +328,7 @@ describe("terminal prompt action dispatch", () => {
     choose.mockResolvedValue({ answers });
     await expect(dispatch()).rejects.toMatchObject({
       name: error,
-      ...(message ? { message, reason: "below_match_threshold", matchProbability: 0.49 } : {}),
+      ...(message ? { message, reason: "below_match_threshold", matchProbability: 0.09 } : {}),
     });
     expect(send).not.toHaveBeenCalled();
   });
@@ -381,7 +381,7 @@ describe("terminal prompt action dispatch", () => {
     const action = vi.spyOn(Locator.prototype, "click").mockResolvedValue();
     choose.mockResolvedValue({
       answers: {
-        match: { type: "boolean", probability: 0.5 },
+        match: { type: "boolean", probability: 0.1 },
         target: { type: "choice", choice: "save" },
       },
     });

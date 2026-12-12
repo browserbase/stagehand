@@ -317,8 +317,9 @@ describe("prompt target resolution", () => {
 
   it.each([
     { probability: 0, status: "no_match" },
-    { probability: 0.4999, status: "no_match" },
-    { probability: 0.5, status: "selected" },
+    { probability: 0.0999, status: "no_match" },
+    { probability: 0.1, status: "selected" },
+    { probability: 0.49, status: "selected" },
     { probability: 1, status: "selected" },
   ])(
     "uses match probability $probability for one candidate: $status",
@@ -351,7 +352,7 @@ describe("prompt target resolution", () => {
       answers: { target: { type: "refusal" }, match: { type: "boolean", probability: 1 } },
     },
     {
-      answers: { target: { type: "refusal" }, match: { type: "boolean", probability: 0.5 } },
+      answers: { target: { type: "refusal" }, match: { type: "boolean", probability: 0.1 } },
     },
     {
       answers: { target: { type: "choice", choice: "first" }, match: { type: "refusal" } },
@@ -365,7 +366,7 @@ describe("prompt target resolution", () => {
     expect(await resolver.resolve(request, progress)).toEqual({ status: "refused", decision });
   });
 
-  it.each([0, 0.4999])(
+  it.each([0, 0.0999])(
     "reports no match when the target is refused & the match probability is %s",
     async (probability) => {
       const decision: DecisionRequestResult = {
