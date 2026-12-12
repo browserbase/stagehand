@@ -466,7 +466,10 @@ async def _connect_browser(
                 await cdp_client.close()
             except BaseException as cleanup_error:
                 cleanup_errors.append(cleanup_error)
-        if owns_source:
+        # No browser handle escaped this failed launch. A newly created remote
+        # session remains ours to release, even if successful handles stay alive
+        # after transport loss. Connecting to somebody else's session stays unowned.
+        if owns_source or (provider == "browserbase" and origin == "launched"):
             try:
                 await source.close()
             except BaseException as cleanup_error:
