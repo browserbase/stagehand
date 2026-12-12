@@ -161,12 +161,19 @@ export function classifyActions(attributes?: ApcAttributes): ApcAction[] {
       ? textControls.has(type)
       : editable;
   const actions: ApcAction[] = [];
+  // Chrome gives every form control the clickable-control reason, including one such as
+  // <output> that only displays a value. A control is judged by its type instead.
+  const typedControl = type !== undefined && type !== "FORM_CONTROL_TYPE_UNSPECIFIED";
   if (
     pointer &&
     ((type !== undefined && nativeClickControls.has(type)) ||
       (attributes.attributeType === "CONTENT_ATTRIBUTE_ANCHOR" && !!attributes.anchorData?.url) ||
       editable ||
-      reasons.some((reason) => clickReasons.has(reason)))
+      reasons.some(
+        (reason) =>
+          clickReasons.has(reason) &&
+          !(typedControl && reason === "CLICKABILITY_REASON_CLICKABLE_CONTROL"),
+      ))
   )
     actions.push("click");
   if (pointer && control?.isReadonly !== true) {
