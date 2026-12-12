@@ -159,7 +159,34 @@ describe("APC candidate preparation", () => {
     expect(result.nodes.find((node) => node.source === container)!.description).toBe(
       'unknown: "Parent"',
     );
-    expect(result.nodes.find((node) => node.source === scroll)!.description).toBe("unknown");
+    expect(result.nodes.find((node) => node.source === scroll)!.description).toBe(
+      "unknown [scrollable]",
+    );
+  });
+
+  it.each([
+    ["a panel that scrolls down", { userScrollableVertical: true }, "container [scrollable]"],
+    ["a panel that scrolls sideways", { userScrollableHorizontal: true }, "container [scrollable]"],
+    ["a clipped box a user cannot scroll", { userScrollableVertical: false }, "container"],
+  ])("marks %s", (_, scrollerInfo, description) => {
+    const panel: ApcContentNode = {
+      contentAttributes: {
+        attributeType: "CONTENT_ATTRIBUTE_CONTAINER",
+        interactionInfo: { scrollerInfo },
+      },
+    };
+    const result = prepareAnnotatedPageContent({ rootNode: { childrenNodes: [panel] } }, progress);
+    expect(result.nodes.find((node) => node.source === panel)!.description).toBe(description);
+  });
+
+  it("does not mark the page's own scrolling on the root", () => {
+    const rootNode: ApcContentNode = {
+      contentAttributes: {
+        attributeType: "CONTENT_ATTRIBUTE_ROOT",
+        interactionInfo: { scrollerInfo: { userScrollableVertical: true } },
+      },
+    };
+    expect(prepareAnnotatedPageContent({ rootNode }, progress).nodes[0]!.description).toBe("root");
   });
 
   it("names a legend or caption as a label, without a control it points at", () => {

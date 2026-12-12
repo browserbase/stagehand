@@ -60,6 +60,13 @@ export function describeApcNode(
   const reasons = attributes.interactionInfo?.clickabilityReasons;
   if (reasons?.includes("CLICKABILITY_REASON_ARIA_EXPANDED_TRUE")) details.push("expanded");
   if (reasons?.includes("CLICKABILITY_REASON_ARIA_EXPANDED_FALSE")) details.push("collapsed");
+  const scroller = attributes.interactionInfo?.scrollerInfo;
+  // The page's own scrolling is on the root, which every tree would otherwise carry a line for.
+  if (
+    (scroller?.userScrollableVertical || scroller?.userScrollableHorizontal) &&
+    attributes.attributeType !== "CONTENT_ATTRIBUTE_ROOT"
+  )
+    details.push("scrollable");
   const lines = [
     `${name}${label ? `: ${quote(label)}` : ""}${details.length ? ` [${details.join("; ")}]` : ""}`,
   ];
