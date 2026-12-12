@@ -436,6 +436,37 @@ describe("scoped APC candidates", () => {
       expect(tree).not.toContain("lorem ipsum");
     });
 
+    it("fills room with a panel's own first lines, not the end of the panel before it", async () => {
+      const line = (text: string, wrapped: boolean) =>
+        node(
+          "CONTENT_ATTRIBUTE_LIST_ITEM",
+          // Chrome wraps some text in an extra container; it is not a level of the page.
+          wrapped ? node("CONTENT_ATTRIBUTE_CONTAINER", words(text), words("INFO")) : words(text),
+          ...(wrapped ? [] : [words("INFO")]),
+        );
+      const panel = (title: string, id: number) =>
+        node(
+          "CONTENT_ATTRIBUTE_CONTAINER",
+          node("CONTENT_ATTRIBUTE_CONTAINER", heading(title), control(id)),
+          node(
+            "CONTENT_ATTRIBUTE_CONTAINER",
+            node(
+              "CONTENT_ATTRIBUTE_UNORDERED_LIST",
+              ...Array.from({ length: 60 }, (_, index) =>
+                line(`${title} line ${index + 1}`, index < 5),
+              ),
+            ),
+          ),
+        );
+      content.rootNode = node("CONTENT_ATTRIBUTE_ROOT", panel("Server", 1), panel("Deploy", 2));
+      const { tree } = await cut(1500);
+      for (const title of ["Server", "Deploy"]) {
+        expect(tree).toContain(`"${title} line 1"`);
+        expect(tree).toContain(`"${title} line 6"`);
+        expect(tree).not.toContain(`"${title} line 60"`);
+      }
+    });
+
     it("keeps a legend or caption above a target, as it does a heading", async () => {
       content.rootNode = node(
         "CONTENT_ATTRIBUTE_ROOT",
