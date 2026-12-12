@@ -1171,6 +1171,89 @@ async def test_browserbase_launch_connect_failure_closes_owned_session(
     assert client.created.close_calls == 1
 
 
+@pytest.mark.parametrize(
+    ("origin", "keep_alive", "expected_closes"),
+    [
+        ("launched", False, 1),
+        ("launched", True, 1),
+        ("connected", None, 0),
+    ],
+)
+async def test_browserbase_connect_failure_releases_only_newly_launched_session(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cdp: type[FakeCDPClient],
+    origin: Literal["launched", "connected"],
+    keep_alive: bool | None,
+    expected_closes: int,
+) -> None:
+    client, _ = _install_browserbase_client(monkeypatch)
+    attach_error = RuntimeError("extension attach failed")
+    fake_cdp.connect_error = attach_error
+
+    with pytest.raises(RuntimeError) as raised:
+        if origin == "launched":
+            await browserbase.launch(api_key="api-key", keep_alive=keep_alive)
+        else:
+            await browserbase.connect(api_key="api-key", session_id="session")
+
+    assert raised.value is attach_error
+    session = client.created if origin == "launched" else client.connected
+    assert session.close_calls == expected_closes
+
+
+async def test_browserbase_launch_keep_alive_timeout_releases_newly_launched_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timeout_settings, "STAGEHAND_INIT_TIMEOUT_MS", 50)
+    client, _ = _install_browserbase_client(monkeypatch)
+    started = asyncio.Event()
+
+    async def slow_close() -> None:
+        await asyncio.sleep(0)
+        client.created.close_calls += 1
+
+    monkeypatch.setattr(client.created, "close", slow_close)
+
+    class BlockingCDPClient:
+        @classmethod
+        async def connect(cls, **_: object) -> BlockingCDPClient:
+            started.set()
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+    monkeypatch.setattr(browser, "CDPClient", BlockingCDPClient)
+    launching = asyncio.create_task(browserbase.launch(api_key="api-key", keep_alive=True))
+    await asyncio.wait_for(started.wait(), timeout=1)
+
+    with pytest.raises(TimeoutError, match="Stagehand initialization timed out after 50ms"):
+        await launching
+    assert client.created.close_calls == 1
+
+
+async def test_browserbase_launch_keep_alive_connect_and_cleanup_failure_raises_group(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_cdp: type[FakeCDPClient],
+) -> None:
+    client, _ = _install_browserbase_client(monkeypatch)
+    fake_cdp.connect_error = RuntimeError("connect failed")
+
+    async def fail_close() -> None:
+        client.created.close_calls += 1
+        raise LookupError("release failed")
+
+    monkeypatch.setattr(client.created, "close", fail_close)
+
+    with pytest.raises(ExceptionGroup) as raised:
+        await browserbase.launch(api_key="api-key", keep_alive=True)
+
+    assert str(raised.value).startswith("Browser connection failed and browser cleanup also failed")
+    assert [str(error) for error in raised.value.exceptions] == [
+        "connect failed",
+        "release failed",
+    ]
+    assert client.created.close_calls == 1
+
+
 async def test_browserbase_validation_precedes_api_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
