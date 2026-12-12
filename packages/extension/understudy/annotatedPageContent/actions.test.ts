@@ -23,6 +23,31 @@ describe("APC action facts", () => {
     expect(classifyActions(control(type))).toEqual(actions);
   });
 
+  it("does not offer a control that only displays a value, such as <output>, for a click", () => {
+    const readout = (...clickabilityReasons: string[]): ApcAttributes => ({
+      ...control("FORM_CONTROL_TYPE_OUTPUT"),
+      interactionInfo: { clickabilityReasons } as ApcAttributes["interactionInfo"],
+    });
+    // Chrome gives every form control this reason.
+    expect(classifyActions(readout("CLICKABILITY_REASON_CLICKABLE_CONTROL"))).toEqual([]);
+    expect(
+      classifyActions(
+        readout("CLICKABILITY_REASON_CLICKABLE_CONTROL", "CLICKABILITY_REASON_CLICK_HANDLER"),
+      ),
+    ).toEqual(["click"]);
+    expect(classifyActions(readout("CLICKABILITY_REASON_CURSOR_POINTER"))).toEqual(["click"]);
+  });
+
+  it("still trusts the clickable-control reason on an element with no control type", () => {
+    const interactionInfo: ApcAttributes["interactionInfo"] = {
+      clickabilityReasons: ["CLICKABILITY_REASON_CLICKABLE_CONTROL"],
+    };
+    expect(classifyActions({ interactionInfo })).toEqual(["click"]);
+    expect(
+      classifyActions({ ...control("FORM_CONTROL_TYPE_UNSPECIFIED"), interactionInfo }),
+    ).toEqual(["click"]);
+  });
+
   it("does not turn specialized native controls into text fields", () => {
     expect(
       classifyActions({
