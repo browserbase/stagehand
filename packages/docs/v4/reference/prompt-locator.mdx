@@ -33,8 +33,11 @@ fields and editable regions that are not candidates for this action, text the pa
 `aria-hidden`, and empty structure. Text hidden in other ways, such as zero opacity, can still
 appear. Stagehand describes an element by its visible text when its `aria-label` or `title`
 is over 200 characters, and cuts any text over 500 characters, ending it in `…`.
+When the tree is larger than about 24,000 characters, Stagehand sends the candidates with the
+context nearest them: their ancestors, the headings above them, and nearby text.
 The request has a `target` choice question containing only eligible element IDs and a
-`match` boolean question asking whether any candidate matches. Stagehand reads `match`
+`match` boolean question asking whether any candidate matches. With one candidate, Stagehand
+asks only `match`. Stagehand reads `match`
 first: a match probability below its match threshold means no match, even if the model
 selected a target with high confidence or refused to select one. At or above the
 threshold, Stagehand uses the selected target. Otherwise, a refusal on either question
@@ -64,6 +67,7 @@ contents are not included in the decision request.
 | Valid configuration with no eligible candidates, or a valid result has match probability below Stagehand's threshold, whether or not the model refused the `target` question | The action fails with “No element matched the prompt”, followed by the reason: the scope matched nothing, the scope has no elements that support the action, or the match probability the model gave. |
 | The model returns `type: "refusal"` for the `match` question, or for the `target` question with a match probability at or above the threshold | The action fails because the model declined to select a target. |
 | No decision model or callback is configured, either required question type is unsupported, or a declared limit is exceeded | The action fails with a configuration error before the model is called. |
+| The candidates and the context they need exceed what the model accepts | The action fails before the model is called. Narrow the scope with a locator before `getByPrompt()`. |
 | The callback throws, returns an invalid result, or selects an unknown ID | The action fails; Stagehand does not turn the failure into “no match.” |
 | The operation times out during selection | No action is dispatched; a late model answer is ignored. |
 | The chosen element detached or its frame changed before the action was dispatched | The action fails without selecting a replacement. |
