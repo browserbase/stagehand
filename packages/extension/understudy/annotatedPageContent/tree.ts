@@ -4,13 +4,19 @@ import { isHiddenFromView } from "./actions.js";
 import { collapseWhitespace, describeApcNode } from "./describe.js";
 import type { ApcScopeMembership } from "./scopes.js";
 
-/** Only resolved action targets receive IDs; other nodes provide scoped page context. */
+/**
+ * Only resolved action targets receive IDs; other nodes provide scoped page context.
+ *
+ * With a `targetChars`, a tree that would be larger is cut down to the targets & the context
+ * nearest them. Every target is always printed, so the IDs in the tree are the choices.
+ */
 export function formatApcCandidateTree(
   nodes: readonly PreparedApcNode[],
   frameIdsByDocument: ReadonlyMap<PreparedApcDocument, string>,
   membership: ApcScopeMembership,
   idsByNode: ReadonlyMap<PreparedApcNode, string>,
   progress: Progress,
+  targetChars?: number,
 ): string {
   progress.throwIfStopped();
   if (!idsByNode.size) return "";
@@ -90,33 +96,195 @@ export function formatApcCandidateTree(
         .map((line, index) => `${selectable && index === 0 ? `[${id}] ` : ""}${line}`),
       bare,
       collapsible: bare && collapsibleTypes.has(description),
+      target: selectable,
+      heading:
+        attributes.attributeType === "CONTENT_ATTRIBUTE_HEADING" ||
+        (attributes.attributeType === "CONTENT_ATTRIBUTE_LABEL" &&
+          attributes.labelForDomNodeId === undefined),
+      table: attributes.attributeType === "CONTENT_ATTRIBUTE_TABLE",
+      groups:
+        groupingTypes.has(attributes.attributeType ?? "") ||
+        attributes.formControlData?.formControlType === "FORM_CONTROL_TYPE_FIELDSET",
     });
   }
 
+  const whole = printEntries(entries, undefined, framesWithTargets, progress);
+  if (targetChars === undefined || whole.text.length <= targetChars) return whole.text;
+  const nearest = selectNearestContext(entries, whole.depths, targetChars, progress);
+  return printEntries(entries, nearest, framesWithTargets, progress).text;
+}
+
+/** Prints the entries in `included`, or all of them, leaving out structure that holds nothing. */
+function printEntries(
+  entries: readonly TreeEntry[],
+  included: ReadonlySet<number> | undefined,
+  frames: ReadonlySet<string>,
+  progress: Progress,
+): { text: string; depths: number[] } {
   const printedChildren = entries.map(() => 0);
   const kept = entries.map(() => false);
   for (let i = entries.length - 1; i >= 0; i--) {
     const entry = entries[i]!;
-    kept[i] = !entry.bare || printedChildren[i]! > 0;
+    kept[i] = (!included || included.has(i)) && (!entry.bare || printedChildren[i]! > 0);
     if (kept[i] && entry.parent !== undefined) printedChildren[entry.parent]!++;
   }
   const linesByFrame = new Map<string, string[]>();
   const childDepths: number[] = [];
+  const depths: number[] = [];
   for (const [i, entry] of entries.entries()) {
     progress.throwIfStopped();
     const depth = entry.parent === undefined ? 0 : childDepths[entry.parent]!;
     const skipped = !kept[i] || (entry.collapsible && printedChildren[i] === 1);
     childDepths[i] = skipped ? depth : depth + 1;
+    depths[i] = depth;
     if (skipped) continue;
     const lines = linesByFrame.get(entry.frameId) ?? [];
     const prefix = "  ".repeat(depth);
     for (const line of entry.lines) lines.push(`${prefix}${line}`);
     linesByFrame.set(entry.frameId, lines);
   }
-  return [...framesWithTargets]
-    .map((frameId) => linesByFrame.get(frameId)?.join("\n") ?? "")
-    .filter(Boolean)
-    .join("\n\n");
+  return {
+    text: [...frames]
+      .map((frameId) => linesByFrame.get(frameId)?.join("\n") ?? "")
+      .filter(Boolean)
+      .join("\n\n"),
+    depths,
+  };
+}
+
+/** A group this small is printed whole when a target sits in it. */
+const SMALL_GROUP_ENTRIES = 40;
+
+/**
+ * Chooses what to print when the whole tree is too large, in this order:
+ *
+ * 1. every target, its ancestors, the nearest heading above it at each level, & its table's
+ *    header row. These are always printed, even past the size target.
+ * 2. the rest of each target's row, list item, form or other small group, while there is room.
+ * 3. everything else, nearest a target first, while there is room.
+ */
+function selectNearestContext(
+  entries: readonly TreeEntry[],
+  depths: readonly number[],
+  targetChars: number,
+  progress: Progress,
+): Set<number> {
+  const children: number[][] = entries.map(() => []);
+  const roots: number[] = [];
+  for (const [i, entry] of entries.entries())
+    (entry.parent === undefined ? roots : children[entry.parent]!).push(i);
+  // An upper bound: with less printed, more wrappers collapse & lines sit shallower.
+  const cost = entries.map(
+    (entry, i) =>
+      entry.lines.reduce((sum, line) => sum + line.length + 1, 0) +
+      entry.lines.length * 2 * depths[i]!,
+  );
+  const subtreeSize = entries.map(() => 1);
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const parent = entries[i]!.parent;
+    if (parent !== undefined) subtreeSize[parent]! += subtreeSize[i]!;
+  }
+  // The nearest heading before each entry among its siblings, & each table's header row.
+  const headingBefore: (number | undefined)[] = [];
+  const headerRow: (number | undefined)[] = [];
+  for (const siblings of [roots, ...children]) {
+    let heading: number | undefined;
+    for (const i of siblings) {
+      headingBefore[i] = heading;
+      if (entries[i]!.heading) heading = i;
+    }
+  }
+  const hasTarget = entries.map((entry) => entry.target);
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const parent = entries[i]!.parent;
+    if (parent !== undefined && hasTarget[i]) hasTarget[parent] = true;
+  }
+  for (const [i, entry] of entries.entries()) {
+    if (!entry.table) continue;
+    const first = children[i]!.find((child) => !entries[child]!.heading);
+    if (first !== undefined && !hasTarget[first]) headerRow[i] = first;
+  }
+
+  const included = new Set<number>();
+  // Each line is counted with a line break, & the last line has none.
+  let used = -1;
+  const add = (i: number) => {
+    if (included.has(i)) return;
+    included.add(i);
+    used += cost[i]!;
+  };
+  const subtree = (root: number): number[] => {
+    const found: number[] = [];
+    const pending = [root];
+    while (pending.length) {
+      const i = pending.pop()!;
+      found.push(i);
+      for (const child of children[i]!) pending.push(child);
+    }
+    return found;
+  };
+  const missingCost = (indices: readonly number[]) =>
+    indices.reduce((sum, i) => (included.has(i) ? sum : sum + cost[i]!), 0);
+
+  const targets = entries.flatMap((entry, i) => (entry.target ? [i] : []));
+  for (const target of targets) {
+    progress.throwIfStopped();
+    for (let i: number | undefined = target; i !== undefined; i = entries[i]!.parent) {
+      const visited = included.has(i);
+      add(i);
+      const heading = headingBefore[i];
+      if (heading !== undefined) for (const part of subtree(heading)) add(part);
+      const header = headerRow[i];
+      if (header !== undefined) for (const part of subtree(header)) add(part);
+      // Everything above an ancestor that is already printed has been handled.
+      if (visited) break;
+    }
+  }
+
+  for (const target of targets) {
+    progress.throwIfStopped();
+    let group: number | undefined;
+    for (let i = entries[target]!.parent; i !== undefined; i = entries[i]!.parent) {
+      if (entries[i]!.groups) {
+        group = i;
+        break;
+      }
+      if (subtreeSize[i]! > SMALL_GROUP_ENTRIES) break;
+      group = i;
+    }
+    if (group === undefined) continue;
+    const members = subtree(group);
+    if (used + missingCost(members) <= targetChars) for (const member of members) add(member);
+  }
+
+  // Distance in page order to the nearest target, then nearest first.
+  const distance = entries.map(() => Infinity);
+  let last = -Infinity;
+  for (let i = 0; i < entries.length; i++) {
+    if (entries[i]!.target) last = i;
+    distance[i] = i - last;
+  }
+  last = Infinity;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    if (entries[i]!.target) last = i;
+    distance[i] = Math.min(distance[i]!, last - i);
+  }
+  const rest = entries
+    .flatMap((entry, i) => (included.has(i) || entry.bare ? [] : [i]))
+    .sort((a, b) => distance[a]! - distance[b]! || a - b);
+  for (const i of rest) {
+    progress.throwIfStopped();
+    if (used >= targetChars) break;
+    const path: number[] = [];
+    for (
+      let at: number | undefined = i;
+      at !== undefined && !included.has(at);
+      at = entries[at]!.parent
+    )
+      path.push(at);
+    if (used + missingCost(path) <= targetChars) for (const part of path) add(part);
+  }
+  return included;
 }
 
 type TreeEntry = {
@@ -125,7 +293,20 @@ type TreeEntry = {
   lines: string[];
   bare: boolean;
   collapsible: boolean;
+  target: boolean;
+  heading: boolean;
+  table: boolean;
+  /** Holds things that belong together, such as a row's cells or a form's fields. */
+  groups: boolean;
 };
+
+const groupingTypes = new Set<string | number>([
+  "CONTENT_ATTRIBUTE_TABLE_ROW",
+  "CONTENT_ATTRIBUTE_LIST_ITEM",
+  "CONTENT_ATTRIBUTE_FORM",
+  "CONTENT_ATTRIBUTE_DIALOG_MODAL",
+  "CONTENT_ATTRIBUTE_DIALOG_MODELESS",
+]);
 
 /** Structure that says nothing about its contents. Rows, lists, forms & labels group theirs. */
 const collapsibleTypes = new Set(["root", "container"]);

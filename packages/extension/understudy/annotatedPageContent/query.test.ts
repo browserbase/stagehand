@@ -292,6 +292,167 @@ describe("scoped APC candidates", () => {
     expect(result.tree).toMatch(/^\[\d+\] button_button$/u);
   });
 
+  describe("a tree cut down to a size target", () => {
+    type Type = NonNullable<ApcContentNode["contentAttributes"]>["attributeType"];
+    const node = (attributeType: Type, ...childrenNodes: ApcContentNode[]): ApcContentNode => ({
+      contentAttributes: { attributeType },
+      childrenNodes,
+    });
+    const words = (textContent: string): ApcContentNode => ({
+      contentAttributes: { attributeType: "CONTENT_ATTRIBUTE_TEXT", textData: { textContent } },
+    });
+    const heading = (title: string) => node("CONTENT_ATTRIBUTE_HEADING", words(title));
+    const paragraph = (text: string) => node("CONTENT_ATTRIBUTE_PARAGRAPH", words(text));
+    const section = (title: string, ...children: ApcContentNode[]) =>
+      node("CONTENT_ATTRIBUTE_CONTAINER", heading(title), ...children);
+    const filler = (label: string, count: number) =>
+      Array.from({ length: count }, (_, index) =>
+        paragraph(`${label} paragraph ${index + 1} ${"lorem ipsum ".repeat(8)}`),
+      );
+    const cut = (targetStateChars: number, operation: ApcLocatorOperation = "click") =>
+      queryAnnotatedPageContentCandidates(
+        page,
+        { scopes: [documentScope()], operation, targetStateChars },
+        progress,
+      );
+    const ids = (tree: string) => [...tree.matchAll(/^\s*\[(\d+)\] /gmu)].map((match) => match[1]);
+
+    it("leaves a tree that fits exactly as it is", async () => {
+      content.rootNode = node(
+        "CONTENT_ATTRIBUTE_ROOT",
+        section("Profile", paragraph("About you"), control(1)),
+        section("Billing", paragraph("Cards"), control(2)),
+      );
+      const whole = (await query([documentScope()])).tree;
+      expect((await cut(whole.length)).tree).toBe(whole);
+      expect((await cut(1_000_000)).tree).toBe(whole);
+    });
+
+    it("keeps a target, what is above it & what is beside it, & drops what is far away", async () => {
+      content.rootNode = node(
+        "CONTENT_ATTRIBUTE_ROOT",
+        section("Release notes", ...filler("Notes", 30)),
+        section(
+          "Billing",
+          node(
+            "CONTENT_ATTRIBUTE_FORM",
+            paragraph("Card on file ends in 4242"),
+            control(1),
+            paragraph("You are charged monthly"),
+          ),
+        ),
+        section("Terms", ...filler("Terms", 30)),
+      );
+      const whole = (await query([documentScope()])).tree;
+      expect(whole.length).toBeGreaterThan(5000);
+      const { tree, candidates } = await cut(400);
+      expect(candidates).toHaveLength(1);
+      expect(tree.length).toBeLessThanOrEqual(400);
+      const unindented = tree
+        .split("\n")
+        .map((line) => line.trim())
+        .join("\n");
+      expect(unindented).toContain(
+        [
+          "heading",
+          'text: "Billing"',
+          "form",
+          "paragraph",
+          'text: "Card on file ends in 4242"',
+          '[1] button_button: "Control 1"',
+          "paragraph",
+          'text: "You are charged monthly"',
+        ].join("\n"),
+      );
+      expect(tree).not.toContain("Notes paragraph");
+      expect(tree).not.toContain("Terms paragraph 2");
+    });
+
+    it("fills what room is left with the text nearest the target", async () => {
+      content.rootNode = node(
+        "CONTENT_ATTRIBUTE_ROOT",
+        ...filler("Before", 20),
+        control(1),
+        ...filler("After", 20),
+      );
+      const { tree } = await cut(900);
+      expect(tree.length).toBeLessThanOrEqual(900);
+      expect(tree).toContain("Before paragraph 20 ");
+      expect(tree).toContain("After paragraph 1 ");
+      expect(tree).not.toContain("Before paragraph 1 ");
+      expect(tree).not.toContain("After paragraph 20 ");
+    });
+
+    it("keeps a table's header row & the target's own row, not the other rows", async () => {
+      const row = (...cells: ApcContentNode[]) =>
+        node(
+          "CONTENT_ATTRIBUTE_TABLE_ROW",
+          ...cells.map((cell) => node("CONTENT_ATTRIBUTE_TABLE_CELL", cell)),
+        );
+      const order = (id: number): ApcContentNode => ({
+        contentAttributes: { ...control(id).contentAttributes, label: "Edit" },
+      });
+      live.set(
+        "main",
+        Array.from({ length: 60 }, (_, index) => index + 1),
+      );
+      content.rootNode = node(
+        "CONTENT_ATTRIBUTE_ROOT",
+        node(
+          "CONTENT_ATTRIBUTE_TABLE",
+          row(words("Order"), words("Customer"), words("Actions")),
+          ...Array.from({ length: 60 }, (_, index) =>
+            row(words(`ORD-${index + 1}`), words(`Customer ${index + 1}`), order(index + 1)),
+          ),
+        ),
+      );
+      const whole = await query([documentScope()]);
+      expect(whole.candidates).toHaveLength(60);
+      // Room for the header, every target with its row & cell, & a little more.
+      const { tree } = await cut(3200);
+      expect(ids(tree)).toEqual(ids(whole.tree));
+      expect(tree).toContain('text: "Customer"');
+      expect(tree.match(/table_row/gu)).toHaveLength(61);
+    });
+
+    it("prints every target & what it cannot do without, even past the target size", async () => {
+      live.set(
+        "main",
+        Array.from({ length: 40 }, (_, index) => index + 1),
+      );
+      content.rootNode = node(
+        "CONTENT_ATTRIBUTE_ROOT",
+        ...Array.from({ length: 40 }, (_, index) =>
+          section(`Section ${index + 1}`, ...filler(`S${index + 1}`, 4), control(index + 1)),
+        ),
+      );
+      const whole = await query([documentScope()]);
+      const { tree, candidates } = await cut(200);
+      expect(candidates).toEqual(whole.candidates);
+      expect(ids(tree)).toEqual(ids(whole.tree));
+      expect(tree.length).toBeGreaterThan(200);
+      expect(tree.length).toBeLessThan(whole.tree.length / 3);
+      expect(tree).toContain('text: "Section 17"');
+      expect(tree).not.toContain("lorem ipsum");
+    });
+
+    it("keeps a legend or caption above a target, as it does a heading", async () => {
+      content.rootNode = node(
+        "CONTENT_ATTRIBUTE_ROOT",
+        ...filler("Intro", 20),
+        node(
+          "CONTENT_ATTRIBUTE_CONTAINER",
+          node("CONTENT_ATTRIBUTE_LABEL", words("Delivery")),
+          node("CONTENT_ATTRIBUTE_CONTAINER", ...filler("Options", 60), control(1)),
+        ),
+      );
+      const { tree } = await cut(150);
+      expect(tree).toContain('text: "Delivery"');
+      expect(tree).toContain('[1] button_button: "Control 1"');
+      expect(tree).not.toContain("Intro paragraph");
+    });
+  });
+
   it("uses label metadata when Chromium supplies an unknown attribute enum", async () => {
     content.rootNode!.childrenNodes!.unshift({
       contentAttributes: {
