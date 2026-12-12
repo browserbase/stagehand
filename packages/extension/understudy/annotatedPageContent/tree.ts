@@ -255,20 +255,48 @@ function selectNearestContext(
     if (used + missingCost(members) <= targetChars) for (const member of members) add(member);
   }
 
-  const distance = entries.map(() => Infinity);
-  let last = -Infinity;
-  for (let i = 0; i < entries.length; i++) {
-    if (entries[i]!.target) last = i;
-    distance[i] = i - last;
-  }
-  last = Infinity;
+  // What shares a container with a target says more about it than what merely sits beside it
+  // on the page: the last lines of one panel are not about the button that opens the next.
+  // So text is ranked by how few levels up a target is found, then by how near that target is.
+  const last = entries.map((_, i) => i);
   for (let i = entries.length - 1; i >= 0; i--) {
-    if (entries[i]!.target) last = i;
-    distance[i] = Math.min(distance[i]!, last - i);
+    const parent = entries[i]!.parent;
+    if (parent !== undefined) last[parent] = Math.max(last[parent]!, last[i]!);
+  }
+  const nearestTargetWithin = (from: number, to: number, i: number): number => {
+    let low = 0;
+    let high = targets.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (targets[middle]! < i) low = middle + 1;
+      else high = middle;
+    }
+    let nearest = Infinity;
+    for (const target of [targets[low - 1], targets[low]])
+      if (target !== undefined && target >= from && target <= to)
+        nearest = Math.min(nearest, Math.abs(target - i));
+    return nearest;
+  };
+  const levelsUp = entries.map(() => Infinity);
+  const distance = entries.map(() => Infinity);
+  for (const [i, entry] of entries.entries()) {
+    if (included.has(i) || entry.bare) continue;
+    let levels = 0;
+    let owner: number | undefined = entry.parent;
+    while (owner !== undefined && !hasTarget[owner]) {
+      // Chrome wraps some text in extra containers; those are not a level of the page.
+      if (!entries[owner]!.collapsible) levels++;
+      owner = entries[owner]!.parent;
+    }
+    levelsUp[i] = levels;
+    distance[i] =
+      owner === undefined
+        ? nearestTargetWithin(0, entries.length - 1, i)
+        : nearestTargetWithin(owner, last[owner]!, i);
   }
   const rest = entries
     .flatMap((entry, i) => (included.has(i) || entry.bare ? [] : [i]))
-    .sort((a, b) => distance[a]! - distance[b]! || a - b);
+    .sort((a, b) => levelsUp[a]! - levelsUp[b]! || distance[a]! - distance[b]! || a - b);
   for (const i of rest) {
     progress.throwIfStopped();
     if (used >= targetChars) break;
