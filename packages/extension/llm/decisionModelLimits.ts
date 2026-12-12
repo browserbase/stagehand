@@ -8,13 +8,9 @@ import type {
  * `maxQuestions` can be declared by a user, & only for a `decide` callback.
  */
 export type DecisionRequestLimits = {
-  /** The most choices in one question. */
   maxChoices: number;
-  /** The most questions in one request, when the model has such a limit. */
   maxQuestions?: number;
-  /** How much shared state Stagehand aims to put in one request, in characters. */
   targetStateChars: number;
-  /** How much shared state the model accepts in one request, in characters. */
   maxStateChars: number;
 };
 
@@ -56,12 +52,10 @@ const providerLimits: Record<
   "typesafe-ai": { maxChoices: MAX_CHOICES, maxStateChars: CONSERVATIVE_STATE_CEILING_CHARS },
 };
 
-/** The limits for a model Stagehand calls itself. */
 export function decisionLimitsForProvider(provider: DecisionModelProvider): DecisionRequestLimits {
   return { ...providerLimits[provider], targetStateChars: DECISION_STATE_TARGET_CHARS };
 }
 
-/** The limits for a `decide` callback: what it declared, & conservative values for the rest. */
 export function decisionLimitsForCallback(declared?: DecisionModelLimits): DecisionRequestLimits {
   return {
     maxChoices: declared?.maxChoices ?? MAX_CHOICES,

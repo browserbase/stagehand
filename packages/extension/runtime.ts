@@ -596,7 +596,6 @@ export class StagehandRuntime {
 
   private decisionModel(): {
     supports: readonly DecisionQuestionType[];
-    /** What a request to this model may hold. */
     limits: DecisionRequestLimits;
     /**
      * The counts a request is rejected for exceeding: a provider's, or those a callback
