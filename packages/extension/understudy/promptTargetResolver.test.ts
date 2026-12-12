@@ -325,11 +325,7 @@ describe("prompt target resolution", () => {
     async ({ probability, status }) => {
       candidates.candidates = candidates.candidates.slice(0, 1);
       const decision: DecisionRequestResult = {
-        // Reverse the answers to ensure selection uses IDs rather than list positions.
-        answers: {
-          match: { type: "boolean", probability },
-          target: { type: "choice", choice: "first", confidence: 1 },
-        },
+        answers: { match: { type: "boolean", probability } },
         usage: { inputTokens: 4 },
         diagnostics: { provider: "test" },
       };
@@ -345,7 +341,7 @@ describe("prompt target resolution", () => {
           matchProbability: probability,
           decision,
         });
-      expect(choiceQuestion(choose.mock.calls[0]![0]).criteria).toEqual({ first: null });
+      expect(Object.keys(choose.mock.calls[0]![0].questions)).toEqual(["match"]);
       expect(choose).toHaveBeenCalledOnce();
     },
   );
@@ -384,6 +380,23 @@ describe("prompt target resolution", () => {
       });
     },
   );
+
+  it("treats a refused match for one candidate as refusal, & rejects a target answer", async () => {
+    candidates.candidates = candidates.candidates.slice(0, 1);
+    const refused = { answers: { match: { type: "refusal" as const } } };
+    choose.mockResolvedValue(refused);
+    expect(await resolver.resolve(request, progress)).toEqual({
+      status: "refused",
+      decision: refused,
+    });
+    choose.mockResolvedValue({
+      answers: {
+        target: { type: "choice", choice: "first" },
+        match: { type: "boolean", probability: 1 },
+      },
+    });
+    await expect(resolver.resolve(request, progress)).rejects.toThrow();
+  });
 
   it("treats zero as an ordinary candidate ID without adding a synthetic choice", async () => {
     const target = candidates.targetsById.get("first")!;
