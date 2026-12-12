@@ -398,6 +398,31 @@ describe("prompt target resolution", () => {
     await expect(resolver.resolve(request, progress)).rejects.toThrow();
   });
 
+  it("asks for a tree of the target size, & stops when what is left is still too large", async () => {
+    const limits = { targetStateChars: 50, maxStateChars: candidates.tree.length };
+    resolver = new PromptTargetResolver(page, choose, undefined, limits);
+    expect(await resolver.resolve(request, progress)).toMatchObject({ status: "selected" });
+    expect(query.mock.calls[0]![1]).toMatchObject({ targetStateChars: 50 });
+
+    resolver = new PromptTargetResolver(page, choose, undefined, {
+      ...limits,
+      maxStateChars: candidates.tree.length - 1,
+    });
+    choose.mockClear();
+    expect(await resolver.resolve(request, progress)).toEqual({
+      status: "too_large",
+      candidates: 2,
+      stateChars: candidates.tree.length,
+      maxStateChars: candidates.tree.length - 1,
+    });
+    expect(choose).not.toHaveBeenCalled();
+  });
+
+  it("sets no target size when it has no limits", async () => {
+    await resolver.resolve(request, progress);
+    expect(query.mock.calls[0]![1].targetStateChars).toBeUndefined();
+  });
+
   it("treats zero as an ordinary candidate ID without adding a synthetic choice", async () => {
     const target = candidates.targetsById.get("first")!;
     candidates.candidates = ["0", "1"].map((id) => ({ id, description: "A button" }));

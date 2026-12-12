@@ -333,6 +333,35 @@ describe("terminal prompt action dispatch", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("asks for a tree of the decision model's target size", async () => {
+    const { dispatch, query } = setup();
+    vi.spyOn(Locator.prototype, "click").mockResolvedValue();
+    await dispatch();
+    expect(query.mock.calls[0]![1]).toMatchObject({ targetStateChars: 24_000 });
+  });
+
+  it("fails without asking when the scope is too large for the decision model", async () => {
+    const { dispatch, query, choose, send, session } = setup();
+    query.mockResolvedValue({
+      candidates: [
+        { id: "1", description: "Save button" },
+        { id: "2", description: "Cancel button" },
+      ],
+      targetsById: new Map([
+        ["1", { frameId: "main", session, backendNodeId: 42 }],
+        ["2", { frameId: "main", session, backendNodeId: 43 }],
+      ]),
+      tree: "x".repeat(90_001),
+    });
+    await expect(dispatch()).rejects.toMatchObject({
+      name: "PromptLocatorTooLargeError",
+      message:
+        "The prompt's scope is too large for the decision model: 2 elements support this action & need 90001 characters of page context, over the limit of 90000. Narrow the scope with a locator before getByPrompt()",
+    });
+    expect(choose).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("asks only whether a single candidate matches, & acts on it", async () => {
     const { dispatch, choose, query, session } = setup();
     query.mockResolvedValue({
