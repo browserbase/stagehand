@@ -43,7 +43,6 @@ export type PromptTargetResult =
   | { status: "refused"; decision: DecisionRequestResult }
   | { status: "too_large"; candidates: number; stateChars: number; maxStateChars: number };
 
-/** How much page state one decision request should hold, & how much the model accepts. */
 export type PromptStateLimits = { targetStateChars: number; maxStateChars: number };
 
 export class PromptTargetResolver {

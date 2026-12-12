@@ -45,7 +45,6 @@ export class PromptLocatorRefusedError extends Error {
   }
 }
 
-/** The scope holds more than one decision request can carry. */
 export class PromptLocatorTooLargeError extends Error {
   constructor(result: Extract<PromptTargetResult, { status: "too_large" }>) {
     super(
