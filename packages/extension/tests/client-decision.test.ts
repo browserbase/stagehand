@@ -337,7 +337,7 @@ describe("client decision requests", () => {
     (["SDK", "callback batch"] as const).flatMap((entry) =>
       (
         [
-          { name: "default supports", config: { limits: { maxChoices: 1, maxQuestions: 2 } } },
+          { name: "default supports", config: { limits: { maxChoices: 2, maxQuestions: 2 } } },
           {
             name: "choice-only support",
             config: { supports: ["choice"] },
@@ -384,9 +384,15 @@ describe("client decision requests", () => {
       vi.spyOn(bridge.runtime, "contextActivePage").mockResolvedValue({ pageId: "p" });
       vi.spyOn(bridge.runtime, "resolveUnderstudyPage").mockReturnValue(page);
       const capture = vi.spyOn(apc, "queryAnnotatedPageContentCandidates").mockResolvedValue({
-        candidates: [{ id: "7", description: "Save button" }],
-        targetsById: new Map([["7", { frameId: "main", session, backendNodeId: 42 }]]),
-        tree: 'region: "Settings"\n  [7] button: "Save"',
+        candidates: [
+          { id: "7", description: "Save button" },
+          { id: "8", description: "Cancel button" },
+        ],
+        targetsById: new Map([
+          ["7", { frameId: "main", session, backendNodeId: 42 }],
+          ["8", { frameId: "main", session, backendNodeId: 43 }],
+        ]),
+        tree: 'region: "Settings"\n  [7] button: "Save"\n  [8] button: "Cancel"',
       });
       const action = vi.spyOn(Locator.prototype, "click").mockResolvedValue();
       const run = async () => {
@@ -424,12 +430,17 @@ describe("client decision requests", () => {
       expect(action).toHaveBeenCalledOnce();
       expect(decide).toHaveBeenCalledOnce();
       expect(decide.mock.calls[0]![0]).toEqual({
-        state: [{ type: "text", text: 'region: "Settings"\n  [7] button: "Save"' }],
+        state: [
+          {
+            type: "text",
+            text: 'region: "Settings"\n  [7] button: "Save"\n  [8] button: "Cancel"',
+          },
+        ],
         questions: {
           target: {
             type: "choice",
             instructions: expect.stringContaining('They described the element as "save settings".'),
-            criteria: { "7": null },
+            criteria: { "7": null, "8": null },
           },
           match: {
             type: "boolean",

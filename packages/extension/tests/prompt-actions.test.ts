@@ -71,9 +71,15 @@ function setup(
   vi.spyOn(runtime, "resolveUnderstudyPage").mockReturnValue(page);
   vi.spyOn(executionContexts, "waitForMainWorld").mockResolvedValue(7);
   const query = vi.spyOn(apc, "queryAnnotatedPageContentCandidates").mockResolvedValue({
-    candidates: [{ id: "save", description: "Save button" }],
-    targetsById: new Map([["save", { frameId: "main", session, backendNodeId: 42 }]]),
-    tree: 'region: "Settings"\n  [save] button: "Save"',
+    candidates: [
+      { id: "save", description: "Save button" },
+      { id: "cancel", description: "Cancel button" },
+    ],
+    targetsById: new Map([
+      ["save", { frameId: "main", session, backendNodeId: 42 }],
+      ["cancel", { frameId: "main", session, backendNodeId: 43 }],
+    ]),
+    tree: 'region: "Settings"\n  [save] button: "Save"\n  [cancel] button: "Cancel"',
   });
   const choose = vi.spyOn(runtime, "decide").mockResolvedValue({
     answers: {
@@ -261,12 +267,17 @@ describe("terminal prompt action dispatch", () => {
       expect(choose.mock.calls[0]![1]).toBe(actionProgress);
       expect(choose).toHaveBeenCalledOnce();
       expect(choose.mock.calls[0]![0]).toEqual({
-        state: [{ type: "text", text: 'region: "Settings"\n  [save] button: "Save"' }],
+        state: [
+          {
+            type: "text",
+            text: 'region: "Settings"\n  [save] button: "Save"\n  [cancel] button: "Cancel"',
+          },
+        ],
         questions: {
           target: {
             type: "choice",
             instructions: expect.stringContaining(`${decisionOperation} action`),
-            criteria: { save: null },
+            criteria: { save: null, cancel: null },
           },
           match: {
             type: "boolean",
@@ -320,6 +331,20 @@ describe("terminal prompt action dispatch", () => {
       ...(message ? { message, reason: "below_match_threshold", matchProbability: 0.49 } : {}),
     });
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("asks only whether a single candidate matches, & acts on it", async () => {
+    const { dispatch, choose, query, session } = setup();
+    query.mockResolvedValue({
+      candidates: [{ id: "save", description: "Save button" }],
+      targetsById: new Map([["save", { frameId: "main", session, backendNodeId: 42 }]]),
+      tree: '[save] button: "Save"',
+    });
+    const action = vi.spyOn(Locator.prototype, "click").mockResolvedValue();
+    choose.mockResolvedValue({ answers: { match: { type: "boolean", probability: 0.9 } } });
+    await expect(dispatch()).resolves.toEqual({ clicked: true });
+    expect(Object.keys(choose.mock.calls[0]![0].questions)).toEqual(["match"]);
+    expect(action).toHaveBeenCalledOnce();
   });
 
   it("acts at the match threshold with answers in reverse order", async () => {
