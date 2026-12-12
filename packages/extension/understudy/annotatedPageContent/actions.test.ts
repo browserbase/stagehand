@@ -28,7 +28,6 @@ describe("APC action facts", () => {
       ...control("FORM_CONTROL_TYPE_OUTPUT"),
       interactionInfo: { clickabilityReasons } as ApcAttributes["interactionInfo"],
     });
-    // Chrome gives every form control this reason.
     expect(classifyActions(readout("CLICKABILITY_REASON_CLICKABLE_CONTROL"))).toEqual([]);
     expect(
       classifyActions(
