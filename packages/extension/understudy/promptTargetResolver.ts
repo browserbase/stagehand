@@ -40,13 +40,18 @@ export type PromptTargetResult =
       matchProbability: number;
       decision: DecisionRequestResult;
     }
-  | { status: "refused"; decision: DecisionRequestResult };
+  | { status: "refused"; decision: DecisionRequestResult }
+  | { status: "too_large"; candidates: number; stateChars: number; maxStateChars: number };
+
+/** How much page state one decision request should hold, & how much the model accepts. */
+export type PromptStateLimits = { targetStateChars: number; maxStateChars: number };
 
 export class PromptTargetResolver {
   constructor(
     private readonly page: Page,
     private readonly decide: PromptDecision,
     private readonly root: Frame = page.mainFrame(),
+    private readonly limits?: PromptStateLimits,
   ) {}
 
   async resolve(request: PromptTargetRequest, progress: Progress): Promise<PromptTargetResult> {
@@ -61,11 +66,23 @@ export class PromptTargetResolver {
 
       const { tree, candidates, targetsById } = await queryAnnotatedPageContentCandidates(
         this.page,
-        { scopes, operation: request.operation },
+        {
+          scopes,
+          operation: request.operation,
+          targetStateChars: this.limits?.targetStateChars,
+        },
         progress,
       );
       frames.assertUnchanged();
       if (!candidates.length) return { status: "no_match", reason: "no_candidates" };
+      // The targets & the context they cannot do without are already all that is left.
+      if (this.limits && tree.length > this.limits.maxStateChars)
+        return {
+          status: "too_large",
+          candidates: candidates.length,
+          stateChars: tree.length,
+          maxStateChars: this.limits.maxStateChars,
+        };
 
       const originalTargets = new Map<string, ElementChainTarget>();
       for (const candidate of candidates) {
