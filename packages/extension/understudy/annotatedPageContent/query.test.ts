@@ -440,7 +440,6 @@ describe("scoped APC candidates", () => {
       const line = (text: string, wrapped: boolean) =>
         node(
           "CONTENT_ATTRIBUTE_LIST_ITEM",
-          // Chrome wraps some text in an extra container; it is not a level of the page.
           wrapped ? node("CONTENT_ATTRIBUTE_CONTAINER", words(text), words("INFO")) : words(text),
           ...(wrapped ? [] : [words("INFO")]),
         );

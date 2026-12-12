@@ -161,8 +161,7 @@ export function classifyActions(attributes?: ApcAttributes): ApcAction[] {
       ? textControls.has(type)
       : editable;
   const actions: ApcAction[] = [];
-  // Chrome gives every form control the clickable-control reason, including one such as
-  // <output> that only displays a value. A control is judged by its type instead.
+  // Chrome marks every form control clickable, even a display-only one such as <output>.
   const typedControl = type !== undefined && type !== "FORM_CONTROL_TYPE_UNSPECIFIED";
   if (
     pointer &&

@@ -255,9 +255,7 @@ function selectNearestContext(
     if (used + missingCost(members) <= targetChars) for (const member of members) add(member);
   }
 
-  // What shares a container with a target says more about it than what merely sits beside it
-  // on the page: the last lines of one panel are not about the button that opens the next.
-  // So text is ranked by how few levels up a target is found, then by how near that target is.
+  // Text in a target's own container says more about it than text that only sits beside it.
   const last = entries.map((_, i) => i);
   for (let i = entries.length - 1; i >= 0; i--) {
     const parent = entries[i]!.parent;
