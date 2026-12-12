@@ -114,7 +114,6 @@ export function formatApcCandidateTree(
   return printEntries(entries, nearest, framesWithTargets, progress).text;
 }
 
-/** Prints the entries in `included`, or all of them, leaving out structure that holds nothing. */
 function printEntries(
   entries: readonly TreeEntry[],
   included: ReadonlySet<number> | undefined,
@@ -184,7 +183,6 @@ function selectNearestContext(
     const parent = entries[i]!.parent;
     if (parent !== undefined) subtreeSize[parent]! += subtreeSize[i]!;
   }
-  // The nearest heading before each entry among its siblings, & each table's header row.
   const headingBefore: (number | undefined)[] = [];
   const headerRow: (number | undefined)[] = [];
   for (const siblings of [roots, ...children]) {
@@ -257,7 +255,6 @@ function selectNearestContext(
     if (used + missingCost(members) <= targetChars) for (const member of members) add(member);
   }
 
-  // Distance in page order to the nearest target, then nearest first.
   const distance = entries.map(() => Infinity);
   let last = -Infinity;
   for (let i = 0; i < entries.length; i++) {
