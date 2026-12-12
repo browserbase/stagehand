@@ -38,7 +38,12 @@ export type ApcCandidateResult = {
 
 export async function queryAnnotatedPageContentCandidates(
   page: Page,
-  options: { operation: ApcLocatorOperation; scopes: readonly ApcScope[] },
+  options: {
+    operation: ApcLocatorOperation;
+    scopes: readonly ApcScope[];
+    /** How large the tree may be before it is cut down to the context nearest the targets. */
+    targetStateChars?: number;
+  },
   progress: Progress,
 ): Promise<ApcCandidateResult> {
   progress.throwIfStopped();
@@ -75,6 +80,7 @@ export async function queryAnnotatedPageContentCandidates(
       membership,
       idsByNode,
       progress,
+      options.targetStateChars,
     ),
   };
 }

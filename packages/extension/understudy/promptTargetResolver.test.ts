@@ -317,19 +317,16 @@ describe("prompt target resolution", () => {
 
   it.each([
     { probability: 0, status: "no_match" },
-    { probability: 0.4999, status: "no_match" },
-    { probability: 0.5, status: "selected" },
+    { probability: 0.0999, status: "no_match" },
+    { probability: 0.1, status: "selected" },
+    { probability: 0.49, status: "selected" },
     { probability: 1, status: "selected" },
   ])(
     "uses match probability $probability for one candidate: $status",
     async ({ probability, status }) => {
       candidates.candidates = candidates.candidates.slice(0, 1);
       const decision: DecisionRequestResult = {
-        // Reverse the answers to ensure selection uses IDs rather than list positions.
-        answers: {
-          match: { type: "boolean", probability },
-          target: { type: "choice", choice: "first", confidence: 1 },
-        },
+        answers: { match: { type: "boolean", probability } },
         usage: { inputTokens: 4 },
         diagnostics: { provider: "test" },
       };
@@ -345,7 +342,7 @@ describe("prompt target resolution", () => {
           matchProbability: probability,
           decision,
         });
-      expect(choiceQuestion(choose.mock.calls[0]![0]).criteria).toEqual({ first: null });
+      expect(Object.keys(choose.mock.calls[0]![0].questions)).toEqual(["match"]);
       expect(choose).toHaveBeenCalledOnce();
     },
   );
@@ -355,7 +352,7 @@ describe("prompt target resolution", () => {
       answers: { target: { type: "refusal" }, match: { type: "boolean", probability: 1 } },
     },
     {
-      answers: { target: { type: "refusal" }, match: { type: "boolean", probability: 0.5 } },
+      answers: { target: { type: "refusal" }, match: { type: "boolean", probability: 0.1 } },
     },
     {
       answers: { target: { type: "choice", choice: "first" }, match: { type: "refusal" } },
@@ -369,7 +366,7 @@ describe("prompt target resolution", () => {
     expect(await resolver.resolve(request, progress)).toEqual({ status: "refused", decision });
   });
 
-  it.each([0, 0.4999])(
+  it.each([0, 0.0999])(
     "reports no match when the target is refused & the match probability is %s",
     async (probability) => {
       const decision: DecisionRequestResult = {
@@ -384,6 +381,48 @@ describe("prompt target resolution", () => {
       });
     },
   );
+
+  it("treats a refused match for one candidate as refusal, & rejects a target answer", async () => {
+    candidates.candidates = candidates.candidates.slice(0, 1);
+    const refused = { answers: { match: { type: "refusal" as const } } };
+    choose.mockResolvedValue(refused);
+    expect(await resolver.resolve(request, progress)).toEqual({
+      status: "refused",
+      decision: refused,
+    });
+    choose.mockResolvedValue({
+      answers: {
+        target: { type: "choice", choice: "first" },
+        match: { type: "boolean", probability: 1 },
+      },
+    });
+    await expect(resolver.resolve(request, progress)).rejects.toThrow();
+  });
+
+  it("asks for a tree of the target size, & stops when what is left is still too large", async () => {
+    const limits = { targetStateChars: 50, maxStateChars: candidates.tree.length };
+    resolver = new PromptTargetResolver(page, choose, undefined, limits);
+    expect(await resolver.resolve(request, progress)).toMatchObject({ status: "selected" });
+    expect(query.mock.calls[0]![1]).toMatchObject({ targetStateChars: 50 });
+
+    resolver = new PromptTargetResolver(page, choose, undefined, {
+      ...limits,
+      maxStateChars: candidates.tree.length - 1,
+    });
+    choose.mockClear();
+    expect(await resolver.resolve(request, progress)).toEqual({
+      status: "too_large",
+      candidates: 2,
+      stateChars: candidates.tree.length,
+      maxStateChars: candidates.tree.length - 1,
+    });
+    expect(choose).not.toHaveBeenCalled();
+  });
+
+  it("sets no target size when it has no limits", async () => {
+    await resolver.resolve(request, progress);
+    expect(query.mock.calls[0]![1].targetStateChars).toBeUndefined();
+  });
 
   it("treats zero as an ordinary candidate ID without adding a synthetic choice", async () => {
     const target = candidates.targetsById.get("first")!;

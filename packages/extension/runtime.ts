@@ -1240,7 +1240,7 @@ export class StagehandRuntime {
         if (!operation) throw new Error("Prompt locators only support terminal actions");
         // These requirements are known before scope resolution or page capture.
         // Candidate counts are checked against maxChoices when the request is ready.
-        this.requireDecisionCapabilities({
+        const { limits } = this.requireDecisionCapabilities({
           target: { type: "choice" },
           match: { type: "boolean" },
         });
@@ -1252,6 +1252,7 @@ export class StagehandRuntime {
           operation,
           (input, context) => this.decide(input, context, started),
           progress,
+          limits,
         );
         progress.throwIfStopped();
         return action(locator, progress);

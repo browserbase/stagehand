@@ -12,6 +12,7 @@ import { runLocatorStep, type Progress } from "./progress.js";
 import {
   PromptTargetResolver,
   type PromptDecision,
+  type PromptStateLimits,
   type PromptTargetResult,
 } from "./promptTargetResolver.js";
 
@@ -44,20 +45,31 @@ export class PromptLocatorRefusedError extends Error {
   }
 }
 
+export class PromptLocatorTooLargeError extends Error {
+  constructor(result: Extract<PromptTargetResult, { status: "too_large" }>) {
+    super(
+      `The prompt's scope is too large for the decision model: ${result.candidates} elements support this action & need ${result.stateChars} characters of page context, over the limit of ${result.maxStateChars}. Narrow the scope with a locator before getByPrompt()`,
+    );
+    this.name = "PromptLocatorTooLargeError";
+  }
+}
+
 export async function resolvePromptLocator(
   page: Page,
   request: PromptLocatorDescriptor,
   operation: ApcLocatorOperation,
   choose: PromptDecision,
   progress: Progress,
+  limits?: PromptStateLimits,
 ): Promise<PromptTargetLocator> {
-  const result = await new PromptTargetResolver(page, choose).resolve(
+  const result = await new PromptTargetResolver(page, choose, undefined, limits).resolve(
     { prompt: request.prompt.value, prefix: request.prompt.prefix, operation },
     progress,
   );
   progress.throwIfStopped();
   if (result.status === "no_match") throw new PromptLocatorNoMatchError(result);
   if (result.status === "refused") throw new PromptLocatorRefusedError();
+  if (result.status === "too_large") throw new PromptLocatorTooLargeError(result);
   return new PromptTargetLocator(page, result.target, progress, request.prompt.value);
 }
 

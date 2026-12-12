@@ -161,12 +161,18 @@ export function classifyActions(attributes?: ApcAttributes): ApcAction[] {
       ? textControls.has(type)
       : editable;
   const actions: ApcAction[] = [];
+  // Chrome marks every form control clickable, even a display-only one such as <output>.
+  const typedControl = type !== undefined && type !== "FORM_CONTROL_TYPE_UNSPECIFIED";
   if (
     pointer &&
     ((type !== undefined && nativeClickControls.has(type)) ||
       (attributes.attributeType === "CONTENT_ATTRIBUTE_ANCHOR" && !!attributes.anchorData?.url) ||
       editable ||
-      reasons.some((reason) => clickReasons.has(reason)))
+      reasons.some(
+        (reason) =>
+          clickReasons.has(reason) &&
+          !(typedControl && reason === "CLICKABILITY_REASON_CLICKABLE_CONTROL"),
+      ))
   )
     actions.push("click");
   if (pointer && control?.isReadonly !== true) {
