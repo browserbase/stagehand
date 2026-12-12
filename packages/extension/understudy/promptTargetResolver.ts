@@ -18,7 +18,7 @@ import { FrameChainResolver } from "./frameChainResolver.js";
 import type { Page } from "./page.js";
 import type { Progress } from "./progress.js";
 
-const MATCH_PROBABILITY_THRESHOLD = 0.5;
+const MATCH_PROBABILITY_THRESHOLD = 0.1;
 
 export type PromptDecision = (
   input: Omit<DecisionRequestParams, "remainingTimeoutMs">,
