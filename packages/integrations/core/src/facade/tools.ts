@@ -398,7 +398,8 @@ export class StagehandFacadeTools {
       (async () => {
         const snapshot = await page.snapshot({
           includeIframes: options.includeIframes ?? true,
-          timeout: 0,
+          // The transport may return early. Bound the remaining work in the extension too.
+          timeout: Number.isFinite(observeUntil) ? PAGE_CAPTURE_DEADLINE_MS : 0,
         });
         const url = await page.url();
         if (before !== undefined && before !== url)

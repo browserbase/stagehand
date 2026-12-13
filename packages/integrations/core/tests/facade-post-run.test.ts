@@ -312,7 +312,7 @@ describe("post-run capture", () => {
         });
         await vi.advanceTimersByTimeAsync(70);
       }
-      expect(a.snapshot).toHaveBeenCalledTimes(3);
+      expect(a.snapshot).toHaveBeenLastCalledWith({ includeIframes: true, timeout: 120_000 });
       expect(tools.sessionLoss).toBeUndefined();
       await expect(tools.run("return 2")).resolves.toEqual({ ok: true });
     } finally {
