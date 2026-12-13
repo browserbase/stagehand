@@ -19,7 +19,25 @@ The CLI gives your agent a local browser with no API keys required. See [Choosin
 
 CLI agents that support stdio MCP can connect to the Stagehand MCP adapter. One server process owns the browser session, so navigation, authentication, and page state remain available across tool calls.
 
-## Choose a CLI agent
+## Register Stagehand with your CLI
+
+Use Node.js 22.18+ and Chrome or Chromium. Run the command for your agent, then restart the agent or reload its MCP connections.
+
+| Agent | User-wide setup |
+| --- | --- |
+| [fx](https://fx.sh/docs/capabilities/mcp) | `fx mcp add stagehand -- npx -y stagehand-middleware` |
+| [Codex](https://developers.openai.com/codex/mcp/) | `codex mcp add stagehand -- npx -y stagehand-middleware` |
+| [Claude Code](https://code.claude.com/docs/en/mcp) | `claude mcp add --scope user stagehand -- npx -y stagehand-middleware` |
+| [Grok Build CLI](https://docs.grok.com/build/features/mcp-servers) | `grok mcp add stagehand -- npx -y stagehand-middleware` |
+| [Antigravity CLI](https://antigravity.google/docs/mcp/) | `agy mcp add stagehand -- npx -y stagehand-middleware` |
+| [OpenCode v2](https://opencode.ai/docs/cli/commands) | `opencode mcp add --global stagehand -- npx -y stagehand-middleware` |
+| [Pi](https://docs.pi.dev/latest/mcp) | `pi mcp add stagehand -- npx -y stagehand-middleware` |
+
+Ask your agent to use Stagehand to open `https://example.com` and report the page title. The middleware starts local Chrome on the first browser call. To use Browserbase, set `STAGEHAND_BROWSER=browserbase` and `BROWSERBASE_API_KEY` in the MCP server environment.
+
+## Configure an integration from source
+
+Use these guides to run the adapter from a local checkout or register tools through a native extension.
 
 | Agent | Connection | Setup |
 | --- | --- | --- |
@@ -29,13 +47,7 @@ CLI agents that support stdio MCP can connect to the Stagehand MCP adapter. One 
 | fx | MCP server configured in `~/.fx/mcp.json`. | [fx](/v4/integrations/cli-agents/fx) |
 | Pi | Native extension that registers Stagehand tools directly. | [Pi](/v4/integrations/cli-agents/pi) |
 
-Agents with a native extension integration can register the browser tools directly. Follow the individual agent guide for that setup; the steps below cover the MCP adapter.
-
-<Note>
-These integrations are experimental and run from the Stagehand repository. The shared adapter is not published as a standalone package.
-</Note>
-
-## Set up the MCP adapter
+### Set up the MCP adapter
 
 You need Node.js 24 or newer, pnpm 11.11.0, and an installed, authenticated CLI agent. Local browser mode also requires Google Chrome.
 
@@ -62,7 +74,7 @@ Use the linked agent guide for the exact configuration format and permissions. L
   <Step title="Choose a browser">
 Set `STAGEHAND_BROWSER=local` in the MCP server's environment to use local Chrome. To use Browserbase, set `STAGEHAND_BROWSER=browserbase` and `BROWSERBASE_API_KEY`; `BROWSERBASE_PROJECT_ID` is optional.
 
-When `STAGEHAND_BROWSER` is unset, the adapter selects Browserbase if `BROWSERBASE_API_KEY` is present, otherwise local Chrome. Follow the agent guide to pass environment variables to its MCP child process.
+When `STAGEHAND_BROWSER` is unset, the source adapter selects Browserbase if `BROWSERBASE_API_KEY` is present, otherwise local Chrome. Follow the agent guide to pass environment variables to its MCP child process.
   </Step>
   <Step title="Try a browser task">
 Start or reload your agent's MCP connection, then ask:
