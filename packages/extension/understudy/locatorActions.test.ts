@@ -44,7 +44,11 @@ function createLocator(selector = "button") {
   const send = vi.fn(async (method: string, params?: object): Promise<unknown> => {
     if (method === "DOM.getBoxModel")
       return {
-        model: { content: [0, 0, 10, 0, 10, 10, 0, 10], padding: [-4, -2, 14, -2, 14, 12, -4, 12] },
+        model: {
+          border: [-6, -5, 16, -5, 16, 15, -6, 15],
+          content: [0, 0, 10, 0, 10, 10, 0, 10],
+          padding: [-4, -2, 14, -2, 14, 12, -4, 12],
+        },
       };
     if (method === "DOM.describeNode") return { node: { backendNodeId: 1 } };
     if (method === "Runtime.evaluate") return { result: { value: 2 } };
@@ -52,7 +56,7 @@ function createLocator(selector = "button") {
       const functionDeclaration = (params as { functionDeclaration?: string } | undefined)
         ?.functionDeclaration;
       if (functionDeclaration === readElementPaddingBox.toString()) {
-        return { result: { value: { left: 2, top: 3, width: 18, height: 14 } } };
+        return { result: { value: { width: 18, height: 14 } } };
       }
       return {
         result: {

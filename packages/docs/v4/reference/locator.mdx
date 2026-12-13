@@ -58,7 +58,7 @@ await locator.click();
   </ParamField>
 
   <ParamField path="options.position" type="LocatorClickPosition" optional>
-    The point to click, in CSS pixels from the top-left corner of the element's padding box. Defaults to the element's center.
+    The point to click, in CSS pixels from the top-left corner of the element's padding box.
 
     <ParamField path="options.position.x" type="number">
       The horizontal offset in CSS pixels.
@@ -730,8 +730,8 @@ await locator.click()
   The number of clicks to dispatch.
 </ParamField>
 
-<ParamField path="position" type="LocatorClickPosition | Mapping[str, float] | None" optional>
-  The point to click, in CSS pixels from the top-left corner of the element's padding box. Defaults to the element's center.
+<ParamField path="position" type="LocatorClickPosition | None" optional>
+  The point to click, in CSS pixels from the top-left corner of the element's padding box.
 
   <ParamField path="position.x" type="float">
     The horizontal offset in CSS pixels.

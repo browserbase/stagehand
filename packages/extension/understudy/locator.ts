@@ -848,6 +848,14 @@ export class Locator {
       if (progress && isCdpClosedError(error)) throw error;
     };
 
+    const readBox = async () => {
+      const { model } = await runLocatorStep(progress, "reading element geometry", () =>
+        session.send<Protocol.DOM.GetBoxModelResponse>("DOM.getBoxModel", { objectId }),
+      );
+      if (!model) throw new Error(`Element not visible (no box model): ${this.description}`);
+      return model;
+    };
+    let rect: Protocol.DOM.Rect | undefined;
     const position = options?.position;
     let padding: ReturnType<typeof readElementPaddingBox> | undefined;
     if (position) {
@@ -861,15 +869,20 @@ export class Locator {
       if (size.exceptionDetails || !size.result.value) {
         throw new Error(`Unable to read element padding box: ${this.description}`);
       }
-      padding = size.result.value;
+      padding = size.result.value as ReturnType<typeof readElementPaddingBox>;
+
+      // CDP expects a rect relative to the transformed border's bounding box.
+      const model = await readBox();
+      const point = this.pointFromBoxQuad(model.padding, position, padding);
+      const [x1, y1, x2, y2, x3, y3, x4, y4] = model.border;
+      rect = {
+        x: point.x - Math.min(x1, x2, x3, x4),
+        y: point.y - Math.min(y1, y2, y3, y4),
+        width: 1,
+        height: 1,
+      };
     }
 
-    // CDP scrolls a border-relative rect. Scrolling the whole element can leave
-    // the requested point outside the viewport on a large canvas.
-    const rect =
-      position && padding
-        ? { x: padding.left + position.x, y: padding.top + position.y, width: 1, height: 1 }
-        : undefined;
     await runLocatorStep(progress, "scrolling into view", () => {
       const scrolled = session.send("DOM.scrollIntoViewIfNeeded", { objectId, rect });
       return options?.bestEffortScroll ? scrolled.catch(ignoreUnlessStopped) : scrolled;
@@ -890,26 +903,20 @@ export class Locator {
             ),
         );
 
-    const box = await runLocatorStep(progress, "reading element geometry", () =>
-      session.send<Protocol.DOM.GetBoxModelResponse>("DOM.getBoxModel", {
-        objectId,
-      }),
-    );
-    if (!box.model) throw new Error(`Element not visible (no box model): ${this.description}`);
-
+    const model = await readBox();
     if (position && padding) {
-      return this.pointFromBoxQuad(box.model.padding, position, padding);
+      return this.pointFromBoxQuad(model.padding, position, padding);
     }
 
     if (
       hitTest?.status === "ok" &&
       Number.isFinite(hitTest.fx) &&
       Number.isFinite(hitTest.fy) &&
-      box.model.border?.length >= 8
+      model.border?.length >= 8
     ) {
       // The page measured with getBoundingClientRect; the border quad's
       // bounding box is the same rect in this session's input coordinates.
-      const { border } = box.model;
+      const { border } = model;
       const xs = [border[0], border[2], border[4], border[6]];
       const ys = [border[1], border[3], border[5], border[7]];
       const left = Math.min(...xs);
@@ -936,7 +943,7 @@ export class Locator {
       }
     }
 
-    const { cx, cy } = this.centerFromBoxContent(box.model.content);
+    const { cx, cy } = this.centerFromBoxContent(model.content);
     return { x: cx, y: cy };
   }
 

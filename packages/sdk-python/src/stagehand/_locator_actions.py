@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from typing import Literal
 
 from pydantic import BaseModel
 
+from ._generated.input_types import LocatorClickPosition
 from ._generated.models import (
     LocatorClickOptions,
     LocatorClickParams,
-    LocatorClickPosition,
     LocatorClickResult,
     LocatorFillParams,
     LocatorFillResult,
@@ -46,7 +46,7 @@ class LocatorActions:
         *,
         button: MouseButton | Literal["left", "right", "middle"] | None = None,
         click_count: int | None = None,
-        position: LocatorClickPosition | Mapping[str, float] | None = None,
+        position: LocatorClickPosition | None = None,
         timeout: float | None = None,
     ) -> None:
         values = self._params(timeout)

@@ -1,15 +1,20 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import Literal, Self
 
-from ._generated.input_types import AriaRole, LocatorFilterStep, LocatorQueryStep, RgbaColor
+from ._generated.input_types import (
+    AriaRole,
+    LocatorClickPosition,
+    LocatorFilterStep,
+    LocatorQueryStep,
+    RgbaColor,
+)
 from ._generated.input_types import LocatorStep as LocatorStepInput
 from ._generated.models import (
     ChainLocatorDescriptor,
     LocatorCentroidResult,
     LocatorChain,
-    LocatorClickPosition,
     LocatorCountResult,
     LocatorDescriptor,
     LocatorHighlightOptions,
@@ -72,7 +77,7 @@ class Locator:
         *,
         button: MouseButton | Literal["left", "right", "middle"] | None = None,
         click_count: int | None = None,
-        position: LocatorClickPosition | Mapping[str, float] | None = None,
+        position: LocatorClickPosition | None = None,
         timeout: float | None = None,
     ) -> None:
         return await self._actions.click(

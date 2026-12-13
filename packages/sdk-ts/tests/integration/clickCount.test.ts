@@ -204,4 +204,18 @@ describe("Locator and Page click methods", () => {
       ["large", 2900, 1900],
     ]);
   });
+
+  it.each(["scale(2)", "translateX(1020px) rotate(90deg)"])(
+    "scrolls to the requested canvas offset under %s",
+    async (transform) => {
+      const page = await firstPage(stagehand);
+      await page.goto(
+        `data:text/html,${encodeURIComponent(`<!doctype html>
+          <canvas width="1500" height="1000" style="border:10px solid;transform-origin:0 0;transform:${transform}"></canvas>
+          <script>document.onclick = e => document.title = [e.target.tagName, e.offsetX, e.offsetY].join(",");</script>`)}`,
+      );
+      await page.locator("canvas").click({ position: { x: 1350, y: 850 } });
+      expect(await page.evaluate(() => document.title)).toBe("CANVAS,1350,850");
+    },
+  );
 });
