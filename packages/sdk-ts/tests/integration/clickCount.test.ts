@@ -181,8 +181,9 @@ describe("Locator and Page click methods", () => {
         <div id="pad" style="width:200px;height:100px;padding:10px;border:5px solid;margin-left:30px"></div>
         <main><button id="scaled" style="width:100px;height:40px;margin:80px;transform:scale(2,1.5)">Scale</button></main>
         <div id="rot" style="width:100px;height:40px;margin:80px;transform:rotate(90deg)"></div>
+        <svg width="100" height="100"><circle id="dot" cx="50" cy="50" r="20"/></svg>
         <canvas id="large" width="3000" height="2000" style="display:block;border:10px solid"></canvas>
-        <script>window.hits=[];for (const id of ['pad','rot','scaled','large']) document.getElementById(id).addEventListener('click', e => hits.push([e.target.id, e.offsetX, e.offsetY]));</script>`)}`,
+        <script>window.hits=[];for (const id of ['pad','rot','scaled','dot','large']) document.getElementById(id).addEventListener('click', e => hits.push([e.target.id, e.offsetX, e.offsetY]));</script>`)}`,
     );
 
     await page.locator("#pad").click({ position: { x: 0, y: 0 } });
@@ -192,6 +193,7 @@ describe("Locator and Page click methods", () => {
       .locator("main")
       .getByRole("button", { name: "Scale" })
       .click({ position: { x: 20, y: 10 } });
+    await page.locator("#dot").click({ position: { x: 20, y: 20 } });
     await page.locator("#large").click({ position: { x: 2900, y: 1900 } });
 
     await expect(
@@ -201,6 +203,7 @@ describe("Locator and Page click methods", () => {
       ["pad", 37, 19],
       ["rot", 10, 5],
       ["scaled", 20, 10],
+      ["dot", 50, 50],
       ["large", 2900, 1900],
     ]);
   });

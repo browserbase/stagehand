@@ -597,6 +597,10 @@ export function readElementInnerText(this: Element): string {
 }
 
 export function readElementPaddingBox(this: Element) {
+  if (this instanceof SVGGraphicsElement && !(this instanceof SVGSVGElement)) {
+    const { width, height } = this.getBBox();
+    return { width, height };
+  }
   const style = getComputedStyle(this);
   const borderX = parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
   const borderY = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
