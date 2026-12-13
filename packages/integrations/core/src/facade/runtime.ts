@@ -369,6 +369,37 @@ export async function createPlaywrightCompatRuntime(
         x: rect.left + element.clientLeft + options.position.x,
         y: rect.top + element.clientTop + options.position.y,
       });
+    if (!options.force && getComputedStyle(element).visibility !== "visible") return null;
+    const receivesPointer = ({ x, y }: MousePoint) => {
+      const roots = new Map(closedRoots.map((root) => [root.host, root]));
+      for (
+        let root = element.getRootNode();
+        root instanceof ShadowRoot;
+        root = root.host.getRootNode()
+      ) {
+        roots.set(root.host, root);
+      }
+      let hit = document.elementFromPoint(x, y);
+      while (hit) {
+        if (element.contains(hit)) break;
+        const root = hit.shadowRoot ?? roots.get(hit);
+        const inner: Element | null | undefined = root?.elementFromPoint(x, y);
+        hit = inner === hit ? null : (inner ?? null);
+      }
+      return !!hit;
+    };
+
+    // Positioned descendants can escape an ancestor's overflow clip.
+    const candidate = explicit ?? { x: (left + right) / 2, y: (top + bottom) / 2 };
+    if (
+      candidate.x >= left &&
+      candidate.x < right &&
+      candidate.y >= top &&
+      candidate.y < bottom &&
+      receivesPointer(candidate)
+    )
+      return candidate;
+
     for (
       let ancestor = element.parentNode;
       ancestor && !(ancestor instanceof Document);
@@ -412,27 +443,9 @@ export async function createPlaywrightCompatRuntime(
       element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
       return null;
     }
-    if (!options.force) {
-      if (getComputedStyle(element).visibility !== "visible") return null;
-      const roots = new Map(closedRoots.map((root) => [root.host, root]));
-      for (
-        let root = element.getRootNode();
-        root instanceof ShadowRoot;
-        root = root.host.getRootNode()
-      ) {
-        roots.set(root.host, root);
-      }
-      let hit = document.elementFromPoint(x, y);
-      while (hit) {
-        if (element.contains(hit)) break;
-        const root = hit.shadowRoot ?? roots.get(hit);
-        const inner: Element | null | undefined = root?.elementFromPoint(x, y);
-        hit = inner === hit ? null : (inner ?? null);
-      }
-      if (!hit) {
-        element.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
-        return null;
-      }
+    if (!options.force && !receivesPointer({ x, y })) {
+      element.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+      return null;
     }
     return { x, y };
   }

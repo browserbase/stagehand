@@ -9,7 +9,7 @@ it("drags through facade run code and releases the mouse on failure", async () =
     const isFrame = request.url?.startsWith("/frame");
     const tall = request.url?.endsWith("/tall");
     const frameUrl = `http://localhost:${(server.address() as { port: number }).port}/frame${tall ? "/tall" : ""}`;
-    response.end(`
+    response.end(`<!doctype html>
       <style>
         #source, #target { display: inline-block; width: 100px; height: 100px; background: gray }
         #target { margin-left: 120px }
@@ -176,6 +176,25 @@ it("drags through facade run code and releases the mouse on failure", async () =
     await expect(
       tools.run("return await page.evaluate(() => window.dropOffsets);"),
     ).resolves.toEqual([50, 450]);
+
+    await tools.run(`
+      await page.locator("#target").evaluate(target => {
+        target.style.cssText = "position: absolute; left: 100px; top: 320px; z-index: 1";
+      });
+      await page.dragAndDrop("#source", "#target", { timeout: 2000 });
+    `);
+    await expect(drops()).resolves.toBe(7);
+    await tools.run(`
+      await page.locator("#target").evaluate(target => {
+        document.body.style.cssText = "overflow: hidden; height: 100px";
+        document.body.append(target);
+        target.style.position = "fixed";
+      });
+      await page.dragAndDrop("#source", "#target", {
+        targetPosition: { x: 20, y: 30 }, timeout: 2000,
+      });
+    `);
+    await expect(drops()).resolves.toBe(8);
 
     await tools.run(`await page.goto("http://127.0.0.1:${address.port}/tall");`);
     const frameDrag = `
