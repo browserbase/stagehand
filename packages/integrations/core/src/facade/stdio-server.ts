@@ -89,16 +89,14 @@ server.server.setRequestHandler(CallToolRequestSchema, async (request, extra) =>
               (input.observe === "snapshot" || input.observe === "screenshot")
             ) {
               // Reserve time to deliver a completed result even if observation stalls.
-              const signal = AbortSignal.any([
-                extra.signal,
-                AbortSignal.timeout(DEFAULT_REQUEST_TIMEOUT_MSEC - 5_000),
-              ]);
+              const observeUntil = Date.now() + DEFAULT_REQUEST_TIMEOUT_MSEC - 5_000;
               const { value, observation } = await (
                 await ensureResources()
               ).tools.runAndObserve(
                 { ...input, observe: input.observe },
                 screenshotBase64Budget,
-                signal,
+                extra.signal,
+                observeUntil,
               );
               return observedResult(value, observation);
             }

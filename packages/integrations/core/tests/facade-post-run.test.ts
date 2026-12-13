@@ -178,6 +178,69 @@ describe("post-run capture", () => {
     activePage.mockResolvedValue(a);
     await expect(tools.runActions([{ op: "click", id: "1-4" }])).rejects.toThrow("No hydrated");
   });
+  it.each(["reject", "stall"])(
+    "keeps the action count when the final URL lookup can %s",
+    async (mode) => {
+      vi.useFakeTimers();
+      try {
+        const { a, tools, experimentalBatch } = setup();
+        await tools.snapshot();
+        experimentalBatch.mockImplementationOnce(async () => {
+          if (mode === "reject") a.url.mockRejectedValueOnce(new Error("tab closed"));
+          else a.url.mockImplementationOnce(() => new Promise(() => {}));
+          return { completed: 1 };
+        });
+        const result = tools.runAndObserve(
+          { actions: [{ op: "click", id: "1-4" }], observe: "snapshot" },
+          undefined,
+          undefined,
+          Date.now() + 55_000,
+        );
+        await vi.advanceTimersByTimeAsync(55_000);
+        await expect(result).resolves.toEqual({
+          value: { completed: 1 },
+          observation: { kind: "unavailable", reason: "failed" },
+        });
+        expect(experimentalBatch).toHaveBeenCalledTimes(1);
+        expect(a.snapshot).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+  it("discards observed IDs if a redirect crosses the snapshot", async () => {
+    const { tools, a } = setup();
+    await tools.snapshot();
+    a.snapshot.mockImplementationOnce(async () => {
+      a.url.mockResolvedValue("https://example.com/redirect");
+      return { formattedTree: "[1-4] button: Go", xpathMap: { "1-4": "/button" } };
+    });
+    await expect(tools.runAndObserve(input)).resolves.toMatchObject({
+      observation: { kind: "unavailable" },
+    });
+    await expect(tools.runActions([{ op: "click", id: "1-4" }])).rejects.toThrow("No hydrated");
+  });
+  it("executes a queued mutation even if its observation budget expires", async () => {
+    vi.useFakeTimers();
+    try {
+      const { tools, a, experimentalBatch, envelope } = setup();
+      experimentalBatch.mockImplementationOnce(
+        () => new Promise((resolve) => setTimeout(() => resolve(envelope), 56_000)),
+      );
+      const first = tools.run("return 1");
+      const queued = tools.runAndObserve(input, undefined, undefined, Date.now() + 55_000);
+      await vi.advanceTimersByTimeAsync(56_000);
+      await first;
+      await expect(queued).resolves.toEqual({
+        value: { ok: true },
+        observation: { kind: "unavailable", reason: "budget" },
+      });
+      expect(experimentalBatch).toHaveBeenCalledTimes(2);
+      expect(a.snapshot).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("does not recover a closed tab just to observe it", async () => {
     const { a, tools, activePage, pages } = setup();
     activePage.mockResolvedValueOnce(a).mockResolvedValueOnce(undefined);
@@ -237,8 +300,8 @@ describe("post-run capture", () => {
       const { a, tools, experimentalBatch } = setup();
       a.snapshot.mockImplementation(() => new Promise(() => {}));
       for (const reason of ["failed", "failed", "lost"]) {
-        const pending = tools.runAndObserve(input);
-        await vi.advanceTimersByTimeAsync(120000);
+        const pending = tools.runAndObserve(input, undefined, undefined, Date.now() + 55_000);
+        await vi.advanceTimersByTimeAsync(55_000);
         await expect(pending).resolves.toMatchObject({
           value: { ok: true },
           observation: { reason },
@@ -313,6 +376,24 @@ describe("post-run capture", () => {
       expect(experimentalBatch).toHaveBeenCalledTimes(2);
       await vi.advanceTimersByTimeAsync(1);
       expect(a.screenshot).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("shares one wait deadline across tools blocked by the same screenshot", async () => {
+    vi.useFakeTimers();
+    try {
+      const { tools, a, experimentalBatch } = setup();
+      a.screenshot.mockImplementationOnce(() => new Promise(() => {}));
+      const pending = tools.runAndObserve({ ...input, observe: "screenshot" });
+      await vi.advanceTimersByTimeAsync(120_000);
+      await expect(pending).resolves.toMatchObject({ observation: { reason: "failed" } });
+      const blocked = expect(tools.run("return 2")).rejects.toThrow("pending screenshot");
+      await vi.advanceTimersByTimeAsync(120_000);
+      await blocked;
+      await expect(tools.run("return 3")).rejects.toThrow("pending screenshot");
+      expect(tools.sessionLoss).toBeUndefined();
+      expect(experimentalBatch).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }

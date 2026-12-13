@@ -225,7 +225,7 @@ export const FACADE_KEEPER_PAGE_URL = "about:blank";
 export class StagehandFacadeTools {
   private readonly snapshotsByPage = new Map<string, SnapshotState>();
   private queue: Promise<void> = Promise.resolve();
-  private viewportInFlight?: Promise<Uint8Array>;
+  private viewportInFlight?: { capture: Promise<Uint8Array>; waitUntil?: number };
   private loss: FacadeSessionLoss | undefined;
   private keeper: Promise<string | undefined> | undefined;
   private consecutiveDeadlines = 0;
@@ -278,7 +278,10 @@ export class StagehandFacadeTools {
   }
 
   runActions(actions: RefAction[]): Promise<{ completed: number; url: string }> {
-    return this.enqueue("run", () => this.runActionsNow(actions));
+    return this.enqueue("run", async () => {
+      const { completed, page } = await this.runActionsNow(actions);
+      return { completed, url: await page.url() };
+    });
   }
 
   run(code: string): Promise<unknown> {
@@ -290,6 +293,7 @@ export class StagehandFacadeTools {
     request: ObservedRun,
     imageBudget = POST_RUN_BUDGET,
     signal?: AbortSignal,
+    observeUntil = Infinity,
   ): Promise<{ value: unknown; observation: Observation }> {
     const input = ObservedRunSchema.parse(request);
     let completed: { value: unknown } | undefined;
@@ -298,10 +302,24 @@ export class StagehandFacadeTools {
         "run",
         async () => {
           signal?.throwIfAborted();
-          const value =
-            input.code === undefined
-              ? await this.runActionsNow(input.actions!, signal)
-              : await this.runNow(input.code, signal);
+          let value: unknown;
+          if (input.code === undefined) {
+            const batch = await this.runActionsNow(input.actions!, signal);
+            value = { completed: batch.completed };
+            completed = { value };
+            signal?.throwIfAborted();
+            if (Date.now() < observeUntil) {
+              const url = await withDeadline(
+                batch.page.url(),
+                captureTimeout(observeUntil),
+                "page.url",
+                signal,
+              );
+              value = { completed: batch.completed, url };
+            }
+          } else {
+            value = await this.runNow(input.code, signal);
+          }
           completed = { value };
           signal?.throwIfAborted();
           if (this.closed)
@@ -310,16 +328,21 @@ export class StagehandFacadeTools {
             JSON.stringify(transportSafeText(stringifyResult(value))),
           );
           const remaining = POST_RUN_BUDGET - valueBytes;
-          if (remaining < 1024)
+          if (remaining < 1024 || Date.now() >= observeUntil)
             return { value, observation: { kind: "unavailable", reason: "budget" } as const };
           if (input.observe === "snapshot") {
-            const text = await this.snapshotNow({}, Math.min(6000, remaining), signal);
+            const text = await this.snapshotNow(
+              {},
+              Math.min(6000, remaining),
+              signal,
+              observeUntil,
+            );
             return { value, observation: { kind: "snapshot", text } as const };
           }
           const controller = new AbortController();
           const { image, adjusted } = await withDeadline(
             this.captureViewport(Math.min(remaining, imageBudget), controller.signal),
-            PAGE_CAPTURE_DEADLINE_MS,
+            captureTimeout(observeUntil),
             "page.screenshot",
             signal,
           ).finally(() => controller.abort());
@@ -342,27 +365,36 @@ export class StagehandFacadeTools {
     options: { includeIframes?: boolean },
     budget?: number,
     signal?: AbortSignal,
+    observeUntil = Infinity,
   ): Promise<string> {
     const page =
       budget === undefined
         ? await this.activePage()
         : await withDeadline(
             this.observationPage(),
-            PAGE_CAPTURE_DEADLINE_MS,
+            captureTimeout(observeUntil),
             "activePage",
             signal,
           );
     signal?.throwIfAborted();
     this.snapshotsByPage.delete(page.pageId);
+    const before =
+      budget === undefined
+        ? undefined
+        : await withDeadline(page.url(), captureTimeout(observeUntil), "page.url", signal);
+    signal?.throwIfAborted();
     const { snapshot, url } = await withDeadline(
       (async () => {
         const snapshot = await page.snapshot({
           includeIframes: options.includeIframes ?? true,
           timeout: 0,
         });
-        return { snapshot, url: await page.url() };
+        const url = await page.url();
+        if (before !== undefined && before !== url)
+          throw new StagehandFacadeInputError(NAVIGATED_SNAPSHOT_ERROR);
+        return { snapshot, url };
       })(),
-      PAGE_CAPTURE_DEADLINE_MS,
+      captureTimeout(observeUntil),
       "page.snapshot",
       signal,
     );
@@ -426,7 +458,7 @@ export class StagehandFacadeTools {
           quality,
           fullPage: false,
         });
-        this.viewportInFlight = capture;
+        this.viewportInFlight = { capture };
         try {
           const bytes = await capture;
           return { data: Buffer.from(bytes).toString("base64"), mimeType: "image/jpeg" };
@@ -467,7 +499,7 @@ export class StagehandFacadeTools {
   private async runActionsNow(
     actions: RefAction[],
     signal?: AbortSignal,
-  ): Promise<{ completed: number; url: string }> {
+  ): Promise<{ completed: number; page: Page }> {
     const parsed = RefActionSchema.array().min(1).parse(actions);
     const page = await this.activePage();
     const snapshot = this.snapshotsByPage.get(page.pageId);
@@ -493,7 +525,7 @@ export class StagehandFacadeTools {
     if (result?.staleId !== undefined) {
       throw new StagehandFacadeInputError(staleSnapshotIdError(result.staleId));
     }
-    return { completed: result?.completed ?? parsed.length, url: await page.url() };
+    return { completed: result?.completed ?? parsed.length, page };
   }
 
   private async runNow(code: string, signal?: AbortSignal): Promise<unknown> {
@@ -725,17 +757,22 @@ export class StagehandFacadeTools {
       signal?.throwIfAborted();
       if (this.loss) throw new StagehandFacadeSessionLostError(this.loss);
       if (this.closed) throw new StagehandFacadeInputError(FACADE_BROWSER_CLOSED_ERROR);
+      // A late screenshot can still activate a tab. Waiting for that same RPC
+      // must not count as another capture timeout.
+      const pending = this.viewportInFlight;
+      if (pending) {
+        pending.waitUntil ??= Date.now() + PAGE_CAPTURE_DEADLINE_MS;
+        const remaining = pending.waitUntil - Date.now();
+        if (remaining <= 0)
+          throw new FacadeDeadlineError("pending screenshot", PAGE_CAPTURE_DEADLINE_MS);
+        await withDeadline(
+          pending.capture.catch(() => {}),
+          remaining,
+          "pending screenshot",
+          signal,
+        );
+      }
       try {
-        // Screenshot RPCs can bring a tab to the front. After cancellation, return
-        // the run value promptly but do not let the next operation race the RPC.
-        if (this.viewportInFlight) {
-          await withDeadline(
-            this.viewportInFlight.catch(() => {}),
-            PAGE_CAPTURE_DEADLINE_MS,
-            "pending screenshot",
-            signal,
-          );
-        }
         await this.ensureKeeperPage();
         const value = await operation();
         this.consecutiveDeadlines = 0;
@@ -821,6 +858,10 @@ class FacadeDeadlineError extends Error {
   constructor(operation: string, timeoutMs: number) {
     super(`${operation} received no response within ${timeoutMs}ms`);
   }
+}
+
+function captureTimeout(observeUntil: number): number {
+  return Math.min(PAGE_CAPTURE_DEADLINE_MS, Math.max(0, observeUntil - Date.now()));
 }
 
 async function withDeadline<T>(
