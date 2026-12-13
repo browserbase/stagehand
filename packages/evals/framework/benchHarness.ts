@@ -334,10 +334,10 @@ export const fxHarness = defineExternalHarness({
   runAgent: runFxAgent,
 });
 
-export const cursorHarness = defineExternalHarness({
-  harness: "cursor",
+export const grokBuildHarness = defineExternalHarness({
+  harness: "grok_build",
   supportedToolSurfaces: CURSOR_TOOL_SURFACES,
-  defaultModels: ["cursor/auto" as AvailableModel],
+  defaultModels: ["grok-build/grok-4.7" as AvailableModel],
   prepareToolAdapter: prepareCursorToolAdapter,
   runAgent: runCursorAgent,
 });
@@ -367,7 +367,7 @@ const harnessRegistry = new Map<Harness, BenchHarness>([
   ["eve", eveHarness],
   ["deepagents", deepagentsHarness],
   ["fx", fxHarness],
-  ["cursor", cursorHarness],
+  ["grok_build", grokBuildHarness],
   ["claude_cua", claudeCuaHarness],
   ["gemini_cua", geminiCuaHarness],
 ]);

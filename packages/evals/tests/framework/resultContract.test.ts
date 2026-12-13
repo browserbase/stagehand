@@ -81,7 +81,7 @@ const oneLineHarnessRuns: Record<string, () => Promise<string>> = {
     });
     return JSON.stringify(sent);
   },
-  cursor: async () => {
+  grok_build: async () => {
     const sent: unknown[] = [];
     await runCursorAgent({
       plan,

@@ -52,6 +52,7 @@ export interface NormalizeUsageInput {
  * | deepagents  | LangChain `usage_metadata.input_tokens` total, `input_token_details.cache_read` subset   |
  * | fx          | `usage-v2.json`: cached input is a subset; reasoning_tokens is separate from output_tokens    |
  * | pi          | pi-ai `usage.input` is the uncached remainder; `cacheRead`/`cacheWrite` separate         |
+ * | grok_build  | SDK input excludes cache                                                               |
  * | cursor      | SDK input excludes cache; historical CLI records explicitly report no usage            |
  * | cursor_sdk  | SDK `totalTokens` sums input, output, cacheRead and cacheWrite; input excludes cache    |
  * | claude_cua  | raw Messages API `usage.input_tokens` + separate `cache_read/creation_input_tokens`      |
@@ -64,6 +65,7 @@ const HARNESS_CONVENTIONS: Readonly<Record<string, UsageConvention>> = {
   deepagents: "openai_cached_subset",
   fx: "openai_cached_subset",
   pi: "uncached_only",
+  grok_build: "uncached_only",
   cursor: "uncached_only",
   cursor_sdk: "uncached_only",
   claude_cua: "anthropic_cache_separate",

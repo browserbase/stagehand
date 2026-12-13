@@ -11,7 +11,7 @@ The eval runner owns the no-clarification policy in `evalSystemPrompt.ts`. It is
 injected once through an additive system/developer channel when available;
 otherwise it is included once in the task prompt. Harness stock prompts remain
 in place. A caller-supplied Codex client and remote Eve use the task-prefix path.
-The Cursor SDK's replacement system-prompt option is intentionally unused.
+The Grok Build TypeScript SDK's replacement system-prompt option is intentionally unused.
 
 Budget precedence is the harness-specific environment variable, then
 `AGENT_EVAL_MAX_STEPS`, then the dataset default (HardBench: 100), then the
@@ -22,7 +22,7 @@ mean equal work:
 
 | Harness                                 | Counted unit          |
 | --------------------------------------- | --------------------- |
-| Codex, Cursor, DeepAgents               | Tool calls            |
+| Codex, Grok Build, DeepAgents           | Tool calls            |
 | Eve                                     | Successful tool calls |
 | Mastra                                  | Model steps           |
 | fx                                      | Agent steps           |
@@ -55,6 +55,8 @@ Direct-provider estimates use the dated checked-in price map and include
 `cost_source: computed` and `cost_pricing` (date, matched model, source).
 These are list-price estimates, not invoice reconciliation or current-price claims.
 
-Cursor runs use the SDK through `--harness cursor` and record implementation/version
-provenance. Historical CLI `cursor` and `cursor_sdk` records remain readable;
-missing provenance is not retroactively interpreted as an SDK run.
+Use `--harness grok_build` with `CURSOR_API_KEY` set. The default model is
+`grok-build/grok-4.7`. Set `EVAL_GROK_BUILD_MAX_STEPS` to override the tool-call
+budget. Runs record the adapter and [Grok Build SDK](https://docs.grok.com/build/agents-window/evals)
+(`@cursor/sdk`) versions. Historical `cursor` and `cursor_sdk` records remain
+readable. Records without implementation metadata have unknown provenance.

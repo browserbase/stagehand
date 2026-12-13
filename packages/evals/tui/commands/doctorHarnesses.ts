@@ -50,7 +50,7 @@ export interface HarnessMatrix {
   skipped: string[];
 }
 
-export const UNPROBED_HARNESSES: ReadonlySet<string> = new Set(["fx", "cursor"]);
+export const UNPROBED_HARNESSES: ReadonlySet<string> = new Set(["fx", "grok_build"]);
 
 const HEAP_HARNESSES: ReadonlySet<string> = new Set(["mastra", "pi"]);
 const HEAP_MIN_MB = 12288;

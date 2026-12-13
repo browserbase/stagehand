@@ -90,6 +90,6 @@ the facade.
 ## Evals harness adapter
 
 Stagehand's eval runner embeds the Grok Build TypeScript SDK (`@cursor/sdk`) through
-the [private eval adapter](../cursor/src/index.ts). See the
+the [private eval adapter](harness/src/index.ts). See the
 [eval harness contract](../../evals/docs/harness-contract.md) for prompt policy, budgets,
 and result metadata.

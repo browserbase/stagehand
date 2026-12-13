@@ -83,7 +83,7 @@ describe("buildHarnessMatrix", () => {
     }
   });
 
-  it("builds one row per executable harness, skipping fx and cursor", async () => {
+  it("builds one row per executable harness, skipping fx and Grok Build", async () => {
     const matrix = await buildHarnessMatrix(options());
     expect(matrix.harnesses.map((row) => row.harness)).toEqual([
       "stagehand",
@@ -96,10 +96,10 @@ describe("buildHarnessMatrix", () => {
       "claude_cua",
       "gemini_cua",
     ]);
-    expect(matrix.skipped).toEqual(["fx", "cursor"]);
-    const cursor = await buildHarnessMatrix(options({ requested: ["cursor", "codex"] }));
-    expect(cursor.harnesses.map((row) => row.harness)).toEqual(["codex"]);
-    expect(cursor.skipped).toEqual(["cursor"]);
+    expect(matrix.skipped).toEqual(["fx", "grok_build"]);
+    const grokBuild = await buildHarnessMatrix(options({ requested: ["grok_build", "codex"] }));
+    expect(grokBuild.harnesses.map((row) => row.harness)).toEqual(["codex"]);
+    expect(grokBuild.skipped).toEqual(["grok_build"]);
   });
 
   it("reports missing keys and binaries with the exact fix, without network", async () => {
