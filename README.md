@@ -402,7 +402,7 @@ claude mcp add --transport http browserbase https://mcp.browserbase.com/mcp \
 ```
 
 <details>
-<summary><b>Grok Build, Codex, and other MCP clients</b></summary>
+<summary><b>Clients that use the mcpServers JSON format</b></summary>
 
 ```json
 {
