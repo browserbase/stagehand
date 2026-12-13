@@ -2,7 +2,7 @@
   "name": "@browserbasehq/stagehand-integrations-cursor",
   "version": "4.0.7",
   "private": true,
-  "description": "Cursor SDK example and harness adapter for Stagehand integrations",
+  "description": "Grok Build TypeScript SDK adapter for Stagehand evals",
   "files": [
     "dist"
   ],
@@ -15,7 +15,6 @@
   },
   "scripts": {
     "build": "tsdown",
-    "start": "node src/agent.ts",
     "test": "pnpm -w exec turbo run build --filter @browserbasehq/stagehand-integrations-cursor && vitest run",
     "test:unit": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json"
