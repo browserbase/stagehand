@@ -359,51 +359,54 @@ export async function createPlaywrightCompatRuntime(
   ): MousePoint | null {
     if (!element.isConnected) return null;
     const rect = element.getBoundingClientRect();
-    const left = Math.max(0, rect.left);
-    const top = Math.max(0, rect.top);
-    const right = Math.min(innerWidth, rect.right);
-    const bottom = Math.min(innerHeight, rect.bottom);
-    const { x, y } =
+    let left = Math.max(0, rect.left);
+    let top = Math.max(0, rect.top);
+    let right = Math.min(innerWidth, rect.right);
+    let bottom = Math.min(innerHeight, rect.bottom);
+    const explicit =
       options.viewportPoint ??
-      (options.position
-        ? {
-            x: rect.left + element.clientLeft + options.position.x,
-            y: rect.top + element.clientTop + options.position.y,
-          }
-        : { x: (left + right) / 2, y: (top + bottom) / 2 });
-    if (options.viewportPoint) {
-      // A scroll container can clip the point even when it is inside the window.
-      for (
-        let ancestor = element.parentNode;
-        ancestor && !(ancestor instanceof Document);
-        ancestor = ancestor instanceof ShadowRoot ? ancestor.host : ancestor.parentNode
-      ) {
-        if (!(ancestor instanceof Element)) continue;
-        const style = getComputedStyle(ancestor);
-        const bounds = ancestor.getBoundingClientRect();
-        const dx =
-          /^(auto|scroll|hidden|overlay)$/.test(style.overflowX) &&
-          (x < bounds.left || x >= bounds.right)
-            ? x - (bounds.left + bounds.width / 2)
-            : 0;
-        const dy =
-          /^(auto|scroll|hidden|overlay)$/.test(style.overflowY) &&
-          (y < bounds.top || y >= bounds.bottom)
-            ? y - (bounds.top + bounds.height / 2)
-            : 0;
-        if (!dx && !dy) continue;
-        const { scrollLeft, scrollTop } = ancestor;
-        ancestor.scrollBy({ left: dx, top: dy, behavior: "instant" });
-        if (ancestor.scrollLeft !== scrollLeft || ancestor.scrollTop !== scrollTop) return null;
+      (options.position && {
+        x: rect.left + element.clientLeft + options.position.x,
+        y: rect.top + element.clientTop + options.position.y,
+      });
+    for (
+      let ancestor = element.parentNode;
+      ancestor && !(ancestor instanceof Document);
+      ancestor = ancestor instanceof ShadowRoot ? ancestor.host : ancestor.parentNode
+    ) {
+      if (!(ancestor instanceof Element) || ancestor === document.scrollingElement) continue;
+      const style = getComputedStyle(ancestor);
+      if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+      const bounds = ancestor.getBoundingClientRect();
+      const x = bounds.left + ancestor.clientLeft;
+      const y = bounds.top + ancestor.clientTop;
+      const endX = x + ancestor.clientWidth;
+      const endY = y + ancestor.clientHeight;
+      let dx = 0;
+      let dy = 0;
+      if (style.overflowX !== "visible") {
+        left = Math.max(left, x);
+        right = Math.min(right, endX);
+        if (explicit && (explicit.x < x || explicit.x >= endX)) dx = explicit.x - (x + endX) / 2;
       }
-      if (x < 0 || x >= innerWidth || y < 0 || y >= innerHeight) {
-        window.scrollBy({
-          left: x < 0 || x >= innerWidth ? x - innerWidth / 2 : 0,
-          top: y < 0 || y >= innerHeight ? y - innerHeight / 2 : 0,
-          behavior: "instant",
-        });
-        return null;
+      if (style.overflowY !== "visible") {
+        top = Math.max(top, y);
+        bottom = Math.min(bottom, endY);
+        if (explicit && (explicit.y < y || explicit.y >= endY)) dy = explicit.y - (y + endY) / 2;
       }
+      if (!dx && !dy) continue;
+      const { scrollLeft, scrollTop } = ancestor;
+      ancestor.scrollBy({ left: dx, top: dy, behavior: "instant" });
+      if (ancestor.scrollLeft !== scrollLeft || ancestor.scrollTop !== scrollTop) return null;
+    }
+    const { x, y } = explicit ?? { x: (left + right) / 2, y: (top + bottom) / 2 };
+    if (explicit && (x < 0 || x >= innerWidth || y < 0 || y >= innerHeight)) {
+      window.scrollBy({
+        left: x < 0 || x >= innerWidth ? x - innerWidth / 2 : 0,
+        top: y < 0 || y >= innerHeight ? y - innerHeight / 2 : 0,
+        behavior: "instant",
+      });
+      return null;
     }
     if (left >= right || top >= bottom || x < left || x >= right || y < top || y >= bottom) {
       element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
@@ -1191,13 +1194,19 @@ export async function createPlaywrightCompatRuntime(
     let point: MousePoint = { x: 0, y: 0 };
     const buttons = () => [...pressed].reduce((mask, button) => mask | masks[button], 0);
 
-    const move = async (x: number, y: number, { steps = 1 }: { steps?: number } = {}) => {
+    const move = async (
+      x: number,
+      y: number,
+      { steps = 1 }: { steps?: number } = {},
+      deadline?: number,
+    ) => {
       if (!Number.isFinite(x) || !Number.isFinite(y))
         throw new RangeError("mouse.move: coordinates must be finite");
       if (!Number.isSafeInteger(steps) || steps < 1)
         throw new RangeError("mouse.move: steps must be a positive integer");
       const from = point;
       for (let step = 1; step <= steps; step++) {
+        if (deadline !== undefined) locatorTimeoutOptions(deadline, "locator.dragTo");
         const fraction = step / steps;
         point =
           step === steps
@@ -1291,37 +1300,13 @@ export async function createPlaywrightCompatRuntime(
     };
 
     let pending = Promise.resolve();
-    const run = <T>(
-      action: (input: typeof mouse) => Promise<T>,
-      admission?: { deadline: number; method: string },
-    ): Promise<T> => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let admissionError: Error | undefined;
-      const result = pending.then(() => {
-        clearTimeout(timer);
-        if (admissionError) throw admissionError;
-        if (admission) locatorTimeoutOptions(admission.deadline, admission.method);
-        return action(mouse);
-      });
+    const run = <T>(action: (input: typeof mouse) => Promise<T>): Promise<T> => {
+      const result = pending.then(() => action(mouse));
       pending = result.then(
         () => undefined,
         () => undefined,
       );
-      if (!admission) return result;
-      const remaining = admission.deadline - Date.now();
-      if (remaining > 2_147_483_647) return result;
-      return Promise.race([
-        result,
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => {
-              admissionError = new Error(`${admission.method}: timed out waiting for mouse input`);
-              reject(admissionError);
-            },
-            Math.max(0, remaining),
-          );
-        }),
-      ]);
+      return result;
     };
     const queued =
       <Args extends unknown[]>(action: (...args: Args) => Promise<void>) =>
@@ -1445,42 +1430,58 @@ export async function createPlaywrightCompatRuntime(
       );
     const deadline = timeout === 0 ? Infinity : Date.now() + timeout;
     const force = options.force ?? false;
-    await source.state.mouse.run(
-      async (mouse) => {
-        if (!options.trial) mouse.requireButtonUp("locator.dragTo", "left");
-        const from = await waitForDragPoint(
-          source,
-          "source",
-          options.sourcePosition,
+    let waitingFor = "mouse input";
+    const timeoutError = () => new Error(`locator.dragTo: timed out waiting for ${waitingFor}`);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      if (timeout > 0 && timeout <= 2_147_483_647)
+        timer = setTimeout(() => reject(timeoutError()), timeout);
+    });
+    const resolvePoint = async (endpoint: "source" | "target") => {
+      waitingFor = `the ${endpoint} to receive pointer events`;
+      const point = await Promise.race([
+        waitForDragPoint(
+          endpoint === "source" ? source : target,
+          endpoint,
+          options[`${endpoint}Position`],
           force,
           deadline,
-        );
-        if (options.trial) {
-          await waitForDragPoint(target, "target", options.targetPosition, force, deadline);
-          return;
-        }
-        await mouse.move(from.x, from.y);
-        locatorTimeoutOptions(deadline, "locator.dragTo");
-        await mouse.withButton("left", 1, async () => {
-          // Start the gesture before scrolling the target can move the source out of view.
-          locatorTimeoutOptions(deadline, "locator.dragTo");
-          await mouse.move(from.x + (from.x >= 8 ? -8 : 8), from.y);
-          const to = await waitForDragPoint(
-            target,
-            "target",
-            options.targetPosition,
-            force,
-            deadline,
-          );
-          await mouse.move(to.x, to.y, { steps: 2 });
-          // Chromium may start HTML drag handling on the first move and deliver dragover on the next.
-          locatorTimeoutOptions(deadline, "locator.dragTo");
-          await mouse.move(to.x, to.y);
-        });
-        await source.state.refreshUrl();
-      },
-      { deadline, method: "locator.dragTo" },
-    );
+        ),
+        expired,
+      ]);
+      waitingFor = "mouse input";
+      return point;
+    };
+
+    // Geometry can be abandoned. Keep in-flight input and button cleanup on the queue
+    // even if the caller has already observed the timeout.
+    const gesture = source.state.mouse.run(async (mouse) => {
+      locatorTimeoutOptions(deadline, "locator.dragTo");
+      if (!options.trial) mouse.requireButtonUp("locator.dragTo", "left");
+      const from = await resolvePoint("source");
+      if (options.trial) {
+        await resolvePoint("target");
+        return;
+      }
+      await mouse.move(from.x, from.y, {}, deadline);
+      locatorTimeoutOptions(deadline, "locator.dragTo");
+      await mouse.withButton("left", 1, async () => {
+        // Start the gesture before scrolling the target can move the source out of view.
+        await mouse.move(from.x + (from.x >= 8 ? -8 : 8), from.y, {}, deadline);
+        const to = await resolvePoint("target");
+        await mouse.move(to.x, to.y, { steps: 2 }, deadline);
+        // Chromium may start HTML drag handling on the first move and deliver dragover on the next.
+        await mouse.move(to.x, to.y, {}, deadline);
+      });
+      locatorTimeoutOptions(deadline, "locator.dragTo");
+      await Promise.race([source.state.refreshUrl(), expired]);
+      locatorTimeoutOptions(deadline, "locator.dragTo");
+    });
+    try {
+      await Promise.race([gesture, expired]);
+    } finally {
+      clearTimeout(timer);
+    }
   };
 
   class CompatLocator {

@@ -5,15 +5,17 @@ type Locator = {
   check(options?: { timeout?: number }): Promise<void>;
   uncheck(options?: { timeout?: number }): Promise<void>;
   click(options?: { timeout?: number }): Promise<void>;
-  dragTo(target: Locator, options?: { timeout?: number }): Promise<void>;
+  dragTo(target: Locator, options?: { timeout?: number; force?: boolean }): Promise<void>;
 };
 
 async function fixture({
+  dragPoint,
   appearedAt = 0,
   checked = false,
   actionError,
   dispatchMouseEvent,
 }: {
+  dragPoint?: () => Promise<{ x: number; y: number }>;
   appearedAt?: number;
   checked?: boolean;
   actionError?: Error;
@@ -32,6 +34,8 @@ async function fixture({
     evaluate: vi.fn(async (expression: string) => {
       const match = expression.match(/return await execute\((.+)\);/);
       if (!match) return { width: 800, height: 600 };
+      if (dragPoint && JSON.parse(match[1]).operation === "dragPoint")
+        return { count: 1, value: await dragPoint() };
       return { count: Date.now() >= appearedAt ? 1 : 0, value: checked, visible: true };
     }),
     waitForTimeout: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
@@ -125,6 +129,48 @@ describe("facade locator action deadlines", () => {
     await move;
     await mouse.move(20, 30);
     expect(dispatchMouseEvent).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([1, 2])("abandons stalled geometry on probe %i and frees the queue", async (probe) => {
+    let calls = 0;
+    const dispatchMouseEvent = vi.fn(async (_pageId: string, _event: unknown) => {});
+    const { locator, mouse } = await fixture({
+      dispatchMouseEvent,
+      dragPoint: async () => (++calls === probe ? new Promise<never>(() => {}) : { x: 10, y: 10 }),
+    });
+    const drag = expect(locator.dragTo(locator, { timeout: 50, force: true })).rejects.toThrow(
+      probe === 1 ? /waiting for the source/ : /waiting for the target/,
+    );
+    await vi.advanceTimersByTimeAsync(50);
+    await drag;
+    await mouse.move(30, 40);
+    const events = dispatchMouseEvent.mock.calls.map(([, event]) => event);
+    if (probe === 1) expect(events).toHaveLength(1);
+    else expect(events.at(-2)).toMatchObject({ type: "mouseReleased", buttons: 0 });
+    expect(events.at(-1)).toMatchObject({ type: "mouseMoved", x: 30, buttons: 0 });
+  });
+
+  it.each([1, 2, 4, 6, 7])("expires during dispatch %i and keeps release ordered", async (slow) => {
+    const events: string[] = [];
+    const { locator, mouse } = await fixture({
+      dragPoint: async () => ({ x: 10, y: 10 }),
+      dispatchMouseEvent: async (_, event) => {
+        events.push((event as { type: string }).type);
+        if (events.length === slow) await new Promise((resolve) => setTimeout(resolve, 122));
+      },
+    });
+    const drag = expect(locator.dragTo(locator, { timeout: 50, force: true })).rejects.toThrow(
+      /timed out/,
+    );
+    const next = mouse.move(30, 40);
+    await vi.advanceTimersByTimeAsync(50);
+    await drag;
+    expect(events).toHaveLength(slow);
+    await vi.advanceTimersByTimeAsync(72);
+    await next;
+    expect(events.slice(slow)).toEqual(
+      slow === 1 || slow === 7 ? ["mouseMoved"] : ["mouseReleased", "mouseMoved"],
+    );
   });
 
   describe.each(["locator", "frameLocator"] as const)("%s forwarding", (kind) => {

@@ -158,6 +158,25 @@ it("drags through facade run code and releases the mouse on failure", async () =
       false,
     );
 
+    await tools.run(`
+      await page.locator("#target").evaluate(target => {
+        const scroller = document.createElement("div");
+        scroller.style.cssText = "height: 100px; overflow: auto; border: 10px solid";
+        target.before(scroller);
+        scroller.append(target);
+        target.style.cssText = "height: 500px; display: block";
+        window.dropOffsets = [];
+        target.addEventListener("drop", event => window.dropOffsets.push(event.offsetY));
+      });
+      await page.dragAndDrop("#source", "#target", { timeout: 2000 });
+      await page.dragAndDrop("#source", "#target", {
+        targetPosition: { x: 50, y: 450 }, timeout: 2000,
+      });
+    `);
+    await expect(
+      tools.run("return await page.evaluate(() => window.dropOffsets);"),
+    ).resolves.toEqual([50, 450]);
+
     await tools.run(`await page.goto("http://127.0.0.1:${address.port}/tall");`);
     const frameDrag = `
       const frame = page.frameLocator("iframe");
