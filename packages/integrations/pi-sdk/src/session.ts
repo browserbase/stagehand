@@ -404,13 +404,7 @@ const MAX_EVENT_DETAIL_CHARS = 20_000;
 export const MAX_PI_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_PI_SESSION_IMAGE_BYTES = 64 * 1024 * 1024;
 
-/**
- * Reduce a retained pi event to what the trajectory adapter and usage
- * accounting read. pi emits every message (including tool results carrying
- * screenshots) both as its own `message_end` and inside `tool_execution_end`,
- * so screenshots are decoded to a single Buffer on the tool event and dropped
- * from non-assistant messages, which nothing downstream reads.
- */
+/** Keep screenshot bytes only on the tool event used by the trajectory adapter. */
 export function compactPiEvent(
   event: PiEvent,
   imageBudget: { remainingBytes: number } = { remainingBytes: MAX_PI_SESSION_IMAGE_BYTES },
@@ -427,11 +421,13 @@ export function compactPiEvent(
     };
   }
   if (
-    event.type === "message_end" &&
-    isRecord(event.message) &&
-    event.message.role !== "assistant"
+    event.type === "message_start" ||
+    event.type === "message_end" ||
+    event.type === "turn_end" ||
+    event.type === "agent_end" ||
+    event.type === "tool_execution_update"
   ) {
-    return { ...event, message: withoutImageData(event.message) };
+    return withoutImageData(event);
   }
   return event;
 }

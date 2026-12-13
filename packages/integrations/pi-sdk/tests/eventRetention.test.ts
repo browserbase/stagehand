@@ -17,6 +17,16 @@ describe("Pi retained event limits", () => {
       structuredContent: { structuredContent: { id: "shot" } },
     });
     expect(JSON.stringify(retained)).not.toContain(data);
+    const message = { role: "toolResult", ...event.result };
+    for (const duplicate of [
+      { type: "message_start", message },
+      { type: "message_end", message },
+      { type: "turn_end", toolResults: [message] },
+      { type: "agent_end", messages: [message] },
+      { type: "tool_execution_update", partialResult: event.result },
+    ]) {
+      expect(JSON.stringify(compactPiEvent(duplicate))).not.toContain(data);
+    }
     expect(wire.content[0].data).toBe(data);
   });
 
