@@ -52,7 +52,7 @@ export interface PreparedPiToolAdapter {
   captureEvidence?: () => Promise<ProbeEvidence>;
   browserSessionLoss?: () => BrowserSessionLoss | undefined;
   drainStepObservations?: () => Promise<StepObservation[]>;
-  onToolResult?: (toolName: string) => void | Promise<void>;
+  onToolResult?: (toolName: string) => void;
   observedToolMatcher?: (toolName: string) => boolean;
   cleanup: () => Promise<void>;
 }
@@ -212,7 +212,7 @@ export async function preparePiToolAdapter(
       ...(mount.via === "mcp" &&
         recorder && {
           onToolResult: (name: string) => {
-            if (config.observedToolMatcher(name)) return recorder.record();
+            if (config.observedToolMatcher(name)) void recorder.record();
           },
         }),
       observedToolMatcher: config.observedToolMatcher,
