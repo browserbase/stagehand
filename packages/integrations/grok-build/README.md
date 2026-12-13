@@ -7,8 +7,8 @@ and snapshot IDs survive across tool calls.
 
 ## Setup
 
-Use Node.js 24 or later and pnpm 11.11.0. From the repository root, install dependencies and build the
-Stagehand integrations package:
+Use Node.js 24.22.1 or newer in the 24.x series and pnpm 11.11.0. From the repository root,
+install dependencies and build the Stagehand integrations package:
 
 ```bash
 pnpm install --frozen-lockfile
@@ -16,7 +16,11 @@ pnpm exec turbo run build --filter @browserbasehq/stagehand-integrations
 pnpm --dir packages/integrations/grok-build exec agent-sdk validate
 ```
 
-Validation works without credentials. To run a task, set `CURSOR_API_KEY` to a Grok Build API key
+Validation works without credentials. The SDK attaches Stagehand directly to model turns so
+screenshots retain their image content. The separate `agent-sdk tool call` command only sees
+named server tools and cannot test this connection.
+
+To run a task, set `CURSOR_API_KEY` to a Grok Build API key
 or sign in with the Agent SDK:
 
 ```bash
