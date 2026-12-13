@@ -71,14 +71,19 @@ describe("facade locator action deadlines", () => {
       });
     });
 
-    it.each([null, {}, { x: 1 }, { x: "1", y: 2 }, { x: NaN, y: 2 }, { x: 1, y: Infinity }])(
-      "rejects malformed position %j before dispatch",
-      async (position) => {
-        const fixtureResult = await fixture();
-        await expect(fixtureResult[kind].click({ position })).rejects.toThrow(/finite x and y/);
-        expect(fixtureResult.click).not.toHaveBeenCalled();
-      },
-    );
+    it.each([
+      null,
+      {},
+      { x: 1 },
+      { x: 1, y: 2, z: 3 },
+      { x: "1", y: 2 },
+      { x: NaN, y: 2 },
+      { x: 1, y: Infinity },
+    ])("rejects malformed position %j before dispatch", async (position) => {
+      const fixtureResult = await fixture();
+      await expect(fixtureResult[kind].click({ position })).rejects.toThrow(/finite x and y/);
+      expect(fixtureResult.click).not.toHaveBeenCalled();
+    });
 
     it("forwards only the budget left after finding the target", async () => {
       const fixtureResult = await fixture({ appearedAt: 100 });

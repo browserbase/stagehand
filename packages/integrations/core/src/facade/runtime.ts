@@ -182,17 +182,21 @@ export async function createPlaywrightCompatRuntime(
     value: unknown,
   ): { x: number; y: number } | undefined => {
     if (value === undefined) return undefined;
-    if (value === null || typeof value !== "object") {
+    if (
+      !value ||
+      typeof value !== "object" ||
+      Array.isArray(value) ||
+      !("x" in value) ||
+      !("y" in value) ||
+      Object.keys(value).some((key) => key !== "x" && key !== "y") ||
+      typeof value.x !== "number" ||
+      !Number.isFinite(value.x) ||
+      typeof value.y !== "number" ||
+      !Number.isFinite(value.y)
+    ) {
       throw new Error(`${method}: position must be an object with finite x and y values`);
     }
-    const position = value as { x?: unknown; y?: unknown };
-    if (typeof position.x !== "number" || typeof position.y !== "number") {
-      throw new Error(`${method}: position must be an object with finite x and y values`);
-    }
-    if (!Number.isFinite(position.x) || !Number.isFinite(position.y)) {
-      throw new Error(`${method}: position must be an object with finite x and y values`);
-    }
-    return { x: position.x, y: position.y };
+    return { x: value.x, y: value.y };
   };
 
   const locatorTimeoutOptions = (deadline: number, method: string): LocatorTimeoutOptions => {

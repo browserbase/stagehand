@@ -6,7 +6,7 @@ import {
   fillElementValue,
   findClickablePoint,
   prepareElementForTyping,
-  readElementPaddingSize,
+  readElementPaddingBox,
 } from "../dom/locatorScripts/scripts.js";
 import type { Frame } from "./frame.js";
 import type { Page } from "./page.js";
@@ -51,8 +51,8 @@ function createLocator(selector = "button") {
     if (method === "Runtime.callFunctionOn") {
       const functionDeclaration = (params as { functionDeclaration?: string } | undefined)
         ?.functionDeclaration;
-      if (functionDeclaration === readElementPaddingSize.toString()) {
-        return { result: { value: { width: 18, height: 14 } } };
+      if (functionDeclaration === readElementPaddingBox.toString()) {
+        return { result: { value: { left: 2, top: 3, width: 18, height: 14 } } };
       }
       return {
         result: {
@@ -439,6 +439,10 @@ describe("locator action deadlines", () => {
   it("clicks at a position relative to the padding box", async () => {
     const { locator, send } = createLocator();
     await locator.click({ position: { x: 37, y: 19 } }, createProgress());
+    expect(send).toHaveBeenCalledWith("DOM.scrollIntoViewIfNeeded", {
+      objectId: "node",
+      rect: { x: 39, y: 22, width: 1, height: 1 },
+    });
 
     const events = send.mock.calls.filter(([name]) => name === "Input.dispatchMouseEvent");
     expect(events.map(([, params]) => params)).toEqual([

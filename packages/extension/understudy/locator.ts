@@ -13,7 +13,7 @@ import {
   prepareElementForTyping,
   readElementInnerHTML,
   readElementInnerText,
-  readElementPaddingSize,
+  readElementPaddingBox,
   readElementInputValue,
   readElementTextContent,
   scrollElementToPercent,
@@ -848,12 +848,33 @@ export class Locator {
       if (progress && isCdpClosedError(error)) throw error;
     };
 
+    const position = options?.position;
+    let padding: ReturnType<typeof readElementPaddingBox> | undefined;
+    if (position) {
+      const size = await runLocatorStep(progress, "reading padding box dimensions", () =>
+        session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
+          objectId,
+          functionDeclaration: readElementPaddingBox.toString(),
+          returnByValue: true,
+        }),
+      );
+      if (size.exceptionDetails || !size.result.value) {
+        throw new Error(`Unable to read element padding box: ${this.description}`);
+      }
+      padding = size.result.value;
+    }
+
+    // CDP scrolls a border-relative rect. Scrolling the whole element can leave
+    // the requested point outside the viewport on a large canvas.
+    const rect =
+      position && padding
+        ? { x: padding.left + position.x, y: padding.top + position.y, width: 1, height: 1 }
+        : undefined;
     await runLocatorStep(progress, "scrolling into view", () => {
-      const scrolled = session.send("DOM.scrollIntoViewIfNeeded", { objectId });
+      const scrolled = session.send("DOM.scrollIntoViewIfNeeded", { objectId, rect });
       return options?.bestEffortScroll ? scrolled.catch(ignoreUnlessStopped) : scrolled;
     });
 
-    const position = options?.position;
     const hitTest = position
       ? undefined
       : await runLocatorStep(progress, "finding a clickable point", () =>
@@ -876,19 +897,8 @@ export class Locator {
     );
     if (!box.model) throw new Error(`Element not visible (no box model): ${this.description}`);
 
-    if (position) {
-      // The CDP quad includes transforms; offsets are measured in untransformed CSS pixels.
-      const size = await runLocatorStep(progress, "reading padding box dimensions", () =>
-        session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
-          objectId,
-          functionDeclaration: readElementPaddingSize.toString(),
-          returnByValue: true,
-        }),
-      );
-      if (size.exceptionDetails || !size.result.value) {
-        throw new Error(`Unable to read element padding box: ${this.description}`);
-      }
-      return this.pointFromBoxQuad(box.model.padding, position, size.result.value);
+    if (position && padding) {
+      return this.pointFromBoxQuad(box.model.padding, position, padding);
     }
 
     if (
