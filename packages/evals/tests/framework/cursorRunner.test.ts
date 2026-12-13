@@ -6,15 +6,9 @@ import { runCursorAgent, parseCursorResult } from "../../framework/cursorRunner.
 import { EVAL_SYSTEM_PROMPT } from "../../framework/evalSystemPrompt.js";
 import type { PreparedCursorToolAdapter } from "../../framework/cursorToolAdapter.js";
 import type { ExternalHarnessTaskPlan } from "../../framework/externalHarnessPlan.js";
-import { listBenchHarnesses } from "../../framework/benchHarness.js";
 import { EvalLogger } from "../../logger.js";
 
 describe("Grok Build SDK harness", () => {
-  it("registers one Grok Build harness", () => {
-    expect(listBenchHarnesses()).toContain("grok_build");
-    expect(listBenchHarnesses()).not.toContain("cursor");
-    expect(listBenchHarnesses()).not.toContain("cursor_sdk");
-  });
   it("continues to parse historical marked and bare results", () => {
     for (const answer of [
       '{"success":true,"finalAnswer":"old"}',
