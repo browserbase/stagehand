@@ -103,8 +103,8 @@ server.server.setRequestHandler(CallToolRequestSchema, async (request, extra) =>
             const tools = (await ensureResources()).tools;
             const result =
               input.code === undefined
-                ? await tools.runActions(input.actions!)
-                : await tools.run(input.code);
+                ? await tools.runActions(input.actions!, extra.signal)
+                : await tools.run(input.code, extra.signal);
             return textResult(stringifyResult(result));
           }
           case "snapshot": {

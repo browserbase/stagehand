@@ -277,15 +277,22 @@ export class StagehandFacadeTools {
     return this.enqueue("screenshot", () => this.screenshotNow(options));
   }
 
-  runActions(actions: RefAction[]): Promise<{ completed: number; url: string }> {
-    return this.enqueue("run", async () => {
-      const { completed, page } = await this.runActionsNow(actions);
-      return { completed, url: await page.url() };
-    });
+  runActions(
+    actions: RefAction[],
+    signal?: AbortSignal,
+  ): Promise<{ completed: number; url: string }> {
+    return this.enqueue(
+      "run",
+      async () => {
+        const { completed, page } = await this.runActionsNow(actions, signal);
+        return { completed, url: await page.url() };
+      },
+      signal,
+    );
   }
 
-  run(code: string): Promise<unknown> {
-    return this.enqueue("run", () => this.runNow(code));
+  run(code: string, signal?: AbortSignal): Promise<unknown> {
+    return this.enqueue("run", () => this.runNow(code, signal), signal);
   }
 
   /** Keep the follow-up on the same queue slot, even when the active tab changes. */
@@ -354,9 +361,13 @@ export class StagehandFacadeTools {
       // Let enqueue classify timeouts and terminal session loss before recovering.
       // A successful mutation must never become a retryable tool failure.
       if (!completed) throw error;
+      const budgetExpired = error instanceof FacadeDeadlineError && error.isShortDeadline;
       return {
         ...completed,
-        observation: { kind: "unavailable", reason: this.loss ? "lost" : "failed" },
+        observation: {
+          kind: "unavailable",
+          reason: this.loss ? "lost" : budgetExpired ? "budget" : "failed",
+        },
       };
     }
   }
@@ -779,6 +790,8 @@ export class StagehandFacadeTools {
         return value;
       } catch (error) {
         if (error instanceof FacadeDeadlineError) {
+          // A shorter request budget says nothing about executor health.
+          if (error.isShortDeadline) throw error;
           this.consecutiveDeadlines += 1;
           if (this.consecutiveDeadlines < StagehandFacadeTools.MAX_CONSECUTIVE_DEADLINES) {
             throw error;
@@ -855,8 +868,11 @@ function decodedBase64Length(value: string): number {
 
 class FacadeDeadlineError extends Error {
   override readonly name = "FacadeDeadlineError";
+  readonly isShortDeadline: boolean;
+
   constructor(operation: string, timeoutMs: number) {
     super(`${operation} received no response within ${timeoutMs}ms`);
+    this.isShortDeadline = timeoutMs < PAGE_CAPTURE_DEADLINE_MS;
   }
 }
 

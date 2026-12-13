@@ -199,7 +199,7 @@ describe("post-run capture", () => {
         await vi.advanceTimersByTimeAsync(55_000);
         await expect(result).resolves.toEqual({
           value: { completed: 1 },
-          observation: { kind: "unavailable", reason: "failed" },
+          observation: { kind: "unavailable", reason: mode === "reject" ? "failed" : "budget" },
         });
         expect(experimentalBatch).toHaveBeenCalledTimes(1);
         expect(a.snapshot).toHaveBeenCalledTimes(1);
@@ -294,14 +294,39 @@ describe("post-run capture", () => {
     expect(experimentalBatch).toHaveBeenCalledTimes(1);
     expect(tools.sessionLoss).toBeUndefined();
   });
+  it("keeps the session usable when healthy snapshots exceed short observation budgets", async () => {
+    vi.useFakeTimers();
+    try {
+      const { a, tools } = setup();
+      const snapshot = a.snapshot.getMockImplementation()!;
+      a.snapshot.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return snapshot();
+      });
+      for (let i = 0; i < 3; i++) {
+        const pending = tools.runAndObserve(input, undefined, undefined, Date.now() + 30);
+        await vi.advanceTimersByTimeAsync(30);
+        await expect(pending).resolves.toMatchObject({
+          value: { ok: true },
+          observation: { reason: "budget" },
+        });
+        await vi.advanceTimersByTimeAsync(70);
+      }
+      expect(a.snapshot).toHaveBeenCalledTimes(3);
+      expect(tools.sessionLoss).toBeUndefined();
+      await expect(tools.run("return 2")).resolves.toEqual({ ok: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("reports completed mutations even when the capture deadline marks the session lost", async () => {
     vi.useFakeTimers();
     try {
       const { a, tools, experimentalBatch } = setup();
       a.snapshot.mockImplementation(() => new Promise(() => {}));
       for (const reason of ["failed", "failed", "lost"]) {
-        const pending = tools.runAndObserve(input, undefined, undefined, Date.now() + 55_000);
-        await vi.advanceTimersByTimeAsync(55_000);
+        const pending = tools.runAndObserve(input);
+        await vi.advanceTimersByTimeAsync(120_000);
         await expect(pending).resolves.toMatchObject({
           value: { ok: true },
           observation: { reason },
@@ -363,11 +388,17 @@ describe("post-run capture", () => {
       const pending = tools.runAndObserve({ ...input, observe: "screenshot" }, 1024);
       await vi.advanceTimersByTimeAsync(120000);
       await expect(pending).resolves.toMatchObject({ observation: { reason: "failed" } });
-      const controller = new AbortController();
-      const cancelled = tools.runAndObserve(input, undefined, controller.signal);
-      await vi.advanceTimersByTimeAsync(1);
-      controller.abort();
-      await expect(cancelled).rejects.toThrow("cancelled");
+      for (const run of [
+        (signal: AbortSignal) => tools.runAndObserve(input, undefined, signal),
+        (signal: AbortSignal) => tools.run("return 2", signal),
+        (signal: AbortSignal) => tools.runActions([{ op: "click", id: "1-4" }], signal),
+      ]) {
+        const controller = new AbortController();
+        const cancelled = run(controller.signal);
+        await vi.advanceTimersByTimeAsync(1);
+        controller.abort();
+        await expect(cancelled).rejects.toThrow("cancelled");
+      }
       const next = tools.run("return 2");
       await vi.advanceTimersByTimeAsync(1);
       expect(experimentalBatch).toHaveBeenCalledTimes(1);
