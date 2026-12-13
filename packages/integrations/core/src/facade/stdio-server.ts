@@ -6,6 +6,7 @@ import {
   Stagehand,
   type StagehandBrowser,
 } from "@browserbasehq/stagehand";
+import { DEFAULT_REQUEST_TIMEOUT_MSEC } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -25,11 +26,13 @@ import {
 } from "./contract.js";
 import {
   captureScreenshotWithinBase64Budget,
+  type TransportSafeScreenshot,
   screenshotBase64BudgetFromArgs,
 } from "./screenshot-transport.js";
 import { StagehandFacadeTools } from "./tools.js";
 import { createFacadeLogger } from "./logging.js";
-import { transportSafeText } from "./output.js";
+import { POST_RUN_BUDGET, PostRunInputSchema, postRunTool, type Observation } from "./post-run.js";
+import { transportSafeText, stringifyResult } from "./output.js";
 
 type FacadeResources = {
   browser: StagehandBrowser;
@@ -40,13 +43,20 @@ type FacadeResources = {
 const server = new McpServer({ name: "stagehand-facade", version: "4.0.0" });
 const toolLogger = createFacadeLogger();
 const screenshotBase64Budget = screenshotBase64BudgetFromArgs(process.argv.slice(2));
-const facadeTools = facadeToolsFor(facadeSurfaceFromArgs(process.argv.slice(2)));
+const surface = facadeSurfaceFromArgs(process.argv.slice(2));
+const postRun = surface === "playwright" && process.argv.includes("--post-run");
+const runSchema = postRun ? PostRunInputSchema : CodeModeRunInputSchema;
+const [run, snapshot, screenshot] = facadeToolsFor(surface);
+const facadeTools = [postRun ? postRunTool(run) : run, snapshot, screenshot] as const;
 let resourcesPromise: Promise<FacadeResources> | undefined;
 let closing = false;
 
 server.registerTool(
   "run",
-  { description: facadeTools[0].description, inputSchema: CodeModeRunInputSchema },
+  {
+    description: facadeTools[0].description,
+    inputSchema: runSchema,
+  },
   async () => ({ content: [] }),
 );
 server.registerTool(
@@ -73,7 +83,25 @@ server.server.setRequestHandler(CallToolRequestSchema, async (request, extra) =>
         const args = request.params.arguments ?? {};
         switch (request.params.name) {
           case "run": {
-            const input = CodeModeRunInputSchema.parse(args);
+            const input = runSchema.parse(args);
+            if (
+              "observe" in input &&
+              (input.observe === "snapshot" || input.observe === "screenshot")
+            ) {
+              // Reserve time to deliver a completed result even if observation stalls.
+              const signal = AbortSignal.any([
+                extra.signal,
+                AbortSignal.timeout(DEFAULT_REQUEST_TIMEOUT_MSEC - 5_000),
+              ]);
+              const { value, observation } = await (
+                await ensureResources()
+              ).tools.runAndObserve(
+                { ...input, observe: input.observe },
+                screenshotBase64Budget,
+                signal,
+              );
+              return observedResult(value, observation);
+            }
             const tools = (await ensureResources()).tools;
             const result =
               input.code === undefined
@@ -97,21 +125,7 @@ server.server.setRequestHandler(CallToolRequestSchema, async (request, extra) =>
                     input,
                     screenshotBase64Budget,
                   );
-            return {
-              content: [
-                {
-                  type: "text" as const,
-                  text: screenshot.adjusted
-                    ? SCREENSHOT_COMPRESSED_MESSAGE
-                    : SCREENSHOT_CAPTURED_MESSAGE,
-                },
-                {
-                  type: "image" as const,
-                  data: screenshot.image.data,
-                  mimeType: screenshot.image.mimeType,
-                },
-              ],
-            };
+            return { content: screenshotContent(screenshot) };
           }
           case SESSION_INFO_TOOL_NAME: {
             const browser = (await ensureResources()).browser;
@@ -181,18 +195,37 @@ function textResult(text: string) {
   return { content: [{ type: "text" as const, text: transportSafeText(text) }] };
 }
 
+function screenshotContent({
+  image,
+  adjusted,
+}: Pick<TransportSafeScreenshot, "image" | "adjusted">) {
+  return [
+    ...textResult(adjusted ? SCREENSHOT_COMPRESSED_MESSAGE : SCREENSHOT_CAPTURED_MESSAGE).content,
+    { type: "image" as const, data: image.data, mimeType: image.mimeType },
+  ];
+}
+
+function observedResult(value: unknown, observation: Observation) {
+  const { content } = textResult(stringifyResult(value));
+  if (observation.kind === "screenshot") {
+    return { content: [...content, ...screenshotContent(observation)] };
+  }
+  // Preserve a large, otherwise deliverable run value without extra framing.
+  if (
+    observation.kind === "unavailable" &&
+    Buffer.byteLength(JSON.stringify(content)) > POST_RUN_BUDGET
+  )
+    return { content };
+  const message =
+    observation.kind === "snapshot"
+      ? "Snapshot:\n" + observation.text
+      : `Run completed. Observation unavailable (${observation.reason}). Do not repeat actions.`;
+  return { content: [...content, ...textResult(message).content] };
+}
+
 function errorResult(error: unknown) {
   const message = sanitizeErrorMessage(error instanceof Error ? error.message : String(error));
   return { ...textResult(message), isError: true };
-}
-
-function stringifyResult(value: unknown): string {
-  if (typeof value === "string") return value;
-  try {
-    return JSON.stringify(value, null, 2) ?? String(value);
-  } catch {
-    return String(value);
-  }
 }
 
 async function shutdown(code: number): Promise<void> {
