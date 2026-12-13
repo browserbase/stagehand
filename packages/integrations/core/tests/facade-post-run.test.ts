@@ -286,7 +286,7 @@ describe("post-run capture", () => {
     ).rejects.toThrow("exactly one");
     expect(experimentalBatch).not.toHaveBeenCalled();
   });
-  it("does not retry compression when a capture finishes after its deadline", async () => {
+  it("lets cancelled runs exit while live runs wait for a late screenshot", async () => {
     vi.useFakeTimers();
     try {
       const { tools, a, experimentalBatch } = setup();
@@ -300,6 +300,11 @@ describe("post-run capture", () => {
       const pending = tools.runAndObserve({ ...input, observe: "screenshot" }, 1024);
       await vi.advanceTimersByTimeAsync(120000);
       await expect(pending).resolves.toMatchObject({ observation: { reason: "failed" } });
+      const controller = new AbortController();
+      const cancelled = tools.runAndObserve(input, undefined, controller.signal);
+      await vi.advanceTimersByTimeAsync(1);
+      controller.abort();
+      await expect(cancelled).rejects.toThrow("cancelled");
       const next = tools.run("return 2");
       await vi.advanceTimersByTimeAsync(1);
       expect(experimentalBatch).toHaveBeenCalledTimes(1);

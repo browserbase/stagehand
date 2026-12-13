@@ -294,35 +294,39 @@ export class StagehandFacadeTools {
     const input = ObservedRunSchema.parse(request);
     let completed: { value: unknown } | undefined;
     try {
-      return await this.enqueue("run", async () => {
-        signal?.throwIfAborted();
-        const value =
-          input.code === undefined
-            ? await this.runActionsNow(input.actions!, signal)
-            : await this.runNow(input.code, signal);
-        completed = { value };
-        signal?.throwIfAborted();
-        if (this.closed)
-          return { value, observation: { kind: "unavailable", reason: "closed" } as const };
-        const valueBytes = Buffer.byteLength(
-          JSON.stringify(transportSafeText(stringifyResult(value))),
-        );
-        const remaining = POST_RUN_BUDGET - valueBytes;
-        if (remaining < 1024)
-          return { value, observation: { kind: "unavailable", reason: "budget" } as const };
-        if (input.observe === "snapshot") {
-          const text = await this.snapshotNow({}, Math.min(6000, remaining), signal);
-          return { value, observation: { kind: "snapshot", text } as const };
-        }
-        const controller = new AbortController();
-        const { image, adjusted } = await withDeadline(
-          this.captureViewport(Math.min(remaining, imageBudget), controller.signal),
-          PAGE_CAPTURE_DEADLINE_MS,
-          "page.screenshot",
-          signal,
-        ).finally(() => controller.abort());
-        return { value, observation: { kind: "screenshot", image, adjusted } as const };
-      });
+      return await this.enqueue(
+        "run",
+        async () => {
+          signal?.throwIfAborted();
+          const value =
+            input.code === undefined
+              ? await this.runActionsNow(input.actions!, signal)
+              : await this.runNow(input.code, signal);
+          completed = { value };
+          signal?.throwIfAborted();
+          if (this.closed)
+            return { value, observation: { kind: "unavailable", reason: "closed" } as const };
+          const valueBytes = Buffer.byteLength(
+            JSON.stringify(transportSafeText(stringifyResult(value))),
+          );
+          const remaining = POST_RUN_BUDGET - valueBytes;
+          if (remaining < 1024)
+            return { value, observation: { kind: "unavailable", reason: "budget" } as const };
+          if (input.observe === "snapshot") {
+            const text = await this.snapshotNow({}, Math.min(6000, remaining), signal);
+            return { value, observation: { kind: "snapshot", text } as const };
+          }
+          const controller = new AbortController();
+          const { image, adjusted } = await withDeadline(
+            this.captureViewport(Math.min(remaining, imageBudget), controller.signal),
+            PAGE_CAPTURE_DEADLINE_MS,
+            "page.screenshot",
+            signal,
+          ).finally(() => controller.abort());
+          return { value, observation: { kind: "screenshot", image, adjusted } as const };
+        },
+        signal,
+      );
     } catch (error) {
       // Let enqueue classify timeouts and terminal session loss before recovering.
       // A successful mutation must never become a retryable tool failure.
@@ -712,8 +716,13 @@ export class StagehandFacadeTools {
     return keeper.pageId;
   }
 
-  private enqueue<Result>(tool: string, operation: () => Promise<Result>): Promise<Result> {
+  private enqueue<Result>(
+    tool: string,
+    operation: () => Promise<Result>,
+    signal?: AbortSignal,
+  ): Promise<Result> {
     const guarded = async (): Promise<Result> => {
+      signal?.throwIfAborted();
       if (this.loss) throw new StagehandFacadeSessionLostError(this.loss);
       if (this.closed) throw new StagehandFacadeInputError(FACADE_BROWSER_CLOSED_ERROR);
       try {
@@ -724,6 +733,7 @@ export class StagehandFacadeTools {
             this.viewportInFlight.catch(() => {}),
             PAGE_CAPTURE_DEADLINE_MS,
             "pending screenshot",
+            signal,
           );
         }
         await this.ensureKeeperPage();
