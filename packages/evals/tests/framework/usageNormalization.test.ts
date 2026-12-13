@@ -48,20 +48,27 @@ describe("normalizeUsage", () => {
     },
   );
 
-  it.each(["grok_build", "cursor"])(
-    "keeps explicit missing %s telemetry unknown even when stale counts are nonzero",
-    (harness) => {
+  it.each([
+    ["grok_build", "openai_cached_subset", 110, 10],
+    ["cursor", "uncached_only", 210, 110],
+  ] as const)(
+    "normalizes %s cache reads and writes only when usage was reported",
+    (harness, convention, input_total, input_uncached) => {
       const raw = {
-        inputTokens: 10,
-        cachedInputTokens: 100,
+        inputTokens: 110,
+        cachedInputTokens: 95,
+        cacheCreationInputTokens: 5,
         outputTokens: 20,
-        totalTokens: 130,
+        totalTokens: input_total + 20,
         reported: false,
       };
-      expect(normalizeUsage({ harness, raw }).convention).toBe("unreported");
+      const missing = normalizeUsage({ harness, raw });
+      expect(missing.convention).toBe("unreported");
+      expect(formatNormalizedUsage(missing)).toBe("in=? out=? (usage unreported)");
       expect(normalizeUsage({ harness, raw: { ...raw, reported: true } })).toMatchObject({
-        input_total: 110,
-        convention: "uncached_only",
+        input_total,
+        input_uncached,
+        convention,
       });
     },
   );
@@ -243,15 +250,6 @@ describe("normalizeUsage", () => {
       reasoning: 120,
       convention: "uncached_only",
     });
-  });
-
-  it("marks Grok Build usage as unreported instead of zero", () => {
-    const usage = normalizeUsage({
-      harness: "grok_build",
-      raw: { inputTokens: 0, outputTokens: 0, totalTokens: 0, reported: false },
-    });
-    expect(usage.convention).toBe("unreported");
-    expect(formatNormalizedUsage(usage)).toBe("in=? out=? (usage unreported)");
   });
 
   it("treats reported:false as unreported even for a harness that normally reports usage", () => {
