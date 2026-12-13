@@ -14,11 +14,11 @@ import type {
 } from "@browserbasehq/stagehand-protocol/types";
 import { LocatorRequestDescriptorSchema } from "@browserbasehq/stagehand-protocol/schemas";
 import { z } from "zod/v4";
-import type { CallbackRealmTransport } from "./callbackRealm.js";
 import {
   dragPointOptionsSchema,
   mouseEventSchema,
   type BatchMouseEvent,
+  type CallbackDragTransport,
   type MouseButton,
   type MousePoint,
 } from "./callbackDrag.js";
@@ -96,7 +96,7 @@ function createCallbackMouseInput(
 }
 
 /** What the isolated realm may ask the service worker to do while its batch runs. */
-export type CallbackBatchBridge = CallbackRealmTransport & {
+export type CallbackBatchBridge = CallbackDragTransport & {
   /** Routes one JSON-RPC request and returns its result in wire casing. */
   request(request: unknown): Promise<unknown>;
   evaluateWithShadowRoots(pageId: string, functionSource: string): Promise<unknown>;

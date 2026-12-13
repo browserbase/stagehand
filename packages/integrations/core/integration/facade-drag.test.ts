@@ -165,13 +165,24 @@ it("drags through facade run code and releases the mouse on failure", async () =
     `;
     await tools.run(frameDrag);
     await expect(drops()).resolves.toBe(1);
+    await tools.run(`
+      await page.locator("iframe").evaluate(frame => {
+        const scroller = document.createElement("div");
+        scroller.style.cssText = "height: 240px; overflow: auto";
+        frame.before(scroller);
+        scroller.append(frame);
+        frame.style.paddingTop = "300px";
+      });
+    `);
+    await tools.run(frameDrag);
+    await expect(drops()).resolves.toBe(2);
     await tools.run(
       `await page.locator("iframe").evaluate(el => el.style.transform = "scaleX(-1)");`,
     );
     await expect(tools.run(frameDrag)).rejects.toThrow(
       /iframe transforms must preserve axis direction/,
     );
-    await expect(drops()).resolves.toBe(1);
+    await expect(drops()).resolves.toBe(2);
   } finally {
     await stagehand?.close();
     await browser?.close();

@@ -371,8 +371,8 @@ export async function createPlaywrightCompatRuntime(
             y: rect.top + element.clientTop + options.position.y,
           }
         : { x: (left + right) / 2, y: (top + bottom) / 2 });
-    if (options.viewportPoint && (x < 0 || x >= innerWidth || y < 0 || y >= innerHeight)) {
-      // Centering an iframe taller than the viewport can leave the target out of view.
+    if (options.viewportPoint) {
+      // A scroll container can clip the point even when it is inside the window.
       for (
         let ancestor = element.parentNode;
         ancestor && !(ancestor instanceof Document);
@@ -396,12 +396,14 @@ export async function createPlaywrightCompatRuntime(
         ancestor.scrollBy({ left: dx, top: dy, behavior: "instant" });
         if (ancestor.scrollLeft !== scrollLeft || ancestor.scrollTop !== scrollTop) return null;
       }
-      window.scrollBy({
-        left: x < 0 || x >= innerWidth ? x - innerWidth / 2 : 0,
-        top: y < 0 || y >= innerHeight ? y - innerHeight / 2 : 0,
-        behavior: "instant",
-      });
-      return null;
+      if (x < 0 || x >= innerWidth || y < 0 || y >= innerHeight) {
+        window.scrollBy({
+          left: x < 0 || x >= innerWidth ? x - innerWidth / 2 : 0,
+          top: y < 0 || y >= innerHeight ? y - innerHeight / 2 : 0,
+          behavior: "instant",
+        });
+        return null;
+      }
     }
     if (left >= right || top >= bottom || x < left || x >= right || y < top || y >= bottom) {
       element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
