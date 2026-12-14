@@ -57,7 +57,8 @@ Use `click`, `hover`, `fill`, `type`, `scrollTo` / `scroll_to`,
 filters, or indices before calling `getByPrompt()` / `get_by_prompt()`.
 
 The default 20-second timeout covers scope resolution, capture, the callback, & the action.
-A prefix that matches nothing is waited for until the timeout, as with other locators.
+When the prefix matches nothing, Stagehand waits for it to match until the action times out,
+as it does for other locators. With a timeout of `0`, the action fails at once.
 There is no automatic inference retry or action replay. Stagehand retains the selected
 element's identity and does not automatically select a replacement. Before dispatching the
 action, it checks that the element is still attached and its frame has not navigated; if
