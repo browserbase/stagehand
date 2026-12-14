@@ -73,6 +73,11 @@ describe("scoped APC candidates in Chrome", () => {
       "/styled": styledControlsPage,
       "/modal": modalPage,
       "/child": childPage,
+      "/slow-child": async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        return childPage;
+      },
+      "/text": "<!doctype html><p>Nothing to press</p>",
       "/shadows": shadowPage,
       "/nested": () =>
         `${childPage}<iframe id="inner-frame" src="${url("/child", "grandchild.test")}"></iframe>`,
@@ -694,6 +699,74 @@ describe("scoped APC candidates in Chrome", () => {
       }
       expect(await page.evaluate(() => document.body.dataset.clicked)).toBeUndefined();
       expect(choose).toHaveBeenCalledTimes(2);
+    });
+
+    describe("a scope on an iframe that is still loading", () => {
+      const insert = (src: string) =>
+        page.evaluate((url) => {
+          const frame = document.createElement("iframe");
+          frame.id = "fresh";
+          frame.src = url;
+          document.body.append(frame);
+        }, src);
+      const childUrl = (path: string, hostname?: string) => {
+        const value = new URL(path, fixture.url);
+        if (hostname) value.hostname = hostname;
+        return value.href;
+      };
+
+      it.each([
+        { name: "a same-origin iframe", path: "/child" },
+        { name: "a slow same-origin iframe", path: "/slow-child" },
+        { name: "a slow out-of-process iframe", path: "/slow-child", hostname: "child.test" },
+      ])("waits for $name inserted just before the action", async ({ path, hostname }) => {
+        const { sdkPage, choose } = publicPage();
+        await insert(childUrl(path, hostname));
+        await sdkPage.locator("#fresh").getByPrompt("child action").click({ timeout: 10_000 });
+        const button = await target({
+          steps: [
+            { type: "query", selector: { kind: "css", value: "#fresh" } },
+            { type: "query", selector: { kind: "css", value: "#child-button" } },
+          ],
+        });
+        expect(
+          await callTarget(
+            button,
+            "function() { return this.ownerDocument.body.dataset.clicked; }",
+          ),
+        ).toBe("yes");
+        expect(choose).toHaveBeenCalledOnce();
+      });
+
+      it("knows which prefix matches are iframes", async () => {
+        await page.goto(new URL("/frames", fixture.url).href, { waitUntil: "load" });
+        expect((await target("#same-a")).isFrame).toBe(true);
+        expect((await target("#main-button")).isFrame).toBeUndefined();
+      });
+
+      it("times out when the iframe takes longer than the action allows", async () => {
+        const { sdkPage, choose } = publicPage();
+        await insert(childUrl("/slow-child"));
+        await expect(
+          sdkPage.locator("#fresh").getByPrompt("child action").click({ timeout: 300 }),
+        ).rejects.toThrow("timed out after 300ms");
+        expect(choose).not.toHaveBeenCalled();
+      });
+
+      it.each([{ name: "same-origin" }, { name: "out-of-process", hostname: "child.test" }])(
+        "reports no match at once for a loaded $name iframe with no candidates",
+        async ({ hostname }) => {
+          const { sdkPage, choose } = publicPage();
+          await insert(childUrl("/text", hostname));
+          await sdkPage.locator("#fresh").locator("p").textContent({ timeout: 10_000 });
+          const started = performance.now();
+          await expect(
+            sdkPage.locator("#fresh").getByPrompt("child action").click({ timeout: 10_000 }),
+          ).rejects.toThrow("the scope has no elements that support this action");
+          expect(performance.now() - started).toBeLessThan(3_000);
+          expect(choose).not.toHaveBeenCalled();
+        },
+      );
     });
 
     it("preserves form action values & file payloads", async () => {

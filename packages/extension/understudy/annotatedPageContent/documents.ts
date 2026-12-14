@@ -6,6 +6,13 @@ import type { PreparedApcDocument } from "./candidates.js";
 
 type FrameState = { session: CDPSessionLike; loaderId?: string };
 
+export class ApcFrameChangedError extends Error {
+  constructor(frameId: string) {
+    super(`APC frame changed during candidate preparation: ${frameId}`);
+    this.name = "ApcFrameChangedError";
+  }
+}
+
 export class ApcFrameSnapshot {
   private readonly originalFrames = new Map<string, FrameState>();
   private readonly usedFrameIds = new Set<string>();
@@ -43,8 +50,7 @@ export class ApcFrameSnapshot {
 
   getSession(frameId: string): CDPSessionLike {
     this.progress.throwIfStopped();
-    if (!this.isUnchanged(frameId))
-      throw new Error(`APC frame changed during candidate preparation: ${frameId}`);
+    if (!this.isUnchanged(frameId)) throw new ApcFrameChangedError(frameId);
     this.usedFrameIds.add(frameId);
     return this.originalFrames.get(frameId)!.session;
   }
