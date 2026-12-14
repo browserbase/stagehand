@@ -13,6 +13,7 @@ import {
 } from "./annotatedPageContent/query.js";
 import type { ApcScope } from "./annotatedPageContent/scopes.js";
 import type { ElementChainTarget } from "./elementChainResolver.js";
+import { LocatorWorldNotReadyError } from "./executionContextRegistry.js";
 import type { Frame } from "./frame.js";
 import { FrameChainResolver } from "./frameChainResolver.js";
 import type { Page } from "./page.js";
@@ -307,7 +308,12 @@ export class PromptTargetResolver {
       return { frames, candidates, targets, requests, split };
     } catch (error) {
       progress.throwIfStopped();
-      if (error instanceof ApcFrameChangedError || loading()) return undefined;
+      if (
+        error instanceof ApcFrameChangedError ||
+        error instanceof LocatorWorldNotReadyError ||
+        loading()
+      )
+        return undefined;
       throw error;
     }
   }

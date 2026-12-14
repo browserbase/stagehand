@@ -14,6 +14,7 @@ import { ApcFrameChangedError } from "./annotatedPageContent/documents.js";
 import * as apc from "./annotatedPageContent/query.js";
 import type { CDPSessionLike } from "./cdp.js";
 import type { ElementChainTarget } from "./elementChainResolver.js";
+import { LocatorWorldNotReadyError } from "./executionContextRegistry.js";
 import type { Frame } from "./frame.js";
 import { FrameChainResolver } from "./frameChainResolver.js";
 import type { Page } from "./page.js";
@@ -235,6 +236,13 @@ describe("prompt target resolution", () => {
 
     it("reads the page again when a frame changes before the request", async () => {
       query.mockRejectedValueOnce(new ApcFrameChangedError("child"));
+      expect((await resolver.resolve(request, progress)).status).toBe("selected");
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(choose).toHaveBeenCalledOnce();
+    });
+
+    it("reads the page again when Stagehand's script is not in a frame yet", async () => {
+      query.mockRejectedValueOnce(new LocatorWorldNotReadyError("not ready for frame child"));
       expect((await resolver.resolve(request, progress)).status).toBe("selected");
       expect(query).toHaveBeenCalledTimes(2);
       expect(choose).toHaveBeenCalledOnce();
