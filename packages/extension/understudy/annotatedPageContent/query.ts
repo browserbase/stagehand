@@ -2,7 +2,7 @@ import type { Locator } from "../locator.js";
 import type { ElementChainTarget } from "../elementChainResolver.js";
 import type { Page } from "../page.js";
 import type { Progress } from "../progress.js";
-import { formatApcCandidateTree } from "./tree.js";
+import { buildApcCandidateTree } from "./tree.js";
 import type { ApcAction } from "./actions.js";
 import {
   prepareAnnotatedPageContent,
@@ -34,6 +34,12 @@ export type ApcCandidateResult = {
   tree: string;
   candidates: readonly { id: string; description: string }[];
   targetsById: ReadonlyMap<string, ElementChainTarget>;
+  /** Present when the candidates do not fit one request. */
+  split?: {
+    groups: string[][];
+    /** The tree for a set of candidates, in which exactly those carry IDs. */
+    treeFor(ids: readonly string[]): string;
+  };
 };
 
 export async function queryAnnotatedPageContentCandidates(
@@ -43,6 +49,7 @@ export async function queryAnnotatedPageContentCandidates(
     scopes: readonly ApcScope[];
     /** How large the tree may be before it is cut down to the context nearest the targets. */
     targetStateChars?: number;
+    maxChoices?: number;
   },
   progress: Progress,
 ): Promise<ApcCandidateResult> {
@@ -72,16 +79,24 @@ export async function queryAnnotatedPageContentCandidates(
     progress,
   );
   frames.assertUnchanged();
+  const tree = buildApcCandidateTree(
+    prepared.nodes,
+    frameIdsByDocument,
+    membership,
+    idsByNode,
+    progress,
+  );
+  const targetChars = options.targetStateChars;
+  const groups =
+    options.maxChoices === undefined || targetChars === undefined
+      ? []
+      : tree.groups({ maxChoices: options.maxChoices, targetChars });
   return {
     ...result,
-    tree: formatApcCandidateTree(
-      prepared.nodes,
-      frameIdsByDocument,
-      membership,
-      idsByNode,
-      progress,
-      options.targetStateChars,
-    ),
+    tree: tree.print({ targetChars }),
+    ...(groups.length > 1
+      ? { split: { groups, treeFor: (ids) => tree.print({ ids: new Set(ids), targetChars }) } }
+      : {}),
   };
 }
 
