@@ -140,7 +140,15 @@ export class PromptTargetResolver {
             .slice(0, this.limits?.maxChoices)
             .map(({ id }) => id)
             .sort((a, b) => Number(a) - Number(b));
-          answer = await ask(finalists, split.treeFor(finalists));
+          const finalTree = split.treeFor(finalists);
+          if (this.limits && finalTree.length > this.limits.maxStateChars)
+            return {
+              status: "too_large",
+              candidates: candidates.length,
+              stateChars: finalTree.length,
+              maxStateChars: this.limits.maxStateChars,
+            };
+          answer = await ask(finalists, finalTree);
         } else {
           answer =
             contenders[0] ??

@@ -107,7 +107,7 @@ export async function queryAnnotatedPageContentCandidates(
   const size = targetChars;
   return {
     ...result,
-    tree: tree.print({ targetChars: options.targetStateChars }),
+    tree: tree.print({ targetChars: size }),
     ...(groups.length > 1
       ? {
           split: { groups, treeFor: (ids) => tree.print({ ids: new Set(ids), targetChars: size }) },

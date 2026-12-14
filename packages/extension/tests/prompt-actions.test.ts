@@ -363,7 +363,7 @@ describe("terminal prompt action dispatch", () => {
   });
 
   it("asks about each group of a divided scope, then acts on the one that matches", async () => {
-    const { dispatch, query, choose, session } = setup();
+    const { dispatch, query, choose, send, session } = setup();
     const ids = ["1", "2", "3", "4"];
     query.mockResolvedValue({
       candidates: ids.map((id) => ({ id, description: "Save button" })),
@@ -379,7 +379,12 @@ describe("terminal prompt action dispatch", () => {
         treeFor: (asked) => `tree:${asked.join(",")}`,
       },
     });
-    const action = vi.spyOn(Locator.prototype, "click").mockResolvedValue();
+    const action = vi.spyOn(Locator.prototype, "click").mockImplementation(async function (
+      this: Locator,
+      ...values: unknown[]
+    ) {
+      await this.resolveNode(values.at(-1) as Progress);
+    } as never);
     choose.mockImplementation(async (input) => {
       const asked = Object.keys(
         input.questions.target?.type === "choice" ? input.questions.target.criteria : {},
@@ -397,6 +402,7 @@ describe("terminal prompt action dispatch", () => {
       "tree:3,4",
     ]);
     expect(action).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledWith("DOM.resolveNode", { backendNodeId: 44 });
   });
 
   it("fails without asking when the scope would take too many requests", async () => {

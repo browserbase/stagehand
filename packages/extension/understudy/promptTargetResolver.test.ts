@@ -494,6 +494,21 @@ describe("prompt target resolution", () => {
       expect(final.state[0]!.text).toBe("tree:1,2,6");
     });
 
+    it("stops before a final round whose tree is over what the model accepts", async () => {
+      divide(["1", "2"], ["3", "4"]);
+      candidates.split!.treeFor = (asked) =>
+        asked.join() === "1,3" ? "x".repeat(5001) : `tree:${asked.join(",")}`;
+      choose.mockImplementation(async (input) => picks(idsAsked(input)[0]!, 0.9));
+      const result = await resolver.resolve(request, progress);
+      expect(result).toEqual({
+        status: "too_large",
+        candidates: 4,
+        stateChars: 5001,
+        maxStateChars: 5000,
+      });
+      expect(choose).toHaveBeenCalledTimes(2);
+    });
+
     it("advances only the choice of a group that gives no probabilities", async () => {
       divide(["1", "2"], ["3", "4"]);
       choose.mockImplementation(async (input) => {
