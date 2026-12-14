@@ -225,9 +225,37 @@ describe("prompt target resolution", () => {
       status: "no_match",
       reason: "no_scope",
     });
+    expect(resolve).toHaveBeenCalledOnce();
     expect(query).not.toHaveBeenCalled();
     expect(choose).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("resolves the prefix again until it matches", async () => {
+    progress.dispose();
+    progress = new Progress("prompt action", 5_000);
+    resolve
+      .mockResolvedValueOnce({ mode: "all", targets: [] })
+      .mockResolvedValueOnce({ mode: "all", targets: [] })
+      .mockResolvedValue({
+        mode: "all",
+        targets: [{ frameId: "main", session: main, backendNodeId: 10 }],
+      });
+    expect((await resolver.resolve({ ...request, prefix }, progress)).status).toBe("selected");
+    expect(resolve).toHaveBeenCalledTimes(3);
+    expect(query).toHaveBeenCalledOnce();
+    expect(choose).toHaveBeenCalledOnce();
+  });
+
+  it("times out when the prefix never matches", async () => {
+    progress.dispose();
+    progress = new Progress("prompt action", 120);
+    await expect(resolver.resolve({ ...request, prefix }, progress)).rejects.toThrow(
+      "timed out after 120ms",
+    );
+    expect(resolve.mock.calls.length).toBeGreaterThan(1);
+    expect(query).not.toHaveBeenCalled();
+    expect(choose).not.toHaveBeenCalled();
   });
 
   describe("a scope on an iframe that is not ready", () => {

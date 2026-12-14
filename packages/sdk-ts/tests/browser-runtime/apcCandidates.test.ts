@@ -945,7 +945,7 @@ describe("scoped APC candidates in Chrome", () => {
     it("skips inference for empty prefixes & scopes without eligible descendants", async () => {
       const choose = chooseFirst();
       const capture = vi.spyOn(page, "captureAnnotatedPageContent");
-      expect(await resolvePrompt(choose, { prefix: css(".missing") })).toEqual({
+      expect(await resolvePrompt(choose, { prefix: css(".missing") }, 0)).toEqual({
         status: "no_match",
         reason: "no_scope",
       });
