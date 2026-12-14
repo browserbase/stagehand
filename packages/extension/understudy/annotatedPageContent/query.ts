@@ -50,6 +50,8 @@ export async function queryAnnotatedPageContentCandidates(
     /** How large the tree may be before it is cut down to the context nearest the targets. */
     targetStateChars?: number;
     maxChoices?: number;
+    maxRequests?: number;
+    maxStateChars?: number;
   },
   progress: Progress,
 ): Promise<ApcCandidateResult> {
@@ -86,16 +88,30 @@ export async function queryAnnotatedPageContentCandidates(
     idsByNode,
     progress,
   );
-  const targetChars = options.targetStateChars;
-  const groups =
-    options.maxChoices === undefined || targetChars === undefined
-      ? []
-      : tree.groups({ maxChoices: options.maxChoices, targetChars });
+  const { maxChoices, maxRequests, maxStateChars } = options;
+  let targetChars = options.targetStateChars;
+  let groups: string[][] = [];
+  if (maxChoices !== undefined && targetChars !== undefined) {
+    groups = tree.groups({ maxChoices, targetChars });
+    // Larger requests are better than more of them than an action may make.
+    while (
+      maxRequests !== undefined &&
+      maxStateChars !== undefined &&
+      groups.length > maxRequests &&
+      targetChars < maxStateChars
+    ) {
+      targetChars = Math.min(targetChars * 2, maxStateChars);
+      groups = tree.groups({ maxChoices, targetChars });
+    }
+  }
+  const size = targetChars;
   return {
     ...result,
-    tree: tree.print({ targetChars }),
+    tree: tree.print({ targetChars: options.targetStateChars }),
     ...(groups.length > 1
-      ? { split: { groups, treeFor: (ids) => tree.print({ ids: new Set(ids), targetChars }) } }
+      ? {
+          split: { groups, treeFor: (ids) => tree.print({ ids: new Set(ids), targetChars: size }) },
+        }
       : {}),
   };
 }

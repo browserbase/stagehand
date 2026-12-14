@@ -91,6 +91,8 @@ export class PromptTargetResolver {
           operation: request.operation,
           targetStateChars: this.limits?.targetStateChars,
           maxChoices: this.limits?.maxChoices,
+          maxStateChars: this.limits?.maxStateChars,
+          maxRequests: this.limits && MAX_REQUESTS,
         },
         progress,
       );

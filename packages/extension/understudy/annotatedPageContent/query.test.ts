@@ -601,6 +601,42 @@ describe("scoped APC candidates", () => {
       for (const order of ["ORD-2", "ORD-151", "ORD-299"]) expect(tree).toContain(`"${order}"`);
     });
 
+    it("keeps the rest of a target's row with it, & sizes groups to hold them", async () => {
+      content.rootNode = ordersTable(300);
+      const { split } = await divided(255, 6000);
+      expect(split!.groups.length).toBeGreaterThan(3);
+      for (const group of split!.groups) {
+        const tree = split!.treeFor(group);
+        expect(tree.length).toBeLessThanOrEqual(6000);
+        for (const id of [group[0]!, group.at(-1)!])
+          expect(tree).toContain(`"ORD-${Math.ceil(Number(id) / 2)}"`);
+      }
+    });
+
+    it("makes requests larger when dividing would take more of them than allowed", async () => {
+      content.rootNode = ordersTable(300);
+      const options = { scopes: [documentScope()], operation: "click" as const, maxChoices: 255 };
+      const small = await queryAnnotatedPageContentCandidates(
+        page,
+        { ...options, targetStateChars: 3000 },
+        progress,
+      );
+      const capped = await queryAnnotatedPageContentCandidates(
+        page,
+        { ...options, targetStateChars: 3000, maxRequests: 4, maxStateChars: 200_000 },
+        progress,
+      );
+      expect(small.split!.groups.length).toBeGreaterThan(8);
+      expect(capped.split!.groups.length).toBeLessThanOrEqual(4);
+      expect(capped.split!.groups.flat()).toHaveLength(600);
+      const fewest = await queryAnnotatedPageContentCandidates(
+        page,
+        { ...options, targetStateChars: 3000, maxRequests: 2, maxStateChars: 200_000 },
+        progress,
+      );
+      expect(fewest.split!.groups).toHaveLength(3);
+    });
+
     it("gives a candidate too large for the size its own group", async () => {
       content.rootNode = ordersTable(3);
       const { split } = await divided(255, 10);

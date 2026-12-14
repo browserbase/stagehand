@@ -107,6 +107,9 @@ export function buildApcCandidateTree(
       groups:
         groupingTypes.has(attributes.attributeType ?? "") ||
         attributes.formControlData?.formControlType === "FORM_CONTROL_TYPE_FIELDSET",
+      item:
+        attributes.attributeType === "CONTENT_ATTRIBUTE_TABLE_ROW" ||
+        attributes.attributeType === "CONTENT_ATTRIBUTE_LIST_ITEM",
     });
   }
 
@@ -175,6 +178,9 @@ function candidateTree(
       for (let i: number | undefined = target; i !== undefined; i = entries[i]!.parent) {
         const visited = included.has(i);
         add(i);
+        if (entries[i]!.item && !visited && subtreeSize[i]! <= SMALL_GROUP_ENTRIES)
+          for (const part of subtree(i))
+            if (entries[part]!.id === undefined || isTarget.has(part)) add(part);
         const heading = headingBefore[i];
         if (heading !== undefined) for (const part of subtree(heading)) add(part);
         if (entries[i]!.table) {
@@ -382,6 +388,8 @@ type TreeEntry = {
   table: boolean;
   /** Holds things that belong together, such as a row's cells or a form's fields. */
   groups: boolean;
+  /** A row or list item: what sits in it is what tells its controls from the next one's. */
+  item: boolean;
 };
 
 const groupingTypes = new Set<string | number>([
