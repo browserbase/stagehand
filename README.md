@@ -417,7 +417,7 @@ claude mcp add --transport http browserbase https://mcp.browserbase.com/mcp \
 
 </details>
 
-For local browsing without an API key, use the [`browse` CLI](./packages/cli#readme) instead.
+For local browsing without an API key, use the [`browse` CLI](https://github.com/browserbase/stagehand/tree/main/packages/cli#readme) instead.
 
 ## Search and fetch without a browser
 
@@ -509,7 +509,7 @@ export OPENAI_API_KEY="your-openai-api-key"
 just example act # runs packages/sdk-ts/examples/act.ts
 ```
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full TypeScript, Python, and Go setup.
+See [CONTRIBUTING.md](https://github.com/browserbase/stagehand/blob/main/CONTRIBUTING.md) for the full TypeScript, Python, and Go setup.
 
 ## Acknowledgements
 

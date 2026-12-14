@@ -1,3 +1,4 @@
+export { PromptLocator } from "@browserbasehq/stagehand-browser-api/promptLocator";
 export {
   BrowserContext,
   type ClearCookieOptions,
@@ -128,6 +129,7 @@ export {
   BrowserbaseSearchOptionsSchema,
   BrowserbaseSearchResultSchema,
   ClientLLMSchema,
+  ClientDecisionModelSchema,
   LocalBrowserConnectOptionsSchema,
   LocalBrowserLaunchOptionsSchema,
   StagehandClientLogFormatSchema,
@@ -140,6 +142,7 @@ export {
   WebMCPResultOptionsSchema,
   WebMCPToolsOptionsSchema,
   type ClientLLM,
+  type ClientDecisionModel,
   type ResolvedStagehandClientLoggingConfig,
   type StagehandClientActOptions,
   type StagehandClientExtractOptions,
@@ -154,3 +157,27 @@ export {
 } from "./clientSchemas.js";
 
 export { getExtensionArchive } from "./extensionAssets.js";
+
+export type {
+  DecisionRequest,
+  DecisionResult,
+  DecisionCallback,
+  DecisionContext,
+} from "./decisionRpc.js";
+export type {
+  DecisionChoiceQuestion,
+  DecisionBooleanQuestion,
+  DecisionQuestion,
+  DecisionChoiceAnswer,
+  DecisionBooleanAnswer,
+  DecisionRefusalAnswer,
+  DecisionAnswer,
+  DecisionTextStatePart,
+  DecisionStatePart,
+  DecisionRequestMetadata,
+  DecisionQuestionType,
+  DecisionModelConfig,
+  DecisionModelLimits,
+  DecisionModelName,
+  DecisionUsage,
+} from "@browserbasehq/stagehand-protocol/types";

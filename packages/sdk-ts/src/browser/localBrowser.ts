@@ -29,7 +29,6 @@ export const DEFAULT_CHROME_FLAGS = [
   "--disable-backgrounding-occluded-windows",
   "--disable-renderer-backgrounding",
   "--disable-background-timer-throttling",
-  "--disable-ipc-flooding-protection",
   "--password-store=basic",
   "--use-mock-keychain",
   "--force-fieldtrials=*BackgroundTracing/default/",

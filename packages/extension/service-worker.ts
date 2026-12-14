@@ -1,3 +1,4 @@
+import { requestDecision } from "./clients/decisionClient.js";
 import { requestBrowserbase } from "./clients/browserbaseClient.js";
 import {
   STAGEHAND_SEND_TO_HOST_BINDING,
@@ -21,7 +22,8 @@ import {
   STAGEHAND_EXTENSION_BUILD_ID,
   STAGEHAND_RUNTIME_VERSION,
 } from "./version.js";
-import type { CallbackBatchRuntimeAttachments } from "./callbackBatch.js";
+import type { CallbackBatchExecutor, CallbackBatchRuntimeAttachments } from "./callbackBatch.js";
+import { createOffscreenCallbackExecutor } from "./sandbox/offscreenExecutor.js";
 import { ClientLifecycle } from "./clientLifecycle.js";
 
 export type StagehandServiceWorkerScope = {
@@ -38,6 +40,7 @@ export function startStagehandServiceWorker(
   scope: StagehandServiceWorkerScope = globalThis as typeof globalThis &
     StagehandServiceWorkerScope,
   runtime?: StagehandRuntime,
+  callbackBatchExecutor?: CallbackBatchExecutor,
 ): RPCClient {
   const chromeRuntimeClient = new ChromeRuntimeClient(scope, STAGEHAND_SEND_TO_HOST_BINDING);
   let rpcClient: RPCClient | undefined;
@@ -105,13 +108,20 @@ export function startStagehandServiceWorker(
         if (!rpcClient) throw new Error("Stagehand RPC client is not connected");
         return await requestBrowserbase(rpcClient, params, signal);
       },
+      clientDecisionRequest: async (params, signal) => {
+        if (!rpcClient) throw new Error("Stagehand RPC client is not connected");
+        return await requestDecision(rpcClient, params, signal);
+      },
       clientLLMGenerate: async (params) => {
         if (!rpcClient) throw new Error("Stagehand RPC client is not connected");
         return await rpcClient.send(StagehandMethods.llmGenerate, params);
       },
     });
 
-  const router = new RPCRouter(activeRuntime);
+  const router = new RPCRouter(
+    activeRuntime,
+    callbackBatchExecutor ? { callbackBatchExecutor } : {},
+  );
   rpcClient = new RPCClient(chromeRuntimeClient, router);
   const lifecycle = new ClientLifecycle({
     connection: async (cdpUrl) => {
@@ -157,8 +167,16 @@ export function startStagehandServiceWorker(
 }
 
 if (typeof chrome !== "undefined") {
-  installServiceWorkerHeartbeat();
+  const heartbeat = installServiceWorkerHeartbeat();
   // Every worker start, since onInstalled misses re-enable; a rerun in a live world is a no-op.
   void injectContentScriptIntoOpenTabs(chrome);
-  startStagehandServiceWorker();
+  startStagehandServiceWorker(
+    undefined,
+    undefined,
+    heartbeat &&
+      createOffscreenCallbackExecutor({
+        ensureDocument: () => heartbeat.ensure(),
+        onConnect: chrome.runtime.onConnect,
+      }),
+  );
 }

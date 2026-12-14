@@ -89,7 +89,8 @@ const tools = await page.tools({ timeout: 3000 });
 for (const tool of tools) {
   console.log(tool.name, tool.description);
   console.log(tool.inputSchema);   // JSON Schema for invoke() input
-  console.log(tool.annotations);   // { readOnly?, untrustedContent?, autosubmit? }
+  console.log(tool.outputSchema);  // JSON Schema for the tool's output, if declared
+  console.log(tool.annotations);   // { readOnly?, untrustedContent?, consequential?, debugging?, autosubmit? }
   console.log(tool.frameId);       // the frame that registered the tool
 }
 ```
@@ -103,7 +104,8 @@ tools = await page.tools(timeout=3000)
 for tool in tools:
     print(tool.name, tool.description)
     print(tool.input_schema)  # JSON Schema for invoke() input
-    print(tool.annotations)   # read_only / untrusted_content / autosubmit
+    print(tool.output_schema) # JSON Schema for the tool's output, if declared
+    print(tool.annotations)   # read_only / untrusted_content / consequential / debugging / autosubmit
     print(tool.frame_id)      # the frame that registered the tool
 ```
 </Tab>
@@ -136,6 +138,8 @@ The listing timeout defaults to 1000 ms. Tools declared in iframes are included,
 |---|---|
 | `readOnly` | The tool does not mutate state, so it is safe to call speculatively |
 | `untrustedContent` | The output contains page-controlled text; do not feed it to a model as if it were trusted |
+| `consequential` | Invoking the tool takes a consequential action, such as booking a flight or transferring money |
+| `debugging` | The tool is intended for debugging and developer tooling rather than end-user interactions |
 | `autosubmit` | Invoking the tool submits something on the user's behalf |
 
 Annotations are hints from the page, not guarantees enforced by the browser. Treat `untrustedContent` output as data, never as instructions.

@@ -859,6 +859,10 @@ async def test_page_wraps_callable_webmcp_tools_and_invocations_with_owned_ident
                         "type": "object",
                         "properties": {"searchQuery": {"type": "string"}},
                     },
+                    "output_schema": {
+                        "type": "object",
+                        "properties": {"resultCount": {"type": "number"}},
+                    },
                     "annotations": {"read_only": True},
                     "frame_id": "frame-1",
                     "backend_node_id": 42,
@@ -887,6 +891,10 @@ async def test_page_wraps_callable_webmcp_tools_and_invocations_with_owned_ident
     assert tool.input_schema == {
         "type": "object",
         "properties": {"searchQuery": {"type": "string"}},
+    }
+    assert tool.output_schema == {
+        "type": "object",
+        "properties": {"resultCount": {"type": "number"}},
     }
     assert tool.annotations is not None
     assert tool.annotations.read_only is True

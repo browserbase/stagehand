@@ -296,6 +296,8 @@ describe("Stagehand TS SDK launch/connect smoke", () => {
         { x: 25, y: 60 },
         { x: 70, y: 20 },
         { x: 90, y: 90 },
+        // Repeat the destination so native drag targets can accept the drop before release.
+        { x: 90, y: 90 },
       ]);
     } finally {
       await page.close();

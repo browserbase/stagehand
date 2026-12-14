@@ -70,6 +70,38 @@ describe("Page.dragAndDrop() - dragging elements", () => {
     await expect.poll(() => page.locator("#status").textContent()).toBe("Dropped");
   });
 
+  it.each(["single step", "endpoint-only route"])(
+    "drops on a small target with %s",
+    async (mode) => {
+      const page = await firstPage(stagehand);
+      await page.goto(sharedDragFixture);
+      await page.evaluate(() => {
+        const target = document.getElementById("target")!;
+        target.style.width = "4px";
+        target.style.height = "4px";
+        target.style.overflow = "hidden";
+      });
+      const { fromX, fromY, toX, toY } = await dragCoordinates(page);
+
+      await page.dragAndDrop(
+        fromX,
+        fromY,
+        toX,
+        toY,
+        mode === "single step"
+          ? { steps: 1 }
+          : {
+              route: [
+                { x: fromX, y: fromY },
+                { x: toX, y: toY },
+              ],
+            },
+      );
+
+      await expect.poll(() => page.locator("#status").textContent()).toBe("Dropped");
+    },
+  );
+
   it("drag and drop with steps parameter", async () => {
     const page = await firstPage(stagehand);
     const { fromX, fromY, toX, toY } = await openSharedFixture(page);

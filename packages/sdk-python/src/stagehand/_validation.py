@@ -8,6 +8,8 @@ from pydantic import (
     AnyUrl,
     BaseModel,
     ConfigDict,
+    Field,
+    StrictStr,
     TypeAdapter,
     ValidationError,
     ValidatorFunctionWrapHandler,
@@ -26,6 +28,7 @@ def _validate_url(value: str) -> str:
 
 
 WireUrl = Annotated[str, AfterValidator(_validate_url)]
+DecisionDescription = Annotated[StrictStr, Field(min_length=1)] | None
 
 # RFC 9110 field names are tokens. Restrict values to ASCII so HTTP discovery
 # and WebSocket handshakes encode them identically; allow only internal whitespace.
@@ -99,6 +102,43 @@ class WireModel(BaseModel):
             value = getattr(self, name)
             if name not in self.model_fields_set and not field.is_required() and value is not None:
                 self.model_fields_set.add(name)
+
+
+class PromptLocatorQueryValidation(WireModel):
+    @field_validator("prefix", mode="before", check_fields=False)
+    @classmethod
+    def reject_null_prefix(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Prompt prefix must be omitted rather than null")
+        return value
+
+
+class DecisionOptionsValidation(WireModel):
+    @field_validator(
+        "description",
+        "remaining_timeout_ms",
+        "usage",
+        "diagnostics",
+        "input_tokens",
+        "output_tokens",
+        "total_tokens",
+        "reasoning_tokens",
+        "cached_input_tokens",
+        "metadata",
+        "operation",
+        "probabilities",
+        "confidence",
+        "limits",
+        "max_choices",
+        "max_questions",
+        mode="before",
+        check_fields=False,
+    )
+    @classmethod
+    def reject_null_options(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Decision options must be omitted rather than null")
+        return value
 
 
 class RoleSelectorQueryValidation(WireModel):

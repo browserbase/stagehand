@@ -18,6 +18,7 @@
     "@ai-sdk/groq": "catalog:",
     "@ai-sdk/openai": "catalog:",
     "@ai-sdk/provider": "catalog:",
+    "@ai-sdk/typesafe-ai": "catalog:",
     "@bufbuild/protobuf": "catalog:",
     "@opentelemetry/api": "catalog:",
     "@opentelemetry/core": "catalog:",

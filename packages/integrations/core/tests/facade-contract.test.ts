@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  browserSessionLostError,
   CodeModeRunInputSchema,
   DEFAULT_ARTIFACT_DIRECTORY,
   FACADE_AGENT_INSTRUCTIONS,
@@ -15,6 +16,8 @@ import {
   STALE_SNAPSHOT_ID_ERROR,
   explicitSnapshotActionsEnabled,
   facadeAgentInstructions,
+  screenshotArtifactWriteError,
+  staleSnapshotIdError,
 } from "../src/facade/contract.js";
 import { StagehandFacadeConfigError, stagehandFacadeConfigFromEnv } from "../src/facade/config.js";
 
@@ -213,6 +216,20 @@ describe("Stagehand facade contract", () => {
     );
     expect(STALE_SNAPSHOT_ID_ERROR).toBe(
       'Snapshot ID "${id}" is stale or not actionable; call snapshot again.',
+    );
+  });
+
+  it("inserts facade error values literally", () => {
+    const value = "$'$`$&$$";
+
+    expect(staleSnapshotIdError(value)).toBe(
+      `Snapshot ID "${value}" is stale or not actionable; call snapshot again.`,
+    );
+    expect(screenshotArtifactWriteError(value)).toBe(
+      `Screenshot artifact could not be written (${value}).`,
+    );
+    expect(browserSessionLostError(value)).toBe(
+      `Browser session lost (${value}). The task cannot continue; report your final result now.`,
     );
   });
 

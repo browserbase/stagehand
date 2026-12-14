@@ -28,6 +28,77 @@ const zeroWireUsage = {
 };
 
 describe("JSON-RPC wire casing", () => {
+  it("preserves map IDs while casing fields inside values in both directions", () => {
+    const options = {
+      preserveMapKeys: ["questions", "answers"],
+      opaqueKeys: ["criteria", "probabilities", "diagnostics"],
+    };
+    const ids = [
+      "firstName",
+      "first_name",
+      "Billing_Save",
+      "base_url",
+      "criteria",
+      "questions",
+      "toString",
+      "constructor",
+      "a.b",
+    ];
+    const api = {
+      questions: Object.fromEntries(
+        ids.map((id) => [
+          id,
+          {
+            nestedFields: { maxChoices: 2, baseURL: "https://example.com" },
+            criteria: Object.fromEntries(ids.map((id) => [id, null])),
+          },
+        ]),
+      ),
+      answers: Object.fromEntries(
+        ids.map((id) => [
+          id,
+          {
+            nestedFields: { remainingMs: 10 },
+            probabilities: Object.fromEntries(ids.map((id) => [id, 0.1])),
+          },
+        ]),
+      ),
+      diagnostics: { providerRequestID: "keep" },
+    };
+    const wire = {
+      questions: Object.fromEntries(
+        ids.map((id) => [
+          id,
+          {
+            nested_fields: { max_choices: 2, base_url: "https://example.com" },
+            criteria: Object.fromEntries(ids.map((id) => [id, null])),
+          },
+        ]),
+      ),
+      answers: Object.fromEntries(
+        ids.map((id) => [
+          id,
+          {
+            nested_fields: { remaining_ms: 10 },
+            probabilities: Object.fromEntries(ids.map((id) => [id, 0.1])),
+          },
+        ]),
+      ),
+      diagnostics: { providerRequestID: "keep" },
+    };
+    expect(encodeWireValue(api, options)).toEqual(wire);
+    expect(wireSchema(z.unknown(), options).parse(wire)).toEqual(api);
+    expect(api.questions.firstName!.nestedFields.maxChoices).toBe(2);
+  });
+
+  it("honors transformed default containers inside preserved maps", () => {
+    const options = { preserveMapKeys: ["questions"], transformKeys: ["data"] };
+    const api = { questions: { firstName: { data: { maxChoices: 2 } } } };
+    const wire = { questions: { firstName: { data: { max_choices: 2 } } } };
+    expect(encodeWireValue(api, options)).toEqual(wire);
+    expect(wireSchema(z.unknown(), options).parse(wire)).toEqual(api);
+  });
+
   it("uses snake_case method and notification names", () => {
     for (const name of [
       ...Object.values(StagehandMethods).map((method) => method.name),
@@ -167,6 +238,10 @@ describe("JSON-RPC wire casing", () => {
             type: "object",
             properties: { searchQuery: { type: "string" } },
           },
+          outputSchema: {
+            type: "object",
+            properties: { resultCount: { type: "number" } },
+          },
           frameId: "frame-1",
         },
       ],
@@ -179,6 +254,10 @@ describe("JSON-RPC wire casing", () => {
           input_schema: {
             type: "object",
             properties: { searchQuery: { type: "string" } },
+          },
+          output_schema: {
+            type: "object",
+            properties: { resultCount: { type: "number" } },
           },
           frame_id: "frame-1",
         },
