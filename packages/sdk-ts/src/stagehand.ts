@@ -454,7 +454,7 @@ function renderStagehandLog(
   if (format === "json") return JSON.stringify(log);
 
   const data = Object.keys(log.data).length === 0 ? "" : ` ${JSON.stringify(log.data)}`;
-  return `[stagehand] ${log.level.toUpperCase()} ${escapeControlChars(log.message)}${data}`;
+  return `[stagehand] ${log.level.toUpperCase()} ${escapeControlChars(log.message + data)}`;
 }
 
 function escapeControlChars(message: string): string {

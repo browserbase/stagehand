@@ -865,6 +865,49 @@ describe("Stagehand.create", () => {
     },
   );
 
+  it.each(["pretty", "json"] as const)(
+    "renders %s log data and preserves callback values",
+    async (format) => {
+      const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      const onLog = vi.fn();
+      const cdp = new FakeCDPClient();
+      const { localBrowser } = createBrowserFactoriesForTest({
+        connectCdp: async () => cdp as unknown as CDPClient,
+      });
+      const browser = await localBrowser.connect({ cdpUrl: cdp.webSocketDebuggerUrl });
+      const stagehand = await Stagehand.create({
+        browser,
+        logging: { level: "info", format, onLog },
+      });
+      const log = {
+        level: "info" as const,
+        message: "Page opened",
+        data: {
+          ["label\u2028"]: "First\u2028Second\u2029Last",
+          nested: {
+            notes: ['Café "quoted" \\ path 😀', "\n\r\t\b\f\u0000\u001b\u007f\u0085\u009b"],
+          },
+        },
+      };
+      const original = structuredClone(log);
+
+      await cdp.emit({ jsonrpc: "2.0", method: "stagehand.log", params: log });
+
+      if (format === "pretty") {
+        const data = String.raw`{"label\u2028":"First\u2028Second\u2029Last","nested":{"notes":["Café \"quoted\" \\ path 😀","\n\r\t\b\f\u0000\u001b\u007f\u0085\u009b"]}}`;
+        expect(stderr).toHaveBeenCalledExactlyOnceWith(`[stagehand] INFO Page opened ${data}\n`);
+      } else {
+        expect(stderr).toHaveBeenCalledExactlyOnceWith(`${JSON.stringify(original)}\n`);
+        expect(JSON.parse(String(stderr.mock.calls[0][0]))).toStrictEqual(original);
+      }
+      expect(onLog).toHaveBeenCalledExactlyOnceWith(original);
+      expect(log).toStrictEqual(original);
+
+      await stagehand.close();
+      await browser.close();
+    },
+  );
+
   it("writes JSON logs and invokes onLog with the structured event", async () => {
     const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     const onLog = vi.fn();
