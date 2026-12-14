@@ -520,7 +520,11 @@ export class Page {
           "Runtime.evaluate",
           { expression: "document.readyState", returnByValue: true },
         );
-        if (result.value === "complete") this.registry.onFrameLoading(childMainFrameId, false);
+        if (
+          result.value === "complete" &&
+          this.registry.getOwnerSessionId(childMainFrameId) === (childSession.id ?? "child")
+        )
+          this.registry.onFrameLoading(childMainFrameId, false);
       } catch {}
     })();
     void this.ensureWebMCPToolTracking(childSession, seedOwnership).catch(() => {});
