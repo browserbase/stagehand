@@ -5,7 +5,8 @@ import { readFrameScopeMembership } from "./scopeMembership.js";
 
 export type ApcScope =
   | { type: "document"; frameId: string }
-  | { type: "element" | "frame"; target: ElementChainTarget };
+  | { type: "element"; target: ElementChainTarget }
+  | { type: "frame"; target: ElementChainTarget; frameId: string };
 
 type ResolvedApcScope = { frameId: string; rootNodeId?: number };
 
@@ -14,10 +15,10 @@ export type ApcScopeMembership = {
   scopes: readonly { frameId: string; rootNodeId?: number; nodeIds: ReadonlySet<number> }[];
 };
 
-export async function resolveApcScopes(
+export function resolveApcScopes(
   scopes: readonly ApcScope[],
   frames: ApcFrameSnapshot,
-): Promise<ResolvedApcScope[]> {
+): ResolvedApcScope[] {
   const resolved: ResolvedApcScope[] = [];
   for (const scope of scopes) {
     if (scope.type === "document") {
@@ -38,10 +39,10 @@ export async function resolveApcScopes(
       resolved.push({ frameId, rootNodeId: backendNodeId });
       continue;
     }
-    const childFrameId = await frames.findChildFrame(frameId, backendNodeId);
-    if (!childFrameId) throw new Error("APC frame scope has no attached child document");
-    frames.getSession(childFrameId);
-    resolved.push({ frameId: childFrameId });
+    if (typeof scope.frameId !== "string" || frames.parentOf(scope.frameId) !== frameId)
+      throw new Error("APC frame scope has no attached child document");
+    frames.getSession(scope.frameId);
+    resolved.push({ frameId: scope.frameId });
   }
   return resolved;
 }

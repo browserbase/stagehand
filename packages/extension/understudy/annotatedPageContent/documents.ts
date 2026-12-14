@@ -1,5 +1,5 @@
+import type { Protocol } from "devtools-protocol";
 import type { CDPSessionLike } from "../cdp.js";
-import { findContentFrameId } from "../frameLocator.js";
 import type { Page } from "../page.js";
 import type { Progress } from "../progress.js";
 import type { PreparedApcDocument } from "./candidates.js";
@@ -60,17 +60,28 @@ export class ApcFrameSnapshot {
     for (const frameId of this.usedFrameIds) this.getSession(frameId);
   }
 
-  async findChildFrame(parentFrameId: string, iframeNodeId: number): Promise<string | undefined> {
+  parentOf(frameId: string): string | null {
+    return this.page.registry.getParent(frameId);
+  }
+
+  /** The iframe element that holds the frame, as a node ID in its parent's document. */
+  async findOwner(frameId: string, parentFrameId: string): Promise<number> {
     const session = this.getSession(parentFrameId);
-    const childFrameId = await findContentFrameId(
-      this.page,
-      { session, frameId: parentFrameId },
-      iframeNodeId,
-      this.progress,
-      0,
-    );
-    this.assertUnchanged();
-    return childFrameId;
+    try {
+      const owner = await this.progress.run("finding frame owner", () =>
+        session.send<Protocol.DOM.GetFrameOwnerResponse>("DOM.getFrameOwner", { frameId }),
+      );
+      this.assertUnchanged();
+      return owner.backendNodeId;
+    } catch (error) {
+      this.progress.throwIfStopped();
+      if (
+        error instanceof Error &&
+        /Frame with the given id (?:was|is) not found/.test(error.message)
+      )
+        throw new ApcFrameChangedError(frameId);
+      throw error;
+    }
   }
 }
 
@@ -78,8 +89,27 @@ export class ApcFrameSnapshot {
 export async function mapApcDocumentsToFrames(
   documents: readonly PreparedApcDocument[],
   frames: ApcFrameSnapshot,
+  scopedFrameIds: Iterable<string>,
   progress: Progress,
 ): Promise<ReadonlyMap<PreparedApcDocument, string>> {
+  // Only frames between the main frame & a scoped one can hold something the scope covers.
+  const framesByOwner = new Map<string, string>();
+  const seen = new Set<string>();
+  for (const scoped of scopedFrameIds) {
+    let frameId = scoped;
+    while (frameId !== frames.mainFrameId && !seen.has(frameId)) {
+      progress.throwIfStopped();
+      seen.add(frameId);
+      const parentFrameId = frames.parentOf(frameId);
+      if (!parentFrameId) throw new ApcFrameChangedError(frameId);
+      framesByOwner.set(
+        `${parentFrameId}:${await frames.findOwner(frameId, parentFrameId)}`,
+        frameId,
+      );
+      frameId = parentFrameId;
+    }
+  }
+
   const frameIdsByDocument = new Map<PreparedApcDocument, string>();
   for (const document of documents) {
     progress.throwIfStopped();
@@ -89,14 +119,8 @@ export async function mapApcDocumentsToFrames(
     }
     const parentFrameId = frameIdsByDocument.get(document.owner.document);
     const iframeNodeId = document.owner.source.contentAttributes?.commonAncestorDomNodeId;
-    if (
-      !parentFrameId ||
-      iframeNodeId === undefined ||
-      !Number.isSafeInteger(iframeNodeId) ||
-      iframeNodeId <= 0
-    )
-      continue;
-    const childFrameId = await frames.findChildFrame(parentFrameId, iframeNodeId);
+    if (!parentFrameId || iframeNodeId === undefined) continue;
+    const childFrameId = framesByOwner.get(`${parentFrameId}:${iframeNodeId}`);
     if (childFrameId && frames.hasFrame(childFrameId))
       frameIdsByDocument.set(document, childFrameId);
   }

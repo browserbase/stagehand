@@ -98,6 +98,7 @@ describe("scoped APC candidates", () => {
         frames: new Map(
           [...sessions.keys()].map((id) => [id, { lastSeen: { loaderId: `${id}-loader` } }]),
         ),
+        getParent: (id: string) => ({ child: "main", nested: "child" })[id] ?? null,
       },
       mainFrameId: () => "main",
       getSessionForFrame: (id: string) => sessions.get(id)!,
@@ -888,6 +889,7 @@ describe("scoped APC candidates", () => {
     const frameScope: ApcScope = {
       type: "frame",
       target: { session: main, frameId: "main", backendNodeId: 50 },
+      frameId: "child",
     };
     const result = await query([elementScope(main, 10), frameScope, documentScope()]);
     expect(
@@ -912,6 +914,64 @@ describe("scoped APC candidates", () => {
     expect([...(await query([documentScope("nested")])).targetsById.values()][0]!.session).toBe(
       nested,
     );
+  });
+
+  describe("frame owner lookups", () => {
+    const iframe = (nodeId: number, children: ReturnType<typeof control>[] = []) => ({
+      contentAttributes: { commonAncestorDomNodeId: nodeId, iframeData: {} },
+      childrenNodes: [control(1), ...children],
+    });
+    const lookups = () =>
+      send.mock.calls
+        .filter(([method]) => method === "DOM.getFrameOwner")
+        .map(([, params]) => params);
+
+    beforeEach(() => {
+      content.rootNode!.childrenNodes!.push(
+        iframe(50, [iframe(60)]),
+        ...Array.from({ length: 20 }, (_, index) => iframe(100 + index)),
+      );
+    });
+
+    it("makes none for a scope on the main document", async () => {
+      expect((await query([documentScope()])).candidates).toHaveLength(3);
+      expect(lookups()).toEqual([]);
+    });
+
+    it("makes one for a scope on an iframe, however many siblings it has", async () => {
+      const result = await query([documentScope("child")]);
+      expect([...result.targetsById.values()].map(({ frameId }) => frameId)).toEqual(["child"]);
+      expect(lookups()).toEqual([{ frameId: "child" }]);
+    });
+
+    it("makes one for each level of a nested iframe, & one for a frame two scopes share", async () => {
+      const result = await query([documentScope("nested"), documentScope("child")]);
+      expect([...result.targetsById.values()].map(({ frameId }) => frameId).sort()).toEqual([
+        "child",
+        "nested",
+      ]);
+      expect(lookups()).toEqual([{ frameId: "nested" }, { frameId: "child" }]);
+    });
+
+    it("reports a changed frame when a frame on the path is gone, & keeps other failures", async () => {
+      const original = send.getMockImplementation() as (
+        method: string,
+        params: Record<string, any>,
+      ) => Promise<unknown>;
+      send.mockImplementation(async (method: string, params: Record<string, any>) => {
+        if (method === "DOM.getFrameOwner")
+          throw new Error("-32000 Frame with the given id was not found.");
+        return original(method, params);
+      });
+      await expect(query([documentScope("child")])).rejects.toThrow("APC frame changed");
+
+      const closed = new Error("CDP connection closed");
+      send.mockImplementation(async (method: string, params: Record<string, any>) => {
+        if (method === "DOM.getFrameOwner") throw closed;
+        return original(method, params);
+      });
+      await expect(query([documentScope("child")])).rejects.toBe(closed);
+    });
   });
 
   it("leaves out a frame that appeared after the snapshot, along with its nested frames", async () => {
