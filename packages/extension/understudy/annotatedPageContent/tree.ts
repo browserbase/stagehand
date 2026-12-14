@@ -239,6 +239,7 @@ function selectNearestContext(
     }
   }
 
+  const triedGroups = new Set<number>();
   for (const target of targets) {
     progress.throwIfStopped();
     let group: number | undefined;
@@ -250,7 +251,8 @@ function selectNearestContext(
       if (subtreeSize[i]! > SMALL_GROUP_ENTRIES) break;
       group = i;
     }
-    if (group === undefined) continue;
+    if (group === undefined || triedGroups.has(group)) continue;
+    triedGroups.add(group);
     const members = subtree(group);
     if (used + missingCost(members) <= targetChars) for (const member of members) add(member);
   }

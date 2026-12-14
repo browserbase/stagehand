@@ -404,6 +404,13 @@ describe("scoped APC candidates", () => {
           ...Array.from({ length: 60 }, (_, index) =>
             row(words(`ORD-${index + 1}`), words(`Customer ${index + 1}`), order(index + 1)),
           ),
+          ...Array.from({ length: 40 }, (_, index) =>
+            row(
+              words(`OLD-${index + 1}`),
+              words(`Archived customer ${index + 1}`),
+              words("Closed"),
+            ),
+          ),
         ),
       );
       const whole = await query([documentScope()]);
@@ -413,6 +420,8 @@ describe("scoped APC candidates", () => {
       expect(ids(tree)).toEqual(ids(whole.tree));
       expect(tree).toContain('text: "Customer"');
       expect(tree.match(/table_row/gu)).toHaveLength(61);
+      expect(whole.tree).toContain("Archived customer 40");
+      expect(tree).not.toContain("Archived customer");
     });
 
     it("prints every target & what it cannot do without, even past the target size", async () => {

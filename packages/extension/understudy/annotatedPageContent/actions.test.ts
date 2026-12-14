@@ -45,6 +45,7 @@ describe("APC action facts", () => {
     expect(
       classifyActions({ ...control("FORM_CONTROL_TYPE_UNSPECIFIED"), interactionInfo }),
     ).toEqual(["click"]);
+    expect(classifyActions({ ...control(99), interactionInfo })).toEqual(["click"]);
   });
 
   it("does not turn specialized native controls into text fields", () => {

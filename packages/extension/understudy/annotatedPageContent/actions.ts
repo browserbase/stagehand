@@ -162,7 +162,7 @@ export function classifyActions(attributes?: ApcAttributes): ApcAction[] {
       : editable;
   const actions: ApcAction[] = [];
   // Chrome marks every form control clickable, even a display-only one such as <output>.
-  const typedControl = type !== undefined && type !== "FORM_CONTROL_TYPE_UNSPECIFIED";
+  const typedControl = typeof type === "string" && type !== "FORM_CONTROL_TYPE_UNSPECIFIED";
   if (
     pointer &&
     ((type !== undefined && nativeClickControls.has(type)) ||
