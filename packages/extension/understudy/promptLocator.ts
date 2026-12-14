@@ -48,7 +48,11 @@ export class PromptLocatorRefusedError extends Error {
 export class PromptLocatorTooLargeError extends Error {
   constructor(result: Extract<PromptTargetResult, { status: "too_large" }>) {
     super(
-      `The prompt's scope is too large for the decision model: ${result.candidates} elements support this action & need ${result.stateChars} characters of page context, over the limit of ${result.maxStateChars}. Narrow the scope with a locator before getByPrompt()`,
+      `The prompt's scope is too large for the decision model: ${result.candidates} elements support this action & ${
+        "requests" in result
+          ? `would take ${result.requests} decision requests, over the limit of ${result.maxRequests}`
+          : `need ${result.stateChars} characters of page context, over the limit of ${result.maxStateChars}`
+      }. Narrow the scope with a locator before getByPrompt()`,
     );
     this.name = "PromptLocatorTooLargeError";
   }

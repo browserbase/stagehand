@@ -400,10 +400,10 @@ describe("prompt target resolution", () => {
   });
 
   it("asks for a tree of the target size, & stops when what is left is still too large", async () => {
-    const limits = { targetStateChars: 50, maxStateChars: candidates.tree.length };
+    const limits = { targetStateChars: 50, maxStateChars: candidates.tree.length, maxChoices: 9 };
     resolver = new PromptTargetResolver(page, choose, undefined, limits);
     expect(await resolver.resolve(request, progress)).toMatchObject({ status: "selected" });
-    expect(query.mock.calls[0]![1]).toMatchObject({ targetStateChars: 50 });
+    expect(query.mock.calls[0]![1]).toMatchObject({ targetStateChars: 50, maxChoices: 9 });
 
     resolver = new PromptTargetResolver(page, choose, undefined, {
       ...limits,
@@ -422,6 +422,181 @@ describe("prompt target resolution", () => {
   it("sets no target size when it has no limits", async () => {
     await resolver.resolve(request, progress);
     expect(query.mock.calls[0]![1].targetStateChars).toBeUndefined();
+  });
+
+  describe("candidates divided across requests", () => {
+    type Input = Parameters<PromptDecision>[0];
+    const limits = { targetStateChars: 1000, maxStateChars: 5000, maxChoices: 2 };
+    const idsAsked = (input: Input) =>
+      input.questions.target?.type === "choice"
+        ? Object.keys(input.questions.target.criteria)
+        : [input.state[0]!.text.replace("tree:", "")];
+    /** Six candidates, 1 to 6, in the given groups. Each request's tree names its IDs. */
+    const divide = (...groups: string[][]) => {
+      const ids = groups.flat();
+      candidates = {
+        tree: "whole",
+        candidates: ids.map((id) => ({ id, description: "button" })),
+        targetsById: new Map(
+          ids.map((id) => [id, { frameId: "main", session: main, backendNodeId: Number(id) }]),
+        ),
+        split: { groups, treeFor: (asked) => `tree:${asked.join(",")}` },
+      };
+      resolver = new PromptTargetResolver(page, choose, undefined, limits);
+    };
+    const picks = (
+      choice: string,
+      match: number,
+      probabilities?: Record<string, number>,
+    ): Awaited<ReturnType<PromptDecision>> => ({
+      answers: {
+        target: { type: "choice", choice, ...(probabilities ? { probabilities } : {}) },
+        match: { type: "boolean", probability: match },
+      },
+    });
+
+    it("asks about each group with its own tree & choices, & uses the only one that matches", async () => {
+      divide(["1", "2"], ["3", "4"], ["5", "6"]);
+      choose.mockImplementation(async (input) => {
+        const ids = idsAsked(input);
+        return picks(ids[0]!, ids.includes("3") ? 0.9 : 0);
+      });
+      const result = await resolver.resolve(request, progress);
+      expect(result).toMatchObject({
+        status: "selected",
+        target: { backendNodeId: 3 },
+        decision: { answers: { target: { choice: "3" } } },
+      });
+      expect(choose.mock.calls.map(([input]) => [input.state[0]!.text, idsAsked(input)])).toEqual([
+        ["tree:1,2", ["1", "2"]],
+        ["tree:3,4", ["3", "4"]],
+        ["tree:5,6", ["5", "6"]],
+      ]);
+    });
+
+    it("runs a final round among the likeliest of each matching group, in page order", async () => {
+      divide(["1", "2"], ["3", "4"], ["5", "6"]);
+      choose.mockImplementation(async (input) => {
+        const ids = idsAsked(input);
+        if (ids.length === 3) return picks("6", 1);
+        if (ids.includes("1")) return picks("2", 0.8, { "1": 0.4, "2": 0.6 });
+        if (ids.includes("3")) return picks("3", 0);
+        return picks("6", 0.7, { "5": 0.1, "6": 0.9 });
+      });
+      limits.maxChoices = 3;
+      const result = await resolver.resolve(request, progress);
+      limits.maxChoices = 2;
+      expect(result).toMatchObject({ status: "selected", target: { backendNodeId: 6 } });
+      expect(choose).toHaveBeenCalledTimes(4);
+      const final = choose.mock.calls[3]![0];
+      // The three likeliest across both groups: 6 (0.9), 2 (0.6) & 1 (0.4).
+      expect(idsAsked(final)).toEqual(["1", "2", "6"]);
+      expect(final.state[0]!.text).toBe("tree:1,2,6");
+    });
+
+    it("advances only the choice of a group that gives no probabilities", async () => {
+      divide(["1", "2"], ["3", "4"]);
+      choose.mockImplementation(async (input) => {
+        const ids = idsAsked(input);
+        if (ids.includes("1") && ids.includes("4")) return picks("4", 1);
+        return picks(ids[1]!, 0.9);
+      });
+      expect(await resolver.resolve(request, progress)).toMatchObject({
+        status: "selected",
+        target: { backendNodeId: 4 },
+      });
+      expect(idsAsked(choose.mock.calls[2]![0])).toEqual(["2", "4"]);
+    });
+
+    it("reports no match with the highest match probability when no group matches", async () => {
+      divide(["1", "2"], ["3", "4"], ["5", "6"]);
+      choose.mockImplementation(async (input) => {
+        const ids = idsAsked(input);
+        return picks(ids[0]!, ids.includes("3") ? 0.07 : 0.01);
+      });
+      expect(await resolver.resolve(request, progress)).toMatchObject({
+        status: "no_match",
+        reason: "below_match_threshold",
+        matchProbability: 0.07,
+      });
+      expect(choose).toHaveBeenCalledTimes(3);
+    });
+
+    it("is refused only when no group matches & one refuses", async () => {
+      divide(["1", "2"], ["3", "4"]);
+      const refuses = { answers: { target: { type: "refusal" }, match: { type: "refusal" } } };
+      choose.mockImplementation(async (input) =>
+        idsAsked(input).includes("1") ? (refuses as never) : picks("3", 0),
+      );
+      expect(await resolver.resolve(request, progress)).toMatchObject({ status: "refused" });
+      choose.mockImplementation(async (input) =>
+        idsAsked(input).includes("1") ? (refuses as never) : picks("4", 0.9),
+      );
+      expect(await resolver.resolve(request, progress)).toMatchObject({
+        status: "selected",
+        target: { backendNodeId: 4 },
+      });
+    });
+
+    it("asks a group of one only whether it matches", async () => {
+      divide(["1", "2"], ["3"]);
+      choose.mockImplementation(async (input) =>
+        input.questions.target
+          ? picks("1", 0)
+          : { answers: { match: { type: "boolean", probability: 0.9 } } },
+      );
+      expect(await resolver.resolve(request, progress)).toMatchObject({
+        status: "selected",
+        target: { backendNodeId: 3 },
+      });
+      expect(Object.keys(choose.mock.calls[1]![0].questions)).toEqual(["match"]);
+    });
+
+    it("fails without asking when there are too many groups", async () => {
+      divide(
+        ...Array.from({ length: 9 }, (_, index) => [String(index * 2 + 1), String(index * 2 + 2)]),
+      );
+      expect(await resolver.resolve(request, progress)).toEqual({
+        status: "too_large",
+        candidates: 18,
+        requests: 9,
+        maxRequests: 8,
+      });
+      expect(choose).not.toHaveBeenCalled();
+    });
+
+    it("asks about at most four groups at once", async () => {
+      divide(
+        ...Array.from({ length: 8 }, (_, index) => [String(index * 2 + 1), String(index * 2 + 2)]),
+      );
+      let running = 0;
+      let most = 0;
+      choose.mockImplementation(async (input) => {
+        most = Math.max(most, ++running);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        running--;
+        return picks(idsAsked(input)[0]!, idsAsked(input).includes("15") ? 1 : 0);
+      });
+      expect(await resolver.resolve(request, progress)).toMatchObject({
+        status: "selected",
+        target: { backendNodeId: 15 },
+      });
+      expect(most).toBe(4);
+      expect(choose).toHaveBeenCalledTimes(8);
+    });
+
+    it("stops the other requests when one fails", async () => {
+      divide(["1", "2"], ["3", "4"], ["5", "6"]);
+      const signals: AbortSignal[] = [];
+      choose.mockImplementation(async (input, _progress, signal) => {
+        signals.push(signal!);
+        if (idsAsked(input).includes("1")) throw new Error("provider unavailable");
+        return new Promise(() => {});
+      });
+      await expect(resolver.resolve(request, progress)).rejects.toThrow("provider unavailable");
+      expect(signals).toHaveLength(3);
+      expect(signals.every((signal) => signal.aborted)).toBe(true);
+    });
   });
 
   it("treats zero as an ordinary candidate ID without adding a synthetic choice", async () => {
