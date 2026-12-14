@@ -11,6 +11,8 @@ type FrameInfo = {
   ownerSessionId?: SessionId;
 
   ownerBackendNodeId?: number;
+
+  loading?: boolean;
 };
 
 function shellFrame(id: FrameId): Protocol.Page.Frame {
@@ -84,6 +86,17 @@ export class FrameRegistry {
     const lastSeen = info.lastSeen ?? shellFrame(frameId);
     info.lastSeen = { ...lastSeen, url };
     this.setOwnerSessionIdInternal(frameId, sessionId);
+  }
+
+  onFrameLoading(frameId: FrameId, loading: boolean): void {
+    const info = this.frames.get(frameId);
+    if (info) info.loading = loading;
+  }
+
+  /** Whether the frame or a frame inside it has started a load that has not finished. */
+  isLoading(frameId: FrameId): boolean {
+    const info = this.frames.get(frameId);
+    return !!info && (!!info.loading || [...info.children].some((child) => this.isLoading(child)));
   }
 
   onFrameDetached(frameId: FrameId, reason: string = "remove"): void {

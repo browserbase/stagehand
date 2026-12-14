@@ -490,6 +490,12 @@ export class Page {
     childSession.on<Protocol.Page.FrameDetachedEvent>("Page.frameDetached", (evt) => {
       this.onFrameDetached(evt.frameId, evt.reason ?? "remove");
     });
+    childSession.on<Protocol.Page.FrameStartedLoadingEvent>("Page.frameStartedLoading", (evt) => {
+      this.registry.onFrameLoading(evt.frameId, true);
+    });
+    childSession.on<Protocol.Page.FrameStoppedLoadingEvent>("Page.frameStoppedLoading", (evt) => {
+      this.registry.onFrameLoading(evt.frameId, false);
+    });
 
     const seedOwnership = (async () => {
       try {
