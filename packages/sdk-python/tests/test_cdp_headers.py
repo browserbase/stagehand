@@ -216,8 +216,11 @@ async def test_websocket_without_headers_preserves_cross_host_redirects() -> Non
 async def test_websocket_connection_logging(
     caplog: pytest.LogCaptureFixture, rejected: bool
 ) -> None:
+    caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.WARNING, logger="websockets.server")
     caplog.set_level(logging.DEBUG, logger="websockets.client")
     caplog.set_level(logging.DEBUG, logger=cdp_client.__name__)
+    caplog.set_level(logging.DEBUG, logger=f"{cdp_client.__name__}.websocket")
     received: list[tuple[str, str | None]] = []
 
     async def echo(socket: ServerConnection) -> None:
@@ -246,6 +249,16 @@ async def test_websocket_connection_logging(
 
         assert received == [("/fixture?mode=fixture", "fixture")]
         assert not caplog.records
+
+        cdp_client._WEBSOCKET_LOGGER.debug("Fixture transport debug")
+        cdp_client._WEBSOCKET_LOGGER.info("Fixture transport info")
+        cdp_client._WEBSOCKET_LOGGER.warning("Fixture transport warning")
+        cdp_client._WEBSOCKET_LOGGER.error("Fixture transport error")
+        assert [record.getMessage() for record in caplog.records] == [
+            "Fixture transport warning",
+            "Fixture transport error",
+        ]
+        caplog.clear()
 
         logging.getLogger(cdp_client.__name__).debug("Fixture SDK diagnostic")
         assert [record.getMessage() for record in caplog.records] == ["Fixture SDK diagnostic"]

@@ -24,9 +24,9 @@ from stagehand._generated.protocol_version import (
 )
 
 _LOGGER = logging.getLogger(__name__)
-# Keep transport logging independent of application logger configuration.
-_WEBSOCKET_LOGGER = logging.Logger(f"{__name__}.websocket")
-_WEBSOCKET_LOGGER.disabled = True
+# Keep transport verbosity independent of application logger configuration.
+_WEBSOCKET_LOGGER = logging.Logger(f"{__name__}.websocket", level=logging.WARNING)
+_WEBSOCKET_LOGGER.parent = _LOGGER
 
 STAGEHAND_SEND_TO_HOST_BINDING = "__stagehandSendToHost"
 _RUNTIME_NAME = "stagehand"
