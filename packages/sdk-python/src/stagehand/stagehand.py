@@ -673,11 +673,14 @@ def _render_stagehand_log(notification: StagehandLog, format_: str) -> str:
     if format_ == "json":
         return json.dumps(record, separators=(",", ":"))
 
-    # Keep plain-text messages on one line while preserving readable characters.
-    message = re.sub(
-        r"[\x00-\x1f\x7f-\x9f\u2028\u2029]",
-        lambda match: json.dumps(match.group())[1:-1],
-        notification.message,
-    )
+    message = _escape_control_chars(notification.message)
     suffix = "" if not data else f" {json.dumps(data, separators=(',', ':'))}"
     return f"[stagehand] {notification.level.value.upper()} {message}{suffix}"
+
+
+def _escape_control_chars(message: str) -> str:
+    return re.sub(
+        r"[\x00-\x1f\x7f-\x9f\u2028\u2029]",
+        lambda match: json.dumps(match.group(), ensure_ascii=True)[1:-1],
+        message,
+    )
