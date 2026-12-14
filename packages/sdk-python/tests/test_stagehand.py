@@ -5,7 +5,7 @@ import importlib
 import inspect
 import json
 from collections.abc import Awaitable, Callable
-from typing import Any, TypeVar, assert_type, cast, overload
+from typing import Any, Literal, TypeVar, assert_type, cast, overload
 
 import pytest
 from pydantic import BaseModel, RootModel, StrictInt, ValidationError
@@ -879,6 +879,7 @@ async def test_close_failure_retains_browser_claim(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("format_", ["pretty", "json"])
 @pytest.mark.parametrize(
     ("message", "rendered"),
     [
@@ -909,6 +910,7 @@ async def test_close_failure_retains_browser_claim(
 async def test_stagehand_prints_logs_and_calls_structured_callback(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    format_: Literal["pretty", "json"],
     message: str,
     rendered: str,
 ) -> None:
@@ -922,7 +924,7 @@ async def test_stagehand_prints_logs_and_calls_structured_callback(
 
     await Stagehand.create(
         browser=browser,
-        logging={"level": "info", "format": "pretty", "on_log": on_log},
+        logging={"level": "info", "format": format_, "on_log": on_log},
     )
     _, listener = recording.notifications["stagehand.log"]
     notification_listener = cast(Callable[[StagehandLog], Awaitable[None]], listener)
@@ -941,46 +943,14 @@ async def test_stagehand_prints_logs_and_calls_structured_callback(
     await notification_listener(info)
 
     output = capsys.readouterr().err
-    assert output == f'[stagehand] INFO {rendered} {{"pageId":"page-1"}}\n'
-    assert len(output.splitlines()) == 1
-    assert received == [info]
-    assert received[0].message == message
-
-
-@pytest.mark.asyncio
-async def test_stagehand_prints_json_logs_and_calls_structured_callback(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    recording = _recording()
-    _install_rpc_client(monkeypatch, recording)
-    browser, _ = _browser_handle()
-    received: list[StagehandLog] = []
-
-    async def on_log(log: StagehandLog) -> None:
-        received.append(log)
-
-    await Stagehand.create(
-        browser=browser,
-        logging={"level": "info", "format": "json", "on_log": on_log},
-    )
-    _, listener = recording.notifications["stagehand.log"]
-    notification_listener = cast(Callable[[StagehandLog], Awaitable[None]], listener)
-    message = 'Café "quoted" \\ path 😀\n\r\t\b\f\x00\x1b\x7f\x85\x9b\u2028\u2029'
-    info = StagehandLog.model_validate({
-        "level": "info",
-        "message": message,
-        "data": {"pageId": "page-1"},
-    })
-
-    await notification_listener(info)
-
-    output = capsys.readouterr().err
-    assert json.loads(output) == {
-        "level": "info",
-        "message": message,
-        "data": {"pageId": "page-1"},
-    }
+    if format_ == "pretty":
+        assert output == f'[stagehand] INFO {rendered} {{"pageId":"page-1"}}\n'
+    else:
+        assert json.loads(output) == {
+            "level": "info",
+            "message": message,
+            "data": {"pageId": "page-1"},
+        }
     assert len(output.splitlines()) == 1
     assert received == [info]
     assert received[0].message == message
