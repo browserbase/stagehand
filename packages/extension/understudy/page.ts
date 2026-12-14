@@ -515,6 +515,12 @@ export class Page {
           this.reconcilePendingWebMCPTools();
           onFrameTreeSeeded?.();
         }
+        // A frame that finished loading before Page.enable never reports that it stopped.
+        const { result } = await childSession.send<Protocol.Runtime.EvaluateResponse>(
+          "Runtime.evaluate",
+          { expression: "document.readyState", returnByValue: true },
+        );
+        if (result.value === "complete") this.registry.onFrameLoading(childMainFrameId, false);
       } catch {}
     })();
     void this.ensureWebMCPToolTracking(childSession, seedOwnership).catch(() => {});
