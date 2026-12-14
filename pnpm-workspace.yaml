@@ -8,6 +8,9 @@ packages:
 # Only explicit workspace: dependencies should resolve to local packages.
 linkWorkspacePackages: false
 
+# pnpm's native publish leaves the registry `readme` field empty unless this is set.
+embedReadme: true
+
 catalogMode: prefer
 
 catalog:
