@@ -218,10 +218,11 @@ describe("typed page events", () => {
 });
 
 const request = {
+  requestId: "request-1",
   url: "https://example.test/api",
   method: "POST",
   headers: { "x-trace-id": "abc", customHeader: "preserved" },
-  postData: '{"queryText":"x"}',
+  hasPostData: true,
   resourceType: "fetch",
   isNavigationRequest: false,
   frameId: "frame-1",
@@ -255,7 +256,7 @@ it("roundtrips response notifications without rewriting HTTP header names", () =
   ).toThrow();
 });
 
-it("roundtrips request notifications without rewriting header names or post data", () => {
+it("roundtrips request notifications without rewriting header names", () => {
   const event = {
     event: "request" as const,
     subscriptionId: "s",
@@ -271,7 +272,8 @@ it("roundtrips request notifications without rewriting header names or post data
   const wire = encodeWireValue(event, StagehandNotifications.pageEvent.paramsWire);
   expect(wire).toMatchObject({
     request: {
-      post_data: request.postData,
+      request_id: "request-1",
+      has_post_data: true,
       resource_type: "fetch",
       is_navigation_request: false,
       frame_id: "frame-1",

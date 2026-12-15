@@ -1,34 +1,57 @@
 from __future__ import annotations
 
+import asyncio
+import base64
+from typing import cast
+
 import pytest
 
 from stagehand import Request
-from stagehand._generated.models import RequestDescriptor
+from stagehand._generated.models import RequestDescriptor, RequestIdParams
+from stagehand.rpc_client import RPCClient
+
+from ._support import RecordingRPCClient
 
 
 def descriptor(
-    post_data: str | None = "a=1&b=two+words&empty=",
+    *,
+    has_post_data: bool = True,
     content_type: str = "application/x-www-form-urlencoded",
 ) -> RequestDescriptor:
     return RequestDescriptor(
+        request_id="request-1",
         url="https://example.test/final",
         method="POST",
         headers={"content-type": content_type},
-        post_data=post_data,
+        has_post_data=has_post_data,
         resource_type="fetch",
         is_navigation_request=False,
         frame_id="frame-1",
     )
 
 
+def request_with_body(
+    body: bytes | None, *, content_type: str = "application/x-www-form-urlencoded"
+) -> tuple[Request, RecordingRPCClient]:
+    recording = RecordingRPCClient({
+        "request.post_data": {
+            "post_data": base64.b64encode(body).decode("ascii") if body is not None else None
+        }
+    })
+    request = Request(
+        cast(RPCClient, recording),
+        descriptor(has_post_data=body is not None, content_type=content_type),
+    )
+    return request, recording
+
+
 def test_request_exposes_metadata_with_defensive_copies() -> None:
     source = descriptor()
-    request = Request(source)
+    request = Request(cast(RPCClient, RecordingRPCClient()), source)
     source.method = "PUT"
 
     assert request.url == "https://example.test/final"
     assert request.method == "POST"
-    assert request.post_data == "a=1&b=two+words&empty="
     assert request.resource_type == "fetch"
     assert request.is_navigation_request is False
     assert request.frame_id == "frame-1"
@@ -38,23 +61,74 @@ def test_request_exposes_metadata_with_defensive_copies() -> None:
 
 
 def test_request_frame_id_can_be_missing() -> None:
-    assert Request(descriptor().model_copy(update={"frame_id": None})).frame_id is None
-
-
-def test_request_post_data_json_parses_forms_json_and_missing_bodies() -> None:
-    assert Request(descriptor()).post_data_json == {"a": "1", "b": "two words", "empty": ""}
-    assert Request(descriptor(None)).post_data_json is None
-    assert Request(descriptor("[1, 2]", "application/json")).post_data_json == [1, 2]
-    with pytest.raises(ValueError):
-        _ = Request(descriptor("not json", "application/json")).post_data_json
-
-
-def test_request_post_data_json_matches_the_media_type_case_insensitively() -> None:
-    mixed_case = descriptor("a=1", " Application/X-WWW-Form-Urlencoded ; charset=UTF-8")
-    assert Request(mixed_case).post_data_json == {"a": "1"}
-    with pytest.raises(ValueError):
-        _ = Request(descriptor("a=1", "application/x-www-form-urlencoded-lookalike")).post_data_json
-    mixed_case_header = descriptor("a=1").model_copy(
-        update={"headers": {"Content-Type": "application/x-www-form-urlencoded"}}
+    request = Request(
+        cast(RPCClient, RecordingRPCClient()),
+        descriptor().model_copy(update={"frame_id": None}),
     )
-    assert Request(mixed_case_header).post_data_json == {"a": "1"}
+    assert request.frame_id is None
+
+
+@pytest.mark.asyncio
+async def test_request_reads_its_body_lazily_once() -> None:
+    request, recording = request_with_body(b"\x00\xff")
+    assert recording.calls == []
+
+    first, second = await asyncio.gather(request.post_data_buffer(), request.post_data_buffer())
+    assert first == b"\x00\xff"
+    assert second == first
+    assert [(method, params) for method, params, _ in recording.calls] == [
+        ("request.post_data", RequestIdParams(request_id="request-1"))
+    ]
+
+
+@pytest.mark.asyncio
+async def test_request_without_a_body_skips_the_rpc() -> None:
+    request, recording = request_with_body(None)
+    assert await request.post_data_buffer() is None
+    assert await request.post_data() is None
+    assert await request.post_data_json() is None
+    assert recording.calls == []
+
+
+@pytest.mark.asyncio
+async def test_request_post_data_json_parses_forms_and_json() -> None:
+    form, _ = request_with_body(b"a=1&b=two+words&empty=")
+    assert await form.post_data() == "a=1&b=two+words&empty="
+    assert await form.post_data_json() == {"a": "1", "b": "two words", "empty": ""}
+    json_body, _ = request_with_body(b"[1, 2]", content_type="application/json")
+    assert await json_body.post_data_json() == [1, 2]
+    invalid, _ = request_with_body(b"not json", content_type="application/json")
+    with pytest.raises(ValueError):
+        await invalid.post_data_json()
+
+
+@pytest.mark.asyncio
+async def test_request_post_data_json_matches_the_media_type_case_insensitively() -> None:
+    mixed_case, _ = request_with_body(
+        b"a=1", content_type=" Application/X-WWW-Form-Urlencoded ; charset=UTF-8"
+    )
+    assert await mixed_case.post_data_json() == {"a": "1"}
+    lookalike, _ = request_with_body(
+        b"a=1", content_type="application/x-www-form-urlencoded-lookalike"
+    )
+    with pytest.raises(ValueError):
+        await lookalike.post_data_json()
+    recording = RecordingRPCClient({"request.post_data": {"post_data": "YT0x"}})
+    mixed_case_header = Request(
+        cast(RPCClient, recording),
+        descriptor().model_copy(
+            update={"headers": {"Content-Type": "application/x-www-form-urlencoded"}}
+        ),
+    )
+    assert await mixed_case_header.post_data_json() == {"a": "1"}
+
+
+@pytest.mark.asyncio
+async def test_request_rejects_invalid_base64_and_retries_after_failures() -> None:
+    recording = RecordingRPCClient({"request.post_data": {"post_data": "not base64!"}})
+    request = Request(cast(RPCClient, recording), descriptor())
+    with pytest.raises(ValueError, match="invalid base64"):
+        await request.post_data_buffer()
+    recording.responses["request.post_data"] = {"post_data": "YT0x"}
+    assert await request.post_data_buffer() == b"a=1"
+    assert len(recording.calls) == 2

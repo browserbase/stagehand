@@ -50,9 +50,12 @@ describe("dedicated request callbacks", () => {
         'fetch("/api", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query: "x" }) }).then(r => r.text())',
       );
       await page.evaluate('fetch("/start").then(r => r.text())');
+      await page.evaluate(
+        'fetch("/api", { method: "PUT", body: new Uint8Array(200000).fill(0x61) }).then(r => r.text())',
+      );
       await expect
         .poll(() => responses.filter((response) => response.url().endsWith("/api")).length)
-        .toBe(2);
+        .toBe(3);
 
       const document = requests.find((request) => request.isNavigationRequest());
       expect(document?.url()).toBe(`${origin}/#top`);
@@ -63,7 +66,13 @@ describe("dedicated request callbacks", () => {
       expect(posts).toHaveLength(1);
       expect(posts[0]!.resourceType()).toBe("fetch");
       expect(posts[0]!.headers()["content-type"]).toBe("application/json");
-      expect(posts[0]!.postDataJSON()).toEqual({ query: "x" });
+      await expect(posts[0]!.postDataJSON()).resolves.toEqual({ query: "x" });
+
+      const puts = requests.filter((request) => request.method() === "PUT");
+      expect(puts).toHaveLength(1);
+      const largeBody = await puts[0]!.postDataBuffer();
+      expect(largeBody?.length).toBe(200000);
+      expect(largeBody?.every((byte) => byte === 0x61)).toBe(true);
       expect(posts[0]!.frameId()).toBeTruthy();
 
       const redirectHops = requests.filter(
@@ -79,7 +88,7 @@ describe("dedicated request callbacks", () => {
       await page.evaluate('fetch("/api", { method: "POST" }).then(r => r.text())');
       await expect
         .poll(() => responses.filter((response) => response.url().endsWith("/api")).length)
-        .toBe(3);
+        .toBe(4);
       expect(requests).toHaveLength(count);
     } finally {
       await subscription.unsubscribe();

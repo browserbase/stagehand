@@ -440,7 +440,7 @@ class Page:
 
         def deliver(notification: PageEventNotification) -> object | Awaitable[object]:
             if isinstance(notification.root, PageRequestNotification):
-                return listener(Request(notification.root.request))
+                return listener(Request(self._rpc_client, notification.root.request))
             return None
 
         return await self._subscribe("request", "page.event", PageEventNotification, deliver)

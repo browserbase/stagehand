@@ -2910,16 +2910,34 @@ class RequestDescriptor(WireModel):
         extra="forbid",
         validate_by_name=True,
     )
+    request_id: Annotated[StrictStr, Field(min_length=1)]
     url: StrictStr
     method: StrictStr
     headers: dict[StrictStr, StrictStr]
     """Request headers known when the request was issued, with lowercase names. Security-related headers such as cookie may be absent."""
-    post_data: Optional[StrictStr]
-    """Request body decoded as UTF-8 text, or null when Chrome did not include one"""
+    has_post_data: StrictBool
+    """Whether the request has a body; the body itself is read lazily through the handle"""
     resource_type: StrictStr
     """Lowercase resource type, such as document, stylesheet, image, script, xhr, fetch, websocket, or other"""
     is_navigation_request: StrictBool
     frame_id: Optional[FrameId]
+
+
+class RequestIdParams(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    request_id: Annotated[StrictStr, Field(min_length=1)]
+
+
+class RequestPostDataResult(WireModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    post_data: Optional[StrictStr]
+    """Request body encoded as base64, or null when the request has no body"""
 
 
 class ResponseAllHeadersResult(WireModel):

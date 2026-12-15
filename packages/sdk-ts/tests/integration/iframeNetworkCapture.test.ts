@@ -7,7 +7,7 @@ import type { NetworkRequestInfo } from "../../../extension/types/private/networ
 import { browserWebSocketFactory } from "../../../extension/understudy/browserWebSocketTransport.js";
 import type { CdpWebSocketFactory } from "../../../extension/understudy/cdp.js";
 import { BrowserContext } from "../../../extension/understudy/context.js";
-import type { PageRequestEvent } from "../../../extension/understudy/page.js";
+import type { Request } from "../../../extension/understudy/request.js";
 import type { Response } from "../../../extension/understudy/response.js";
 import { launchLocalBrowser } from "../../src/browser/localBrowser.js";
 import { startFixtureServer, type FixtureServer } from "./_support.js";
@@ -160,12 +160,12 @@ describe("iframe network capture in Chrome", () => {
         onRequestFinished: (info) => record("finish", info),
         onRequestFailed: (info) => record("fail", info),
       });
-      const apiRequests: PageRequestEvent[] = [];
-      const documentRequests: PageRequestEvent[] = [];
-      await page.subscribeRequest((event) => {
-        const { pathname } = new URL(event.request.url);
-        if (pathname.startsWith("/api/")) apiRequests.push(event);
-        else if (pathname === "/child") documentRequests.push(event);
+      const apiRequests: Request[] = [];
+      const documentRequests: Request[] = [];
+      await page.subscribeRequest((request) => {
+        const { pathname } = new URL(request.url());
+        if (pathname.startsWith("/api/")) apiRequests.push(request);
+        else if (pathname === "/child") documentRequests.push(request);
       });
       const documentResponses: Response[] = [];
       await page.subscribeResponse((response) => {
@@ -198,16 +198,16 @@ describe("iframe network capture in Chrome", () => {
       expect(events[1]!.info.requestKey).toBe(immediate.requestKey);
       expect(immediate.url).toBe(new URL("/api/immediate", resourceUrl).href);
       expect(immediate.sessionId === page.mainSession.id).toBe(!crossProcess);
-      expect(apiRequests.map((event) => event.request.url)).toEqual([immediate.url]);
-      expect(apiRequests[0]!.sessionId).toBe(immediate.sessionId);
-      expect(apiRequests[0]!.request).toMatchObject({
+      expect(apiRequests.map((request) => request.url())).toEqual([immediate.url]);
+      expect(apiRequests[0]!.session.id).toBe(immediate.sessionId);
+      expect(apiRequests[0]!.metadata()).toMatchObject({
         method: "GET",
         resourceType: "fetch",
         isNavigationRequest: false,
       });
-      expect(apiRequests[0]!.request.frameId).toBeTruthy();
+      expect(apiRequests[0]!.frameId).toBeTruthy();
       expect(documentRequests).toHaveLength(1);
-      expect(documentRequests[0]!.request).toMatchObject({
+      expect(documentRequests[0]!.metadata()).toMatchObject({
         url: resourceUrl.href,
         resourceType: "document",
         isNavigationRequest: true,
@@ -233,11 +233,11 @@ describe("iframe network capture in Chrome", () => {
       expect(events[2]!.info.url).toBe(new URL("/api/later", resourceUrl).href);
       expect(events[2]!.info.sessionId).toBe(immediate.sessionId);
       expect(events[3]!.info.requestKey).toBe(events[2]!.info.requestKey);
-      expect(apiRequests.map((event) => event.request.url)).toEqual([
+      expect(apiRequests.map((request) => request.url())).toEqual([
         immediate.url,
         events[2]!.info.url,
       ]);
-      expect(apiRequests[1]!.request.frameId).toBe(apiRequests[0]!.request.frameId);
+      expect(apiRequests[1]!.frameId).toBe(apiRequests[0]!.frameId);
       expect(documentRequests).toHaveLength(1);
       expect(page.networkManager.requests.has(immediate.requestKey)).toBe(false);
       expect(page.networkManager.requests.has(events[2]!.info.requestKey)).toBe(false);

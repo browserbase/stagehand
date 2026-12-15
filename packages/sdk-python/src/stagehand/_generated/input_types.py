@@ -1160,10 +1160,11 @@ class BrowserbaseSessionCreateParams(TypedDict):
 
 
 class RequestDescriptor(TypedDict):
+    request_id: str
     url: str
     method: str
     headers: dict[str, str]
-    post_data: str | None
+    has_post_data: bool
     resource_type: str
     is_navigation_request: bool
     frame_id: str | None
@@ -1176,6 +1177,14 @@ class PageRequestNotification(TypedDict):
     target_id: str
     event: Literal["request"]
     request: RequestDescriptor
+
+
+class RequestIdParams(TypedDict):
+    request_id: str
+
+
+class RequestPostDataResult(TypedDict):
+    post_data: str | None
 
 
 class ResponseAllHeadersResult(TypedDict):

@@ -1727,6 +1727,20 @@ export const RequestDescriptorSchema = z
   })
   .meta({ id: "RequestDescriptor" });
 
+export const RequestIdParamsSchema = z
+  .strictObject({
+    requestId: z.string().min(1),
+  })
+  .meta({ id: "RequestIdParams" });
+
+export const RequestPostDataResultSchema = z
+  .strictObject({
+    postData: z.string().nullable().meta({
+      description: "Request body encoded as base64, or null when the request has no body",
+    }),
+  })
+  .meta({ id: "RequestPostDataResult" });
+
 export const NavigationResponseDescriptorSchema = z
   .strictObject({
     responseId: z.string().min(1),

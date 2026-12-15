@@ -42,6 +42,7 @@ from stagehand._generated.models import (
     PageWebMCPInvokeToolParams,
     PageWebMCPToolsParams,
     PageWebMCPToolsResult,
+    RequestIdParams,
     SnapshotResult,
     WebMCPInvocationDescriptor,
     WebMCPResultOptions,
@@ -1075,7 +1076,11 @@ async def test_on_response_delivers_response_objects_and_filters_subscription_id
 
 @pytest.mark.asyncio
 async def test_on_request_delivers_request_objects_and_filters_subscription_ids() -> None:
-    recording = RecordingRPCClient({"page.on": {"ok": True}, "page.off": {"ok": True}})
+    recording = RecordingRPCClient({
+        "page.on": {"ok": True},
+        "page.off": {"ok": True},
+        "request.post_data": {"post_data": "eyJxdWVyeSI6IngifQ=="},
+    })
     page = Page(cast(RPCClient, recording), PageRef(page_id="page-1"))
     received: list[Request] = []
     subscription = await page.on_request(received.append)
@@ -1091,10 +1096,11 @@ async def test_on_request_delivers_request_objects_and_filters_subscription_ids(
         "session_id": "child",
         "target_id": "child",
         "request": {
+            "request_id": "request-1",
             "url": "https://example.test/api",
             "method": "POST",
             "headers": {"content-type": "application/json"},
-            "post_data": '{"query":"x"}',
+            "has_post_data": True,
             "resource_type": "fetch",
             "is_navigation_request": False,
             "frame_id": "child-frame",
@@ -1108,10 +1114,15 @@ async def test_on_request_delivers_request_objects_and_filters_subscription_ids(
     assert isinstance(request, Request)
     assert request.url == "https://example.test/api"
     assert request.method == "POST"
-    assert request.post_data_json == {"query": "x"}
     assert request.resource_type == "fetch"
     assert request.is_navigation_request is False
     assert request.frame_id == "child-frame"
     assert len(recording.calls) == 1
+    assert await request.post_data_json() == {"query": "x"}
+    method, post_data_params, _ = recording.calls[1]
+    assert (method, post_data_params) == (
+        "request.post_data",
+        RequestIdParams(request_id="request-1"),
+    )
     await subscription.unsubscribe()
     assert "page.event" not in recording.notifications
