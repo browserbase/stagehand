@@ -1,6 +1,6 @@
-# Stagehand browser tools in Cursor
+# Stagehand browser tools in Grok Build
 
-The `stagehand` MCP server exposes the `run`, `snapshot`, and `screenshot` tools. Cursor surfaces
+The `stagehand` MCP server exposes the `run`, `snapshot`, and `screenshot` tools. Grok Build surfaces
 MCP tools by server and tool name; use the tools belonging to the `stagehand` server.
 
 There is no separate navigate or start tool. Open URLs with `run`, for example

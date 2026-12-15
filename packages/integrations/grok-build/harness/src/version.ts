@@ -10,7 +10,8 @@ function installedSdkVersion(): string {
       if (pkg.name === "@cursor/sdk" && typeof pkg.version === "string") return pkg.version;
     } catch {}
     const parent = dirname(directory);
-    if (parent === directory) throw new Error("Cannot determine the installed Cursor SDK version.");
+    if (parent === directory)
+      throw new Error("Cannot determine the installed Grok Build SDK version.");
     directory = parent;
   }
 }

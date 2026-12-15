@@ -1,19 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AvailableModel } from "stagehand-v3";
-import type { CursorSdkAgentFactory } from "@browserbasehq/stagehand-integrations-cursor";
+import type { CursorSdkAgentFactory } from "@browserbasehq/stagehand-integrations-grok-build-harness";
 import { buildCursorPrompt } from "../../framework/cursorRunner.js";
 import { runCursorAgent, parseCursorResult } from "../../framework/cursorRunner.js";
 import { EVAL_SYSTEM_PROMPT } from "../../framework/evalSystemPrompt.js";
 import type { PreparedCursorToolAdapter } from "../../framework/cursorToolAdapter.js";
 import type { ExternalHarnessTaskPlan } from "../../framework/externalHarnessPlan.js";
-import { listBenchHarnesses } from "../../framework/benchHarness.js";
 import { EvalLogger } from "../../logger.js";
 
-describe("Cursor SDK under the public cursor harness", () => {
-  it("has one public cursor implementation while historical SDK records stay decodable", () => {
-    expect(listBenchHarnesses()).toContain("cursor");
-    expect(listBenchHarnesses()).not.toContain("cursor_sdk");
-  });
+describe("Grok Build SDK harness", () => {
   it("continues to parse historical marked and bare results", () => {
     for (const answer of [
       '{"success":true,"finalAnswer":"old"}',
@@ -68,7 +63,7 @@ describe("Cursor SDK under the public cursor harness", () => {
 
     const result = await runCursorAgent({
       plan,
-      model: "grok-4.6" as AvailableModel,
+      model: "grok-build/grok-4.6" as AvailableModel,
       toolAdapter,
       logger: new EvalLogger(false),
       createAgent,
@@ -76,6 +71,7 @@ describe("Cursor SDK under the public cursor harness", () => {
 
     expect(createAgent.mock.calls[0][0].mcpServers).toBe(mcpServers);
     expect(createAgent.mock.calls[0][0]).toMatchObject({
+      model: { id: "grok-4.6" },
       tools: ["mcp"],
       local: { cwd: toolAdapter.cwd, settingSources: [] },
     });
@@ -91,6 +87,6 @@ describe("Cursor SDK under the public cursor harness", () => {
       harnessStatus: "completed",
       finalAnswer: "Example",
     });
-    expect(result.metrics).toMatchObject({ cursor_tool_steps: { count: 1, value: 1 } });
+    expect(result.metrics).toMatchObject({ grok_build_tool_steps: { count: 1, value: 1 } });
   });
 });

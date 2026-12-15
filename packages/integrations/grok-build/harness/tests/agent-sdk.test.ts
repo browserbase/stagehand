@@ -12,7 +12,7 @@ import { extractCursorToolCall } from "../src/events.js";
 const mount = { stagehand: { command: "node", args: ["shared-relay.js"], env: { PORT: "1234" } } };
 const base: Omit<CursorSdkSessionInput, "createAgent"> = {
   prompt: "exact task prompt",
-  model: "cursor/grok-4.6",
+  model: "grok-build/grok-4.7",
   cwd: "/tmp/cursor-sdk-boundary-test",
   mcpServers: mount,
   logger: { log: () => {}, warn: () => {}, error: () => {} },
@@ -53,14 +53,14 @@ function fixture(events: unknown[] = []) {
   return { run, agent, createAgent };
 }
 
-describe("Cursor SDK shared-mount boundary", () => {
+describe("Grok Build SDK shared-mount boundary", () => {
   it("reports a missing API key before calling the SDK", async () => {
     vi.stubEnv("CURSOR_API_KEY", "");
     const create = vi.spyOn(Agent, "create").mockRejectedValue(new Error("Unexpected SDK call"));
     const result = await runCursorSdkAgentSession(base);
     expect(result).toMatchObject({
       status: "sdk_error",
-      stopReason: "CURSOR_API_KEY is required for the Cursor SDK harness.",
+      stopReason: "CURSOR_API_KEY is required for the Grok Build SDK harness.",
       events: [],
     });
     expect(create).not.toHaveBeenCalled();
@@ -379,7 +379,7 @@ describe("Cursor SDK shared-mount boundary", () => {
     const result = await promise;
     expect(result).toMatchObject({
       status: "sdk_error",
-      stopReason: "Cursor SDK terminal wait timed out after 30000ms",
+      stopReason: "Grok Build SDK terminal wait timed out after 30000ms",
     });
     expect(f.run.cancel).toHaveBeenCalledOnce();
     expect(f.agent.close).toHaveBeenCalledOnce();
@@ -387,7 +387,7 @@ describe("Cursor SDK shared-mount boundary", () => {
   });
 });
 
-describe("Cursor SDK log and usage provenance", () => {
+describe("Grok Build SDK log and usage provenance", () => {
   it("logs complete SDK results at debug and failures visibly without stream fragments", async () => {
     const f = fixture([
       { type: "thinking", text: "fragment" },
@@ -403,6 +403,7 @@ describe("Cursor SDK log and usage provenance", () => {
     });
     expect(result.events).toHaveLength(4);
     expect(log.mock.calls.map(([entry]) => entry.level)).toEqual([2, 1]);
+    expect(log.mock.calls[1]?.[0].category).toBe("grok_build");
     expect(log.mock.calls[1]?.[0].message).toContain("denied");
     expect(log.mock.calls.map(([entry]) => entry.message).join("\n")).not.toContain("fragment");
   });

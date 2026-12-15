@@ -72,7 +72,7 @@
                   "v4/integrations/cli-agents/overview",
                   "v4/integrations/cli-agents/claude-code",
                   "v4/integrations/cli-agents/codex",
-                  "v4/integrations/cli-agents/cursor",
+                  "v4/integrations/cli-agents/grok-build",
                   "v4/integrations/cli-agents/fx",
                   "v4/integrations/cli-agents/pi"
                 ]
@@ -409,6 +409,10 @@
     "options": ["copy", "chatgpt", "claude", "view"]
   },
   "redirects": [
+    {
+      "source": "/v4/integrations/cli-agents/cursor",
+      "destination": "/v4/integrations/cli-agents/grok-build"
+    },
     {
       "source": "/v2/:slug*",
       "destination": "/v2-retired"

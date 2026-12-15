@@ -58,10 +58,11 @@ export async function prepareCursorToolAdapter(
   input: CursorToolAdapterInput,
 ): Promise<PreparedCursorToolAdapter> {
   const toolSurface = resolveToolSurface(
-    { harness: "cursor", supportedToolSurfaces: CURSOR_TOOL_SURFACES },
+    { harness: "grok_build", supportedToolSurfaces: CURSOR_TOOL_SURFACES },
     input.toolSurface,
   );
-  if (toolSurface === undefined) throw new EvalsError("cursor harness requires a tool surface.");
+  if (toolSurface === undefined)
+    throw new EvalsError("Grok Build harness requires a tool surface.");
   const startupProfile = resolveStartupProfile(
     toolSurface,
     input.environment,
@@ -82,12 +83,12 @@ export async function prepareCursorToolAdapter(
     }
     if (mount.via !== "mcp") {
       throw new EvalsError(
-        `Cursor does not support agent mounts delivered via "${mount.via}" yet.`,
+        `Grok Build does not support agent mounts delivered via "${mount.via}" yet.`,
       );
     }
 
     cwd = await fsp.mkdtemp(
-      path.join(os.tmpdir(), `stagehand-evals-cursor-${toolSurface.replace(/_/g, "-")}-`),
+      path.join(os.tmpdir(), `stagehand-evals-grok-build-${toolSurface.replace(/_/g, "-")}-`),
     );
     const capturedCwd = cwd;
     const mcpServerNames = Object.keys(mount.mcpServers);
@@ -99,8 +100,8 @@ export async function prepareCursorToolAdapter(
     let cleanupPromise: Promise<void> | undefined;
 
     input.logger.log({
-      category: "cursor",
-      message: `Initialized ${toolSurface} MCP mount for Cursor (servers: ${mcpServerNames.join(", ")}).`,
+      category: "grok_build",
+      message: `Initialized ${toolSurface} MCP mount for Grok Build (servers: ${mcpServerNames.join(", ")}).`,
       level: 1,
       auxiliary: {
         startupProfile: { value: startupProfile, type: "string" },
@@ -178,7 +179,7 @@ function readPositiveIntEnv(key: string, fallback: number): number {
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(
-      () => reject(new Error(`cursor adapter operation timed out after ${timeoutMs}ms`)),
+      () => reject(new Error(`Grok Build adapter operation timed out after ${timeoutMs}ms`)),
       timeoutMs,
     );
     promise.then(

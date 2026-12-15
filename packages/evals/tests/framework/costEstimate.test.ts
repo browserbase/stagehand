@@ -298,7 +298,7 @@ describe("resolveBilledCost", () => {
 
   it("is unavailable, never zero, for subscription cells, unpriced models and unreported usage", () => {
     expect(
-      resolveBilledCost({ harness: "cursor", model: "openai/gpt-5.4-mini", usage, priceMap }),
+      resolveBilledCost({ harness: "grok_build", model: "openai/gpt-5.4-mini", usage, priceMap }),
     ).toEqual({ cost_source: "unavailable", billing_channel: "subscription" });
     expect(
       resolveBilledCost({
@@ -360,7 +360,7 @@ describe("resolveBilledCost", () => {
       }),
     ).toEqual({ cost_usd: 0, cost_source: "reported", billing_channel: "pi_catalog" });
     expect(
-      resolveBilledCost({ harness: "cursor", model: "openai/gpt-5.4-mini", usage, priceMap }),
+      resolveBilledCost({ harness: "grok_build", model: "openai/gpt-5.4-mini", usage, priceMap }),
     ).not.toHaveProperty("cost_pricing");
     expect(
       resolveBilledCost({
