@@ -21,10 +21,9 @@ from ._generated.models import (
     ResponseSecurityDetailsResult,
     ResponseServerAddrResult,
 )
+from ._runtime_errors import is_older_runtime_rejection, older_runtime_error
 from .request import Request
 from .rpc_client import RPCClient, RPCError
-
-_METHOD_NOT_FOUND = -32601
 
 
 class Response:
@@ -50,11 +49,8 @@ class Response:
                 ResponseRequestResult,
             )
         except RPCError as error:
-            if error.code == _METHOD_NOT_FOUND:
-                raise RuntimeError(
-                    "response.request() is unavailable because the connected Stagehand runtime "
-                    "is older than this SDK"
-                ) from error
+            if is_older_runtime_rejection(error):
+                raise older_runtime_error("response.request()") from None
             raise
         return Request(self._rpc_client, result.request) if result.request is not None else None
 

@@ -4,25 +4,15 @@ import type {
   NavigationSecurityDetails,
   NavigationServerAddr,
 } from "@browserbasehq/stagehand-protocol/types";
-import { JSONRPCErrorCodes } from "@browserbasehq/stagehand-protocol/json-rpc/schemas";
 import { StagehandMethods } from "@browserbasehq/stagehand-protocol/schema-registry";
 import { decodeBase64 } from "./base64.js";
 import type { StagehandCommandClient } from "./commandClient.js";
 import { Request } from "./request.js";
+import { isOlderRuntimeRejection, olderRuntimeError } from "./runtimeErrors.js";
 
 export type ResponseHeader = NavigationHeader;
 export type ResponseSecurityDetails = NavigationSecurityDetails;
 export type ResponseServerAddr = NavigationServerAddr;
-
-function isMethodNotFound(error: unknown): boolean {
-  const cause = error instanceof Error ? error.cause : undefined;
-  return (
-    typeof cause === "object" &&
-    cause !== null &&
-    "code" in cause &&
-    cause.code === JSONRPCErrorCodes.methodNotFound
-  );
-}
 
 export class Response {
   readonly #rpcClient: StagehandCommandClient;
@@ -52,11 +42,8 @@ export class Response {
       });
       return result.request === null ? null : new Request(this.#rpcClient, result.request);
     } catch (error) {
-      if (isMethodNotFound(error)) {
-        throw new Error(
-          "response.request() is unavailable because the connected Stagehand runtime is older than this SDK",
-          { cause: error },
-        );
+      if (isOlderRuntimeRejection(error)) {
+        throw olderRuntimeError("response.request()", error);
       }
       throw error;
     }
