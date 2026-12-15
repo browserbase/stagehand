@@ -56,7 +56,7 @@ from stagehand._generated.models import (
     WebMCPToolResponse as WireWebMCPToolResponse,
 )
 from stagehand.page import Page, PageEventName
-from stagehand.rpc_client import RPCClient
+from stagehand.rpc_client import RPCClient, RPCError, _JSONRPCError
 
 from ._support import RecordingRPCClient
 
@@ -1126,3 +1126,49 @@ async def test_on_request_delivers_request_objects_and_filters_subscription_ids(
     )
     await subscription.unsubscribe()
     assert "page.event" not in recording.notifications
+
+
+@pytest.mark.asyncio
+async def test_on_request_explains_older_runtimes_and_keeps_other_failures() -> None:
+    older_runtime = RPCError(
+        _JSONRPCError(
+            code=-32602,
+            message="x" * 80_000,
+            data={
+                "name": "ZodError",
+                "issues": [
+                    {
+                        "code": "invalid_union",
+                        "errors": [
+                            [{"code": "invalid_value", "path": ["method"]}],
+                            [{"code": "invalid_value", "path": ["params", "event"]}],
+                        ],
+                    }
+                ],
+            },
+        )
+    )
+    recording = RecordingRPCClient({"page.on": older_runtime, "page.off": {"ok": True}})
+    page = Page(cast(RPCClient, recording), PageRef(page_id="page-1"))
+    with pytest.raises(RuntimeError) as raised:
+        await page.on_request(lambda _: None)
+    assert str(raised.value) == (
+        "page.on_request() is unavailable because the connected Stagehand runtime "
+        "is older than this SDK"
+    )
+    assert raised.value.__cause__ is None
+    assert raised.value.__suppress_context__ is True
+    assert [method for method, _, _ in recording.calls] == ["page.on", "page.off"]
+
+    for unrelated in (
+        RPCError(
+            _JSONRPCError(
+                code=-32602, message="bad page", data={"issues": [{"path": ["params", "page_id"]}]}
+            )
+        ),
+        RPCError(_JSONRPCError(code=-32603, message="internal")),
+    ):
+        other = RecordingRPCClient({"page.on": unrelated, "page.off": {"ok": True}})
+        with pytest.raises(RPCError) as kept:
+            await Page(cast(RPCClient, other), PageRef(page_id="page-1")).on_request(lambda _: None)
+        assert kept.value is unrelated
