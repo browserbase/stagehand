@@ -999,11 +999,11 @@ export class Stagehand {
           }
           if (options.provider) {
             if (options.provider === "anthropic") {
-              options.options.apiKey = process.env.ANTHROPIC_API_KEY;
+              options.options.apiKey ||= process.env.ANTHROPIC_API_KEY;
             } else if (options.provider === "openai") {
-              options.options.apiKey = process.env.OPENAI_API_KEY;
+              options.options.apiKey ||= process.env.OPENAI_API_KEY;
             } else if (options.provider === "google") {
-              options.options.apiKey =
+              options.options.apiKey ||=
                 process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY;
             }
 
