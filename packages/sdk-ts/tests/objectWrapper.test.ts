@@ -742,6 +742,53 @@ describe("Stagehand TS object wrapper", () => {
     expect(received).toHaveLength(1);
   });
 
+  it("explains when the runtime is too old for onRequest and keeps other failures", async () => {
+    const olderRuntime = new Error("x".repeat(80_000), {
+      cause: {
+        code: -32602,
+        message: "x".repeat(80_000),
+        data: {
+          name: "ZodError",
+          issues: [
+            {
+              code: "invalid_union",
+              errors: [
+                [{ code: "invalid_value", path: ["method"] }],
+                [{ code: "invalid_value", path: ["params", "event"] }],
+              ],
+            },
+          ],
+        },
+      },
+    });
+    const client = new FakeProtocolClient();
+    client.queueResponse(StagehandMethods.pageOn, olderRuntime);
+    client.queueResponse(StagehandMethods.pageOff, { ok: true });
+    const page = new Page(client, { pageId: "page-1" });
+    const error = (await page.onRequest(() => {}).catch((caught: unknown) => caught)) as Error;
+    expect(error.message).toBe(
+      "page.onRequest() is unavailable because the connected Stagehand runtime is older than this SDK",
+    );
+    expect(error.cause).toStrictEqual({ code: -32602 });
+    expect(client.calls.map((call) => call.method)).toStrictEqual(["page.on", "page.off"]);
+    expect(client.listeners).toHaveLength(0);
+
+    for (const unrelated of [
+      new Error("bad page", {
+        cause: { code: -32602, data: { issues: [{ path: ["params", "pageId"] }] } },
+      }),
+      new Error("internal", { cause: { code: -32603 } }),
+      new Error("transport closed"),
+    ]) {
+      const other = new FakeProtocolClient();
+      other.queueResponse(StagehandMethods.pageOn, unrelated);
+      other.queueResponse(StagehandMethods.pageOff, { ok: true });
+      await expect(new Page(other, { pageId: "page-1" }).onRequest(() => {})).rejects.toBe(
+        unrelated,
+      );
+    }
+  });
+
   it("exposes request metadata with defensive header copies", () => {
     const descriptor = {
       requestId: "request-1",
