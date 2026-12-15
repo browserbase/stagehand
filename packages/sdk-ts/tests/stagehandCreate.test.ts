@@ -8,6 +8,7 @@ import type {
 } from "@browserbasehq/stagehand-protocol/types";
 import {
   BrowserContext,
+  MemoryCacheStore,
   Stagehand,
   StagehandCreateOptionsSchema,
   type StagehandBrowser,
@@ -770,6 +771,66 @@ describe("Stagehand.create", () => {
       await stagehand.close();
       await browser.close();
     }
+  });
+
+  it("serves cache requests from a client cache store instead of Browserbase", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch");
+    const cdp = new FakeCDPClient();
+    const { localBrowser } = createBrowserFactoriesForTest({
+      connectCdp: async () => cdp as unknown as CDPClient,
+    });
+    const browser = await localBrowser.connect({ cdpUrl: cdp.webSocketDebuggerUrl });
+    const cacheStore = new MemoryCacheStore();
+    const get = vi.spyOn(cacheStore, "get");
+    const stagehand = await Stagehand.create({ browser, apiKey: "bb-key", cacheStore });
+    try {
+      expect(cdp.requestsFor("stagehand.init")[0]).toMatchObject({
+        params: { cache_store: "client" },
+      });
+      expect(cdp.requestsFor("stagehand.init")[0]).not.toMatchObject({
+        params: { browserbase: "client" },
+      });
+      const cacheRequest = {
+        method: "extract",
+        sessionId: "client-cache-store",
+        url: "https://example.com/",
+        cdpTree: { rootFrameId: "f", frames: [{ frameId: "f", axNodes: [] }] },
+        data: { instruction: "title" },
+      };
+      await cdp.emit({
+        jsonrpc: "2.0",
+        id: 99,
+        method: "browserbase.request",
+        params: { operation: "cache.get", headers: {}, body: JSON.stringify(cacheRequest) },
+      });
+      const response = cdp.requests.find(
+        (message) => "id" in message && message.id === 99 && "result" in message,
+      );
+      expect(response).toMatchObject({ result: { type: "response", status: 200 } });
+      const { body } = (response as { result: { body: string } } | undefined)!.result;
+      const envelope = JSON.parse(body);
+      expect(envelope).toMatchObject({
+        success: true,
+        data: { hit: false, missReason: "not_found" },
+      });
+      expect(get).toHaveBeenCalledWith(envelope.data.cacheKey);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      await stagehand.close();
+      await browser.close();
+    }
+  });
+
+  it("rejects a cache store without get and set methods", async () => {
+    const cdp = new FakeCDPClient();
+    const { localBrowser } = createBrowserFactoriesForTest({
+      connectCdp: async () => cdp as unknown as CDPClient,
+    });
+    const browser = await localBrowser.connect({ cdpUrl: cdp.webSocketDebuggerUrl });
+    expect(() =>
+      StagehandCreateOptionsSchema.parse({ browser, cacheStore: { get: () => undefined } }),
+    ).toThrow("cacheStore must be an object with get and set methods");
+    await browser.close();
   });
 
   it("filters and renders notifications, then removes its listener on close", async () => {

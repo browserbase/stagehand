@@ -17,6 +17,7 @@ from ._generated.models import (
     LLMStructuredGenerateResult,
     StagehandLog,
 )
+from .cache_store import CacheStore
 from .decision import DecisionCallback
 
 LLMGenerateInput = LLMStructuredGenerateParams | LLMMessageGenerateParams
@@ -121,6 +122,7 @@ class StagehandClientCreateConfig(TypedDict, total=False):
     self_heal: bool
     dom_settle_timeout_ms: int
     cache: Cache
+    cache_store: CacheStore
     logging: StagehandClientLoggingConfig
 
 

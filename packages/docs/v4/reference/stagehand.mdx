@@ -85,6 +85,10 @@ const stagehand = await Stagehand.create({ browser });
   Instance-level server-side cache setting for `act()`, `observe()`, and `extract()`. Browserbase must also [enable server-side caching for your project](/v4/best-practices/caching#enable-caching-for-your-project).
 </ParamField>
 
+<ParamField path="cacheStore" type="CacheStore" optional>
+  Keeps `act()`, `observe()`, and `extract()` cache entries in this store instead of the Browserbase server-side cache. Works with local and Browserbase browsers. Use `FileCacheStore`, `MemoryCacheStore`, or any object with `get` and `set` methods. See [client cache store](/v4/best-practices/caching#client-cache-store).
+</ParamField>
+
 <ParamField path="logging" type="StagehandClientLoggingConfig" optional>
   Client-side log level, output format, and optional log callback.
 </ParamField>
@@ -960,6 +964,10 @@ stagehand = await Stagehand.create(browser=browser)
 
 <ParamField path="cache" type="Cache" optional>
   Instance-level server-side cache setting for `act()`, `observe()`, and `extract()`. Browserbase must also [enable server-side caching for your project](/v4/best-practices/caching#enable-caching-for-your-project).
+</ParamField>
+
+<ParamField path="cache_store" type="CacheStore" optional>
+  Keeps `act()`, `observe()`, and `extract()` cache entries in this store instead of the Browserbase server-side cache. Works with local and Browserbase browsers. Use `FileCacheStore`, `MemoryCacheStore`, or any object with `get` and `set` methods. See [client cache store](/v4/best-practices/caching#client-cache-store).
 </ParamField>
 
 <ParamField path="logging" type="StagehandClientLoggingConfig" optional>

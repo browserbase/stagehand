@@ -4,11 +4,13 @@ import {
 } from "@browserbasehq/stagehand-protocol/schema-registry";
 import type { BrowserbaseConnection } from "./browserbaseConnection.js";
 import { executeBrowserbaseRequest } from "./browserbaseTransport.js";
+import { type CacheStore, serveCacheRequest } from "./cacheStore.js";
 import type { RPCClient } from "./rpcClient.js";
 
 export function registerBrowserbaseTransport(
   client: RPCClient,
   connection: BrowserbaseConnection | undefined,
+  cacheStore?: CacheStore,
 ): () => void {
   const pending = new Map<number, AbortController>();
   const removeRequest = client.onRequest(
@@ -19,6 +21,10 @@ export function registerBrowserbaseTransport(
       const controller = new AbortController();
       pending.set(context.requestId, controller);
       try {
+        // A client cache store replaces the Browserbase cache API, with or without a connection.
+        if (cacheStore && params.operation !== "gateway.responses") {
+          return await serveCacheRequest(cacheStore, params);
+        }
         return await executeBrowserbaseRequest(
           connection,
           params,

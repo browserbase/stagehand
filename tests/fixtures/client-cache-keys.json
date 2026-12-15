@@ -1,0 +1,237 @@
+{
+  "extract": {
+    "request": {
+      "sessionId": "client-cache-store",
+      "url": "https://example.com/shop?item=1",
+      "cdpTree": {
+        "rootFrameId": "main",
+        "frames": [
+          {
+            "frameId": "main",
+            "axNodes": [
+              {
+                "nodeId": "1",
+                "ignored": false,
+                "role": {
+                  "type": "role",
+                  "value": "heading"
+                },
+                "name": {
+                  "type": "computedString",
+                  "value": "Café prices — €5"
+                }
+              },
+              {
+                "nodeId": "2",
+                "ignored": true,
+                "role": {
+                  "type": "role",
+                  "value": "generic"
+                }
+              },
+              {
+                "nodeId": "3",
+                "role": {
+                  "type": "role",
+                  "value": "textbox"
+                },
+                "name": {
+                  "type": "computedString",
+                  "value": "Quantity"
+                },
+                "value": {
+                  "type": "string",
+                  "value": "2"
+                }
+              }
+            ]
+          },
+          {
+            "frameId": "child",
+            "axNodes": [
+              {
+                "nodeId": "4",
+                "role": {
+                  "type": "role",
+                  "value": "button"
+                },
+                "name": {
+                  "type": "computedString",
+                  "value": "Buy"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "method": "extract",
+      "data": {
+        "instruction": "the heading",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "heading": {
+              "type": "string"
+            }
+          },
+          "required": ["heading"]
+        },
+        "options": {
+          "timeout": 5000,
+          "cacheThreshold": 2
+        }
+      }
+    },
+    "key": "fb9fd46d0b8d437775c8d6fd5ff1b56465fdd7a35617f6c7a260265e7c6b3d0d"
+  },
+  "observe": {
+    "request": {
+      "sessionId": "client-cache-store",
+      "url": "https://example.com/shop?item=1",
+      "cdpTree": {
+        "rootFrameId": "main",
+        "frames": [
+          {
+            "frameId": "main",
+            "axNodes": [
+              {
+                "nodeId": "1",
+                "ignored": false,
+                "role": {
+                  "type": "role",
+                  "value": "heading"
+                },
+                "name": {
+                  "type": "computedString",
+                  "value": "Café prices — €5"
+                }
+              },
+              {
+                "nodeId": "2",
+                "ignored": true,
+                "role": {
+                  "type": "role",
+                  "value": "generic"
+                }
+              },
+              {
+                "nodeId": "3",
+                "role": {
+                  "type": "role",
+                  "value": "textbox"
+                },
+                "name": {
+                  "type": "computedString",
+                  "value": "Quantity"
+                },
+                "value": {
+                  "type": "string",
+                  "value": "2"
+                }
+              }
+            ]
+          },
+          {
+            "frameId": "child",
+            "axNodes": [
+              {
+                "nodeId": "4",
+                "role": {
+                  "type": "role",
+                  "value": "button"
+                },
+                "name": {
+                  "type": "computedString",
+                  "value": "Buy"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "method": "observe",
+      "data": {
+        "instruction": "find the buy button"
+      }
+    },
+    "key": "bfb22fe70cb9cf224b77f86553c1e0f2b217102ab2d3ea9a33dcb017cd263f84"
+  },
+  "act": {
+    "request": {
+      "sessionId": "client-cache-store",
+      "url": "https://example.com/shop?item=1",
+      "cdpTree": {
+        "rootFrameId": "main",
+        "frames": [
+          {
+            "frameId": "main",
+            "axNodes": [
+              {
+                "nodeId": "1",
+                "ignored": false,
+                "role": {
+                  "type": "role",
+                  "value": "heading"
+                },
+                "name": {
+                  "type": "computedString",
+                  "value": "Café prices — €5"
+                }
+              },
+              {
+                "nodeId": "2",
+                "ignored": true,
+                "role": {
+                  "type": "role",
+                  "value": "generic"
+                }
+              },
+              {
+                "nodeId": "3",
+                "role": {
+                  "type": "role",
+                  "value": "textbox"
+                },
+                "name": {
+                  "type": "computedString",
+                  "value": "Quantity"
+                },
+                "value": {
+                  "type": "string",
+                  "value": "2"
+                }
+              }
+            ]
+          },
+          {
+            "frameId": "child",
+            "axNodes": [
+              {
+                "nodeId": "4",
+                "role": {
+                  "type": "role",
+                  "value": "button"
+                },
+                "name": {
+                  "type": "computedString",
+                  "value": "Buy"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "method": "act",
+      "data": {
+        "input": "type %qty% into Quantity",
+        "options": {
+          "variables": {
+            "qty": "3"
+          },
+          "timeout": 1000
+        }
+      }
+    },
+    "key": "6f1e2860775b47c35e1de9a946b5fcf619aff2a10edff784d02e3fbe35a5793c"
+  }
+}

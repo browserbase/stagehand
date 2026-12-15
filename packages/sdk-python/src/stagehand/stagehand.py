@@ -55,6 +55,7 @@ from .browser import (
 from .browser_context import BrowserContext
 from .browserbase_connection import resolve_browserbase_connection
 from .browserbase_rpc import register_browserbase_transport
+from .cache_store import CacheStore
 from .cdp_client import CDPConnectionClosedError
 from .client_models import (
     DefaultExtract,
@@ -143,6 +144,7 @@ class Stagehand:
         self_heal: bool | None = None,
         dom_settle_timeout_ms: int | None = None,
         cache: Cache | None = None,
+        cache_store: CacheStore | None = None,
         logging: StagehandClientLoggingConfig | None = None,
     ) -> Stagehand:
         """Attach Stagehand to a factory-created browser.
@@ -212,6 +214,7 @@ class Stagehand:
                 ("self_heal", self_heal),
                 ("dom_settle_timeout_ms", dom_settle_timeout_ms),
                 ("cache", _cache_config(cache) if cache is not None else None),
+                ("cache_store", cache_store),
                 ("logging", logging),
             )
             if value is not None
@@ -310,7 +313,9 @@ class Stagehand:
         connection = resolve_browserbase_connection(
             self._create_config, claimed.worker_init_metadata
         )
-        self._remove_browserbase_transport = register_browserbase_transport(rpc_client, connection)
+        self._remove_browserbase_transport = register_browserbase_transport(
+            rpc_client, connection, self._create_config.cache_store
+        )
         self._remove_notification_listener = rpc_client.on_notification(
             "stagehand.log",
             StagehandLog,
@@ -566,7 +571,7 @@ class Stagehand:
         if browser_cdp_url is None:
             raise RuntimeError("The browser CDP WebSocket URL is unavailable")
         values = self._create_config.model_dump(
-            exclude={"logging", "model", "decision_model", "api_key", "api_url"},
+            exclude={"logging", "model", "decision_model", "api_key", "api_url", "cache_store"},
             exclude_unset=True,
         )
         if isinstance(self._create_config.model, _client_models.ClientLLM):
@@ -588,6 +593,8 @@ class Stagehand:
         metadata = claimed.worker_init_metadata
         if has_browserbase_connection:
             values["browserbase"] = "client"
+        if self._create_config.cache_store is not None:
+            values["cache_store"] = "client"
         if metadata.browser is not None:
             values["browser"] = metadata.browser
         return StagehandInitParams.model_validate(values)
