@@ -9,7 +9,7 @@ overrides:
   follow-redirects: ^1.16.0
   jws: ^4.0.1
   lodash: ^4.18.0
-  '@ai-sdk/provider-utils': ^5.0.92
+  '@ai-sdk/provider-utils': ^5.0.88
   hono: ^4.12.25
   uuid: ^11.1.1
   ws: ^8.20.1
@@ -85,7 +85,7 @@ importers:
         specifier: ^4.0.40
         version: 4.0.40
       '@ai-sdk/provider-utils':
-        specifier: ^5.0.92
+        specifier: ^5.0.88
         version: 5.0.92(zod@4.2.1)
       '@anthropic-ai/sdk':
         specifier: 0.39.0
@@ -100,7 +100,7 @@ importers:
         specifier: ^1.30.0
         version: 1.30.0(@cfworker/json-schema@4.1.1)(zod@4.2.1)
       ai:
-        specifier: ^7.1.5
+        specifier: ^7.1.1
         version: 7.1.5(zod@4.2.1)
       devtools-protocol:
         specifier: ^0.0.1642743
@@ -128,43 +128,43 @@ importers:
         version: 3.25.0(zod@4.2.1)
     optionalDependencies:
       '@ai-sdk/amazon-bedrock':
-        specifier: ^5.0.161
+        specifier: ^5.0.155
         version: 5.0.161(zod@4.2.1)
       '@ai-sdk/anthropic':
-        specifier: ^4.0.120
+        specifier: ^4.0.115
         version: 4.0.120(zod@4.2.1)
       '@ai-sdk/azure':
-        specifier: ^4.0.142
+        specifier: ^4.0.138
         version: 4.0.142(zod@4.2.1)
       '@ai-sdk/cerebras':
-        specifier: ^3.0.106
+        specifier: ^3.0.101
         version: 3.0.106(zod@4.2.1)
       '@ai-sdk/deepseek':
-        specifier: ^3.0.98
+        specifier: ^3.0.94
         version: 3.0.98(zod@4.2.1)
       '@ai-sdk/google':
-        specifier: ^4.0.139
+        specifier: ^4.0.133
         version: 4.0.139(zod@4.2.1)
       '@ai-sdk/google-vertex':
-        specifier: ^5.0.161
+        specifier: ^5.0.155
         version: 5.0.161(zod@4.2.1)
       '@ai-sdk/groq':
-        specifier: ^4.0.95
+        specifier: ^4.0.91
         version: 4.0.95(zod@4.2.1)
       '@ai-sdk/mistral':
-        specifier: ^4.0.99
+        specifier: ^4.0.95
         version: 4.0.99(zod@4.2.1)
       '@ai-sdk/openai':
-        specifier: ^4.0.134
+        specifier: ^4.0.130
         version: 4.0.134(zod@4.2.1)
       '@ai-sdk/perplexity':
-        specifier: ^5.0.47
+        specifier: ^5.0.42
         version: 5.0.47(zod@4.2.1)
       '@ai-sdk/togetherai':
-        specifier: ^3.0.108
+        specifier: ^3.0.103
         version: 3.0.108(zod@4.2.1)
       '@ai-sdk/xai':
-        specifier: ^5.0.62
+        specifier: ^5.0.57
         version: 5.0.62(zod@4.2.1)
       bufferutil:
         specifier: ^4.0.9
@@ -246,7 +246,7 @@ importers:
         specifier: workspace:*
         version: link:../core
       ai:
-        specifier: ^7.1.5
+        specifier: ^7.1.1
         version: 7.1.5(zod@4.2.1)
       dotenv:
         specifier: ^17.3.1
