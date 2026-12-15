@@ -3,23 +3,26 @@ import { encodeWireValue, wireSchema } from "../../json-rpc/wire-casing.js";
 import { RequestDescriptorSchema } from "../../schemas.js";
 
 const request = {
+  requestId: "request-1",
   url: "https://example.test/api#section",
   method: "POST",
   headers: { "x-trace-id": "abc", customHeader: "preserved" },
-  postData: '{"queryText":"x"}',
+  hasPostData: true,
   resourceType: "fetch",
   isNavigationRequest: false,
   frameId: "frame-1",
 };
 
 describe("request descriptor protocol", () => {
-  it("defines a strict snapshot with nullable body and frame", () => {
+  it("defines a strict handle-backed snapshot with a nullable frame", () => {
     expect(RequestDescriptorSchema.parse(request)).toStrictEqual(request);
-    expect(
-      RequestDescriptorSchema.parse({ ...request, postData: null, frameId: null }),
-    ).toMatchObject({ postData: null, frameId: null });
+    expect(RequestDescriptorSchema.parse({ ...request, frameId: null })).toMatchObject({
+      frameId: null,
+    });
     for (const invalid of [
       { ...request, method: undefined },
+      { ...request, requestId: "" },
+      { ...request, postData: "inline" },
       { ...request, frameId: "" },
       { ...request, extra: true },
     ]) {
@@ -27,13 +30,14 @@ describe("request descriptor protocol", () => {
     }
   });
 
-  it("round-trips wire casing without rewriting header names or post data", () => {
+  it("round-trips wire casing without rewriting header names", () => {
     const wire = encodeWireValue(request);
     expect(wire).toStrictEqual({
+      request_id: "request-1",
       url: request.url,
       method: "POST",
       headers: request.headers,
-      post_data: request.postData,
+      has_post_data: true,
       resource_type: "fetch",
       is_navigation_request: false,
       frame_id: "frame-1",
