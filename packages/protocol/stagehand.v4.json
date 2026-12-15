@@ -6941,7 +6941,7 @@
         },
         "resource_type": {
           "type": "string",
-          "description": "Lowercase resource type, such as document, stylesheet, image, script, xhr, fetch, websocket, or other"
+          "description": "Lowercase resource type, such as document, stylesheet, image, script, xhr, fetch, or other"
         },
         "is_navigation_request": {
           "type": "boolean"
