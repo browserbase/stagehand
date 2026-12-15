@@ -612,7 +612,7 @@ importers:
         version: 0.3.224(@anthropic-ai/sdk@0.129.0(zod@4.6.6))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.6))(zod@4.6.6)
       '@braintrust/otel':
         specifier: ^0.2.1
-        version: 0.2.1(@opentelemetry/api@1.9.1)(@opentelemetry/core@2.10.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-http@0.220.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.9.0(@opentelemetry/api@1.9.1))(braintrust@3.28.0(@aws-sdk/credential-provider-web-identity@3.972.77)(zod@4.6.6))
+        version: 0.2.1(@opentelemetry/api@1.9.1)(@opentelemetry/core@2.10.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-http@0.220.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.9.0(@opentelemetry/api@1.9.1))(braintrust@3.44.0(@aws-sdk/credential-provider-web-identity@3.972.77)(@types/react@19.2.17)(zod@4.6.6))
       '@browserbasehq/sdk':
         specifier: 'catalog:'
         version: 2.16.0
@@ -675,7 +675,7 @@ importers:
         version: 5.0.220(zod@4.6.6)
       braintrust:
         specifier: ^3.21.0
-        version: 3.28.0(@aws-sdk/credential-provider-web-identity@3.972.77)(zod@4.6.6)
+        version: 3.44.0(@aws-sdk/credential-provider-web-identity@3.972.77)(@types/react@19.2.17)(zod@4.6.6)
       browse:
         specifier: workspace:*
         version: link:../cli
@@ -1161,7 +1161,7 @@ importers:
         version: 7.0.173(zod@4.6.6)
       eve:
         specifier: catalog:eve
-        version: 1.0.0(@opentelemetry/api@1.9.1)(ai@7.0.173(zod@4.6.6))(braintrust@3.28.0(@aws-sdk/credential-provider-web-identity@3.972.83)(zod@4.6.6))(react@19.2.3)(vite@8.1.7(@types/node@24.13.2)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.1)(yaml@2.9.0))
+        version: 1.0.0(@opentelemetry/api@1.9.1)(ai@7.0.173(zod@4.6.6))(braintrust@3.44.0(@aws-sdk/credential-provider-web-identity@3.972.83)(@types/react@19.2.17)(zod@4.6.6))(react@19.2.3)(vite@8.1.7(@types/node@24.13.2)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.1)(yaml@2.9.0))
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
@@ -1191,7 +1191,7 @@ importers:
         version: 7.0.173(zod@4.6.6)
       eve:
         specifier: 'catalog:'
-        version: 0.71.2(@opentelemetry/api@1.9.1)(ai@7.0.173(zod@4.6.6))(braintrust@3.28.0(@aws-sdk/credential-provider-web-identity@3.972.83)(zod@4.6.6))
+        version: 0.71.2(@opentelemetry/api@1.9.1)(ai@7.0.173(zod@4.6.6))(braintrust@3.44.0(@aws-sdk/credential-provider-web-identity@3.972.83)(@types/react@19.2.17)(zod@4.6.6))
       zod:
         specifier: 'catalog:'
         version: 4.6.6
@@ -4731,11 +4731,15 @@ packages:
     resolution: {integrity: sha512-yQbXgO/OSZVD2IsiLlro+7Hf6Q18EJrKSEsdoMzKePKXct3gvD8oLcOQdIzGupr5Fj+EDe8gO/lxc1BzfMpxvA==}
     engines: {node: '>=8'}
 
-  braintrust@3.28.0:
-    resolution: {integrity: sha512-xHxAQxYz5kAYkUVMpB+R8FRn6k9srUrKhRj+rtVxS3VLTJX3DfMkgFHeRuztkVi4B+ZPrQl4b7EaAz+zmoFo1g==}
+  braintrust@3.44.0:
+    resolution: {integrity: sha512-QMjlci0l0EHTET+kBAkT8xtih16QAVR9Z0kHxS4AYwdRoVzGmA7r52dgiOzC8WfV8cYHIII3CaQH/Hvt7G0bxQ==}
     hasBin: true
     peerDependencies:
+      '@types/react': '>=18'
       zod: ^3.25.34 || ^4.0
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
 
   buffer-crc32@1.0.0:
     resolution: {integrity: sha512-Db1SbgBS/fg/392AblrMJk97KggmvYhr4pB5ZIMTWtaivCPMWLkmb7m21cJvpvgK+J3nsU2CmmixNBZx4vFj/w==}
@@ -8963,13 +8967,13 @@ snapshots:
   '@braintrust/bt-win32-x64@0.12.0':
     optional: true
 
-  '@braintrust/otel@0.2.1(@opentelemetry/api@1.9.1)(@opentelemetry/core@2.10.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-http@0.220.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.9.0(@opentelemetry/api@1.9.1))(braintrust@3.28.0(@aws-sdk/credential-provider-web-identity@3.972.77)(zod@4.6.6))':
+  '@braintrust/otel@0.2.1(@opentelemetry/api@1.9.1)(@opentelemetry/core@2.10.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-http@0.220.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.9.0(@opentelemetry/api@1.9.1))(braintrust@3.44.0(@aws-sdk/credential-provider-web-identity@3.972.77)(@types/react@19.2.17)(zod@4.6.6))':
     dependencies:
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/core': 2.10.0(@opentelemetry/api@1.9.1)
       '@opentelemetry/exporter-trace-otlp-http': 0.220.0(@opentelemetry/api@1.9.1)
       '@opentelemetry/sdk-trace-base': 2.9.0(@opentelemetry/api@1.9.1)
-      braintrust: 3.28.0(@aws-sdk/credential-provider-web-identity@3.972.77)(zod@4.6.6)
+      braintrust: 3.44.0(@aws-sdk/credential-provider-web-identity@3.972.77)(@types/react@19.2.17)(zod@4.6.6)
 
   '@browserbasehq/sdk-functions@1.0.2':
     dependencies:
@@ -11409,7 +11413,7 @@ snapshots:
     dependencies:
       fill-range: 7.1.1
 
-  braintrust@3.28.0(@aws-sdk/credential-provider-web-identity@3.972.77)(zod@4.6.6):
+  braintrust@3.44.0(@aws-sdk/credential-provider-web-identity@3.972.77)(@types/react@19.2.17)(zod@4.6.6):
     dependencies:
       '@next/env': 14.2.35
       '@vercel/functions': 1.6.0(@aws-sdk/credential-provider-web-identity@3.972.77)
@@ -11429,7 +11433,7 @@ snapshots:
       express: 5.2.1
       http-errors: 2.0.1
       meriyah: 6.1.4
-      minimatch: 10.2.6
+      minimatch: 11.0.12
       module-details-from-path: 1.0.4
       mustache: 4.2.0
       pluralize: 8.0.0
@@ -11448,11 +11452,12 @@ snapshots:
       '@braintrust/bt-linux-x64-musl': 0.12.0
       '@braintrust/bt-win32-arm64': 0.12.0
       '@braintrust/bt-win32-x64': 0.12.0
+      '@types/react': 19.2.17
     transitivePeerDependencies:
       - '@aws-sdk/credential-provider-web-identity'
       - supports-color
 
-  braintrust@3.28.0(@aws-sdk/credential-provider-web-identity@3.972.83)(zod@4.6.6):
+  braintrust@3.44.0(@aws-sdk/credential-provider-web-identity@3.972.83)(@types/react@19.2.17)(zod@4.6.6):
     dependencies:
       '@next/env': 14.2.35
       '@vercel/functions': 1.6.0(@aws-sdk/credential-provider-web-identity@3.972.83)
@@ -11472,7 +11477,7 @@ snapshots:
       express: 5.2.1
       http-errors: 2.0.1
       meriyah: 6.1.4
-      minimatch: 10.2.6
+      minimatch: 11.0.12
       module-details-from-path: 1.0.4
       mustache: 4.2.0
       pluralize: 8.0.0
@@ -11491,6 +11496,7 @@ snapshots:
       '@braintrust/bt-linux-x64-musl': 0.12.0
       '@braintrust/bt-win32-arm64': 0.12.0
       '@braintrust/bt-win32-x64': 0.12.0
+      '@types/react': 19.2.17
     transitivePeerDependencies:
       - '@aws-sdk/credential-provider-web-identity'
       - supports-color
@@ -12086,16 +12092,16 @@ snapshots:
 
   etag@1.8.1: {}
 
-  eve@0.71.2(@opentelemetry/api@1.9.1)(ai@7.0.173(zod@4.6.6))(braintrust@3.28.0(@aws-sdk/credential-provider-web-identity@3.972.83)(zod@4.6.6)):
+  eve@0.71.2(@opentelemetry/api@1.9.1)(ai@7.0.173(zod@4.6.6))(braintrust@3.44.0(@aws-sdk/credential-provider-web-identity@3.972.83)(@types/react@19.2.17)(zod@4.6.6)):
     dependencies:
       ai: 7.0.173(zod@4.6.6)
       nitro: 3.0.260903-beta
       undici: 8.12.3
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
-      braintrust: 3.28.0(@aws-sdk/credential-provider-web-identity@3.972.83)(zod@4.6.6)
+      braintrust: 3.44.0(@aws-sdk/credential-provider-web-identity@3.972.83)(@types/react@19.2.17)(zod@4.6.6)
 
-  eve@1.0.0(@opentelemetry/api@1.9.1)(ai@7.0.173(zod@4.6.6))(braintrust@3.28.0(@aws-sdk/credential-provider-web-identity@3.972.83)(zod@4.6.6))(react@19.2.3)(vite@8.1.7(@types/node@24.13.2)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.1)(yaml@2.9.0)):
+  eve@1.0.0(@opentelemetry/api@1.9.1)(ai@7.0.173(zod@4.6.6))(braintrust@3.44.0(@aws-sdk/credential-provider-web-identity@3.972.83)(@types/react@19.2.17)(zod@4.6.6))(react@19.2.3)(vite@8.1.7(@types/node@24.13.2)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.1)(yaml@2.9.0)):
     dependencies:
       ai: 7.0.173(zod@4.6.6)
       nitro: 3.0.261103-rc
@@ -12103,7 +12109,7 @@ snapshots:
       undici: 8.12.3
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
-      braintrust: 3.28.0(@aws-sdk/credential-provider-web-identity@3.972.83)(zod@4.6.6)
+      braintrust: 3.44.0(@aws-sdk/credential-provider-web-identity@3.972.83)(@types/react@19.2.17)(zod@4.6.6)
       react: 19.2.3
       vite: 8.1.7(@types/node@24.13.2)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.1)(yaml@2.9.0)
 
