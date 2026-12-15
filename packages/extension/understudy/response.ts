@@ -1,5 +1,6 @@
 import type { Protocol } from "devtools-protocol";
 import type { CDPSessionLike } from "./cdp.js";
+import type { Request } from "./request.js";
 import type { Frame } from "./frame.js";
 import type { Page } from "./page.js";
 
@@ -64,6 +65,7 @@ export class Response {
   readonly loaderId?: string;
   readonly response: Protocol.Network.Response;
   readonly fromServiceWorkerFlag: boolean;
+  readonly request: Request | null;
   readonly serverAddress?: ServerAddr | null;
 
   headersObject: Record<string, string>;
@@ -103,6 +105,7 @@ export class Response {
     loaderId?: string;
     response: Protocol.Network.Response;
     fromServiceWorker: boolean;
+    request: Request | null;
   }) {
     this.page = params.page;
     this._session = params.session;
@@ -111,6 +114,7 @@ export class Response {
     this.loaderId = params.loaderId;
     this.response = params.response;
     this.fromServiceWorkerFlag = params.fromServiceWorker;
+    this.request = params.request;
 
     if (params.response.remoteIPAddress && params.response.remotePort !== undefined) {
       this.serverAddress = {
