@@ -71,7 +71,7 @@ export function buildV2ApiMcpPromptInstructions(): string {
   return [
     "Browser tool surface: v2_api_mcp.",
     `Browser automation runs through the \`${V2_API_MCP_SERVER_NAME}\` MCP server, which is already attached to the task's browser.`,
-    "goto, click, fill, select and wait take a natural-language instruction; get_page returns the active tab's URL, title and interactive elements.",
+    "goto, click, fill, select and wait take a natural-language instruction; get_page returns the active tab's URL, title and interactive elements; screenshot returns an image of the active tab.",
     "The first browser action should usually be goto with the start URL.",
     "On a 409 (ambiguous) response, retry with a more specific instruction using the candidates. On a 422 (no match) response, call get_page before retrying.",
     "Tools act on the active tab. When a click opens a new tab, use list_pages and switch_page to act on it.",

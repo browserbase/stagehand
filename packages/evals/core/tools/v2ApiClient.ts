@@ -18,7 +18,7 @@ export interface V2ApiResponse {
   body: Record<string, unknown>;
 }
 
-export type V2ApiPageRoute = "get_page" | "click" | "fill" | "select" | "goto" | "wait";
+export type V2ApiPageRoute = "get_page" | "click" | "fill" | "select" | "goto" | "wait" | "cdp";
 
 const PAGE_ROUTE_METHOD: Record<V2ApiPageRoute, "GET" | "POST"> = {
   get_page: "GET",
@@ -27,6 +27,7 @@ const PAGE_ROUTE_METHOD: Record<V2ApiPageRoute, "GET" | "POST"> = {
   select: "POST",
   goto: "POST",
   wait: "POST",
+  cdp: "POST",
 };
 
 const REATTACH_CODES = new Set(["session_not_found", "session_expired"]);

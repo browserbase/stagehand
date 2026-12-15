@@ -107,6 +107,22 @@ class FakeV2Api {
             cost,
           },
         };
+      case "cdp":
+        if (body?.method === "Page.getLayoutMetrics") {
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              response: {
+                cssVisualViewport: { pageX: 0, pageY: 40, clientWidth: 2560, clientHeight: 1440 },
+              },
+            },
+          };
+        }
+        if (body?.method === "Page.captureScreenshot") {
+          return { status: 200, body: { ok: true, response: { data: `JPEG-${page.id}` } } };
+        }
+        return { status: 400, body: { error: { code: "bad_request" } } };
       default:
         return { status: 200, body: { ok: true, page_id: page.id, cost } };
     }
@@ -268,6 +284,43 @@ describe("V2ApiMcpTools", () => {
     expect(api.requests.at(-1)?.body).toEqual({ instruction: "until loaded" });
   });
 
+  it("screenshots the active tab as a scaled JPEG image block", async () => {
+    const api = new FakeV2Api();
+    api.pages.push({ id: "T2", url: "https://popup.test/", title: "Popup" });
+    const tools = new V2ApiMcpTools({ client: client(api), initialPageId: "T1" });
+
+    const first = await tools.call("screenshot", {});
+    expect(first.isError).toBeUndefined();
+    expect(first.content[0]).toEqual({ type: "image", data: "JPEG-T1", mimeType: "image/jpeg" });
+    const cdpCalls = api.requests.filter((r) => r.path.endsWith("/cdp"));
+    expect(cdpCalls.map((r) => r.body)).toEqual([
+      { method: "Page.getLayoutMetrics", page_id: "T1" },
+      {
+        method: "Page.captureScreenshot",
+        params: {
+          format: "jpeg",
+          quality: 70,
+          clip: { x: 0, y: 40, width: 2560, height: 1440, scale: 0.5 },
+        },
+        page_id: "T1",
+      },
+    ]);
+
+    await tools.call("switch_page", { page_id: "T2" });
+    const second = await tools.call("screenshot", {});
+    expect(second.content[0]).toMatchObject({ type: "image", data: "JPEG-T2" });
+    expect(api.requests.at(-1)?.body).toMatchObject({ page_id: "T2" });
+  });
+
+  it("reports a screenshot of a closed tab as an error", async () => {
+    const api = new FakeV2Api();
+    const tools = new V2ApiMcpTools({ client: client(api), initialPageId: "GONE" });
+    const result = await tools.call("screenshot", {});
+    expect(result.isError).toBe(true);
+    expect(parse(result)).toMatchObject({ status: 404, error: { code: "page_not_found" } });
+    expect(tools.activePage).toBeUndefined();
+  });
+
   it("lists only the first tab against a v2-api without page_id", async () => {
     const api = new FakeV2Api();
     api.supportsPageId = false;
@@ -295,6 +348,7 @@ describe("v2_api MCP server", () => {
         "get_page",
         "goto",
         "list_pages",
+        "screenshot",
         "select",
         "switch_page",
         "wait",

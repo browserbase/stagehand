@@ -17,6 +17,8 @@ import {
 // Never a real CDP target id, so v2-api answers 404 page_not_found with every open page's id.
 const LIST_PAGES_PROBE_ID = "stagehand-evals-list-pages";
 const OMITTED_RESPONSE_FIELDS = new Set(["target_screenshot", "model_calls"]);
+const SCREENSHOT_MAX_WIDTH = 1280;
+const SCREENSHOT_JPEG_QUALITY = 70;
 
 export type V2ApiMcpToolName =
   | "get_page"
@@ -26,11 +28,14 @@ export type V2ApiMcpToolName =
   | "select"
   | "wait"
   | "list_pages"
-  | "switch_page";
+  | "switch_page"
+  | "screenshot";
 
 export interface V2ApiMcpToolResult {
   [key: string]: unknown;
-  content: Array<{ type: "text"; text: string }>;
+  content: Array<
+    { type: "text"; text: string } | { type: "image"; data: string; mimeType: string }
+  >;
   isError?: boolean;
 }
 
@@ -66,6 +71,26 @@ function shapeBody(body: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(body).filter(([key]) => !OMITTED_RESPONSE_FIELDS.has(key)),
   );
+}
+
+function readVisualViewport(
+  metrics: unknown,
+): { x: number; y: number; width: number; height: number } | undefined {
+  if (!metrics || typeof metrics !== "object") return undefined;
+  const viewport = (metrics as { cssVisualViewport?: Record<string, unknown> }).cssVisualViewport;
+  if (!viewport) return undefined;
+  const { pageX, pageY, clientWidth, clientHeight } = viewport;
+  if (
+    typeof pageX !== "number" ||
+    typeof pageY !== "number" ||
+    typeof clientWidth !== "number" ||
+    typeof clientHeight !== "number" ||
+    clientWidth <= 0 ||
+    clientHeight <= 0
+  ) {
+    return undefined;
+  }
+  return { x: pageX, y: pageY, width: clientWidth, height: clientHeight };
 }
 
 function textResult(value: unknown, isError = false): V2ApiMcpToolResult {
@@ -108,6 +133,8 @@ export class V2ApiMcpTools {
           return await this.listPages();
         case "switch_page":
           return await this.switchPage(typeof args.page_id === "string" ? args.page_id : "");
+        case "screenshot":
+          return await this.screenshot();
         default: {
           const exhaustive: never = name;
           return textResult(`Unknown tool "${String(exhaustive)}"`, true);
@@ -154,6 +181,37 @@ export class V2ApiMcpTools {
           }
         : undefined,
     );
+  }
+
+  /** A JPEG of the active tab's viewport, scaled down to at most SCREENSHOT_MAX_WIDTH CSS px. */
+  private async screenshot(): Promise<V2ApiMcpToolResult> {
+    const metrics = await this.callActive("cdp", { method: "Page.getLayoutMetrics" });
+    if (!metrics.ok) return this.format(metrics);
+    const viewport = readVisualViewport(metrics.body.response);
+    const response = await this.callActive("cdp", {
+      method: "Page.captureScreenshot",
+      params: {
+        format: "jpeg",
+        quality: SCREENSHOT_JPEG_QUALITY,
+        ...(viewport && {
+          clip: { ...viewport, scale: Math.min(1, SCREENSHOT_MAX_WIDTH / viewport.width) },
+        }),
+      },
+    });
+    if (!response.ok) return this.format(response);
+    const data = (response.body.response as { data?: unknown } | undefined)?.data;
+    if (typeof data !== "string" || !data) {
+      return textResult(
+        { status: response.status, error: { message: "No screenshot data" } },
+        true,
+      );
+    }
+    return {
+      content: [
+        { type: "image", data, mimeType: "image/jpeg" },
+        { type: "text", text: JSON.stringify({ page_id: this.activePageId ?? null }) },
+      ],
+    };
   }
 
   private async listPages(): Promise<V2ApiMcpToolResult> {
@@ -307,6 +365,7 @@ export function createV2ApiMcpServer(tools: V2ApiMcpTools): McpServer {
     { page_id: z.string().min(1).describe("A page_id from list_pages.") },
     false,
   );
+  register("screenshot", "A JPEG screenshot of the active tab's viewport.", {}, true);
   return server;
 }
 
