@@ -260,7 +260,7 @@ export class Page {
         notification.method === StagehandNotifications.pageEvent.name &&
         notification.params.event === "request"
       ) {
-        return listener(new Request(notification.params.request));
+        return listener(new Request(this.rpcClient, notification.params.request));
       }
     });
   }

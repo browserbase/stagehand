@@ -30,7 +30,6 @@ import type {
   PageCDPEvent,
   PageToolsAddedNotification,
   PageToolsRemovedNotification,
-  RequestDescriptor,
   WebMCPToolIdentity,
   PageSnapshotOptions,
   PagePDFOptions,
@@ -50,6 +49,7 @@ import { NetworkManager } from "./networkManager.js";
 import type { SessionNetworkCapture } from "./sessionNetworkCapture.js";
 import { LifecycleWatcher } from "./lifecycleWatcher.js";
 import { NavigationResponseTracker } from "./navigationResponseTracker.js";
+import type { Request } from "./request.js";
 import { Response } from "./response.js";
 import { normalizeInitScriptSource } from "./initScripts.js";
 import { buildLocatorInvocation } from "./locatorInvocation.js";
@@ -80,11 +80,6 @@ const MAX_WEBMCP_TOOLS_QUIET_WINDOW_MS = 100;
 export type WebMCPToolsEvent =
   | Omit<PageToolsAddedNotification, "subscriptionId">
   | Omit<PageToolsRemovedNotification, "subscriptionId">;
-export type PageRequestEvent = {
-  request: RequestDescriptor;
-  sessionId: string | undefined;
-  targetId: string | undefined;
-};
 type WebMCPToolsChange =
   | Pick<PageToolsAddedNotification, "event" | "tools">
   | Pick<PageToolsRemovedNotification, "event" | "tools">;
@@ -628,19 +623,12 @@ export class Page {
   }
 
   public async subscribeRequest(
-    listener: (event: PageRequestEvent) => void,
+    listener: (request: Request) => void,
     signal?: AbortSignal,
   ): Promise<() => void> {
     return this.subscribeWhenReady(
       undefined,
-      () =>
-        this.networkManager.subscribeRequest((request, session) =>
-          listener({
-            request,
-            sessionId: session.id ?? undefined,
-            targetId: this.conn.targetIdForSession(session.id) ?? undefined,
-          }),
-        ),
+      () => this.networkManager.subscribeRequest(listener),
       signal,
     );
   }

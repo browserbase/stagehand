@@ -1,19 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import { StagehandRpcRequestSchema } from "@browserbasehq/stagehand-protocol/schema-registry";
-import type {
-  PageEventNotification,
-  RequestDescriptor,
-} from "@browserbasehq/stagehand-protocol/types";
+import type { PageEventNotification } from "@browserbasehq/stagehand-protocol/types";
 import { RPCRouter } from "../rpcRouter.js";
 import type { StagehandLogger } from "../logger.js";
 import { createStagehandRuntime } from "../runtime.js";
 import type { CDPSessionLike, CdpConnection } from "../understudy/cdp.js";
-import { Page, type PageRequestEvent } from "../understudy/page.js";
+import { Page } from "../understudy/page.js";
+import type { Request } from "../understudy/request.js";
 
 class Session implements CDPSessionLike {
   readonly handlers = new Map<string, Set<(value: unknown) => void>>();
-  async send<R = unknown>(): Promise<R> {
-    return {} as R;
+  readonly sendCall = vi.fn(async (_method: string, _params?: object): Promise<unknown> => ({}));
+  async send<R = unknown>(method: string, params?: object): Promise<R> {
+    return (await this.sendCall(method, params)) as R;
   }
   constructor(readonly id: string) {}
   on<T>(event: string, handler: (value: T) => void) {
@@ -32,6 +31,9 @@ class Session implements CDPSessionLike {
   }
   async close() {}
 }
+
+const text = (bytes: Uint8Array | null) =>
+  bytes === null ? null : new TextDecoder().decode(bytes);
 
 function setup() {
   const session = new Session("main");
@@ -72,11 +74,11 @@ function request(session: Session, overrides: RequestOverrides = {}) {
 }
 
 describe("page request events", () => {
-  it("delivers one normalized descriptor per request without per-request listeners", async () => {
+  it("delivers one internal Request per request without per-request listeners", async () => {
     const { page, session } = setup();
-    const received: PageRequestEvent[] = [];
+    const received: Request[] = [];
     request(session, { requestId: "before" });
-    const unsubscribe = await page.subscribeRequest((event) => received.push(event));
+    const unsubscribe = await page.subscribeRequest((delivered) => received.push(delivered));
     const listenersAfterSubscribe = session.listenerCount();
 
     request(session, { request: { urlFragment: "#section" } });
@@ -84,19 +86,24 @@ describe("page request events", () => {
 
     expect(received).toHaveLength(21);
     expect(session.listenerCount()).toBe(listenersAfterSubscribe);
-    expect(received[0]).toStrictEqual({
-      sessionId: "main",
-      targetId: "main-target",
-      request: {
-        url: "https://example.test/api#section",
-        method: "POST",
-        headers: { "content-type": "application/json", "x-trace": "abc" },
-        postData: '{"query":"x"}',
-        resourceType: "fetch",
-        isNavigationRequest: false,
-        frameId: "frame",
-      },
+    const [first] = received;
+    expect(first!.page).toBe(page);
+    expect(first!.session).toBe(session);
+    expect(first!.requestId).toBe("request");
+    expect(first!.metadata()).toStrictEqual({
+      url: "https://example.test/api#section",
+      method: "POST",
+      headers: { "content-type": "application/json", "x-trace": "abc" },
+      hasPostData: true,
+      resourceType: "fetch",
+      isNavigationRequest: false,
+      frameId: "frame",
     });
+    expect(text(await first!.postData())).toBe('{"query":"x"}');
+    expect(session.sendCall).not.toHaveBeenCalledWith(
+      "Network.getRequestPostData",
+      expect.anything(),
+    );
 
     unsubscribe();
     request(session, { requestId: "after" });
@@ -104,10 +111,10 @@ describe("page request events", () => {
     page.dispose();
   });
 
-  it("marks navigation requests and decodes post data entries", async () => {
+  it("marks navigation requests and decodes post data entries exactly", async () => {
     const { page, session } = setup();
-    const received: RequestDescriptor[] = [];
-    await page.subscribeRequest(({ request }) => received.push(request));
+    const received: Request[] = [];
+    await page.subscribeRequest((delivered) => received.push(delivered));
     request(session, {
       requestId: "loader",
       loaderId: "loader",
@@ -118,24 +125,58 @@ describe("page request events", () => {
       requestId: "upload",
       type: undefined,
       request: {
-        postData: undefined,
-        postDataEntries: [{ bytes: btoa("a=1&") }, { bytes: btoa("b=2") }],
+        postData: "lossy",
+        postDataEntries: [{ bytes: btoa("a=1&") }, { bytes: btoa("\u00ff") }],
       },
     });
 
-    expect(received[0]).toMatchObject({
+    expect(received[0]!.metadata()).toMatchObject({
       resourceType: "document",
       isNavigationRequest: true,
-      postData: null,
+      hasPostData: false,
     });
-    expect(received[1]).toMatchObject({ resourceType: "other", postData: "a=1&b=2" });
+    await expect(received[0]!.postData()).resolves.toBeNull();
+    expect(received[1]!.metadata()).toMatchObject({ resourceType: "other", hasPostData: true });
+    expect([...(await received[1]!.postData())!]).toStrictEqual([
+      ..."a=1&".split("").map((char) => char.charCodeAt(0)),
+      0xff,
+    ]);
+    expect(session.sendCall).not.toHaveBeenCalledWith(
+      "Network.getRequestPostData",
+      expect.anything(),
+    );
+    page.dispose();
+  });
+
+  it("fetches bodies Chrome did not inline once, on the issuing session", async () => {
+    const { page, session } = setup();
+    session.sendCall.mockImplementation(async (method: string) =>
+      method === "Network.getRequestPostData"
+        ? { postData: btoa("large body"), base64Encoded: true }
+        : {},
+    );
+    const received: Request[] = [];
+    await page.subscribeRequest((delivered) => received.push(delivered));
+    request(session, {
+      requestId: "large",
+      request: { postData: undefined, hasPostData: true },
+    });
+
+    const [large] = received;
+    expect(large!.metadata().hasPostData).toBe(true);
+    const [first, second] = await Promise.all([large!.postData(), large!.postData()]);
+    expect(text(first)).toBe("large body");
+    expect(second).toBe(first);
+    expect(
+      session.sendCall.mock.calls.filter(([method]) => method === "Network.getRequestPostData"),
+    ).toStrictEqual([["Network.getRequestPostData", { requestId: "large" }]]);
     page.dispose();
   });
 
   it("emits every redirect hop as its own request", async () => {
     const { page, session } = setup();
-    const requests: RequestDescriptor[] = [];
-    await page.subscribeRequest(({ request }) => requests.push(request));
+    const requests: Request[] = [];
+    await page.subscribeRequest((delivered) => requests.push(delivered));
 
     request(session, { request: { url: "https://example.test/start" } });
     request(session, {
@@ -143,7 +184,7 @@ describe("page request events", () => {
       redirectResponse: { url: "https://example.test/start", status: 302, headers: {} },
     });
 
-    expect(requests.map(({ url, method }) => `${method} ${url}`)).toStrictEqual([
+    expect(requests.map((hop) => `${hop.method()} ${hop.url()}`)).toStrictEqual([
       "POST https://example.test/start",
       "GET https://example.test/api",
     ]);
@@ -152,17 +193,17 @@ describe("page request events", () => {
 
   it("isolates listener failures from other observers", async () => {
     const { page, session } = setup();
-    const received: RequestDescriptor[] = [];
+    const received: Request[] = [];
     await page.subscribeRequest(() => {
       throw new Error("listener failed");
     });
-    await page.subscribeRequest(({ request }) => received.push(request));
+    await page.subscribeRequest((delivered) => received.push(delivered));
     expect(() => request(session)).not.toThrow();
     expect(received).toHaveLength(1);
     page.dispose();
   });
 
-  it("routes OOPIF requests over RPC without registering handles", async () => {
+  it("routes OOPIF requests over RPC through page-scoped request handles", async () => {
     const { page, session } = setup();
     const notifications: PageEventNotification[] = [];
     const runtime = createStagehandRuntime({ emitPageEvent: (event) => notifications.push(event) });
@@ -174,25 +215,40 @@ describe("page request events", () => {
     page.adoptOopifSession(child as unknown as CDPSessionLike, "child-frame");
 
     await call("page.on", { page_id: "page", event: "request", subscription_id: "one" });
+    await call("page.on", { page_id: "page", event: "request", subscription_id: "two" });
     request(session);
     request(child, { frameId: "child-frame" });
 
     expect(notifications.map((notification) => notification.event)).toStrictEqual([
       "request",
       "request",
+      "request",
+      "request",
     ]);
-    expect(notifications[1]).toMatchObject({
-      subscriptionId: "one",
+    const childNotifications = notifications.filter(
+      (notification) => notification.sessionId === "child",
+    );
+    expect(childNotifications[0]).toMatchObject({
       pageId: "page",
-      sessionId: "child",
       targetId: "child-target",
-      request: { frameId: "child-frame", method: "POST" },
+      request: { frameId: "child-frame", method: "POST", hasPostData: true },
     });
+    const [childOne, childTwo] = childNotifications;
+    if (childOne?.event !== "request" || childTwo?.event !== "request") {
+      throw new Error("Expected request notifications");
+    }
+    expect(childTwo.request.requestId).toBe(childOne.request.requestId);
+    expect(runtime.requestHandles.size).toBe(2);
     expect(runtime.responseHandles.size).toBe(0);
+    await expect(
+      call("request.post_data", { request_id: childOne.request.requestId }),
+    ).resolves.toStrictEqual({ postData: btoa('{"query":"x"}') });
 
     await call("page.off", { subscription_id: "one" });
+    await call("page.off", { subscription_id: "two" });
     request(session, { requestId: "after" });
-    expect(notifications).toHaveLength(2);
-    page.dispose();
+    expect(notifications).toHaveLength(4);
+    await call("page.close", { page_id: "page" }).catch(() => undefined);
+    expect(runtime.requestHandles.size).toBe(0);
   });
 });

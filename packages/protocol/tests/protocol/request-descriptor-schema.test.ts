@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { encodeWireValue, wireSchema } from "../../json-rpc/wire-casing.js";
+import { StagehandMethods } from "../../schema-registry.js";
 import { RequestDescriptorSchema } from "../../schemas.js";
 
 const request = {
@@ -43,5 +44,17 @@ describe("request descriptor protocol", () => {
       frame_id: "frame-1",
     });
     expect(wireSchema(RequestDescriptorSchema).parse(wire)).toStrictEqual(request);
+  });
+
+  it("reads request bodies lazily through the opaque handle", () => {
+    const method = StagehandMethods.requestPostData;
+    expect(method.name).toBe("request.post_data");
+    expect(method.params.parse({ requestId: "request-1" })).toStrictEqual({
+      requestId: "request-1",
+    });
+    expect(() => method.params.parse({ requestId: "" })).toThrow();
+    expect(method.result.parse({ postData: "AP8=" })).toStrictEqual({ postData: "AP8=" });
+    expect(method.result.parse({ postData: null })).toStrictEqual({ postData: null });
+    expect(method.result.safeParse({}).success).toBe(false);
   });
 });

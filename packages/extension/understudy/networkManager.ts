@@ -3,9 +3,8 @@ import type { CDPSessionLike } from "./cdp.js";
 import { TimeoutError } from "../errors.js";
 import { SessionNetworkCapture } from "./sessionNetworkCapture.js";
 import type { Page } from "./page.js";
-import type { RequestDescriptor } from "@browserbasehq/stagehand-protocol/types";
 import { Response } from "./response.js";
-import { requestDescriptorFromEvent } from "./request.js";
+import { Request } from "./request.js";
 import {
   DEFAULT_IDLE_WAIT,
   IGNORED_RESOURCE_TYPES,
@@ -315,9 +314,7 @@ export class NetworkManager {
     return this.addObserver({ onResponse: listener });
   }
 
-  public subscribeRequest(
-    listener: (request: RequestDescriptor, session: CDPSessionLike) => void,
-  ): () => void {
+  public subscribeRequest(listener: (request: Request) => void): () => void {
     return this.addObserver({ onRequest: listener });
   }
 
@@ -326,10 +323,10 @@ export class NetworkManager {
       (observer) => typeof observer.onRequest === "function",
     );
     if (!observers.length) return;
-    const request = requestDescriptorFromEvent(event);
+    const request = new Request({ page: this.page, session, event });
     for (const observer of observers) {
       try {
-        observer.onRequest?.(request, session);
+        observer.onRequest?.(request);
       } catch {}
     }
   }
