@@ -1707,14 +1707,16 @@ export const NavigationFinishedErrorSchema = z
 
 export const RequestDescriptorSchema = z
   .strictObject({
+    requestId: z.string().min(1),
     url: z.string(),
     method: z.string(),
     headers: z.record(z.string(), z.string()).meta({
       description:
         "Request headers known when the request was issued, with lowercase names. Security-related headers such as cookie may be absent.",
     }),
-    postData: z.string().nullable().meta({
-      description: "Request body decoded as UTF-8 text, or null when Chrome did not include one",
+    hasPostData: z.boolean().meta({
+      description:
+        "Whether the request has a body; the body itself is read lazily through the handle",
     }),
     resourceType: z.string().meta({
       description:

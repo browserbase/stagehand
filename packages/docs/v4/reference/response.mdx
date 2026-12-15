@@ -84,20 +84,18 @@ Body access is lazy. Each SDK call requests the body through the response handle
 
 ## Request
 
-A Request describes a network request. Stagehand captures it when the browser issues the request, so reading it never makes an RPC call, and it stays readable after the session closes.
+A Request describes a network request. Stagehand captures its metadata when the browser issues the request, so these methods never make an RPC call.
 
 ```typescript
 request.url(): string
 request.method(): string
 request.headers(): Record<string, string>
-request.postData(): string | null
-request.postDataJSON(): unknown
 request.resourceType(): string
 request.isNavigationRequest(): boolean
 request.frameId(): string | null
 ```
 
-`url()` includes the URL fragment. `headers()` returns the headers known when the request was issued, with lowercase names, and returns a new object on every call; headers that Chrome adds later, such as `cookie`, may be missing. `postData()` returns the body as UTF-8 text, or `null` when there is no body or Chrome did not include it. `postDataJSON()` returns `null` without a body, parses `application/x-www-form-urlencoded` bodies into an object of strings, and otherwise parses JSON, preserving parse errors. `resourceType()` returns a lowercase type such as `document`, `stylesheet`, `image`, `script`, `xhr`, `fetch`, `websocket`, or `other`. `isNavigationRequest()` is `true` when the request drives a frame's navigation. `frameId()` returns the issuing frame's ID, or `null` when Chrome did not report one.
+`url()` includes the URL fragment. `headers()` returns the headers known when the request was issued, with lowercase names, and returns a new object on every call; headers that Chrome adds later, such as `cookie`, may be missing. `resourceType()` returns a lowercase type such as `document`, `stylesheet`, `image`, `script`, `xhr`, `fetch`, `websocket`, or `other`. `isNavigationRequest()` is `true` when the request drives a frame's navigation. `frameId()` returns the issuing frame's ID, or `null` when Chrome did not report one.
 
 </Tab>
 
