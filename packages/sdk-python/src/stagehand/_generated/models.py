@@ -2918,7 +2918,7 @@ class RequestDescriptor(WireModel):
     has_post_data: StrictBool
     """Whether the request has a body; the body itself is read lazily through the handle"""
     resource_type: StrictStr
-    """Lowercase resource type, such as document, stylesheet, image, script, xhr, fetch, websocket, or other"""
+    """Lowercase resource type, such as document, stylesheet, image, script, xhr, fetch, or other"""
     is_navigation_request: StrictBool
     frame_id: Optional[FrameId]
 

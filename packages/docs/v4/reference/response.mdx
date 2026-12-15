@@ -84,7 +84,7 @@ Body access is lazy. Each SDK call requests the body through the response handle
 
 ## Request
 
-`page.onRequest()` callbacks receive a Request when the page or a child frame issues a network request. Request callbacks only observe traffic and cannot modify, block, or delay the request.
+`page.onRequest()` callbacks receive a Request when the page or a child frame issues a network request. Request callbacks only observe traffic and cannot modify, block, or delay the request. WebSocket connections aren't observed: Chrome reports their handshakes outside the request events that `onRequest()` follows.
 
 ```typescript
 const subscription = await page.onRequest(async (request) => {
@@ -107,7 +107,7 @@ request.isNavigationRequest(): boolean
 request.frameId(): string | null
 ```
 
-`url()` includes the URL fragment. `headers()` returns the headers known when the request was issued, with lowercase names, and returns a new object on every call; headers that Chrome adds later, such as `cookie`, may be missing. `resourceType()` returns a lowercase type such as `document`, `stylesheet`, `image`, `script`, `xhr`, `fetch`, `websocket`, or `other`. `isNavigationRequest()` is `true` when the request drives a frame's navigation. `frameId()` returns the issuing frame's ID, or `null` when Chrome did not report one.
+`url()` includes the URL fragment. `headers()` returns the headers known when the request was issued, with lowercase names, and returns a new object on every call; headers that Chrome adds later, such as `cookie`, may be missing. `resourceType()` returns a lowercase type such as `document`, `stylesheet`, `image`, `script`, `xhr`, `fetch`, or `other`. `isNavigationRequest()` is `true` when the request drives a frame's navigation. `frameId()` returns the issuing frame's ID, or `null` when Chrome did not report one.
 
 ### Request body
 
@@ -189,7 +189,7 @@ Body access is lazy. Each SDK call requests the body through the response handle
 
 ## Request
 
-`page.on_request()` callbacks receive a Request when the page or a child frame issues a network request. Request callbacks only observe traffic and cannot modify, block, or delay the request.
+`page.on_request()` callbacks receive a Request when the page or a child frame issues a network request. Request callbacks only observe traffic and cannot modify, block, or delay the request. WebSocket connections aren't observed: Chrome reports their handshakes outside the request events that `on_request()` follows.
 
 ```python
 async def handle_request(request):
@@ -212,7 +212,7 @@ request.is_navigation_request: bool
 request.frame_id: str | None
 ```
 
-`url` includes the URL fragment. `headers` contains the headers known when the request was issued, with lowercase names, and returns a new dictionary on every access; headers that Chrome adds later, such as `cookie`, may be missing. `resource_type` is a lowercase type such as `document`, `stylesheet`, `image`, `script`, `xhr`, `fetch`, `websocket`, or `other`. `is_navigation_request` is `True` when the request drives a frame's navigation. `frame_id` is the issuing frame's ID, or `None` when Chrome did not report one.
+`url` includes the URL fragment. `headers` contains the headers known when the request was issued, with lowercase names, and returns a new dictionary on every access; headers that Chrome adds later, such as `cookie`, may be missing. `resource_type` is a lowercase type such as `document`, `stylesheet`, `image`, `script`, `xhr`, `fetch`, or `other`. `is_navigation_request` is `True` when the request drives a frame's navigation. `frame_id` is the issuing frame's ID, or `None` when Chrome did not report one.
 
 ### Request body
 
