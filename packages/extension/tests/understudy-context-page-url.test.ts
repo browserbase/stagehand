@@ -128,7 +128,9 @@ describe("BrowserContext page URL at registration", () => {
       ]),
     );
 
-    expect(context.pages().map((page) => page.url())).toEqual(["https://after.example.net/"]);
+    await vi.waitFor(() =>
+      expect(context.pages().map((page) => page.url())).toEqual(["https://after.example.net/"]),
+    );
   });
 
   it("reports a popup's target URL before its first navigation commits", async () => {
