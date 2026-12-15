@@ -35,6 +35,9 @@ describe("native role queries in Chrome", () => {
         "off",
       ),
     });
+    for (const { pageId } of context.pendingPages()) {
+      await context.waitForPage(pageId);
+    }
     page = context.pages()[0]!;
   }, 60_000);
 

@@ -117,6 +117,9 @@ describe("scoped APC candidates in Chrome", () => {
     await context.conn.send("Extensions.loadUnpacked", {
       path: fileURLToPath(new URL("../../../extension/dist", import.meta.url)),
     });
+    for (const { pageId } of context.pendingPages()) {
+      await context.waitForPage(pageId);
+    }
     page = context.pages()[0]!;
   }, 60_000);
 
