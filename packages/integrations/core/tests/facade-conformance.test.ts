@@ -183,7 +183,7 @@ function expectedMessage(error: ExpectedError): string | undefined {
   let message = (contract.errors as Record<string, string>)[error.contractError];
   if (message === undefined) throw new Error(`Unknown contract error ${error.contractError}`);
   for (const [key, value] of Object.entries(error.params ?? {})) {
-    message = message.replace(`\${${key}}`, value);
+    message = message.replace(`\${${key}}`, () => value);
   }
   return message;
 }

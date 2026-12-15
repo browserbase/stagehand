@@ -78,7 +78,7 @@
     "node-html-markdown": "^1.3.0",
     "semver": "^7.7.4",
     "tsx": "^4.20.6",
-    "ws": "^8.18.3",
+    "ws": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
@@ -130,7 +130,7 @@
         "description": "Upload files to Browserbase sessions."
       },
       "functions": {
-        "description": "Develop, publish, and invoke Browserbase Functions."
+        "description": "Develop, publish, invoke, delete, and recover Browserbase Functions."
       },
       "functions:secrets": {
         "description": "List, attach, and detach project secrets for functions."

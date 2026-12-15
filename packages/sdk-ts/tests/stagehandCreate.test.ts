@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { JSONRPCMessage } from "@browserbasehq/stagehand-protocol/json-rpc/types";
 import type {
@@ -10,6 +11,9 @@ import {
   Stagehand,
   StagehandCreateOptionsSchema,
   type StagehandBrowser,
+  type ClientDecisionModel,
+  type DecisionModelConfig,
+  type DecisionResult,
 } from "../src/index.js";
 import { createBrowserFactoriesForTest } from "../src/browser/factories.js";
 import { CDPConnectionClosedError, type CDPClient } from "../src/cdpClient.js";
@@ -451,6 +455,243 @@ describe("Stagehand.create", () => {
     await browser.close();
   });
 
+  it.each([false, true])(
+    "owns decision registration through initialization (failure=%s)",
+    async (fail) => {
+      const cdp = new FakeCDPClient();
+      const decide = vi.fn<ClientDecisionModel["decide"]>(() => ({
+        answers: { target: { type: "choice", choice: "none" } },
+      }));
+      cdp.beforeInit = () =>
+        cdp.emit({
+          jsonrpc: "2.0",
+          id: 99,
+          method: "decision.request",
+          params: {
+            state: [{ type: "text", text: "Save" }],
+            questions: {
+              target: {
+                type: "choice",
+                instructions: "Choose one",
+                criteria: { none: "None of these" },
+              },
+            },
+          },
+        });
+      if (fail) cdp.initError = new Error("initialization failed");
+      const { localBrowser } = createBrowserFactoriesForTest({
+        connectCdp: async () => cdp as unknown as CDPClient,
+      });
+      const browser = await localBrowser.connect({ cdpUrl: cdp.webSocketDebuggerUrl });
+      const create = Stagehand.create({ browser, decisionModel: { decide } });
+      if (fail) await expect(create).rejects.toThrow("initialization failed");
+      else await (await create).close();
+      expect(decide).toHaveBeenCalledOnce();
+      expect(decide.mock.calls[0]![1].remainingMs()).toBe(Infinity);
+      expect(cdp.requests).toContainEqual({
+        jsonrpc: "2.0",
+        id: 99,
+        result: { answers: { target: { type: "choice", choice: "none" } } },
+      });
+      expect(cdp.requestsFor("stagehand.init")[0]).toMatchObject({
+        params: { decision_model: { source: "client", supports: ["choice", "boolean"] } },
+      });
+      cdp.beforeInit = undefined;
+      cdp.initError = undefined;
+      const next = await Stagehand.create({ browser });
+      await cdp.emit({
+        jsonrpc: "2.0",
+        id: 100,
+        method: "decision.request",
+        params: {
+          state: [{ type: "text", text: "Save" }],
+          questions: {
+            target: { type: "choice", instructions: "Choose one", criteria: { none: "None" } },
+          },
+        },
+      });
+      expect(decide).toHaveBeenCalledOnce();
+      expect(cdp.requests).toContainEqual(
+        expect.objectContaining({ id: 100, error: expect.objectContaining({ code: -32601 }) }),
+      );
+      await next.close();
+      await browser.close();
+    },
+  );
+
+  it("sends a decision model config to the runtime & registers no callback", async () => {
+    const cdp = new FakeCDPClient();
+    const { localBrowser } = createBrowserFactoriesForTest({
+      connectCdp: async () => cdp as unknown as CDPClient,
+    });
+    const browser = await localBrowser.connect({ cdpUrl: cdp.webSocketDebuggerUrl });
+    const decisionModel: DecisionModelConfig = {
+      modelName: "openai/gpt-6-luna",
+      apiKey: "test-key",
+      headers: { "X-Trace": "abc" },
+    };
+    const stagehand = await Stagehand.create({ browser, decisionModel });
+    expect(cdp.requestsFor("stagehand.init")[0]).toMatchObject({
+      params: {
+        decision_model: {
+          model_name: "openai/gpt-6-luna",
+          api_key: "test-key",
+          headers: { "X-Trace": "abc" },
+        },
+      },
+    });
+    expect(JSON.stringify(cdp.requestsFor("stagehand.init")[0])).not.toContain('"source"');
+    await cdp.emit({
+      jsonrpc: "2.0",
+      id: 99,
+      method: "decision.request",
+      params: {
+        state: [{ type: "text", text: "Save" }],
+        questions: {
+          target: { type: "choice", instructions: "Choose one", criteria: { none: "None" } },
+        },
+      },
+    });
+    expect(cdp.requests).toContainEqual(
+      expect.objectContaining({ id: 99, error: expect.objectContaining({ code: -32601 }) }),
+    );
+    await stagehand.close();
+    await browser.close();
+  });
+
+  it.each([
+    { modelName: "typesafe-ai/jev-latest" },
+    { modelName: "anthropic/claude-haiku-4-5-20251001", apiKey: "test-key" },
+  ])("accepts a decision model config: %j", (decisionModel) => {
+    expect(StagehandCreateOptionsSchema.shape.decisionModel.parse(decisionModel)).toEqual(
+      decisionModel,
+    );
+  });
+
+  it.each([
+    { modelName: "groq/some-model" },
+    { modelName: "gpt-6-luna" },
+    { apiKey: "test-key" },
+    { modelName: "openai/gpt-6-luna", supports: ["choice"] },
+    { modelName: "openai/gpt-6-luna", decide: () => ({ answers: {} }) },
+  ])("rejects an invalid decision model config: %j", (decisionModel) => {
+    expect(StagehandCreateOptionsSchema.shape.decisionModel.safeParse(decisionModel).success).toBe(
+      false,
+    );
+  });
+
+  it("defaults decision capabilities without requiring them on the public input type", () => {
+    const decisionModel: ClientDecisionModel = {
+      decide: () => ({ answers: { target: { type: "refusal" } } }),
+    };
+    expect(StagehandCreateOptionsSchema.shape.decisionModel.parse(decisionModel)).toEqual({
+      decide: expect.any(Function),
+      supports: ["choice", "boolean"],
+    });
+  });
+
+  it("calls decide on the caller's own object, so a class keeps its fields & `this`", async () => {
+    class ProviderModel {
+      readonly client = { answer: "from-client" };
+      get limits() {
+        return { maxChoices: 3 };
+      }
+      decide(): DecisionResult {
+        return { answers: { target: { type: "choice", choice: this.client.answer } } };
+      }
+    }
+    const literal: ClientDecisionModel = {
+      supports: ["choice"],
+      decide() {
+        return { answers: { target: { type: "choice", choice: this.supports!.join() } } };
+      },
+    };
+    const context = { requestId: 1, signal: new AbortController().signal, remainingMs: () => 1 };
+    const request = { state: [{ type: "text" as const, text: "tree" }], questions: {} };
+    const parse = (value: unknown) => {
+      const parsed = StagehandCreateOptionsSchema.shape.decisionModel.parse(value);
+      if (!parsed || !("decide" in parsed)) throw new Error("expected the callback form");
+      return parsed;
+    };
+    const fromClass = parse(new ProviderModel());
+    expect(fromClass).toEqual({
+      decide: expect.any(Function),
+      supports: ["choice", "boolean"],
+      limits: { maxChoices: 3 },
+    });
+    expect(await fromClass.decide(request, context)).toEqual({
+      answers: { target: { type: "choice", choice: "from-client" } },
+    });
+    const fromLiteral = parse(literal);
+    expect(await fromLiteral.decide(request, context)).toEqual({
+      answers: { target: { type: "choice", choice: "choice" } },
+    });
+  });
+
+  it.each([
+    { supports: ["choice"] },
+    { limits: { maxChoices: 255 } },
+    { limits: { maxQuestions: 400 } },
+    { limits: {} },
+  ])("accepts optional capabilities and limits: %j", (fields) => {
+    const decisionModel = { decide: () => ({ answers: {} }), ...fields };
+    expect(StagehandCreateOptionsSchema.shape.decisionModel.safeParse(decisionModel).success).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    { supports: [] },
+    { supports: ["score"] },
+    { supports: null },
+    { limits: null },
+    { limits: { maxChoices: 0 } },
+    { limits: { maxQuestions: -1 } },
+    { limits: { maxChoices: 1.5 } },
+    { limits: { maxQuestions: Infinity } },
+    { limits: { maxChoices: null } },
+    { limits: { maxTokens: 1000 } },
+  ])("rejects invalid capability declarations: %j", (fields) => {
+    expect(
+      StagehandCreateOptionsSchema.shape.decisionModel.safeParse({
+        decide: () => ({ answers: {} }),
+        ...fields,
+      }).success,
+    ).toBe(false);
+  });
+
+  it.each([
+    { choose: () => ({ status: "refused" }) },
+    { source: "client" },
+    { decide: "invalid" },
+    { decide: () => ({ answers: { target: { type: "refusal" } } }), apiKey: "secret" },
+  ])("rejects invalid decision configuration: %j", (decisionModel) => {
+    expect(StagehandCreateOptionsSchema.shape.decisionModel.safeParse(decisionModel).success).toBe(
+      false,
+    );
+  });
+
+  it.each(["another realm", "no prototype"])(
+    "checks unknown options on a plain object from %s",
+    (kind) => {
+      const fields = { decide: () => ({ answers: {} }), suports: ["choice"] };
+      const model: object =
+        kind === "another realm"
+          ? Object.assign(runInNewContext("({})") as object, fields)
+          : Object.assign(Object.create(null) as object, fields);
+      expect(Object.getPrototypeOf(model)).not.toBe(Object.prototype);
+      expect(StagehandCreateOptionsSchema.shape.decisionModel.safeParse(model).success).toBe(false);
+      const { suports: _, ...valid } = fields;
+      expect(
+        StagehandCreateOptionsSchema.shape.decisionModel.safeParse(
+          kind === "another realm"
+            ? Object.assign(runInNewContext("({})") as object, valid)
+            : Object.assign(Object.create(null) as object, valid),
+        ).success,
+      ).toBe(true);
+    },
+  );
+
   it("registers a client LLM handler and sends its serializable model reference", async () => {
     const cdp = new FakeCDPClient();
     const generate = vi.fn(async (_params: LLMGenerateParams): Promise<LLMGenerateResult> => ({
@@ -463,10 +704,17 @@ describe("Stagehand.create", () => {
     });
     const browser = await localBrowser.connect({ cdpUrl: cdp.webSocketDebuggerUrl });
 
-    const stagehand = await Stagehand.create({ browser, model: { generate } });
+    const stagehand = await Stagehand.create({
+      browser,
+      model: { generate },
+      decisionModel: { decide: () => ({ answers: { target: { type: "refusal" } } }) },
+    });
 
     expect(cdp.requestsFor("stagehand.init")[0]).toMatchObject({
-      params: { model: { source: "client" } },
+      params: {
+        model: { source: "client" },
+        decision_model: { source: "client", supports: ["choice", "boolean"] },
+      },
     });
     await cdp.emit({
       jsonrpc: "2.0",
@@ -561,6 +809,105 @@ describe("Stagehand.create", () => {
     await browser.close();
   });
 
+  it.each([
+    { name: "single-line", message: "Page opened", rendered: "Page opened" },
+    {
+      name: "newlines",
+      message: "First line\nSecond line\rThird line",
+      rendered: String.raw`First line\nSecond line\rThird line`,
+    },
+    {
+      name: "spacing",
+      message: "Left\tMiddle\bRight\fEnd",
+      rendered: String.raw`Left\tMiddle\bRight\fEnd`,
+    },
+    {
+      name: "controls",
+      message: "First\u0000\u001b\u007f\u0085\u009bLast",
+      rendered: String.raw`First\u0000\u001b\u007f\u0085\u009bLast`,
+    },
+    {
+      name: "line-separators",
+      message: "First\u2028Second\u2029Last",
+      rendered: String.raw`First\u2028Second\u2029Last`,
+    },
+    {
+      name: "unicode",
+      message: 'Café "quoted" \\ path 😀',
+      rendered: 'Café "quoted" \\ path 😀',
+    },
+  ])(
+    "writes single-line $name logs and preserves the callback message",
+    async ({ message, rendered }) => {
+      const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      const onLog = vi.fn();
+      const cdp = new FakeCDPClient();
+      const { localBrowser } = createBrowserFactoriesForTest({
+        connectCdp: async () => cdp as unknown as CDPClient,
+      });
+      const browser = await localBrowser.connect({ cdpUrl: cdp.webSocketDebuggerUrl });
+      const stagehand = await Stagehand.create({
+        browser,
+        logging: { level: "info", format: "pretty", onLog },
+      });
+      const log = { level: "info" as const, message, data: { pageId: "page-1" } };
+
+      await cdp.emit({ jsonrpc: "2.0", method: "stagehand.log", params: log });
+
+      expect(stderr).toHaveBeenCalledExactlyOnceWith(
+        `[stagehand] INFO ${rendered} {"pageId":"page-1"}\n`,
+      );
+      expect(onLog).toHaveBeenCalledExactlyOnceWith(log);
+      expect(log.message).toBe(message);
+
+      await stagehand.close();
+      await browser.close();
+    },
+  );
+
+  it.each(["pretty", "json"] as const)(
+    "renders %s log data and preserves callback values",
+    async (format) => {
+      const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      const onLog = vi.fn();
+      const cdp = new FakeCDPClient();
+      const { localBrowser } = createBrowserFactoriesForTest({
+        connectCdp: async () => cdp as unknown as CDPClient,
+      });
+      const browser = await localBrowser.connect({ cdpUrl: cdp.webSocketDebuggerUrl });
+      const stagehand = await Stagehand.create({
+        browser,
+        logging: { level: "info", format, onLog },
+      });
+      const log = {
+        level: "info" as const,
+        message: "Page opened",
+        data: {
+          ["label\u2028"]: "First\u2028Second\u2029Last",
+          nested: {
+            notes: ['Café "quoted" \\ path 😀', "\n\r\t\b\f\u0000\u001b\u007f\u0085\u009b"],
+          },
+        },
+      };
+      const original = structuredClone(log);
+
+      await cdp.emit({ jsonrpc: "2.0", method: "stagehand.log", params: log });
+
+      if (format === "pretty") {
+        const data = String.raw`{"label\u2028":"First\u2028Second\u2029Last","nested":{"notes":["Café \"quoted\" \\ path 😀","\n\r\t\b\f\u0000\u001b\u007f\u0085\u009b"]}}`;
+        expect(stderr).toHaveBeenCalledExactlyOnceWith(`[stagehand] INFO Page opened ${data}\n`);
+      } else {
+        expect(stderr).toHaveBeenCalledExactlyOnceWith(`${JSON.stringify(original)}\n`);
+        expect(JSON.parse(String(stderr.mock.calls[0][0]))).toStrictEqual(original);
+      }
+      expect(onLog).toHaveBeenCalledExactlyOnceWith(original);
+      expect(log).toStrictEqual(original);
+
+      await stagehand.close();
+      await browser.close();
+    },
+  );
+
   it("writes JSON logs and invokes onLog with the structured event", async () => {
     const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     const onLog = vi.fn();
@@ -575,14 +922,15 @@ describe("Stagehand.create", () => {
     });
     const log = {
       level: "debug" as const,
-      message: "CDP call",
+      message: 'Café "quoted" \\ path 😀\n\r\t\b\f\u0000\u001b\u007f\u0085\u009b\u2028\u2029',
       data: { method: "Page.navigate" },
     };
 
     await cdp.emit({ jsonrpc: "2.0", method: "stagehand.log", params: log });
 
-    expect(stderr).toHaveBeenCalledWith(`${JSON.stringify(log)}\n`);
-    expect(onLog).toHaveBeenCalledWith(log);
+    expect(stderr).toHaveBeenCalledExactlyOnceWith(`${JSON.stringify(log)}\n`);
+    expect(JSON.parse(String(stderr.mock.calls[0][0]))).toStrictEqual(log);
+    expect(onLog).toHaveBeenCalledExactlyOnceWith(log);
 
     await stagehand.close();
     await browser.close();

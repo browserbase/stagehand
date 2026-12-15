@@ -141,6 +141,18 @@ describe("extension build", () => {
       path.join(stagehandExtensionDistDir, "offscreen/service-worker-heartbeat.js"),
       "utf8",
     );
+    const runHostScript = await readFile(
+      path.join(stagehandExtensionDistDir, "offscreen/run-host.js"),
+      "utf8",
+    );
+    const runPageHtml = await readFile(
+      path.join(stagehandExtensionDistDir, "sandbox/run.html"),
+      "utf8",
+    );
+    const runPageScript = await readFile(
+      path.join(stagehandExtensionDistDir, "sandbox/run.js"),
+      "utf8",
+    );
 
     expect(manifest).toMatchObject({
       manifest_version: 3,
@@ -176,8 +188,22 @@ describe("extension build", () => {
     expect(serviceWorker).toContain("offscreen/service-worker-heartbeat.html");
     expect(serviceWorker).toContain("OFFSCREEN_DOCUMENT");
     expect(serviceWorker).toMatch(
-      /typeof chrome<(["'`])u\1&&\(installServiceWorkerHeartbeat\(\),injectContentScriptIntoOpenTabs\(chrome\),startStagehandServiceWorker\(\)\);?\s*$/u,
+      /if\(typeof chrome<(["'`])u\1\)\{let (\w+)=installServiceWorkerHeartbeat\(\);injectContentScriptIntoOpenTabs\(chrome\),startStagehandServiceWorker\(void 0,void 0,\2&&createOffscreenCallbackExecutor\(\{ensureDocument:\(\)=>\2\.ensure\(\),onConnect:chrome\.runtime\.onConnect\}\)\)\};?\s*$/u,
     );
+    // Callback batches run in the sandboxed run page, never in the worker, and the worker
+    // shares no chunk with the classic scripts the offscreen and sandbox pages load.
+    expect(serviceWorker).not.toMatch(/^import\b/u);
+    expect(manifest.sandbox).toEqual({ pages: ["sandbox/run.html"] });
+    expect(manifest.content_security_policy).toEqual({
+      sandbox: "sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-eval'",
+    });
+    expect(runPageHtml).toContain('src="./run.js"');
+    expect(runPageHtml).not.toContain('type="module"');
+    expect(runPageScript).toContain("StagehandRunPagePort");
+    expect(runPageScript).not.toMatch(/\bchrome\.(runtime|debugger|tabs|scripting)\b/u);
+    expect(offscreenHtml).toContain('src="./run-host.js"');
+    expect(runHostScript).toContain("StagehandRunHost");
+    expect(runHostScript).toContain("sandbox/run.html");
     expect(contentScript).toContain("__stagehandExtensionWorld");
     expect(contentScript).toContain("stagehand.v4");
     expect(contentScript).toContain("installCursorOverlay");

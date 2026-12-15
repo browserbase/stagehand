@@ -104,9 +104,15 @@ describe("Page WebMCP tool discovery", () => {
                 type: "object",
                 properties: { searchQuery: { type: "string" } },
               },
+              outputSchema: {
+                type: "object",
+                properties: { resultCount: { type: "number" } },
+              },
               annotations: {
                 readOnly: true,
                 untrustedContent: true,
+                consequential: true,
+                debugging: false,
                 autosubmit: false,
               },
               frameId: "frame-1",
@@ -138,9 +144,15 @@ describe("Page WebMCP tool discovery", () => {
           type: "object",
           properties: { searchQuery: { type: "string" } },
         },
+        outputSchema: {
+          type: "object",
+          properties: { resultCount: { type: "number" } },
+        },
         annotations: {
           readOnly: true,
           untrustedContent: true,
+          consequential: true,
+          debugging: false,
           autosubmit: false,
         },
         frameId: "frame-1",

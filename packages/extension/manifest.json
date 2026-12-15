@@ -19,5 +19,11 @@
       "match_origin_as_fallback": true
     }
   ],
-  "options_page": "wake-service-worker.html"
+  "options_page": "wake-service-worker.html",
+  "sandbox": {
+    "pages": ["sandbox/run.html"]
+  },
+  "content_security_policy": {
+    "sandbox": "sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-eval'"
+  }
 }

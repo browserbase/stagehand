@@ -1,0 +1,36 @@
+{
+  "valid": [
+    { "name": "current document", "prompt": { "value": "save billing settings" } },
+    {
+      "name": "deterministic prefix",
+      "prompt": {
+        "value": "save billing settings",
+        "prefix": {
+          "steps": [
+            { "type": "query", "selector": { "kind": "css", "value": ".card" } },
+            { "type": "filter", "has_text": "Billing" },
+            { "type": "nth", "index": 1 }
+          ]
+        }
+      }
+    }
+  ],
+  "invalid": [
+    { "name": "empty prompt", "prompt": { "value": "" } },
+    { "name": "blank prompt", "prompt": { "value": " \n\t " } },
+    { "name": "null prompt", "prompt": null },
+    { "name": "null prefix", "prompt": { "value": "save", "prefix": null } },
+    { "name": "empty prefix", "prompt": { "value": "save", "prefix": { "steps": [] } } },
+    { "name": "index after prompt", "prompt": { "value": "save", "nth": 0 } },
+    { "name": "filter after prompt", "prompt": { "value": "save", "has_text": "Billing" } },
+    {
+      "name": "intermediate prompt",
+      "prompt": {
+        "value": "save",
+        "prefix": {
+          "steps": [{ "type": "query", "selector": { "kind": "prompt", "value": "billing" } }]
+        }
+      }
+    }
+  ]
+}

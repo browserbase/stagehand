@@ -120,7 +120,8 @@
               "v4/reference/page",
               "v4/reference/webmcp",
               "v4/reference/response",
-              "v4/reference/locator"
+              "v4/reference/locator",
+              "v4/reference/prompt-locator"
             ]
           }
         ]
@@ -613,14 +614,6 @@
       "destination": "/v4/cookbooks/ai-sdk-research-agent"
     },
     {
-      "source": "/get_started/introduction",
-      "destination": "/v4/first-steps/introduction"
-    },
-    {
-      "source": "/get_started/quickstart",
-      "destination": "/v4/first-steps/quickstart"
-    },
-    {
       "source": "/getting-started/quickstart",
       "destination": "/v4/first-steps/quickstart"
     },
@@ -683,6 +676,14 @@
     {
       "source": "/v4/best-practices/caching-actions",
       "destination": "/v4/best-practices/caching"
+    },
+    {
+      "source": "/v4/reference/act",
+      "destination": "/v4/basics/act"
+    },
+    {
+      "source": "/v4/integrations/mcp/setup",
+      "destination": "/v3/integrations/mcp/setup"
     }
   ]
 }

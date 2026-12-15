@@ -435,8 +435,9 @@ await subscription.unsubscribe();
 <ParamField path="listener" type="ToolsAddedListener">
   A callback with the signature `(tools: WebMCPTool[]) => unknown`. Each call receives
   an array of added tools. Each tool exposes `name`, `description`, `frameId`, optional
-  `toolId`, `inputSchema`, `annotations`, and `backendNodeId`, and an `invoke()` method. See the
-  [WebMCP reference](/v4/reference/webmcp) for property types and invocation options.
+  `toolId`, `inputSchema`, `outputSchema`, `annotations`, and `backendNodeId`, and an `invoke()`
+  method. See the [WebMCP reference](/v4/reference/webmcp) for property types and invocation
+  options.
   Async callbacks may overlap and are not awaited by later page calls.
 </ParamField>
 
@@ -504,7 +505,7 @@ await page.addInitScript(() => {
 
 ## setExtraHTTPHeaders()
 
-Set additional HTTP headers for this page.
+Set additional HTTP headers for this page. These are sent along with the context's headers, and this page's value wins when both set the same header.
 
 ```typescript
 await page.setExtraHTTPHeaders({ "x-test": "true" });
@@ -1001,6 +1002,22 @@ Results retain DOM scope and order even when accessibility ownership differs. Ch
   A new role locator.
 </ResponseField>
 
+## getByPrompt()
+
+Create a lazy [prompt locator](/v4/reference/prompt-locator) that selects one described element when an action runs. Requires a configured [decision callback](/v4/configuration/models#decision-model-callbacks).
+
+```typescript
+await page.getByPrompt("save billing settings").click();
+```
+
+<ParamField path="prompt" type="string">
+  A nonempty description of the element to act on.
+</ParamField>
+
+<ResponseField name="result" type="PromptLocator">
+  An action-only prompt locator. Reads, filters, further queries, & indices are not supported.
+</ResponseField>
+
 ## getByText()
 
 Find the smallest elements matching text in the current document, including open and closed shadow roots. Returns a lazy locator supporting chaining, `count()`, `first()`, and `nth()`.
@@ -1442,8 +1459,8 @@ await subscription.unsubscribe()
 
 <ParamField path="listener" type="ToolsAddedListener">
   A sync or async callback that receives a `list[WebMCPTool]` of added tools. Each tool
-  exposes `name`, `description`, `frame_id`, optional `tool_id`, `input_schema`, `annotations`,
-  and `backend_node_id`, and an `invoke()` method. See the
+  exposes `name`, `description`, `frame_id`, optional `tool_id`, `input_schema`, `output_schema`,
+  `annotations`, and `backend_node_id`, and an `invoke()` method. See the
   [WebMCP reference](/v4/reference/webmcp) for property types and invocation options.
   Async callbacks may overlap and are not awaited by later page calls.
 </ParamField>
@@ -1507,7 +1524,7 @@ await page.add_init_script("window.localStorage.clear()")
 
 ## set_extra_http_headers()
 
-Set additional HTTP headers for this page.
+Set additional HTTP headers for this page. These are sent along with the context's headers, and this page's value wins when both set the same header.
 
 ```python
 await page.set_extra_http_headers({"x-test": "true"})
@@ -1976,6 +1993,22 @@ Use `None` to omit a name or state filter; `exact` must be a `bool`.
 
 <ResponseField name="result" type="Locator">
   A new role locator.
+</ResponseField>
+
+## get_by_prompt()
+
+Create a lazy [prompt locator](/v4/reference/prompt-locator) that selects one described element when an action runs. Requires a configured [decision callback](/v4/configuration/models#decision-model-callbacks).
+
+```python
+await page.get_by_prompt("save billing settings").click()
+```
+
+<ParamField path="prompt" type="str">
+  A nonempty description of the element to act on.
+</ParamField>
+
+<ResponseField name="result" type="PromptLocator">
+  An action-only prompt locator. Reads, filters, further queries, & indices are not supported.
 </ResponseField>
 
 ## get_by_text()
@@ -2509,7 +2542,7 @@ if err := page.AddInitScript(ctx, "window.localStorage.clear()"); err != nil {
 
 ## SetExtraHTTPHeaders()
 
-Set additional HTTP headers for this page.
+Set additional HTTP headers for this page. These are sent along with the context's headers, and this page's value wins when both set the same header.
 
 ```go
 headers := stagehand.PageSetExtraHTTPHeadersParamsHeaders{"x-test": "true"}

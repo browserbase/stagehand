@@ -21,7 +21,7 @@ from stagehand._generated.models import (
     Reason,
 )
 from stagehand.browserbase_connection import BrowserbaseConnection
-from stagehand.browserbase_transport import execute_browserbase_request
+from stagehand.browserbase_transport import _request_headers, execute_browserbase_request
 
 from ._http_server import HTTPRequest, http_server
 
@@ -186,6 +186,53 @@ async def test_shared_request_header_rules(
             else None
         )
     assert params.headers == fixture["configured"]
+
+
+def test_request_header_order_and_values() -> None:
+    values = {
+        "X-Repeated": " first ",
+        "Connection": " X-Remove ",
+        "X-Remove": "discard",
+        "x-repeated": "\tsecond\t",
+        "connection": "X-Other",
+        "X-Other": "discard",
+        "X-Note": "\tÄ\x80\t",
+        "X-Empty": " \t",
+    }
+    original = values.copy()
+
+    headers = _request_headers(values)
+
+    assert headers.raw == [
+        (b"X-Repeated", b"first"),
+        (b"x-repeated", b"second"),
+        (b"X-Note", b"\xc4\x80"),
+        (b"X-Empty", b""),
+    ]
+    assert values == original
+
+
+@pytest.mark.parametrize("count", [8, 16])
+def test_request_header_collection_work(monkeypatch: pytest.MonkeyPatch, count: int) -> None:
+    collection_work = 0
+    original_delete = httpx.Headers.__delitem__
+
+    def record_removal(headers: httpx.Headers, name: str) -> None:
+        nonlocal collection_work
+        # An HTTPX removal examines every entry in the current collection.
+        collection_work += len(headers)
+        original_delete(headers, name)
+
+    monkeypatch.setattr(httpx.Headers, "__delitem__", record_removal)
+    values = {f"X-Option-{index}": "fixture" for index in range(count)}
+    values["Connection"] = ", ".join(values)
+    values["X-Keep"] = "fixture"
+
+    headers = _request_headers(values)
+
+    assert headers.raw == [(b"X-Keep", b"fixture")]
+    # Allow a few full traversals while keeping collection work proportional to input size.
+    assert collection_work <= 4 * len(values)
 
 
 @pytest.mark.parametrize("operation", list(Operation))

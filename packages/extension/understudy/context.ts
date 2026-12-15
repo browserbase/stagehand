@@ -105,7 +105,7 @@ export class BrowserContext {
   domainPolicyClosingTargets = new Set<TargetId>();
   domainPolicyClosePromises = new Map<TargetId, Promise<boolean>>();
   readonly initScripts: string[] = [];
-  extraHttpHeaders: Record<string, string> | null = null;
+  extraHTTPHeaders: Record<string, string> | null = null;
   domainPolicy: NormalizedDomainPolicy | null = null;
   private domainPolicyTail: Promise<void> = Promise.resolve();
   private closing = false;
@@ -281,7 +281,10 @@ export class BrowserContext {
 
   public async setExtraHTTPHeaders(headers: Record<string, string>): Promise<void> {
     const nextHeaders = { ...headers };
-    this.extraHttpHeaders = nextHeaders;
+    this.extraHTTPHeaders = nextHeaders;
+    for (const page of this.pagesByTarget.values()) {
+      page.contextExtraHTTPHeaders = nextHeaders;
+    }
 
     const sessions: CDPSessionLike[] = [];
     for (const sessionId of this._sessionInit) {
@@ -294,8 +297,10 @@ export class BrowserContext {
     const results = await Promise.allSettled(
       sessions.map(async (session) => {
         await session.send("Network.enable");
+        // Keep each page's own headers on top of the context's.
+        const owner = session.id ? this.sessionOwnerPage.get(session.id) : undefined;
         await session.send("Network.setExtraHTTPHeaders", {
-          headers: nextHeaders,
+          headers: owner ? owner.mergedExtraHTTPHeaders() : (this.extraHTTPHeaders ?? {}),
         });
       }),
     );
@@ -621,8 +626,8 @@ export class BrowserContext {
       dispatched: Promise<boolean>;
       response: Promise<boolean>;
     }> = [];
-    if (this.extraHttpHeaders) {
-      const headers = { ...this.extraHttpHeaders };
+    if (this.extraHTTPHeaders) {
+      const headers = { ...this.extraHTTPHeaders };
       if (!networkCapture) headerPreResumeOps.push(queuePreResume("Network.enable"));
       headerPreResumeOps.push(queuePreResume("Network.setExtraHTTPHeaders", { headers }));
     }
@@ -714,6 +719,7 @@ export class BrowserContext {
           });
           return;
         }
+        page.contextExtraHTTPHeaders = this.extraHTTPHeaders ?? {};
         this.wireSessionToOwnerPage(sessionId, page);
         this.pagesByTarget.set(info.targetId, page);
         this.mainFrameToTarget.set(page.mainFrameId(), info.targetId);

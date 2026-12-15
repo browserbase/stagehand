@@ -83,6 +83,8 @@ type WebMCPToolsChange =
   | Pick<PageToolsAddedNotification, "event" | "tools">
   | Pick<PageToolsRemovedNotification, "event" | "tools">;
 const WEBMCP_SETTLED_INVOCATION_RETENTION_MS = 5 * 60 * 1_000;
+// Bounds responses held for invocations whose invokeTool command has not resolved yet.
+export const WEBMCP_MAX_EARLY_RESPONSES_PER_SESSION = 1_000;
 
 type PageCDPEventMethod = PageCDPEvent["method"];
 
@@ -108,6 +110,8 @@ type WebMCPResponseSessionState = {
   handler: (event: Protocol.WebMCP.ToolRespondedEvent) => void;
   invocationIds: Set<string>;
   pendingCommands: number;
+  /** Responses that arrived before their invokeTool command resolved, kept only while one is pending. */
+  earlyResponses: Map<string, Protocol.WebMCP.ToolRespondedEvent>;
 };
 
 // Older Chrome versions omit the registration ID from tool events.
@@ -147,6 +151,8 @@ function webMCPAnnotation(annotation: Protocol.WebMCP.Annotation): WebMCPAnnotat
     ...(annotation.untrustedContent === undefined
       ? {}
       : { untrustedContent: annotation.untrustedContent }),
+    ...(annotation.consequential === undefined ? {} : { consequential: annotation.consequential }),
+    ...(annotation.debugging === undefined ? {} : { debugging: annotation.debugging }),
     ...(annotation.autosubmit === undefined ? {} : { autosubmit: annotation.autosubmit }),
   };
 }
@@ -159,6 +165,9 @@ function webMCPTool(tool: CDPWebMCPTool<Protocol.WebMCP.Tool>): WebMCPToolDescri
     ...(tool.inputSchema === undefined
       ? {}
       : { inputSchema: tool.inputSchema as Record<string, unknown> }),
+    ...(tool.outputSchema === undefined
+      ? {}
+      : { outputSchema: tool.outputSchema as Record<string, unknown> }),
     ...(tool.annotations === undefined ? {} : { annotations: webMCPAnnotation(tool.annotations) }),
     frameId: tool.frameId,
     ...(tool.backendNodeId === undefined ? {} : { backendNodeId: tool.backendNodeId }),
@@ -204,7 +213,10 @@ export class Page {
 
   readonly networkManager: NetworkManager;
   readonly initScripts: string[] = [];
-  extraHTTPHeaders: Record<string, string> = {};
+  /** Headers set with page.setExtraHTTPHeaders(). */
+  pageExtraHTTPHeaders: Record<string, string> = {};
+  /** Headers set with context.setExtraHTTPHeaders(); the page's own headers win on a clash. */
+  contextExtraHTTPHeaders: Record<string, string> = {};
   private readonly webMCPInvocations = new Map<string, WebMCPInvocationRecord>();
   private readonly webMCPResponseSessions = new Map<CDPSessionLike, WebMCPResponseSessionState>();
   private readonly webMCPToolSessions = new Map<CDPSessionLike, WebMCPToolSessionState>();
@@ -219,13 +231,38 @@ export class Page {
     event: Protocol.WebMCP.ToolRespondedEvent,
   ): void {
     const record = this.webMCPInvocations.get(event.invocationId);
-    if (!record || record.session !== session || record.result !== undefined) return;
+    if (!record) {
+      // The event can beat the invokeTool response that tells us this ID exists. Hold it while
+      // a command is in flight; the first response wins, as it does for registered invocations.
+      const responseState = this.webMCPResponseSessions.get(session);
+      if (
+        responseState &&
+        responseState.pendingCommands > 0 &&
+        !responseState.earlyResponses.has(event.invocationId)
+      ) {
+        responseState.earlyResponses.set(event.invocationId, event);
+        if (responseState.earlyResponses.size > WEBMCP_MAX_EARLY_RESPONSES_PER_SESSION) {
+          // Drop the oldest held response so one stuck command cannot grow this without bound.
+          const oldest = responseState.earlyResponses.keys().next().value;
+          if (oldest !== undefined) responseState.earlyResponses.delete(oldest);
+        }
+      }
+      return;
+    }
+    if (record.session !== session || record.result !== undefined) return;
+    this.settleWebMCPInvocation(event.invocationId, record, event);
+  }
 
+  private settleWebMCPInvocation(
+    invocationId: string,
+    record: WebMCPInvocationRecord,
+    event: Protocol.WebMCP.ToolRespondedEvent,
+  ): void {
     const result = webMCPToolResponse(event);
     record.result = result;
     record.deferred.resolve(result);
     record.retentionTimer = setTimeout(() => {
-      this.removeWebMCPInvocation(event.invocationId, record);
+      this.removeWebMCPInvocation(invocationId, record);
     }, WEBMCP_SETTLED_INVOCATION_RETENTION_MS);
   }
 
@@ -435,8 +472,11 @@ export class Page {
     }
 
     this.networkManager.trackSession(childSession, networkCapture, childMainFrameId);
-    if (this.extraHTTPHeaders)
-      void this.applyExtraHTTPHeadersToSession(childSession, this.extraHTTPHeaders).catch(() => {});
+    // The context already sent its headers before the child resumed. Skip the extra
+    // write when both header layers are empty.
+    const extraHTTPHeaders = this.mergedExtraHTTPHeaders();
+    if (Object.keys(extraHTTPHeaders).length > 0)
+      void this.applyExtraHTTPHeadersToSession(childSession).catch(() => {});
 
     void this.applyInitScriptsToSession(childSession).catch(() => {});
 
@@ -973,11 +1013,13 @@ export class Page {
         input,
       } satisfies Protocol.WebMCP.InvokeToolRequest);
     } catch (error) {
-      responseState.pendingCommands -= 1;
+      this.finishWebMCPCommand(responseState);
       this.removeWebMCPResponseListenerIfIdle(session);
       throw error;
     }
-    responseState.pendingCommands -= 1;
+    const earlyResponse = responseState.earlyResponses.get(response.invocationId);
+    responseState.earlyResponses.delete(response.invocationId);
+    this.finishWebMCPCommand(responseState);
     if (this.webMCPResponseSessions.get(session) !== responseState) {
       throw new Error(
         `WebMCP session for frame "${frameId}" was disposed before invocation registration ` +
@@ -1002,13 +1044,21 @@ export class Page {
       this.removeWebMCPResponseListenerIfIdle(session);
       throw error;
     }
-    this.webMCPInvocations.set(response.invocationId, {
+    const record: WebMCPInvocationRecord = {
       descriptor,
       session,
       deferred: createDeferred<WebMCPToolResponse>(),
-    });
+    };
+    this.webMCPInvocations.set(response.invocationId, record);
     responseState.invocationIds.add(response.invocationId);
+    if (earlyResponse) this.settleWebMCPInvocation(response.invocationId, record, earlyResponse);
     return descriptor;
+  }
+
+  private finishWebMCPCommand(state: WebMCPResponseSessionState): void {
+    state.pendingCommands -= 1;
+    // Once no command is in flight, unclaimed early responses can never be matched.
+    if (state.pendingCommands === 0) state.earlyResponses.clear();
   }
 
   public async waitForWebMCPInvocationResult(
@@ -1063,6 +1113,7 @@ export class Page {
       handler: (event) => this.onWebMCPToolResponded(session, event),
       invocationIds: new Set<string>(),
       pendingCommands: 0,
+      earlyResponses: new Map(),
     };
     session.on<Protocol.WebMCP.ToolRespondedEvent>("WebMCP.toolResponded", state.handler);
     this.webMCPResponseSessions.set(session, state);
@@ -1096,6 +1147,7 @@ export class Page {
   ): void {
     const responseState = this.webMCPResponseSessions.get(session);
     if (responseState) {
+      responseState.earlyResponses.clear();
       session.off<Protocol.WebMCP.ToolRespondedEvent>(
         "WebMCP.toolResponded",
         responseState.handler,
@@ -1175,13 +1227,28 @@ export class Page {
     return this.registry.asProtocolFrameTree(rootMainFrameId);
   }
 
-  async applyExtraHTTPHeadersToSession(
-    session: CDPSessionLike,
-    headers: Record<string, string>,
-  ): Promise<void> {
+  /**
+   * The headers every session of this page sends: the context's headers with this page's
+   * own headers on top. Network.setExtraHTTPHeaders replaces the whole set, so both layers
+   * have to be sent together. Header names are case-insensitive, so a page header also
+   * replaces a context header whose name differs only in case.
+   */
+  mergedExtraHTTPHeaders(): Record<string, string> {
+    const pageHeaderNames = new Set(
+      Object.keys(this.pageExtraHTTPHeaders).map((name) => name.toLowerCase()),
+    );
+    const merged: Record<string, string> = {};
+    for (const [name, value] of Object.entries(this.contextExtraHTTPHeaders)) {
+      if (!pageHeaderNames.has(name.toLowerCase())) merged[name] = value;
+    }
+    return { ...merged, ...this.pageExtraHTTPHeaders };
+  }
+
+  async applyExtraHTTPHeadersToSession(session: CDPSessionLike): Promise<void> {
     await session.send("Network.enable");
+    // Another setter may have updated either layer while Network.enable was pending.
     await session.send("Network.setExtraHTTPHeaders", {
-      headers: headers,
+      headers: this.mergedExtraHTTPHeaders(),
     });
   }
 
@@ -1536,8 +1603,7 @@ export class Page {
   }
 
   async setExtraHTTPHeaders(headers: Record<string, string>): Promise<void> {
-    const headersToSet = { ...headers };
-    this.extraHTTPHeaders = headersToSet;
+    this.pageExtraHTTPHeaders = { ...headers };
 
     const sessions: CDPSessionLike[] = [this.mainSession];
     for (const session of this.sessions.values()) {
@@ -1547,7 +1613,7 @@ export class Page {
 
     const results = await Promise.allSettled(
       sessions.map(async (session) => {
-        await this.applyExtraHTTPHeadersToSession(session, headersToSet);
+        await this.applyExtraHTTPHeadersToSession(session);
       }),
     );
 

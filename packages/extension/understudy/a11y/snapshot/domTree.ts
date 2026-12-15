@@ -32,8 +32,12 @@ export function mergeDomNodes(target: Protocol.DOM.Node, source: Protocol.DOM.No
 
 export function collectDomTraversalTargets(node: Protocol.DOM.Node): Protocol.DOM.Node[] {
   const targets: Protocol.DOM.Node[] = [];
-  if (node.children) targets.push(...node.children);
-  if (node.shadowRoots) targets.push(...node.shadowRoots);
+  if (node.children) {
+    for (const child of node.children) targets.push(child);
+  }
+  if (node.shadowRoots) {
+    for (const shadowRoot of node.shadowRoots) targets.push(shadowRoot);
+  }
   if (node.contentDocument) targets.push(node.contentDocument);
   return targets;
 }
