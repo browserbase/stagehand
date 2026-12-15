@@ -1720,7 +1720,7 @@ export const RequestDescriptorSchema = z
     }),
     resourceType: z.string().meta({
       description:
-        "Lowercase resource type, such as document, stylesheet, image, script, xhr, fetch, websocket, or other",
+        "Lowercase resource type, such as document, stylesheet, image, script, xhr, fetch, or other",
     }),
     isNavigationRequest: z.boolean(),
     frameId: z.string().min(1).nullable(),
