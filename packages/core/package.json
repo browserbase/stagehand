@@ -28,7 +28,7 @@
     "./package.json": "./package.json"
   },
   "engines": {
-    "node": "^20.19.0 || >=22.12.0"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "gen-version": "tsx scripts/gen-version.ts",
@@ -85,6 +85,7 @@
   },
   "dependencies": {
     "@ai-sdk/provider": "^4.0.40",
+    "@ai-sdk/provider-utils": "^5.0.92",
     "@anthropic-ai/sdk": "0.39.0",
     "@browserbasehq/sdk": "^2.14.0",
     "@google/genai": "^1.22.0",

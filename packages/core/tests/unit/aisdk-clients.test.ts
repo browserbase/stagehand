@@ -1,4 +1,4 @@
-import type { LanguageModelV2 } from "@ai-sdk/provider";
+import type { LanguageModelV4 } from "@ai-sdk/provider";
 import { generateObject, generateText } from "ai";
 import { z } from "zod";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,8 +20,8 @@ const mockGenerateText = vi.mocked(generateText);
 function createModel(modelId: string) {
   return {
     modelId,
-    specificationVersion: "v2",
-  } as unknown as LanguageModelV2;
+    specificationVersion: "v4",
+  } as unknown as LanguageModelV4;
 }
 
 describe("AISdkClient structured output provider options", () => {

@@ -1,24 +1,24 @@
 import {
-  CoreAssistantMessage,
+  AssistantModelMessage,
   ModelMessage,
-  CoreSystemMessage,
+  SystemModelMessage,
   Tool,
-  CoreUserMessage,
+  UserModelMessage,
   generateObject,
   generateText,
   ImagePart,
   TextPart,
 } from "ai";
-import type { LanguageModelV2 } from "@ai-sdk/provider";
+import type { LanguageModelV4 } from "@ai-sdk/provider";
 import { CreateChatCompletionOptions, LLMClient } from "../llm/LLMClient.js";
 import { AvailableModel } from "../types/public/index.js";
 import { ChatCompletion } from "openai/resources";
 
 export class AISdkClient extends LLMClient {
   public type = "aisdk" as const;
-  private model: LanguageModelV2;
+  private model: LanguageModelV4;
 
-  constructor({ model }: { model: LanguageModelV2 }) {
+  constructor({ model }: { model: LanguageModelV4 }) {
     super(model.modelId as AvailableModel);
     this.model = model;
   }
@@ -30,7 +30,7 @@ export class AISdkClient extends LLMClient {
       (message) => {
         if (Array.isArray(message.content)) {
           if (message.role === "system") {
-            const systemMessage: CoreSystemMessage = {
+            const systemMessage: SystemModelMessage = {
               role: "system",
               content: message.content
                 .map((c) => ("text" in c ? c.text : ""))
@@ -56,7 +56,7 @@ export class AISdkClient extends LLMClient {
           });
 
           if (message.role === "user") {
-            const userMessage: CoreUserMessage = {
+            const userMessage: UserModelMessage = {
               role: "user",
               content: contentParts,
             };
@@ -66,7 +66,7 @@ export class AISdkClient extends LLMClient {
               type: "text" as const,
               text: part.type === "image" ? "[Image]" : part.text,
             }));
-            const assistantMessage: CoreAssistantMessage = {
+            const assistantMessage: AssistantModelMessage = {
               role: "assistant",
               content: textOnlyParts,
             };
@@ -94,8 +94,10 @@ export class AISdkClient extends LLMClient {
         usage: {
           prompt_tokens: response.usage.inputTokens ?? 0,
           completion_tokens: response.usage.outputTokens ?? 0,
-          reasoning_tokens: response.usage.reasoningTokens ?? 0,
-          cached_input_tokens: response.usage.cachedInputTokens ?? 0,
+          reasoning_tokens:
+            response.usage.outputTokenDetails?.reasoningTokens ?? 0,
+          cached_input_tokens:
+            response.usage.inputTokenDetails?.cacheReadTokens ?? 0,
           total_tokens: response.usage.totalTokens ?? 0,
         },
       } as T;
@@ -122,8 +124,10 @@ export class AISdkClient extends LLMClient {
       usage: {
         prompt_tokens: response.usage.inputTokens ?? 0,
         completion_tokens: response.usage.outputTokens ?? 0,
-        reasoning_tokens: response.usage.reasoningTokens ?? 0,
-        cached_input_tokens: response.usage.cachedInputTokens ?? 0,
+        reasoning_tokens:
+          response.usage.outputTokenDetails?.reasoningTokens ?? 0,
+        cached_input_tokens:
+          response.usage.inputTokenDetails?.cacheReadTokens ?? 0,
         total_tokens: response.usage.totalTokens ?? 0,
       },
     } as T;

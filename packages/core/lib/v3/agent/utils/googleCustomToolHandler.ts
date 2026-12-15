@@ -35,6 +35,7 @@ export async function executeGoogleCustomTool(
     const toolResult = await tool.execute(toolArgs, {
       toolCallId: `tool_${Date.now()}`,
       messages: [],
+      context: {},
     });
 
     logger({
@@ -118,9 +119,16 @@ export function convertToolSetToFunctionDeclarations(
  */
 function convertToolToFunctionDeclaration(
   name: string,
-  tool: { description?: string; inputSchema: unknown },
+  tool: {
+    description?: string | ((options: { context: unknown }) => string);
+    inputSchema?: unknown;
+  },
 ): FunctionDeclaration | null {
   try {
+    const description =
+      typeof tool.description === "function"
+        ? tool.description({ context: {} })
+        : tool.description;
     // Convert Zod schema to JSON schema
     const schema = tool.inputSchema as StagehandZodSchema;
     const jsonSchema = toJsonSchema(schema) as {
@@ -133,7 +141,7 @@ function convertToolToFunctionDeclaration(
 
     return {
       name,
-      description: tool.description || `Execute ${name}`,
+      description: description || `Execute ${name}`,
       parameters,
     };
   } catch (error) {

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { LanguageModelV2 } from "@ai-sdk/provider";
+import type { LanguageModelV4 } from "@ai-sdk/provider";
 import type { LLMClient } from "../../lib/v3/llm/LLMClient.js";
 import type { LogLine } from "../../lib/v3/types/public/logs.js";
 import type { V3 } from "../../lib/v3/v3.js";
@@ -140,8 +140,8 @@ function createLlmClient(provider = "openai.responses") {
   const model = {
     modelId: "openai/gpt-5-mini",
     provider,
-    specificationVersion: "v2",
-  } as unknown as LanguageModelV2;
+    specificationVersion: "v4",
+  } as unknown as LanguageModelV4;
 
   const generateText = vi.fn(async (options: AgentLlmOptions) => {
     const doneStep = createDoneStep();

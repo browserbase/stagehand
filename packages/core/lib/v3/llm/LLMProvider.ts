@@ -1,7 +1,5 @@
-import type {
-  LanguageModelV2,
-  LanguageModelV2Middleware,
-} from "@ai-sdk/provider";
+import type { LanguageModelV4 } from "@ai-sdk/provider";
+import type { LanguageModelMiddleware } from "ai";
 import {
   UnsupportedAISDKModelProviderError,
   UnsupportedModelError,
@@ -158,8 +156,8 @@ export function getAISDKLanguageModel(
   subProvider: string,
   subModelName: string,
   clientOptions?: ClientOptions,
-  middleware?: LanguageModelV2Middleware,
-): LanguageModelV2 {
+  middleware?: LanguageModelMiddleware,
+): LanguageModelV4 {
   const { openaiEndpointFormat, ...providerClientOptions } =
     clientOptions ?? {};
   const aiSdkClientOptions = toAISDKClientOptions(
@@ -172,7 +170,7 @@ export function getAISDKLanguageModel(
       (v) => v !== undefined && v !== null,
     );
 
-  let model: LanguageModelV2;
+  let model: LanguageModelV4;
   if (subProvider === "openai" && openaiEndpointFormat === "chat") {
     const provider = hasValidOptions
       ? createOpenAI(aiSdkClientOptions)
@@ -207,11 +205,11 @@ export function getAISDKLanguageModel(
 
 export class LLMProvider {
   private logger: (message: LogLine) => void;
-  private middleware?: LanguageModelV2Middleware;
+  private middleware?: LanguageModelMiddleware;
 
   constructor(
     logger: (message: LogLine) => void,
-    middleware?: LanguageModelV2Middleware,
+    middleware?: LanguageModelMiddleware,
   ) {
     this.logger = logger;
     this.middleware = middleware;
@@ -223,7 +221,7 @@ export class LLMProvider {
     options?: {
       experimental?: boolean;
       disableAPI?: boolean;
-      middleware?: LanguageModelV2Middleware;
+      middleware?: LanguageModelMiddleware;
     },
   ): LLMClient {
     if (modelName.includes("/")) {

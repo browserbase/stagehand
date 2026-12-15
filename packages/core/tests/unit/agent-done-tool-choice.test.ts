@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { LanguageModelV2 } from "@ai-sdk/provider";
+import type { LanguageModelV4 } from "@ai-sdk/provider";
 
 import { handleDoneToolCall } from "../../lib/v3/agent/utils/handleDoneToolCall.js";
 
@@ -13,11 +13,11 @@ const automaticToolChoiceModels = [
 function modelMock(modelId: string, response: "done" | "text") {
   const toolChoices: unknown[] = [];
   const model = {
-    specificationVersion: "v2",
+    specificationVersion: "v4",
     provider: "anthropic",
     modelId,
     supportedUrls: {},
-    async doGenerate(options: Parameters<LanguageModelV2["doGenerate"]>[0]) {
+    async doGenerate(options: Parameters<LanguageModelV4["doGenerate"]>[0]) {
       toolChoices.push(options.toolChoice);
       if (
         options.toolChoice?.type === "tool" ||
@@ -26,8 +26,11 @@ function modelMock(modelId: string, response: "done" | "text") {
         throw new Error(`${modelId} rejects forced tool use`);
       }
       return {
-        finishReason: "stop" as const,
-        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+        finishReason: { unified: "stop" as const, raw: "stop" },
+        usage: {
+          inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 1, text: 1, reasoning: 0 },
+        },
         content:
           response === "done"
             ? [
@@ -45,7 +48,7 @@ function modelMock(modelId: string, response: "done" | "text") {
         warnings: [] as [],
       };
     },
-  } as unknown as LanguageModelV2;
+  } as unknown as LanguageModelV4;
   return { model, toolChoices };
 }
 

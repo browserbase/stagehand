@@ -30,7 +30,7 @@ export const screenshotTool = (v3: V3) =>
         };
       }
     },
-    toModelOutput: (result) => {
+    toModelOutput: ({ output: result }) => {
       if (result.success === false || result.error !== undefined) {
         return {
           type: "content",
@@ -40,7 +40,13 @@ export const screenshotTool = (v3: V3) =>
 
       return {
         type: "content",
-        value: [{ type: "media", mediaType: "image/png", data: result.base64 }],
+        value: [
+          {
+            type: "file",
+            mediaType: "image/png",
+            data: { type: "data", data: result.base64 },
+          },
+        ],
       };
     },
   });

@@ -821,6 +821,7 @@ export class OpenAICUAClient extends AgentClient {
               const result = await tool.execute(args, {
                 toolCallId: item.call_id,
                 messages: [],
+                context: {},
               });
               toolResult = JSON.stringify(result);
 

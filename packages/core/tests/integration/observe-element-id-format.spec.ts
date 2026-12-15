@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { LanguageModelV2CallOptions } from "@ai-sdk/provider";
+import type { LanguageModelV4CallOptions } from "@ai-sdk/provider";
 import { V3 } from "../../lib/v3/v3.js";
 import { getV3TestConfig } from "./v3.config.js";
 import {
@@ -93,9 +93,9 @@ const cases: MainFrameCase[] = [
 
 function observeResponseForTarget(
   testCase: MainFrameCase,
-  onElementId: (elementId: string, options: LanguageModelV2CallOptions) => void,
+  onElementId: (elementId: string, options: LanguageModelV4CallOptions) => void,
 ) {
-  return (options: LanguageModelV2CallOptions) => {
+  return (options: LanguageModelV4CallOptions) => {
     const promptText = promptToText(options.prompt);
     expect(promptText).toContain(
       "Always copy the complete ID exactly as shown inside the brackets into elementId",
