@@ -7,6 +7,7 @@ import type { Page } from "../../../extension/understudy/page.js";
 import { runWithProgress } from "../../../extension/understudy/progress.js";
 import { queryNativeRoles, type NativeRoleQuery } from "../../../extension/understudy/roleQuery.js";
 import { launchLocalBrowser } from "../../src/browser/localBrowser.js";
+import { firstContextPage } from "../integration/_support.js";
 
 describe("native role queries in Chrome", () => {
   let chrome: Awaited<ReturnType<typeof launchLocalBrowser>> | undefined;
@@ -35,10 +36,7 @@ describe("native role queries in Chrome", () => {
         "off",
       ),
     });
-    for (const { pageId } of context.pendingPages()) {
-      await context.waitForPage(pageId);
-    }
-    page = context.pages()[0]!;
+    page = await firstContextPage(context);
   }, 60_000);
 
   afterAll(async () => {

@@ -8,7 +8,11 @@ import { BrowserContext } from "../../../extension/understudy/context.js";
 import type { Page } from "../../../extension/understudy/page.js";
 import { runWithProgress } from "../../../extension/understudy/progress.js";
 import { launchLocalBrowser } from "../../src/browser/localBrowser.js";
-import { startFixtureServer, type FixtureServer } from "../integration/_support.js";
+import {
+  firstContextPage,
+  startFixtureServer,
+  type FixtureServer,
+} from "../integration/_support.js";
 
 type ContentNode = NonNullable<AnnotatedPageContent["rootNode"]>;
 
@@ -81,10 +85,7 @@ describe("internal annotated page content in Chrome", () => {
         "off",
       ),
     });
-    for (const { pageId } of context.pendingPages()) {
-      await context.waitForPage(pageId);
-    }
-    page = context.pages()[0]!;
+    page = await firstContextPage(context);
   }, 60_000);
 
   afterAll(async () => {

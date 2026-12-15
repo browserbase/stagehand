@@ -139,6 +139,7 @@ describe("BrowserContext first top-level page", () => {
 
   it("waits for a pending tab without a separate deadline until its target is destroyed", async () => {
     const { connectionState, context } = createContext();
+    const newPage = vi.spyOn(context, "newPage").mockResolvedValue(createPage("fallback-target"));
     connectionState.getTargets.mockResolvedValue([initialTab]);
     await context.bootstrap();
     expect(context.pendingPages()).toEqual([{ pageId: "page-target", url: "about:blank" }]);
@@ -147,14 +148,49 @@ describe("BrowserContext first top-level page", () => {
 
     await vi.advanceTimersByTimeAsync(60_000);
     expect(registered).toBe(false);
+    expect(newPage).not.toHaveBeenCalled();
     context.cleanupByTarget("page-target");
 
     await waiting;
     expect(context.pendingPages()).toEqual([]);
+    expect(newPage).toHaveBeenCalledOnce();
+  });
+
+  it("keeps waiting on the other tabs before opening a blank page", async () => {
+    const { connectionState, context } = createContext();
+    const newPage = vi.spyOn(context, "newPage").mockResolvedValue(createPage("fallback-target"));
+    connectionState.getTargets.mockResolvedValue([
+      initialTab,
+      { ...initialTab, targetId: "other-target" },
+    ]);
+    await context.bootstrap();
+
+    context.cleanupByTarget("page-target");
+    expect(newPage).not.toHaveBeenCalled();
+    context.cleanupByTarget("other-target");
+
+    expect(newPage).toHaveBeenCalledOnce();
+  });
+
+  it("opens one blank page when the only tab fails while connecting", async () => {
+    const { connectionState } = createContext();
+    connectionState.getTargets.mockResolvedValue([{ ...initialTab, attached: false }]);
+    connectionState.attachToTarget.mockRejectedValue(new Error("attach failed"));
+    vi.spyOn(CdpConnection, "connect").mockResolvedValue(
+      connectionState as unknown as CdpConnection,
+    );
+    const newPage = vi
+      .spyOn(BrowserContext.prototype, "newPage")
+      .mockResolvedValue(createPage("fallback-target"));
+
+    await BrowserContext.create("ws://cdp.test", createOptions());
+
+    expect(newPage).toHaveBeenCalledOnce();
   });
 
   it("registers initial targets before auto-attach can report a terminal failure", async () => {
     const { connectionState, context } = createContext();
+    vi.spyOn(context, "newPage").mockResolvedValue(createPage("fallback-target"));
     connectionState.getTargets.mockResolvedValue([
       {
         targetId: "page-target",
@@ -175,6 +211,7 @@ describe("BrowserContext first top-level page", () => {
 
   it("stops waiting for a pending tab whose attach fails", async () => {
     const { connectionState, context } = createContext();
+    vi.spyOn(context, "newPage").mockResolvedValue(createPage("fallback-target"));
     connectionState.getTargets.mockResolvedValue([{ ...initialTab, attached: false }]);
     connectionState.attachToTarget.mockRejectedValue(new Error("attach failed"));
 

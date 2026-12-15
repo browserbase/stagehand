@@ -1,5 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { LLMGenerateResult } from "@browserbasehq/stagehand-protocol/types";
+import type { BrowserContext } from "../../../extension/understudy/context.js";
+import type { Page } from "../../../extension/understudy/page.js";
 import {
   localBrowser,
   Stagehand,
@@ -69,6 +71,12 @@ export function closeStagehand(stagehand?: Stagehand | null): Promise<void> {
 export async function firstPage(stagehand: Stagehand) {
   const pages = await stagehand.browser.context.pages();
   return pages[0] ?? (await stagehand.browser.context.newPage());
+}
+
+/** `BrowserContext.create` returns before the tabs that were open at connect finish setup. */
+export async function firstContextPage(context: BrowserContext): Promise<Page> {
+  await Promise.all(context.pendingPages().map(({ pageId }) => context.waitForPage(pageId)));
+  return context.pages()[0]!;
 }
 
 export async function startFixtureServer(

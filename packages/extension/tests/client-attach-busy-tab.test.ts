@@ -284,6 +284,18 @@ describe("client attach with a busy tab", () => {
     await expect(active).resolves.toEqual({ pageId: BUSY_TAB.targetId, url: BUSY_TAB.url });
   });
 
+  it("starts the active-page poll after the wait for a busy active tab ends", async () => {
+    const browser = new BrowserWithBusyTab();
+    const { extension } = await attachAndInitialize(browser, BUSY_TAB.targetId);
+
+    const active = extension.runtime.contextActivePage();
+    expect(await outcomeAfter(active, 5_000)).toBe("pending");
+    browser.closeTab(BUSY_TAB.targetId);
+
+    expect(await outcomeAfter(active, 2_900)).toBe("pending");
+    expect(await outcomeAfter(active, 200)).toMatchObject({ error: { name: "TimeoutError" } });
+  });
+
   it("installs a context init script added while the busy tab was still setting up", async () => {
     const browser = new BrowserWithBusyTab();
     const { extension } = await attachAndInitialize(browser);

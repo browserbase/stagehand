@@ -22,7 +22,11 @@ import { FrameChainResolver } from "../../../extension/understudy/frameChainReso
 import type { Page } from "../../../extension/understudy/page.js";
 import { Progress } from "../../../extension/understudy/progress.js";
 import { launchLocalBrowser } from "../../src/browser/localBrowser.js";
-import { startFixtureServer, type FixtureServer } from "../integration/_support.js";
+import {
+  firstContextPage,
+  startFixtureServer,
+  type FixtureServer,
+} from "../integration/_support.js";
 
 const query = (kind: "css" | "xpath" | "text" | "textMatch", value: string): LocatorQueryStep => ({
   type: "query",
@@ -87,10 +91,7 @@ describe("iframe chain resolution in Chrome", () => {
     await context.conn.send("Extensions.loadUnpacked", {
       path: fileURLToPath(new URL("../../../extension/dist", import.meta.url)),
     });
-    for (const { pageId } of context.pendingPages()) {
-      await context.waitForPage(pageId);
-    }
-    page = context.pages()[0]!;
+    page = await firstContextPage(context);
   }, 60_000);
 
   afterAll(async () => {

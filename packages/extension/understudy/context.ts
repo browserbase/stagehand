@@ -101,6 +101,7 @@ export class BrowserContext {
     { url: string; registered: PromiseWithResolvers<void> }
   >();
   pendingNewPageTargets = new Set<TargetId>();
+  private fallbackPage?: Promise<Page>;
   // Popup close attempts can race targetCreated, targetInfoChanged, and attached.
   // In-flight promises let attach wait for a close result before deciding whether
   // to skip normal setup. Successful closes stay deduped for the context lifetime
@@ -173,9 +174,7 @@ export class BrowserContext {
       );
       const bootstrap = async () => {
         await ctx.bootstrap();
-        if (!ctx.hasTopLevelPage() && !ctx.pendingInitialTopLevelTargets.size) {
-          await ctx.newPage();
-        }
+        await ctx.ensureTopLevelPage();
       };
       try {
         if (opts.bootstrapLogger) {
@@ -222,19 +221,40 @@ export class BrowserContext {
   }
 
   private settleInitialTopLevelTarget(targetId: TargetId): void {
-    this.pendingInitialTopLevelTargets.get(targetId)?.registered.resolve();
+    const pending = this.pendingInitialTopLevelTargets.get(targetId);
+    if (!pending) return;
     this.pendingInitialTopLevelTargets.delete(targetId);
+    pending.registered.resolve();
+    void this.ensureTopLevelPage().catch((error: unknown) => {
+      if (this.closing) return;
+      this.logger.error("Failed to open a blank page after no initial tab registered", {
+        category: "ctx",
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+  }
+
+  // Tabs open at connect register in the background, so the last one can fail setup or
+  // close after `create` has returned. Both callers share one blank page.
+  async ensureTopLevelPage(): Promise<void> {
+    if (this.closing || !this.conn.connected) return;
+    if (this.hasTopLevelPage() || this.pendingInitialTopLevelTargets.size) return;
+    await (this.fallbackPage ??= this.newPage());
   }
 
   public async activePage(): Promise<Page | undefined> {
-    const deadline = Date.now() + DEFAULT_ACTIVE_PAGE_TIMEOUT_MS;
+    let deadline = Date.now() + DEFAULT_ACTIVE_PAGE_TIMEOUT_MS;
     let targetId: string | undefined;
 
     while (Date.now() < deadline) {
       targetId = await this.chromeTabs.activeTargetId();
       if (targetId === undefined) return undefined;
 
-      await this.waitForPage(targetId);
+      if (this.pendingInitialTopLevelTargets.has(targetId)) {
+        await this.waitForPage(targetId);
+        // That wait has no deadline of its own, so it must not use up the poll below.
+        deadline = Date.now() + DEFAULT_ACTIVE_PAGE_TIMEOUT_MS;
+      }
       const page = this.pagesByTarget.get(targetId);
       if (page) return page;
 
