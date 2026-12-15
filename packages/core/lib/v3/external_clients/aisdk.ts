@@ -95,9 +95,9 @@ export class AISdkClient extends LLMClient {
           prompt_tokens: response.usage.inputTokens ?? 0,
           completion_tokens: response.usage.outputTokens ?? 0,
           reasoning_tokens:
-            response.usage.outputTokenDetails?.reasoningTokens ?? 0,
+            response.usage.outputTokenDetails.reasoningTokens ?? 0,
           cached_input_tokens:
-            response.usage.inputTokenDetails?.cacheReadTokens ?? 0,
+            response.usage.inputTokenDetails.cacheReadTokens ?? 0,
           total_tokens: response.usage.totalTokens ?? 0,
         },
       } as T;
@@ -125,9 +125,9 @@ export class AISdkClient extends LLMClient {
         prompt_tokens: response.usage.inputTokens ?? 0,
         completion_tokens: response.usage.outputTokens ?? 0,
         reasoning_tokens:
-          response.usage.outputTokenDetails?.reasoningTokens ?? 0,
+          response.usage.outputTokenDetails.reasoningTokens ?? 0,
         cached_input_tokens:
-          response.usage.inputTokenDetails?.cacheReadTokens ?? 0,
+          response.usage.inputTokenDetails.cacheReadTokens ?? 0,
         total_tokens: response.usage.totalTokens ?? 0,
       },
     } as T;

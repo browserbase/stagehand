@@ -309,9 +309,9 @@ You must respond in JSON format. respond WITH JSON. Do not include any other tex
           prompt_tokens: objectResponse.usage.inputTokens ?? 0,
           completion_tokens: objectResponse.usage.outputTokens ?? 0,
           reasoning_tokens:
-            objectResponse.usage.outputTokenDetails?.reasoningTokens ?? 0,
+            objectResponse.usage.outputTokenDetails.reasoningTokens ?? 0,
           cached_input_tokens:
-            objectResponse.usage.inputTokenDetails?.cacheReadTokens ?? 0,
+            objectResponse.usage.inputTokenDetails.cacheReadTokens ?? 0,
           total_tokens: objectResponse.usage.totalTokens ?? 0,
         },
       } as T;
@@ -432,9 +432,9 @@ You must respond in JSON format. respond WITH JSON. Do not include any other tex
         prompt_tokens: textResponse.usage.inputTokens ?? 0,
         completion_tokens: textResponse.usage.outputTokens ?? 0,
         reasoning_tokens:
-          textResponse.usage.outputTokenDetails?.reasoningTokens ?? 0,
+          textResponse.usage.outputTokenDetails.reasoningTokens ?? 0,
         cached_input_tokens:
-          textResponse.usage.inputTokenDetails?.cacheReadTokens ?? 0,
+          textResponse.usage.inputTokenDetails.cacheReadTokens ?? 0,
         total_tokens: textResponse.usage.totalTokens ?? 0,
       },
     } as T;

@@ -24,8 +24,12 @@ type AgentLlmOptions = {
 const usage = {
   inputTokens: 1,
   outputTokens: 1,
-  reasoningTokens: 0,
-  cachedInputTokens: 0,
+  inputTokenDetails: {
+    noCacheTokens: 1,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  },
+  outputTokenDetails: { textTokens: 1, reasoningTokens: 0 },
   totalTokens: 2,
 };
 

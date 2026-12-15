@@ -32,8 +32,12 @@ describe("AISdkClient structured output provider options", () => {
       usage: {
         inputTokens: 1,
         outputTokens: 2,
-        reasoningTokens: 0,
-        cachedInputTokens: 0,
+        inputTokenDetails: {
+          noCacheTokens: 1,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        },
+        outputTokenDetails: { textTokens: 2, reasoningTokens: 0 },
         totalTokens: 3,
       },
     } as never);
@@ -136,8 +140,12 @@ describe("AISdkClient allowSystemInMessages", () => {
       usage: {
         inputTokens: 1,
         outputTokens: 2,
-        reasoningTokens: 0,
-        cachedInputTokens: 0,
+        inputTokenDetails: {
+          noCacheTokens: 1,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        },
+        outputTokenDetails: { textTokens: 2, reasoningTokens: 0 },
         totalTokens: 3,
       },
     } as never);
@@ -150,8 +158,12 @@ describe("AISdkClient allowSystemInMessages", () => {
       usage: {
         inputTokens: 1,
         outputTokens: 2,
-        reasoningTokens: 0,
-        cachedInputTokens: 0,
+        inputTokenDetails: {
+          noCacheTokens: 1,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        },
+        outputTokenDetails: { textTokens: 2, reasoningTokens: 0 },
         totalTokens: 3,
       },
     } as never);
