@@ -50,8 +50,17 @@ export async function remoteStagehandOptions(
 ): Promise<RemoteStagehandOptions> {
   const apiKey = resolveApiKey(forwardedEnv);
   if (!apiKey) {
-    throw new Error(
-      "Missing BROWSERBASE_API_KEY for remote mode. Pass --local to run a managed local browser (no key needed), or set BROWSERBASE_API_KEY for cloud sessions.",
+    // A DriverError keeps this message intact; a plain Error would be replaced
+    // by the generic "Failed to start a remote session" text in describeInitError.
+    throw new DriverError(
+      [
+        "Missing Browserbase API key. Remote sessions (--remote) need one.",
+        "Set BROWSERBASE_API_KEY.",
+        "Get a key at https://browserbase.com/settings.",
+        "",
+        "No key? Local browser automation needs none. Try: browse open <url> --local",
+      ].join("\n"),
+      { code: "missing_api_key" },
     );
   }
 
