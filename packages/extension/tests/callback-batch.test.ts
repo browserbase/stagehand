@@ -178,6 +178,7 @@ describe("callback batch runner", () => {
     "browserbase.request",
     "llm.generate",
     "decision.request",
+    "context.set_domain_policy",
     "page.on",
     "page.off",
     "page.event",
