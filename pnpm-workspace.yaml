@@ -24,6 +24,7 @@ catalog:
   "@changesets/read": 0.6.7
   "@anthropic-ai/sdk": 0.93.0
   "@cursor/sdk": 1.0.36
+  "@grok/agent-sdk": 0.7.10
   "@modelcontextprotocol/sdk": 1.32.2
   "@ast-grep/lang-python": 0.0.6
   "@ast-grep/napi": 0.44.1
@@ -95,6 +96,7 @@ overrides:
 allowBuilds:
   "@ast-grep/lang-python": true
   "@google/genai": false
+  "@grok/agent-sdk": false
   "@parcel/watcher": false
   "@scarf/scarf": false
   braintrust: false
