@@ -91,6 +91,7 @@ from ._generated.models import (
 )
 from ._locator_selectors import role_query_step
 from .locator import Locator
+from .prompt_locator import PromptLocator
 from .response import Response
 from .rpc_client import RPCClient
 from .webmcp import WebMCPTool
@@ -778,6 +779,9 @@ class Page:
 
     def locator(self, selector: str) -> Locator:
         return Locator(self._rpc_client, page_id=self.page_id, selector=selector)
+
+    def get_by_prompt(self, prompt: str) -> PromptLocator:
+        return PromptLocator(self._rpc_client, page_id=self.page_id, prompt=prompt)
 
     def get_by_text(self, text: str, *, exact: bool = False) -> Locator:
         return Locator._from_text(self._rpc_client, self.page_id, text, exact)

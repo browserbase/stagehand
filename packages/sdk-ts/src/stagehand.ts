@@ -23,6 +23,7 @@ import type {
 import { z } from "zod/v4";
 import { BrowserContext } from "@browserbasehq/stagehand-browser-api/browserContext";
 import { resolveBrowserbaseConnection } from "./browserbaseConnection.js";
+import { registerDecisionHandler } from "./decisionRpc.js";
 import { registerBrowserbaseTransport } from "./browserbaseRpc.js";
 import { serializeClientLocatorOptions } from "@browserbasehq/stagehand-browser-api/clientLocatorOptions";
 import {
@@ -82,6 +83,7 @@ export class Stagehand {
   rpcClient: RPCClient | undefined;
   removeNotificationListener: (() => void) | undefined;
   removeClientLLMHandler: (() => void) | undefined;
+  private removeClientDecisionHandler: (() => void) | undefined;
   private removeBrowserbaseTransport: (() => void) | undefined;
   closePromise: Promise<void> | undefined;
   initRequestStarted = false;
@@ -217,6 +219,13 @@ export class Stagehand {
         );
       }
 
+      if (createConfig.decisionModel && "decide" in createConfig.decisionModel) {
+        this.removeClientDecisionHandler = registerDecisionHandler(
+          rpcClient,
+          createConfig.decisionModel.decide,
+        );
+      }
+
       this.initRequestStarted = true;
       await rpcClient.sendStagehandInit(
         stagehandCreateParamsForWorker(createConfig, browser, browserbaseConnection !== undefined),
@@ -230,6 +239,8 @@ export class Stagehand {
     } catch (error) {
       this.removeBrowserbaseTransport?.();
       this.removeBrowserbaseTransport = undefined;
+      this.removeClientDecisionHandler?.();
+      this.removeClientDecisionHandler = undefined;
       this.removeClientLLMHandler?.();
       this.removeClientLLMHandler = undefined;
       this.removeNotificationListener?.();
@@ -338,6 +349,8 @@ export class Stagehand {
       } finally {
         this.removeBrowserbaseTransport?.();
         this.removeBrowserbaseTransport = undefined;
+        this.removeClientDecisionHandler?.();
+        this.removeClientDecisionHandler = undefined;
         this.removeClientLLMHandler?.();
         this.removeClientLLMHandler = undefined;
         this.removeNotificationListener?.();
@@ -371,8 +384,23 @@ function stagehandCreateParamsForWorker(
   browser: ClaimedStagehandBrowser,
   hasBrowserbaseConnection: boolean,
 ) {
-  const { logging, model, apiKey: _apiKey, apiUrl: _apiUrl, ...protocolParams } = createConfig;
+  const {
+    logging,
+    model,
+    decisionModel,
+    apiKey: _apiKey,
+    apiUrl: _apiUrl,
+    ...protocolParams
+  } = createConfig;
   const protocolModel = model && "generate" in model ? { source: "client" as const } : model;
+  const protocolDecisionModel =
+    decisionModel && "decide" in decisionModel
+      ? {
+          source: "client" as const,
+          supports: decisionModel.supports,
+          ...(decisionModel.limits === undefined ? {} : { limits: decisionModel.limits }),
+        }
+      : decisionModel;
 
   return StagehandInitParamsSchema.parse({
     protocolVersion: STAGEHAND_PROTOCOL_VERSION,
@@ -386,6 +414,7 @@ function stagehandCreateParamsForWorker(
       : { browser: browser.workerInitMetadata.browser }),
     ...(hasBrowserbaseConnection ? { browserbase: "client" } : {}),
     ...(protocolModel === undefined ? {} : { model: protocolModel }),
+    ...(protocolDecisionModel === undefined ? {} : { decisionModel: protocolDecisionModel }),
   });
 }
 
@@ -425,7 +454,18 @@ function renderStagehandLog(
   if (format === "json") return JSON.stringify(log);
 
   const data = Object.keys(log.data).length === 0 ? "" : ` ${JSON.stringify(log.data)}`;
-  return `[stagehand] ${log.level.toUpperCase()} ${log.message}${data}`;
+  return `[stagehand] ${log.level.toUpperCase()} ${escapeControlChars(log.message + data)}`;
+}
+
+function escapeControlChars(message: string): string {
+  // oxlint-disable-next-line no-control-regex -- Match controls intentionally to keep logs on one line.
+  return message.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (char) => {
+    const code = char.charCodeAt(0);
+    // JSON.stringify only escapes C0 controls; escape the remaining controls explicitly.
+    return code < 0x20
+      ? JSON.stringify(char).slice(1, -1)
+      : `\\u${code.toString(16).padStart(4, "0")}`;
+  });
 }
 
 function reportOnLogError(error: unknown): void {

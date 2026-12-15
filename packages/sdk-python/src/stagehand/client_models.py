@@ -8,6 +8,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ._generated import models as _models
+from ._generated.input_types import DecisionQuestionType
 from ._generated.models import (
     LLMMessageGenerateParams,
     LLMMessageGenerateResult,
@@ -18,9 +19,16 @@ from ._generated.models import (
     StagehandResultMetadata,
     TelemetryConfig,
 )
-from ._validation import WireHeaders, WireModel, WireUrl, WireWebSocketUrl
+from ._validation import (
+    DecisionOptionsValidation,
+    WireHeaders,
+    WireModel,
+    WireUrl,
+    WireWebSocketUrl,
+)
 from .browserbase_session import DEFAULT_BROWSERBASE_URL
 from .client_types import Cache as CacheInput
+from .decision import DecisionCallback
 
 ExtractData = TypeVar("ExtractData", bound=BaseModel)
 
@@ -200,6 +208,16 @@ LLMGenerateCallback = Callable[[LLMGenerateInput], Awaitable[LLMGenerateOutput]]
 StagehandOnLog = Callable[[StagehandLog], None | Awaitable[None]]
 
 
+class ClientDecisionModel(DecisionOptionsValidation):
+    model_config = ConfigDict(extra="forbid")
+
+    decide: DecisionCallback
+    supports: Annotated[list[DecisionQuestionType], Field(min_length=1)] = Field(
+        default_factory=lambda: list[DecisionQuestionType](["choice", "boolean"])
+    )
+    limits: _models.DecisionModelLimits | None = None
+
+
 class ClientLLM(WireModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -220,6 +238,7 @@ class StagehandClientCreateConfig(WireModel):
     api_key: Annotated[str | None, Field(min_length=1)] = None
     api_url: Annotated[WireUrl | None, Field(min_length=1)] = None
     model: ModelConfig | ClientLLM | None = None
+    decision_model: _models.DecisionModelConfig | ClientDecisionModel | None = None
     telemetry: TelemetryConfig | None = None
     system_prompt: str | None = None
     self_heal: bool | None = None

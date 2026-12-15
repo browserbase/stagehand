@@ -1,3 +1,4 @@
+import { inProcessCallbackExecutor } from "./inProcessCallbackExecutor.js";
 import {
   encodeWireValue,
   wireSchema,
@@ -95,6 +96,9 @@ export function createBrowserbaseTestBridge(
     clientBrowserbaseRequest: (params, signal) => requestBrowserbase(rpc, params, signal),
     clientLLMGenerate: (params) => rpc.send(StagehandMethods.llmGenerate, params),
   });
-  const rpc = new RPCClient(transport, new RPCRouter(runtime));
+  const rpc = new RPCClient(
+    transport,
+    new RPCRouter(runtime, { callbackBatchExecutor: inProcessCallbackExecutor }),
+  );
   return { runtime, rpc, transport, messages, requests, pendingReplies };
 }

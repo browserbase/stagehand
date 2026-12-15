@@ -38,9 +38,11 @@ test:
 docs:
     pnpm run docs
 
+# Examples import the SDK from src, so they only need the extension copied into
+# sdk-ts/dist, not a full SDK build.
 example name="act":
-    pnpm --filter ./packages/extension build
-    pnpm --filter ./packages/sdk-ts build
+    pnpm exec turbo run build --filter=@browserbasehq/stagehand-extension --output-logs=errors-only
+    just _sync-extension-assets
     pnpm exec tsx "packages/sdk-ts/examples/{{name}}.ts"
 
 showcase slug *args:
@@ -145,3 +147,9 @@ _version-python-alpha:
     pnpm exec tsx scripts/release/python-alpha-version.ts
     uv lock
     uv --directory "{{python_dir}}" run --locked python scripts/generate.py
+
+_sync-extension-assets:
+    rm -rf packages/sdk-ts/dist/extension
+    mkdir -p packages/sdk-ts/dist/assets
+    cp -R packages/extension/dist packages/sdk-ts/dist/extension
+    cp packages/extension/artifacts/stagehand-extension.zip packages/extension/artifacts/extension-build.json packages/sdk-ts/dist/assets/

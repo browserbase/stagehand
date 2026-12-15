@@ -1,6 +1,7 @@
 import type {
   LocatorClickParams,
   LocatorParams,
+  LocatorHoverParams,
   LocatorFillParams,
   LocatorHighlightParams,
   LocatorScrollToParams,
@@ -23,7 +24,7 @@ export function createLocatorController(runtime: StagehandRuntime) {
     return runtime.locatorFill(params);
   }
 
-  async function hover(params: LocatorParams, { logger }: HandlerContext) {
+  async function hover(params: LocatorHoverParams, { logger }: HandlerContext) {
     logger.debug("locator.hover", {});
     return runtime.locatorHover(params);
   }

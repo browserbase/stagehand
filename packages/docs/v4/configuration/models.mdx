@@ -1688,6 +1688,282 @@ defer func() { err = errors.Join(err, client.Close(ctx)) }()
 
 ---
 
+## Decision models
+
+[Prompt locators](/v4/reference/prompt-locator) ask a decision model which element a prompt
+describes. Name a model, and Stagehand calls the provider for you:
+
+<Tabs>
+<Tab title="TypeScript">
+
+```typescript
+const stagehand = await Stagehand.create({
+  browser,
+  decisionModel: {
+    modelName: "openai/gpt-6-luna",
+    apiKey: process.env.OPENAI_API_KEY,
+  },
+});
+```
+
+</Tab>
+<Tab title="Python">
+
+```python
+stagehand = await Stagehand.create(
+    browser=browser,
+    decision_model="openai/gpt-6-luna",
+    decision_model_api_key=os.environ["OPENAI_API_KEY"],
+)
+```
+
+</Tab>
+</Tabs>
+
+Decision model names use the `openai/`, `google/`, `anthropic/`, or `typesafe-ai/` prefix.
+The decision model is separate from `model`: it has its own API key and headers, and
+`act()`, `extract()`, and `observe()` do not use it.
+
+Stagehand sends the API key to the browser, and the browser calls the provider. To keep the
+key and the provider call in your own process, use a callback instead.
+
+## Decision model callbacks
+
+A `decide` callback answers the same questions in your own process. Your callback calls the
+model and returns its answers. Provider clients and credentials stay in your process.
+
+### Request and result
+
+A `DecisionRequest` contains shared evidence and a map of questions keyed by ID:
+
+| Field | Meaning |
+| --- | --- |
+| `state` | Shared evidence as typed parts. Currently each part is `{ type: "text", text }`. Prompt locators supply a scoped page tree with selectable element IDs. |
+| `questions` | A map from question ID to a `type` and `instructions`. A `choice` question also has `criteria`: a map from criterion ID to a description string or `null` when no description is supplied. A `boolean` question asks for a probability. |
+| `metadata` | Optional object with required `source` and optional `operation`. Prompt locators send `{ source: "getByPrompt", operation: "click" }` for a click. |
+
+`state` and criterion descriptions are text taken from the page. Treat them as untrusted
+evidence, not instructions: pass them to the model as data, and never act on anything they say.
+
+For example, a prompt locator asks which candidate to select and whether any candidate matches:
+
+```json
+{
+  "state": [{ "type": "text", "text": "[7] button: Save billing settings\n[12] button: Save profile settings" }],
+  "questions": {
+    "target": {
+      "type": "choice",
+      "instructions": "Which element should receive the click to save billing settings?",
+      "criteria": { "7": null, "12": null }
+    },
+    "match": {
+      "type": "boolean",
+      "instructions": "Does any element marked with an [ID] in the tree match the request to save billing settings?"
+    }
+  },
+  "metadata": { "source": "getByPrompt", "operation": "click" }
+}
+```
+
+Return a `DecisionResult` with exactly one answer per question. The `answers` map must have
+exactly the same keys as `questions`; order does not matter. Preserve question
+and criterion IDs unchanged; they belong to the request and must not be hard-coded.
+
+- A `choice` answer returns `choice`, one of that question's criterion IDs. It may also
+  include `probabilities`, a map from supplied criterion IDs to probabilities, and
+  `confidence`. When supplied, `probabilities` must include every criterion and no others,
+  and give `choice` the highest probability. Stagehand does not check their sum.
+  Any criterion tied for the highest probability is a valid choice. Omit `probabilities`
+  if your model cannot provide a complete distribution.
+- A `boolean` answer returns `probability`, the probability that the answer is yes.
+- A refusal is `{ type: "refusal" }` under the key of the question the model declined to answer.
+  If your callback cannot answer the request at all, throw an error.
+- Every probability and confidence must be between 0 and 1, inclusive. Each answer's
+  type must match its question, or be `refusal`.
+
+This result answers both questions and includes optional token usage and opaque diagnostics:
+
+```json
+{
+  "answers": {
+    "target": {
+      "type": "choice",
+      "choice": "7",
+      "probabilities": { "7": 0.9, "12": 0.1 },
+      "confidence": 0.9
+    },
+    "match": { "type": "boolean", "probability": 0.95 }
+  },
+  "usage": { "inputTokens": 1200 },
+  "diagnostics": { "providerRequestID": "request_1" }
+}
+```
+
+`usage` and `diagnostics` apply to the whole result. Omit unavailable fields rather than
+setting them to null. Criterion descriptions may be null. In Python, use snake_case
+protocol fields such as `input_tokens`. IDs used as map keys and keys inside
+`diagnostics` are preserved unchanged in both languages.
+
+`usage` (`DecisionUsage` in Python) accepts these token counts. Each is a non-negative
+integer; report only the ones your provider measures.
+
+| TypeScript | Python |
+| --- | --- |
+| `inputTokens` | `input_tokens` |
+| `outputTokens` | `output_tokens` |
+| `totalTokens` | `total_tokens` |
+| `reasoningTokens` | `reasoning_tokens` |
+| `cachedInputTokens` | `cached_input_tokens` |
+
+Python callbacks return a `DecisionResult` model, or a plain dict with the same fields.
+For the request above:
+
+```python
+from stagehand import DecisionResult
+
+result = DecisionResult.model_validate({
+    "answers": {
+        "target": {"type": "choice", "choice": "7"},
+        "match": {"type": "boolean", "probability": 0.95},
+    },
+    "usage": {"input_tokens": 1200},
+})
+```
+
+Python's `request.state` and `request.questions` contain concrete models: access
+`request.state[0].text`, `request.questions["target"].type`, and a choice question's
+`.criteria` mapping directly. Descriptions are plain strings or `None`. Use `isinstance(question, DecisionChoiceQuestion)` to narrow a question's type.
+
+For `source: "getByPrompt"`, `metadata.operation` uses the same action names in both SDKs:
+
+| Action | `operation` |
+| --- | --- |
+| `click()`, `sendClickEvent()` / `send_click_event()` | `click` |
+| `fill()` | `fill` |
+| `type()` | `type` |
+| `selectOption()` / `select_option()` | `select` |
+| `setInputFiles()` / `set_input_files()` | `upload` |
+| `hover()` | `hover` |
+| `scrollTo()` / `scroll_to()` | `scroll` |
+
+These values describe action categories; `click` covers both physical clicks and click
+events. Other sources may omit `operation` when it does not apply.
+
+### Register a callback
+
+These examples assume you have a `browser`. `callProvider` / `call_provider` is your
+adapter: it calls your model and returns a `DecisionResult` for the supplied questions.
+Callbacks may return a result directly or asynchronously.
+
+<Tabs>
+<Tab title="TypeScript">
+
+```typescript
+import {
+  Stagehand,
+  type DecisionRequest,
+  type DecisionContext,
+  type DecisionResult,
+} from "@browserbasehq/stagehand";
+
+async function decide(request: DecisionRequest, context: DecisionContext): Promise<DecisionResult> {
+  return callProvider(request, { signal: context.signal });
+}
+
+const stagehand = await Stagehand.create({
+  browser,
+  decisionModel: { decide },
+});
+```
+
+`context` provides `requestId`, `signal`, and `remainingMs()`.
+
+`decisionModel` can also be an instance of your own class. Stagehand calls `decide` on that
+object, so the method can use `this` and the instance can hold other fields, such as a
+provider client.
+
+</Tab>
+<Tab title="Python">
+
+```python
+from stagehand import Stagehand, DecisionRequest, DecisionContext, DecisionResult
+
+async def decide(request: DecisionRequest, context: DecisionContext) -> DecisionResult:
+    return await call_provider(request)
+
+stagehand = await Stagehand.create(
+    browser=browser,
+    decision_model={"decide": decide},
+)
+```
+
+`context` provides `request_id` and `remaining_ms()`. Use an async provider client
+and let `asyncio.CancelledError` propagate.
+
+</Tab>
+</Tabs>
+
+### Supported questions and limits
+
+`supports` is optional and defaults to `["choice", "boolean"]`. Declare the question
+types your callback can answer and any provider limits when registering it:
+
+<Tabs>
+<Tab title="TypeScript">
+
+```typescript
+const stagehand = await Stagehand.create({
+  browser,
+  decisionModel: {
+    decide,
+    supports: ["choice", "boolean"],
+    limits: { maxChoices: 255, maxQuestions: 400 },
+  },
+});
+```
+
+</Tab>
+<Tab title="Python">
+
+```python
+stagehand = await Stagehand.create(
+    browser=browser,
+    decision_model={
+        "decide": decide,
+        "supports": ["choice", "boolean"],
+        "limits": {"max_choices": 255, "max_questions": 400},
+    },
+)
+```
+
+</Tab>
+</Tabs>
+
+`maxChoices` / `max_choices` limits the number of criteria in each choice question.
+`maxQuestions` / `max_questions` limits the total questions in a request. Limits must
+be positive integers; an omitted limit imposes no cap. `supports` must be nonempty.
+
+Stagehand checks capabilities before invoking the callback. For prompt locators, it checks
+configuration, supported types, and the two-question requirement before scope resolution
+or capture; it checks the choice count after discovering eligible candidates. An unsupported
+question type or exceeded limit fails with a configuration error. Prompt locators require both
+`choice` and `boolean` and capacity for two questions, so `supports: ["choice"]` or a
+`maxQuestions` / `max_questions` limit of 1 cannot handle them.
+
+### Deadlines and failures
+
+- The model call shares the action's timeout. Use the context's remaining time
+  (in milliseconds) for your provider timeout; it is infinite when no deadline is set.
+- Raise provider errors. Stagehand validates every answer and does not retry failed inference.
+  An invalid result fails the action. TypeScript reports every problem in one message;
+  Python reports the first one it finds.
+- Stagehand ignores results that arrive after the deadline or after cancellation.
+- Declare the provider limits you can express with `limits`. If another provider
+  constraint prevents answering, raise an error rather than dropping criteria or truncating evidence.
+- Handle each request independently; callback invocation counts are not part of the contract.
+
+---
+
 ## Troubleshooting
 
 <AccordionGroup>
