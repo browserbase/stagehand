@@ -95,7 +95,7 @@ request.isNavigationRequest(): boolean
 request.frameId(): string | null
 ```
 
-`url()` includes the URL fragment. `headers()` returns the headers known when the request was issued, with lowercase names, and returns a new object on every call; headers that Chrome adds later, such as `cookie`, may be missing. `resourceType()` returns a lowercase type such as `document`, `stylesheet`, `image`, `script`, `xhr`, `fetch`, `websocket`, or `other`. `isNavigationRequest()` is `true` when the request drives a frame's navigation. `frameId()` returns the issuing frame's ID, or `null` when Chrome did not report one.
+`url()` includes the URL fragment. `headers()` returns the headers known when the request was issued, with lowercase names, and returns a new object on every call; headers that Chrome adds later, such as `cookie`, may be missing. `resourceType()` returns a lowercase type such as `document`, `stylesheet`, `image`, `script`, `xhr`, `fetch`, or `other`. `isNavigationRequest()` is `true` when the request drives a frame's navigation. `frameId()` returns the issuing frame's ID, or `null` when Chrome did not report one.
 
 </Tab>
 
