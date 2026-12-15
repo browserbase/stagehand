@@ -76,6 +76,7 @@ export async function firstPage(stagehand: Stagehand) {
 /** `BrowserContext.create` returns before the tabs that were open at connect finish setup. */
 export async function firstContextPage(context: BrowserContext): Promise<Page> {
   await Promise.all(context.pendingPages().map(({ pageId }) => context.waitForPage(pageId)));
+  await context.ensureTopLevelPage();
   return context.pages()[0]!;
 }
 
