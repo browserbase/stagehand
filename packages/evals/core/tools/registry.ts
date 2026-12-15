@@ -12,12 +12,14 @@ import {
   GoogleComputerUseTool,
 } from "./stagehand_facade.js";
 import { UnderstudyCodeTool } from "./understudy_code.js";
+import { V2ApiMcpTool } from "./v2_api_mcp.js";
 
 export const AGENT_MOUNT_ONLY_TOOL_SURFACES: ReadonlySet<ToolSurface> = new Set<ToolSurface>([
   "google_computer_use",
   "anthropic_browser_toolset",
   "stagehand_facade",
   "stagehand_facade_legacy",
+  "v2_api_mcp",
 ]);
 
 export function isAgentMountOnlyToolSurface(toolSurface: ToolSurface): boolean {
@@ -37,6 +39,7 @@ export function listCoreTools(): ToolSurface[] {
     "stagehand_facade",
     "stagehand_facade_legacy",
     "browse_cli",
+    "v2_api_mcp",
   ];
 }
 
@@ -68,6 +71,8 @@ export function getCoreTool(toolSurface: ToolSurface): CoreTool {
       return new StagehandFacadeLegacyTool();
     case "browse_cli":
       return new BrowseCliTool();
+    case "v2_api_mcp":
+      return new V2ApiMcpTool();
     default:
       throw new Error(`Tool surface "${toolSurface}" is not implemented yet`);
   }

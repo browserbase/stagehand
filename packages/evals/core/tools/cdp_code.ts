@@ -971,7 +971,7 @@ class CdpPageHandle implements CorePageHandle {
   }
 }
 
-class CdpSession implements CoreSession {
+export class CdpSession implements CoreSession {
   private readonly pages = new Map<string, CdpPageState>();
   private activePageId: string | null = null;
   private closed = false;

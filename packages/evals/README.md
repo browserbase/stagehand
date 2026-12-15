@@ -117,6 +117,11 @@ See [the harness contract](docs/harness-contract.md) for tool surfaces, prompt p
 budget units, session diagnostics, verification, and usage accounting.
 See [HardBench](datasets/hardbenchmark/README.md) for corpus selection and rubric v1.2.
 
+`--tool v2_api_mcp` (Claude Code, `-e browserbase` only) attaches a running v2 natural-language
+API to the runner's Browserbase session and mounts its tools as the `v2_api` MCP server. Set
+`V2_API_BASE_URL` (default `http://localhost:8788`) and, for a deployed Worker, `V2_API_KEY`;
+`BROWSERBASE_API_KEY` is sent as `X-BB-API-Key`.
+
 ## Adding a bench task
 
 ```bash

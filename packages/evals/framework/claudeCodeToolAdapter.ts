@@ -89,6 +89,7 @@ export const CLAUDE_CODE_TOOL_SURFACES: ToolSurface[] = [
   "chrome_devtools_mcp",
   "stagehand_facade",
   "stagehand_facade_legacy",
+  "v2_api_mcp",
 ];
 
 const EVAL_HARNESS_ADDENDUM = `
@@ -197,7 +198,8 @@ export async function prepareClaudeCodeToolAdapter(
     case "playwright_mcp":
     case "chrome_devtools_mcp":
     case "stagehand_facade":
-    case "stagehand_facade_legacy": {
+    case "stagehand_facade_legacy":
+    case "v2_api_mcp": {
       return prepareMountedCoreToolAdapter({
         ...input,
         toolSurface,

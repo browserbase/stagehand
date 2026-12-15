@@ -15,7 +15,8 @@ export type ToolSurface =
   | "anthropic_browser_toolset"
   | "stagehand_facade"
   | "stagehand_facade_legacy"
-  | "browse_cli";
+  | "browse_cli"
+  | "v2_api_mcp";
 
 export type StartupProfile =
   | "runner_provided_local_cdp"
@@ -179,7 +180,14 @@ export interface ToolStartResult {
 export interface CoreTool {
   id: ToolSurface;
   surface: "code" | "mcp" | "cli";
-  family: "understudy" | "stagehand" | "playwright" | "cdp" | "stagehand_cli" | "chrome_devtools";
+  family:
+    | "understudy"
+    | "stagehand"
+    | "playwright"
+    | "cdp"
+    | "stagehand_cli"
+    | "chrome_devtools"
+    | "v2_api";
   supportedStartupProfiles: StartupProfile[];
   supportedCapabilities: CoreCapability[];
   supportedTargetKinds: TargetKind[];

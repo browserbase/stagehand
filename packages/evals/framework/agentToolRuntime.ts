@@ -38,6 +38,9 @@ export async function startAgentToolRuntime(
       environment: input.environment,
       startupProfile: input.startupProfile,
       providedEndpoint: target.providedEndpoint,
+      ...(typeof target.metadata?.browserbaseSessionId === "string" && {
+        browserbase: { sessionId: target.metadata.browserbaseSessionId },
+      }),
     });
   } catch (error) {
     await target.cleanup().catch((): undefined => undefined);
