@@ -132,6 +132,7 @@ import type {
   ResponseAllHeadersResult,
   ResponseBodyResult,
   ResponseFinishedResult,
+  ResponseRequestResult,
   ResponseHeadersArrayResult,
   ResponseIdParams,
   RequestDescriptor,
@@ -832,6 +833,13 @@ export class StagehandRuntime {
 
   async responseServerAddr(params: ResponseIdParams): Promise<ResponseServerAddrResult> {
     return { value: await this.responseHandles.resolve(params.responseId).serverAddr() };
+  }
+
+  responseRequest(params: ResponseIdParams): ResponseRequestResult {
+    const { pageId, value: response } = this.responseHandles.resolveEntry(params.responseId);
+    return {
+      request: response.request ? this.requestDescriptor(pageId, response.request) : null,
+    };
   }
 
   async responseFinished(params: ResponseIdParams): Promise<ResponseFinishedResult> {

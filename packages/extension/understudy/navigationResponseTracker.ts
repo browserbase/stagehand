@@ -1,6 +1,7 @@
 import type { Protocol } from "devtools-protocol";
 import type { CDPSessionLike } from "./cdp.js";
 import type { Page } from "./page.js";
+import { Request } from "./request.js";
 import { Response } from "./response.js";
 
 export class NavigationResponseTracker {
@@ -19,6 +20,7 @@ export class NavigationResponseTracker {
 
   readonly pendingResponsesByLoader = new Map<string, Protocol.Network.ResponseReceivedEvent>();
   readonly pendingExtraInfo = new Map<string, Protocol.Network.ResponseReceivedExtraInfoEvent>();
+  readonly documentRequests = new Map<string, Protocol.Network.RequestWillBeSentEvent>();
 
   readonly listeners: Array<{
     event: string;
@@ -48,6 +50,7 @@ export class NavigationResponseTracker {
     this.listeners.length = 0;
     this.pendingResponsesByLoader.clear();
     this.pendingExtraInfo.clear();
+    this.documentRequests.clear();
   }
 
   /**
@@ -96,6 +99,12 @@ export class NavigationResponseTracker {
   }
 
   installListeners(): void {
+    this.addListener("Network.requestWillBeSent", (event) => {
+      const request = event as Protocol.Network.RequestWillBeSentEvent;
+      if (request?.requestId && request.type === "Document") {
+        this.documentRequests.set(request.requestId, request);
+      }
+    });
     this.addListener("Network.responseReceived", (event) => {
       this.onResponseReceived(event as Protocol.Network.ResponseReceivedEvent);
     });
@@ -174,6 +183,7 @@ export class NavigationResponseTracker {
       loaderId: event.loaderId,
       response: event.response,
       fromServiceWorker: Boolean(event.response?.fromServiceWorker),
+      request: this.issuingRequest(event),
     });
 
     this.selectedRequestId = event.requestId;
@@ -186,5 +196,10 @@ export class NavigationResponseTracker {
     }
 
     this.resolveResponse(response);
+  }
+
+  issuingRequest(event: Protocol.Network.ResponseReceivedEvent): Request | null {
+    const request = this.documentRequests.get(event.requestId);
+    return request ? new Request({ page: this.page, session: this.session, event: request }) : null;
   }
 }

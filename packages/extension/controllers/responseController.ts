@@ -33,6 +33,11 @@ export function createResponseController(runtime: StagehandRuntime) {
     return runtime.responseFinished(params);
   }
 
+  async function request(params: ResponseIdParams, { logger }: HandlerContext) {
+    logger.debug("response.request", {});
+    return runtime.responseRequest(params);
+  }
+
   return {
     body,
     allHeaders,
@@ -40,5 +45,6 @@ export function createResponseController(runtime: StagehandRuntime) {
     securityDetails,
     serverAddr,
     finished,
+    request,
   };
 }
