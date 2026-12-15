@@ -4,7 +4,7 @@ import type { StagehandLogger } from "../logger.js";
 import type { ChromeTabTargetController } from "../understudy/chromeTabs.js";
 import type { CDPSessionLike, CdpConnection } from "../understudy/cdp.js";
 import { BrowserContext } from "../understudy/context.js";
-import { Page } from "../understudy/page.js";
+import { Page, WEBMCP_MAX_EARLY_RESPONSES_PER_SESSION } from "../understudy/page.js";
 
 class FakeCDPSession implements CDPSessionLike {
   readonly calls: Array<{ method: string; params?: object }> = [];
@@ -357,6 +357,42 @@ describe("Page WebMCP invocation lifecycle", () => {
     await expect(
       page.waitForWebMCPInvocationResult("second-invocation", { timeout: 10 }),
     ).resolves.toMatchObject({ output: "second" });
+  });
+
+  it("bounds early responses held while a command is pending, dropping the oldest", async () => {
+    let resolveInvoke: (() => void) | undefined;
+    const session = new FakeCDPSession({
+      "WebMCP.invokeTool": () =>
+        new Promise<Protocol.WebMCP.InvokeToolResponse>((resolve) => {
+          resolveInvoke = () => resolve({ invocationId: "ghost-49999" });
+        }),
+    });
+    const page = createPage(session);
+    const invocation = page.invokeWebMCPTool("frame-1", "stuck");
+    await vi.waitFor(() => expect(resolveInvoke).toBeTypeOf("function"));
+
+    for (let i = 0; i < 50_000; i++) {
+      session.emit<Protocol.WebMCP.ToolRespondedEvent>("WebMCP.toolResponded", {
+        invocationId: `ghost-${i}`,
+        status: "Completed",
+        output: i,
+      });
+    }
+    const held = (
+      page as unknown as {
+        webMCPResponseSessions: Map<FakeCDPSession, { earlyResponses: Map<string, unknown> }>;
+      }
+    ).webMCPResponseSessions.get(session)!.earlyResponses;
+    expect(held.size).toBe(WEBMCP_MAX_EARLY_RESPONSES_PER_SESSION);
+    expect(held.has("ghost-0")).toBe(false);
+    expect(held.has("ghost-49999")).toBe(true);
+
+    resolveInvoke!();
+    await invocation;
+    await expect(
+      page.waitForWebMCPInvocationResult("ghost-49999", { timeout: 10 }),
+    ).resolves.toMatchObject({ output: 49999 });
+    expect(held.size).toBe(0);
   });
 
   it("discards early responses for unknown invocations once no command is pending", async () => {

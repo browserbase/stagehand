@@ -83,6 +83,8 @@ type WebMCPToolsChange =
   | Pick<PageToolsAddedNotification, "event" | "tools">
   | Pick<PageToolsRemovedNotification, "event" | "tools">;
 const WEBMCP_SETTLED_INVOCATION_RETENTION_MS = 5 * 60 * 1_000;
+// Bounds responses held for invocations whose invokeTool command has not resolved yet.
+export const WEBMCP_MAX_EARLY_RESPONSES_PER_SESSION = 1_000;
 
 type PageCDPEventMethod = PageCDPEvent["method"];
 
@@ -239,6 +241,11 @@ export class Page {
         !responseState.earlyResponses.has(event.invocationId)
       ) {
         responseState.earlyResponses.set(event.invocationId, event);
+        if (responseState.earlyResponses.size > WEBMCP_MAX_EARLY_RESPONSES_PER_SESSION) {
+          // Drop the oldest held response so one stuck command cannot grow this without bound.
+          const oldest = responseState.earlyResponses.keys().next().value;
+          if (oldest !== undefined) responseState.earlyResponses.delete(oldest);
+        }
       }
       return;
     }
