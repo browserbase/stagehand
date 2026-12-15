@@ -81,6 +81,9 @@ describe("internal annotated page content in Chrome", () => {
         "off",
       ),
     });
+    for (const { pageId } of context.pendingPages()) {
+      await context.waitForPage(pageId);
+    }
     page = context.pages()[0]!;
   }, 60_000);
 

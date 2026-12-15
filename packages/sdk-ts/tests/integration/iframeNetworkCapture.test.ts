@@ -147,6 +147,9 @@ describe("iframe network capture in Chrome", () => {
           "off",
         ),
       });
+      for (const { pageId } of context.pendingPages()) {
+        await context.waitForPage(pageId);
+      }
       const page = context.pages()[0]!;
       await page.goto(fixture.url);
       gate.holdChildrenOf(page.mainSession.id);
