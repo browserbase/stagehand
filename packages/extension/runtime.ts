@@ -181,6 +181,8 @@ const promptActionOperations = {
 } as const satisfies Record<string, ApcLocatorOperation>;
 
 export type UnderstudyRuntimePage = {
+  /** Headers set with page.setExtraHTTPHeaders(), without the context's. */
+  readonly pageExtraHTTPHeaders?: Record<string, string>;
   targetId(): string;
   url(): string;
   goto(url: string, options?: PageNavigationOptions): Promise<unknown>;
@@ -308,6 +310,8 @@ export type UnderstudyRuntimeLocator = {
 
 export type StagehandBrowserSession = {
   readonly connected: boolean;
+  /** Headers set with context.setExtraHTTPHeaders(), or null when none were set. */
+  readonly extraHTTPHeaders?: Record<string, string> | null;
   prepareForInitialization?(): Promise<void>;
   pages(): UnderstudyRuntimePage[];
   newPage(url?: string): Promise<UnderstudyRuntimePage>;
@@ -715,6 +719,16 @@ export class StagehandRuntime {
   ): Promise<ContextVoidResult> {
     await this.requireBrowserSession().setExtraHTTPHeaders(params.headers);
     return { ok: true };
+  }
+
+  /** The headers context.setExtraHTTPHeaders() last set, as a copy. */
+  contextExtraHTTPHeaders(): Record<string, string> {
+    return { ...this.requireBrowserSession().extraHTTPHeaders };
+  }
+
+  /** The headers page.setExtraHTTPHeaders() last set on this page, as a copy. */
+  pageExtraHTTPHeaders(pageId: string): Record<string, string> {
+    return { ...this.resolvePage(pageId).pageExtraHTTPHeaders };
   }
 
   contextGetDomainPolicy(): ContextGetDomainPolicyResult {

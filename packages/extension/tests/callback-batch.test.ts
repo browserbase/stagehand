@@ -828,3 +828,170 @@ describe("callback batch runner", () => {
     expect(requests.filter((request) => request.method.startsWith("stagehand."))).toHaveLength(0);
   });
 });
+
+describe("callback batch extra HTTP headers", () => {
+  // A runtime holding the context's and each page's own headers, as the real one does.
+  function headerRouter() {
+    let contextHeaders: Record<string, string> = { "x-host": "kept" };
+    const pages = new Map<string, Record<string, string>>([["page-1", { "x-page": "kept" }]]);
+    const resolvePage = (pageId: string) => {
+      if (!pages.has(pageId)) throw new Error(`Stagehand page "${pageId}" was not found`);
+      return {};
+    };
+    const runtime = {
+      resolvePage,
+      contextExtraHTTPHeaders: () => ({ ...contextHeaders }),
+      pageExtraHTTPHeaders: (pageId: string) => (resolvePage(pageId), { ...pages.get(pageId) }),
+      contextSetExtraHTTPHeaders: vi.fn(
+        async ({ headers }: { headers: Record<string, string> }) => {
+          contextHeaders = headers;
+          return { ok: true };
+        },
+      ),
+      pageSetExtraHTTPHeaders: vi.fn(
+        async ({ pageId, headers }: { pageId: string; headers: Record<string, string> }) => {
+          pages.set(pageId, headers);
+          return { ok: true };
+        },
+      ),
+    };
+    const handle = vi.fn(async (request: StagehandRpcRequest) => {
+      const params = request.params as { page_id?: string; headers: Record<string, string> };
+      if (request.method === "context.set_extra_http_headers") {
+        contextHeaders = params.headers;
+      } else if (request.method === "page.set_extra_http_headers") {
+        pages.set(params.page_id!, params.headers);
+      }
+      return { ok: true };
+    });
+    return {
+      router: { handle, runtime } as unknown as RPCRouter,
+      runtime,
+      pages,
+      contextHeaders: () => contextHeaders,
+    };
+  }
+
+  const setContextHeaders = (headers: Record<string, string>) => ({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "context.set_extra_http_headers",
+    params: { headers },
+  });
+  const setPageHeaders = (pageId: string, headers: Record<string, string>) => ({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "page.set_extra_http_headers",
+    params: { page_id: pageId, headers },
+  });
+  const run = (router: RPCRouter, executor: CallbackBatchExecutor, timeout = 1_000) =>
+    createCallbackBatchController(router, executor).run(
+      { callbackSource: "async () => 1", options: { timeout } },
+      {} as HandlerContext,
+    );
+
+  it("lets a batch set headers, then puts the previous ones back when it ends", async () => {
+    const fake = headerRouter();
+    let seenDuringBatch: Record<string, string> | undefined;
+    await run(fake.router, async ({ bridge }) => {
+      await bridge.request(setContextHeaders({ "x-batch": "1" }));
+      await bridge.request(setContextHeaders({ "x-batch": "2" }));
+      await bridge.request(setPageHeaders("page-1", { "x-batch-page": "1" }));
+      seenDuringBatch = fake.contextHeaders();
+      return {};
+    });
+    expect(seenDuringBatch).toEqual({ "x-batch": "2" });
+    expect(fake.contextHeaders()).toEqual({ "x-host": "kept" });
+    expect(fake.pages.get("page-1")).toEqual({ "x-page": "kept" });
+    // Each layer is put back once, to what it held before the batch's first change.
+    expect(fake.runtime.contextSetExtraHTTPHeaders).toHaveBeenCalledTimes(1);
+    expect(fake.runtime.pageSetExtraHTTPHeaders).toHaveBeenCalledTimes(1);
+  });
+
+  it("restores nothing for a batch that leaves headers alone", async () => {
+    const fake = headerRouter();
+    await run(fake.router, async () => ({}));
+    expect(fake.runtime.contextSetExtraHTTPHeaders).not.toHaveBeenCalled();
+    expect(fake.runtime.pageSetExtraHTTPHeaders).not.toHaveBeenCalled();
+  });
+
+  it("restores headers after a batch that fails", async () => {
+    const fake = headerRouter();
+    await expect(
+      run(fake.router, async ({ bridge }) => {
+        await bridge.request(setContextHeaders({ "x-batch": "1" }));
+        throw new Error("boom");
+      }),
+    ).rejects.toThrow("boom");
+    expect(fake.contextHeaders()).toEqual({ "x-host": "kept" });
+  });
+
+  it("waits for a header call still running when the batch times out", async () => {
+    const fake = headerRouter();
+    let finishCall!: () => void;
+    fake.router.handle = vi.fn(async (request: StagehandRpcRequest) => {
+      await new Promise<void>((resolve) => (finishCall = resolve));
+      return fake.runtime.contextSetExtraHTTPHeaders({
+        headers: (request.params as { headers: Record<string, string> }).headers,
+      });
+    }) as RPCRouter["handle"];
+    const result = run(
+      fake.router,
+      async ({ bridge }) => {
+        void bridge.request(setContextHeaders({ "x-batch": "late" })).catch(() => {});
+        return await new Promise<never>(() => {});
+      },
+      20,
+    );
+    const rejected = expect(result).rejects.toThrow("timed out");
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    // The late call lands after the timeout; the restore must still come after it.
+    finishCall();
+    await rejected;
+    expect(fake.contextHeaders()).toEqual({ "x-host": "kept" });
+  });
+
+  it.each([
+    ["the first batch ends first", ["a", "b"]],
+    ["the second batch ends first", ["b", "a"]],
+  ] as const)(
+    "restores the original headers when overlapping batches end and %s",
+    async (_, order) => {
+      const fake = headerRouter();
+      const release: Record<string, () => void> = {};
+      const started: Record<string, Promise<void>> = {};
+      const batch = (name: "a" | "b") => {
+        let markStarted!: () => void;
+        started[name] = new Promise<void>((resolve) => (markStarted = resolve));
+        return run(fake.router, async ({ bridge }) => {
+          await bridge.request(setContextHeaders({ [`x-${name}`]: "1" }));
+          markStarted();
+          await new Promise<void>((resolve) => (release[name] = resolve));
+          return {};
+        });
+      };
+      const runs = { a: batch("a") } as Record<string, Promise<unknown>>;
+      await started.a;
+      runs.b = batch("b");
+      await started.b;
+      const [first, second] = order;
+      release[first]!();
+      await runs[first];
+      // The other batch is still running, so its headers stay.
+      expect(fake.contextHeaders()).toEqual({ "x-b": "1" });
+      release[second]!();
+      await runs[second];
+      expect(fake.contextHeaders()).toEqual({ "x-host": "kept" });
+    },
+  );
+
+  it("skips a page that closed during the batch", async () => {
+    const fake = headerRouter();
+    await run(fake.router, async ({ bridge }) => {
+      await bridge.request(setPageHeaders("page-1", { "x-batch-page": "1" }));
+      fake.pages.delete("page-1");
+      return {};
+    });
+    expect(fake.runtime.pageSetExtraHTTPHeaders).not.toHaveBeenCalled();
+  });
+});
