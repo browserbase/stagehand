@@ -69,7 +69,11 @@ export const togglesPage = `<!doctype html><title>Toggles</title>
   <label id="basic"><input id="basic-input" type="radio" name="plan" class="off" checked> Basic plan</label>
   <label id="pro"><input id="pro-input" type="radio" name="plan" class="off"> Pro plan</label>
   <label id="clipped">Remember me<input id="clipped-input" type="checkbox"
-    style="position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0)"></label>`;
+    style="position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0)"></label>
+  <label id="dark"><input id="dark-input" type="checkbox" style="display:none"> Dark mode</label>
+  <input id="large-input" type="radio" name="size" style="display:none"><label id="large" for="large-input">Large size</label>
+  <label id="beta"><input id="beta-input" type="checkbox" style="visibility:hidden;position:absolute"> Beta features</label>
+  <label id="nickname">Nickname<input id="nickname-input" style="display:none"></label>`;
 
 export const childPage = `<!doctype html><title>Child candidate</title>
   <button id="child-button" onclick="document.body.dataset.clicked='yes'">Child action</button>`;

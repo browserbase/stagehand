@@ -5,6 +5,7 @@ import type { Progress } from "../progress.js";
 import { buildApcCandidateTree } from "./tree.js";
 import type { ApcAction } from "./actions.js";
 import {
+  offerLabelAsToggle,
   prepareAnnotatedPageContent,
   type PreparedApcDocument,
   type PreparedApcNode,
@@ -16,6 +17,7 @@ import {
   type ApcScopeMembership,
 } from "./scopes.js";
 import { ApcFrameSnapshot, mapApcDocumentsToFrames } from "./documents.js";
+import { readLabelledToggles } from "./labelControls.js";
 
 export const operationActions = {
   click: "click",
@@ -77,6 +79,23 @@ export async function queryAnnotatedPageContentCandidates(
   const membership = await readApcScopeMembership(scopes, frames, progress);
 
   const action = operationActions[options.operation];
+  if (action === "click") {
+    const labelsByFrame = new Map<string, PreparedApcNode[]>();
+    for (const node of prepared.nodes) {
+      const frameId = node.missingControl && frameIdsByDocument.get(node.document);
+      if (!frameId || !membership.liveNodeIdsByFrame.has(frameId)) continue;
+      labelsByFrame.set(frameId, [...(labelsByFrame.get(frameId) ?? []), node]);
+    }
+    for (const [frameId, labels] of labelsByFrame) {
+      const toggles = await readLabelledToggles(frames.getSession(frameId), frameId, progress, () =>
+        frames.assertUnchanged(),
+      );
+      for (const label of labels) {
+        const toggle = toggles.get(label.source.contentAttributes?.commonAncestorDomNodeId ?? -1);
+        if (toggle) offerLabelAsToggle(label, toggle, progress);
+      }
+    }
+  }
   const eligibleNodes = prepared.nodes.filter((node) => node.actions.includes(action));
   const { idsByNode, ...result } = buildCandidateResult(
     eligibleNodes,

@@ -467,7 +467,16 @@ describe("scoped APC candidates in Chrome", () => {
   it("offers the label of a checkbox or radio a pointer cannot reach, as the control", async () => {
     await page.goto(new URL("/toggles", fixture.url).href);
     const result = await query([documentScope()]);
-    expect(await ids(result)).toEqual(["terms", "news", "basic", "pro", "clipped-input"]);
+    expect(await ids(result)).toEqual([
+      "terms",
+      "news",
+      "basic",
+      "pro",
+      "clipped-input",
+      "dark",
+      "large",
+      "beta",
+    ]);
     expect(
       result.tree
         .split("\n")
@@ -479,6 +488,9 @@ describe("scoped APC candidates in Chrome", () => {
       '[3] input_radio: "Basic plan" [name="plan"; checked]',
       '[4] input_radio: "Pro plan" [name="plan"; unchecked]',
       '[5] input_checkbox: "Remember me" [name=""; unchecked]',
+      '[6] input_checkbox: "Dark mode" [unchecked]',
+      '[7] input_radio: "Large size" [unchecked]',
+      '[8] input_checkbox: "Beta features" [unchecked]',
     ]);
     expect(result.tree.match(/Accept the terms/g)).toHaveLength(1);
     for (const operation of ["fill", "hover", "selectOption", "setInputFiles"] as const)
@@ -933,18 +945,27 @@ describe("scoped APC candidates in Chrome", () => {
         ["accept the terms", "Accept the terms"],
         ["stop sending me news", "Send me news"],
         ["the pro plan", "Pro plan"],
+        ["turn on dark mode", "Dark mode"],
+        ["the large size", "Large size"],
+        ["beta features", "Beta features"],
       ]) {
         wanted = line!;
         await sdkPage.getByPrompt(prompt!).click({ timeout: 10_000 });
       }
       expect(
         await page.evaluate(() =>
-          ["terms-input", "news-input", "basic-input", "pro-input"].map(
-            (id) => (document.getElementById(id) as HTMLInputElement).checked,
-          ),
+          [
+            "terms-input",
+            "news-input",
+            "basic-input",
+            "pro-input",
+            "dark-input",
+            "large-input",
+            "beta-input",
+          ].map((id) => (document.getElementById(id) as HTMLInputElement).checked),
         ),
-      ).toEqual([true, false, false, true]);
-      expect(choose).toHaveBeenCalledTimes(3);
+      ).toEqual([true, false, false, true, true, true, true]);
+      expect(choose).toHaveBeenCalledTimes(6);
     });
 
     it("preserves form action values & file payloads", async () => {

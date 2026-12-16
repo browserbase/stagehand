@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Progress } from "../progress.js";
-import { prepareAnnotatedPageContent } from "./candidates.js";
+import { offerLabelAsToggle, prepareAnnotatedPageContent } from "./candidates.js";
 import { decodeAnnotatedPageContent } from "./decode.js";
 import type { ApcAttributes, ApcContentNode } from "./types.js";
 
@@ -457,6 +457,34 @@ describe("APC candidate preparation", () => {
           ]),
         ),
       ).toEqual([]);
+    });
+
+    it("marks a reachable label whose control is not in the capture, to be looked up", () => {
+      const { nodes } = prepareAnnotatedPageContent(
+        {
+          rootNode: {
+            childrenNodes: [
+              label(1, 2, [text("Accept the terms")]),
+              label(3, 4, [text("Behind a modal")], unreachable),
+            ],
+          },
+        },
+        progress,
+      );
+      const [found, blocked] = nodes.filter(
+        (node) => node.source.contentAttributes?.labelForDomNodeId !== undefined,
+      );
+      expect(found!.missingControl).toEqual({ text: "Accept the terms" });
+      expect(found!.actions).toEqual([]);
+      expect(blocked!.missingControl).toBeUndefined();
+
+      offerLabelAsToggle(found!, { type: "radio", checked: true }, progress);
+      expect([found!.actions, found!.description]).toEqual([
+        ["click"],
+        'input_radio: "Accept the terms" [checked]',
+      ]);
+      offerLabelAsToggle(blocked!, { type: "checkbox", checked: false }, progress);
+      expect(blocked!.actions).toEqual([]);
     });
 
     it("does not offer the label of an unreachable control of another kind", () => {

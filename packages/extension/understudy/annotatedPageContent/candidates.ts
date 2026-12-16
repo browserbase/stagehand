@@ -36,6 +36,8 @@ export type PreparedApcNode = {
   label?: string;
   /** The checkbox or radio a label is offered in place of, when a pointer cannot reach it. */
   standsFor?: PreparedApcNode;
+  /** A reachable label whose control Chrome left out of the page content, with the label's text. */
+  missingControl?: { text: string };
 };
 
 /**
@@ -129,7 +131,7 @@ export function prepareAnnotatedPageContent(
 
   for (const [key, indices] of labels) {
     const control = nodes[byDomNodeId.get(key) ?? -1];
-    if (!control || control.actions.length || !isUnreachableToggle(control)) continue;
+    if (control && (control.actions.length || !isUnreachableToggle(control))) continue;
     for (const index of indices) {
       const label = nodes[index]!;
       const attributes = label.source.contentAttributes!;
@@ -141,6 +143,10 @@ export function prepareAnnotatedPageContent(
         isHiddenFromView(attributes)
       )
         continue;
+      if (!control) {
+        label.missingControl = { text: "" };
+        continue;
+      }
       label.actions = ["click"];
       label.standsFor = control;
     }
@@ -194,6 +200,7 @@ export function prepareAnnotatedPageContent(
     // Scroll containers must not inherit an entire document as their label.
     const ownsText =
       node.actions.some((action) => action !== "scroll") ||
+      !!node.missingControl ||
       (!!attributes.formControlData &&
         attributes.formControlData.formControlType !== "FORM_CONTROL_TYPE_FIELDSET");
     const own = ownsText && !isRedacted(attributes) ? collapseWhitespace(text[i]) : "";
@@ -205,6 +212,7 @@ export function prepareAnnotatedPageContent(
       label,
       progress,
     );
+    if (node.missingControl) node.missingControl.text = label;
     usesChildText[i] = fromChildren[i]! && !!fallback && label === fallback;
     const parent = parents[i];
     if (parent !== undefined && contributed[i])
@@ -216,6 +224,29 @@ export function prepareAnnotatedPageContent(
   }
   progress.throwIfStopped();
   return { nodes, documents };
+}
+
+/** Offers a label in place of the checkbox or radio that Chrome left out of the page content. */
+export function offerLabelAsToggle(
+  label: PreparedApcNode,
+  toggle: { type: "checkbox" | "radio"; checked: boolean },
+  progress: Progress,
+): void {
+  if (!label.missingControl) return;
+  label.actions = ["click"];
+  label.description = describeApcNode(
+    {
+      formControlData: {
+        formControlType:
+          toggle.type === "radio"
+            ? "FORM_CONTROL_TYPE_INPUT_RADIO"
+            : "FORM_CONTROL_TYPE_INPUT_CHECKBOX",
+        isChecked: toggle.checked,
+      },
+    },
+    label.missingControl.text,
+    progress,
+  );
 }
 
 /** A checkbox or radio that is enabled but out of a pointer's reach. */
