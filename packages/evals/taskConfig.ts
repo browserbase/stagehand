@@ -95,6 +95,17 @@ const EXTRA_CATEGORIES: Record<string, string[]> = {
   extract_aigrant_targeted_2: ["targeted_extract"],
   extract_geniusee: ["targeted_extract"],
   extract_geniusee_2: ["targeted_extract"],
+  get_by_prompt_checkboxes: ["regression"],
+  get_by_prompt_checkboxes_click: ["regression"],
+  get_by_prompt_custom_dropdown: ["regression"],
+  get_by_prompt_dropdown: ["regression"],
+  get_by_prompt_hidden_input_dropdown: ["regression"],
+  get_by_prompt_login_fill: ["regression"],
+  get_by_prompt_namespace_xpath: ["regression"],
+  get_by_prompt_no_js_click: ["regression"],
+  get_by_prompt_no_match: ["regression"],
+  get_by_prompt_radio_btn: ["regression"],
+  get_by_prompt_shadow_dom: ["regression"],
 };
 
 const CATEGORY_OVERRIDES: Record<string, string[]> = {

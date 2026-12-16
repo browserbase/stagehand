@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { discoverTasks, resolveTarget } from "../../framework/discovery.js";
+import { tasksByName } from "../../taskConfig.js";
 
 const tempDirs: string[] = [];
 
@@ -91,6 +92,24 @@ describe("discovery", () => {
       "observe/observe_main_frame_element_ids",
     ]);
     expect(tasks.every((task) => task.categories.includes("regression"))).toBe(true);
+  });
+
+  it("puts the same get_by_prompt tasks in the regression target as the summary reports", async () => {
+    const registry = await discoverTasks(path.resolve(__dirname, "../../tasks"), false);
+    const inTarget = resolveTarget(registry, "regression")
+      .filter((task) => task.primaryCategory === "get_by_prompt")
+      .map((task) => path.basename(task.name))
+      .sort();
+    const inSummary = Object.entries(tasksByName)
+      .filter(
+        ([name, task]) =>
+          name.startsWith("get_by_prompt_") && task.categories.includes("regression"),
+      )
+      .map(([name]) => name)
+      .sort();
+
+    expect(inTarget).toEqual(inSummary);
+    expect(inTarget).toContain("get_by_prompt_no_match");
   });
 
   it("rejects empty tier-qualified category targets", async () => {
