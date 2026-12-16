@@ -758,7 +758,7 @@ describe("scoped APC candidates", () => {
       ];
     });
 
-    it("offers the labels of a hidden checkbox & radio, with one lookup for the frame", async () => {
+    it("makes the labels of a hidden checkbox & radio candidates, with one lookup for the frame", async () => {
       const result = await query([documentScope()]);
       expect(result.tree).toBe(
         [

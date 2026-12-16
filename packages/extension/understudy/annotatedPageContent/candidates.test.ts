@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Progress } from "../progress.js";
-import { offerLabelAsToggle, prepareAnnotatedPageContent } from "./candidates.js";
+import { treatLabelAsToggle, prepareAnnotatedPageContent } from "./candidates.js";
 import { decodeAnnotatedPageContent } from "./decode.js";
 import type { ApcAttributes, ApcContentNode } from "./types.js";
 
@@ -410,7 +410,7 @@ describe("APC candidate preparation", () => {
           node.description,
         ]);
 
-    it("offers a wrapping label & a for= label as the control, for click only", () => {
+    it("makes a wrapping label & a for= label the click target, described as the control", () => {
       expect(
         targets(
           label(1, 2, [toggle(2), text("Accept the terms")]),
@@ -433,7 +433,7 @@ describe("APC candidate preparation", () => {
         { rootNode: { childrenNodes: [label(3, 4, [])] } },
         progress,
       );
-      offerLabelAsToggle(
+      treatLabelAsToggle(
         nodes[1]!,
         { type: "checkbox", checked: true, name: "Dark mode" },
         progress,
@@ -441,7 +441,7 @@ describe("APC candidate preparation", () => {
       expect(nodes[1]!.description).toBe('input_checkbox: "Dark mode" [checked]');
     });
 
-    it("offers one candidate for each option of a radio group", () => {
+    it("gives each option of a radio group its own candidate", () => {
       expect(
         targets(
           label(1, 2, [toggle(2, unreachable, "RADIO", true), text("Basic")]),
@@ -453,6 +453,19 @@ describe("APC candidate preparation", () => {
       ]);
     });
 
+    it("describes a label the page already made clickable as the control it hides", () => {
+      const clickable: Info = {
+        clickabilityReasons: [
+          "CLICKABILITY_REASON_CLICK_HANDLER",
+          "CLICKABILITY_REASON_MOUSE_HOVER",
+        ],
+      };
+      const result = targets(
+        label(1, 2, [toggle(2, unreachable, "CHECKBOX", true), text("Remember me")], clickable),
+      );
+      expect(result).toEqual([[1, ["click", "hover"], 'input_checkbox: "Remember me" [checked]']]);
+    });
+
     it("leaves the label alone when its control can be clicked", () => {
       const reachable = { clickabilityReasons: ["CLICKABILITY_REASON_CLICKABLE_CONTROL" as const] };
       expect(targets(label(1, 2, [toggle(2, reachable), text("Accept the terms")]))).toEqual([
@@ -460,7 +473,7 @@ describe("APC candidate preparation", () => {
       ]);
     });
 
-    it("offers nothing when the label cannot be reached either, or the control is disabled", () => {
+    it("adds no candidate when the label cannot be reached either, or the control is disabled", () => {
       expect(
         targets(
           label(1, 2, [toggle(2), text("Behind a modal")], unreachable),
@@ -496,16 +509,16 @@ describe("APC candidate preparation", () => {
       expect(found!.actions).toEqual([]);
       expect(blocked!.missingControl).toBeUndefined();
 
-      offerLabelAsToggle(found!, { type: "radio", checked: true, name: "unused" }, progress);
+      treatLabelAsToggle(found!, { type: "radio", checked: true, name: "unused" }, progress);
       expect([found!.actions, found!.description]).toEqual([
         ["click"],
         'input_radio: "Accept the terms" [checked]',
       ]);
-      offerLabelAsToggle(blocked!, { type: "checkbox", checked: false, name: "" }, progress);
+      treatLabelAsToggle(blocked!, { type: "checkbox", checked: false, name: "" }, progress);
       expect(blocked!.actions).toEqual([]);
     });
 
-    it("does not offer the label of an unreachable control of another kind", () => {
+    it("leaves the label of an unreachable control of another kind alone", () => {
       const field: ApcContentNode = {
         contentAttributes: {
           commonAncestorDomNodeId: 2,

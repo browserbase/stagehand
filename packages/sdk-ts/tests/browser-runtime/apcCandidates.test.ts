@@ -464,7 +464,7 @@ describe("scoped APC candidates in Chrome", () => {
     expect(uploads.tree).not.toContain("disabled");
   });
 
-  it("offers the label of a checkbox or radio a pointer cannot reach, as the control", async () => {
+  it("makes the label of a checkbox or radio a pointer cannot reach the click target", async () => {
     await page.goto(new URL("/toggles", fixture.url).href);
     const result = await query([documentScope()]);
     expect(await ids(result)).toEqual([
@@ -476,6 +476,7 @@ describe("scoped APC candidates in Chrome", () => {
       "dark",
       "large",
       "beta",
+      "signed-in",
     ]);
     expect(
       result.tree
@@ -491,13 +492,14 @@ describe("scoped APC candidates in Chrome", () => {
       '[6] input_checkbox: "Dark mode" [unchecked]',
       '[7] input_radio: "Large size" [unchecked]',
       '[8] input_checkbox: "Beta features" [unchecked]',
+      '[9] input_checkbox: "Keep me signed in" [name=""; unchecked]',
     ]);
     expect(result.tree.match(/Accept the terms/g)).toHaveLength(1);
     for (const operation of ["fill", "hover", "selectOption", "setInputFiles"] as const)
       expect((await query([documentScope()], operation)).candidates).toEqual([]);
   });
 
-  it("does not offer a hidden checkbox's label behind an open modal", async () => {
+  it("leaves a hidden checkbox's label behind an open modal alone", async () => {
     await page.goto(new URL("/modal", fixture.url).href);
     expect(await ids(await query([documentScope()]))).not.toContain("background-terms");
   });

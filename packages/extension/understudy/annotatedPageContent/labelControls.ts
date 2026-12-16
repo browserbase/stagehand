@@ -42,7 +42,7 @@ export async function readLabelledToggles(
               if (
                 control instanceof HTMLInputElement &&
                 (control.type === "checkbox" || control.type === "radio") &&
-                !control.disabled
+                !control.matches(":disabled")
               )
                 found.push([
                   label,

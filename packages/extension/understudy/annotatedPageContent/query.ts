@@ -5,7 +5,7 @@ import type { Progress } from "../progress.js";
 import { buildApcCandidateTree } from "./tree.js";
 import type { ApcAction } from "./actions.js";
 import {
-  offerLabelAsToggle,
+  treatLabelAsToggle,
   prepareAnnotatedPageContent,
   type PreparedApcDocument,
   type PreparedApcNode,
@@ -84,7 +84,9 @@ export async function queryAnnotatedPageContentCandidates(
     for (const node of prepared.nodes) {
       const frameId = node.missingControl && frameIdsByDocument.get(node.document);
       if (!frameId || !membership.liveNodeIdsByFrame.has(frameId)) continue;
-      labelsByFrame.set(frameId, [...(labelsByFrame.get(frameId) ?? []), node]);
+      const labels = labelsByFrame.get(frameId);
+      if (labels) labels.push(node);
+      else labelsByFrame.set(frameId, [node]);
     }
     for (const [frameId, labels] of labelsByFrame) {
       const toggles = await readLabelledToggles(frames.getSession(frameId), frameId, progress, () =>
@@ -92,7 +94,7 @@ export async function queryAnnotatedPageContentCandidates(
       );
       for (const label of labels) {
         const toggle = toggles.get(label.source.contentAttributes?.commonAncestorDomNodeId ?? -1);
-        if (toggle) offerLabelAsToggle(label, toggle, progress);
+        if (toggle) treatLabelAsToggle(label, toggle, progress);
       }
     }
   }

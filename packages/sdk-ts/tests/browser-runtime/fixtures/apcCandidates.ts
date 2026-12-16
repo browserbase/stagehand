@@ -73,7 +73,9 @@ export const togglesPage = `<!doctype html><title>Toggles</title>
   <label id="dark"><input id="dark-input" type="checkbox" style="display:none"> Dark mode</label>
   <input id="large-input" type="radio" name="size" style="display:none"><label id="large" for="large-input">Large size</label>
   <label id="beta"><input id="beta-input" type="checkbox" style="visibility:hidden;position:absolute"> Beta features</label>
-  <label id="nickname">Nickname<input id="nickname-input" style="display:none"></label>`;
+  <label id="nickname">Nickname<input id="nickname-input" style="display:none"></label>
+  <label id="signed-in" onclick="void 0"><input id="signed-in-input" type="checkbox" class="off"> Keep me signed in</label>
+  <fieldset disabled><label id="locked"><input id="locked-input" type="checkbox" style="display:none"> Locked option</label></fieldset>`;
 
 export const childPage = `<!doctype html><title>Child candidate</title>
   <button id="child-button" onclick="document.body.dataset.clicked='yes'">Child action</button>`;

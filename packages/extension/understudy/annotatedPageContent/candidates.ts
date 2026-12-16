@@ -34,7 +34,7 @@ export type PreparedApcNode = {
   labelSource?: PreparedApcNode;
   /** Chrome's label for the node, unless its visible text is used in its place. */
   label?: string;
-  /** The checkbox or radio a label is offered in place of, when a pointer cannot reach it. */
+  /** The checkbox or radio a label is clicked in place of, when a pointer cannot reach it. */
   standsFor?: PreparedApcNode;
   /** A reachable label whose control Chrome left out of the page content, with the label's text. */
   missingControl?: { text: string };
@@ -136,7 +136,7 @@ export function prepareAnnotatedPageContent(
       const label = nodes[index]!;
       const attributes = label.source.contentAttributes!;
       if (
-        label.actions.length ||
+        (label.actions.length && !label.actions.includes("click")) ||
         !attributes.interactionInfo ||
         isDisabled(attributes) ||
         isPointerBlocked(attributes) ||
@@ -147,7 +147,7 @@ export function prepareAnnotatedPageContent(
         label.missingControl = { text: "" };
         continue;
       }
-      label.actions = ["click"];
+      if (!label.actions.length) label.actions = ["click"];
       label.standsFor = control;
     }
   }
@@ -230,14 +230,14 @@ export function prepareAnnotatedPageContent(
   return { nodes, documents };
 }
 
-/** Offers a label in place of the checkbox or radio that Chrome left out of the page content. */
-export function offerLabelAsToggle(
+/** Makes a label the target for the checkbox or radio that Chrome left out of the page content. */
+export function treatLabelAsToggle(
   label: PreparedApcNode,
   toggle: { type: "checkbox" | "radio"; checked: boolean; name: string },
   progress: Progress,
 ): void {
   if (!label.missingControl) return;
-  label.actions = ["click"];
+  if (!label.actions.length) label.actions = ["click"];
   label.description = describeApcNode(
     {
       formControlData: {
