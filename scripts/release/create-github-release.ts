@@ -79,9 +79,10 @@ export async function createGithubRelease(
     target.heading,
   );
 
-  const existing = run("gh", ["release", "view", tag, "--json", "tagName"]);
+  // `gh release view` can report a release as not found when its lookup fails.
+  const existing = run("gh", ["api", "--silent", `repos/{owner}/{repo}/releases/tags/${tag}`]);
   if (existing.status === 0) return "existing";
-  if (!existing.stderr.includes("release not found")) {
+  if (!existing.stderr.includes("HTTP 404")) {
     throw new Error(`Could not check for an existing ${tag} release: ${existing.stderr.trim()}`);
   }
 

@@ -51,12 +51,12 @@ function recorder(view: CommandResult, create: CommandResult = { status: 0, stde
   const calls: Array<{ args: string[]; input?: string }> = [];
   const run = (_command: string, args: string[], input?: string) => {
     calls.push({ args, input });
-    return args[1] === "view" ? view : create;
+    return args[0] === "api" ? view : create;
   };
   return { calls, run };
 }
 
-const notFound = { status: 1, stderr: "release not found\n" };
+const notFound = { status: 1, stderr: "gh: Not Found (HTTP 404)\n" };
 
 describe("releaseTarget", () => {
   it("maps each released package to its changelog section", () => {
@@ -147,13 +147,18 @@ describe("createGithubRelease", () => {
     await expect(createGithubRelease("browse@0.12.1", await fixture(), run)).resolves.toBe(
       "existing",
     );
-    expect(calls).toHaveLength(1);
+    expect(calls).toEqual([
+      {
+        args: ["api", "--silent", "repos/{owner}/{repo}/releases/tags/browse@0.12.1"],
+        input: undefined,
+      },
+    ]);
   });
 
   it("fails when the existing release cannot be checked", async () => {
-    const { calls, run } = recorder({ status: 1, stderr: "HTTP 502\n" });
+    const { calls, run } = recorder({ status: 1, stderr: "gh: Bad Gateway (HTTP 502)\n" });
     await expect(createGithubRelease("browse@0.12.1", await fixture(), run)).rejects.toThrow(
-      "Could not check for an existing browse@0.12.1 release: HTTP 502",
+      "Could not check for an existing browse@0.12.1 release: gh: Bad Gateway (HTTP 502)",
     );
     expect(calls).toHaveLength(1);
   });
