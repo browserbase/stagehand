@@ -495,6 +495,155 @@ describe("scoped APC candidates", () => {
     });
   });
 
+  describe("candidates divided across requests", () => {
+    type Type = NonNullable<ApcContentNode["contentAttributes"]>["attributeType"];
+    const node = (attributeType: Type, ...childrenNodes: ApcContentNode[]): ApcContentNode => ({
+      contentAttributes: { attributeType },
+      childrenNodes,
+    });
+    const words = (textContent: string): ApcContentNode => ({
+      contentAttributes: { attributeType: "CONTENT_ATTRIBUTE_TEXT", textData: { textContent } },
+    });
+    const button = (id: number, label: string): ApcContentNode => ({
+      contentAttributes: { ...control(id).contentAttributes, label },
+    });
+    const cell = (child: ApcContentNode) => node("CONTENT_ATTRIBUTE_TABLE_CELL", child);
+    const ordersTable = (rows: number) => {
+      live.set(
+        "main",
+        Array.from({ length: rows * 2 }, (_, index) => index + 1),
+      );
+      return node(
+        "CONTENT_ATTRIBUTE_ROOT",
+        node("CONTENT_ATTRIBUTE_HEADING", words("Orders")),
+        node(
+          "CONTENT_ATTRIBUTE_TABLE",
+          node(
+            "CONTENT_ATTRIBUTE_TABLE_ROW",
+            cell(words("Order")),
+            cell(words("Customer")),
+            cell(words("Actions")),
+          ),
+          ...Array.from({ length: rows }, (_, index) =>
+            node(
+              "CONTENT_ATTRIBUTE_TABLE_ROW",
+              cell(words(`ORD-${index + 1}`)),
+              cell(words(`Customer ${index + 1}`)),
+              cell(
+                node(
+                  "CONTENT_ATTRIBUTE_CONTAINER",
+                  button(index * 2 + 1, "Edit"),
+                  button(index * 2 + 2, "Delete"),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    };
+    const divided = (maxChoices: number, targetStateChars = 1_000_000) =>
+      queryAnnotatedPageContentCandidates(
+        page,
+        { scopes: [documentScope()], operation: "click", maxChoices, targetStateChars },
+        progress,
+      );
+    const printedIds = (tree: string) =>
+      [...tree.matchAll(/^\s*\[(\d+)\] /gmu)].map((match) => match[1]!);
+
+    it("does not divide candidates that fit one request", async () => {
+      content.rootNode = ordersTable(10);
+      const result = await divided(20);
+      expect(result.candidates).toHaveLength(20);
+      expect(result).not.toHaveProperty("split");
+    });
+
+    it("divides too many candidates in page order, keeping a row's buttons together", async () => {
+      content.rootNode = ordersTable(300);
+      const { candidates, split } = await divided(255);
+      expect(candidates).toHaveLength(600);
+      expect(split!.groups.map((group) => group.length)).toEqual([254, 254, 92]);
+      expect(split!.groups.flat()).toEqual(candidates.map(({ id }) => id));
+    });
+
+    it("prints a group's tree with exactly its IDs, its rows & what they sit under", async () => {
+      content.rootNode = ordersTable(300);
+      const { split } = await divided(255, 20_000);
+      const second = split!.groups[1]!;
+      const tree = split!.treeFor(second);
+      expect(printedIds(tree)).toEqual(second);
+      expect(tree.length).toBeLessThanOrEqual(20_000);
+      expect(tree).toContain('text: "Orders"');
+      expect(tree).toContain('text: "Customer"');
+      expect(tree).toContain(`text: "ORD-${Number(second[0]) / 2 + 0.5}"`);
+      expect(tree).not.toContain('text: "ORD-1"');
+      expect(tree.match(/button_button/gu)).toHaveLength(second.length);
+    });
+
+    it("divides candidates whose context is too large, even when there are few", async () => {
+      content.rootNode = ordersTable(40);
+      const whole = await divided(255);
+      expect(whole).not.toHaveProperty("split");
+      const { split } = await divided(255, 2500);
+      expect(split!.groups.length).toBeGreaterThan(1);
+      expect(split!.groups.flat()).toHaveLength(80);
+      for (const group of split!.groups) {
+        expect(group.length % 2).toBe(0);
+        expect(split!.treeFor(group).length).toBeLessThanOrEqual(2500);
+      }
+    });
+
+    it("prints a tree for candidates picked from different groups", async () => {
+      content.rootNode = ordersTable(300);
+      const { split } = await divided(255, 20_000);
+      const finalists = ["3", "301", "598"];
+      const tree = split!.treeFor(finalists);
+      expect(printedIds(tree)).toEqual(finalists);
+      for (const order of ["ORD-2", "ORD-151", "ORD-299"]) expect(tree).toContain(`"${order}"`);
+    });
+
+    it("keeps the rest of a target's row with it, & sizes groups to hold them", async () => {
+      content.rootNode = ordersTable(300);
+      const { split } = await divided(255, 6000);
+      expect(split!.groups.length).toBeGreaterThan(3);
+      for (const group of split!.groups) {
+        const tree = split!.treeFor(group);
+        expect(tree.length).toBeLessThanOrEqual(6000);
+        for (const id of [group[0]!, group.at(-1)!])
+          expect(tree).toContain(`"ORD-${Math.ceil(Number(id) / 2)}"`);
+      }
+    });
+
+    it("makes requests larger when dividing would take more of them than allowed", async () => {
+      content.rootNode = ordersTable(300);
+      const options = { scopes: [documentScope()], operation: "click" as const, maxChoices: 255 };
+      const small = await queryAnnotatedPageContentCandidates(
+        page,
+        { ...options, targetStateChars: 3000 },
+        progress,
+      );
+      const capped = await queryAnnotatedPageContentCandidates(
+        page,
+        { ...options, targetStateChars: 3000, maxRequests: 4, maxStateChars: 200_000 },
+        progress,
+      );
+      expect(small.split!.groups.length).toBeGreaterThan(8);
+      expect(capped.split!.groups.length).toBeLessThanOrEqual(4);
+      expect(capped.split!.groups.flat()).toHaveLength(600);
+      const fewest = await queryAnnotatedPageContentCandidates(
+        page,
+        { ...options, targetStateChars: 3000, maxRequests: 2, maxStateChars: 200_000 },
+        progress,
+      );
+      expect(fewest.split!.groups).toHaveLength(3);
+    });
+
+    it("gives a candidate too large for the size its own group", async () => {
+      content.rootNode = ordersTable(3);
+      const { split } = await divided(255, 10);
+      expect(split!.groups).toEqual([["1"], ["2"], ["3"], ["4"], ["5"], ["6"]]);
+    });
+  });
+
   it("uses label metadata when Chromium supplies an unknown attribute enum", async () => {
     content.rootNode!.childrenNodes!.unshift({
       contentAttributes: {
