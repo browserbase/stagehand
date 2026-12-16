@@ -37,7 +37,7 @@ export const generateSummary = async (
   };
 
   const entry = (r: SummaryResult) => {
-    const { outcome, promptMs, matchProbability } = r.output;
+    const { outcome, promptMs, matchProbability, failedStep, error } = r.output;
     return {
       eval: r.input.name,
       model: r.input.modelName,
@@ -46,6 +46,8 @@ export const generateSummary = async (
       ...(outcome === undefined ? {} : { outcome }),
       ...(promptMs === undefined ? {} : { promptMs }),
       ...(matchProbability === undefined ? {} : { matchProbability }),
+      ...(failedStep === undefined ? {} : { failedStep }),
+      ...(outcome === "error" && typeof error === "string" ? { error } : {}),
     };
   };
   const passed = results.filter((r) => r.output._success).map(entry);

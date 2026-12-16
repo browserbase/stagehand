@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { promptResult, runPrompt } from "../../framework/promptAction.js";
+import { describe, expect, it, vi } from "vitest";
+import { promptResult, runPrompt, runPrompts } from "../../framework/promptAction.js";
 
 describe("prompt action runs", () => {
   it.each([
@@ -35,13 +35,31 @@ describe("prompt action runs", () => {
     expect(await runPrompt(async () => undefined)).toMatchObject({ outcome: "acted" });
   });
 
+  it("stops a sequence at the first action that does not act, & reports its message", async () => {
+    const third = vi.fn(async () => undefined);
+    const runs = await runPrompts([
+      async () => undefined,
+      async () => {
+        throw new Error("APC frame changed during candidate preparation: F1");
+      },
+      third,
+    ]);
+    expect(runs.map((run) => run.outcome)).toEqual(["acted", "error"]);
+    expect(third).not.toHaveBeenCalled();
+    expect(promptResult(runs)).toMatchObject({
+      outcome: "error",
+      failedStep: 2,
+      error: "APC frame changed during candidate preparation: F1",
+    });
+  });
+
   it("sums the time of a task's actions & reports the first that did not act", () => {
     expect(
       promptResult([
         { outcome: "acted", promptMs: 120 },
         { outcome: "no_match", promptMs: 80, matchProbability: 0.01 },
       ]),
-    ).toEqual({ outcome: "no_match", promptMs: 200, matchProbability: 0.01 });
+    ).toEqual({ outcome: "no_match", failedStep: 2, promptMs: 200, matchProbability: 0.01 });
     expect(promptResult([{ outcome: "acted", promptMs: 50 }])).toEqual({
       outcome: "acted",
       promptMs: 50,
@@ -51,6 +69,6 @@ describe("prompt action runs", () => {
         { outcome: "no_match", promptMs: 10, matchProbability: 0.03 },
         { outcome: "acted", promptMs: 10 },
       ]),
-    ).toEqual({ outcome: "no_match", promptMs: 20, matchProbability: 0.03 });
+    ).toEqual({ outcome: "no_match", failedStep: 1, promptMs: 20, matchProbability: 0.03 });
   });
 });
