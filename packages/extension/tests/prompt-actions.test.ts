@@ -71,9 +71,15 @@ function setup(
   vi.spyOn(runtime, "resolveUnderstudyPage").mockReturnValue(page);
   vi.spyOn(executionContexts, "waitForMainWorld").mockResolvedValue(7);
   const query = vi.spyOn(apc, "queryAnnotatedPageContentCandidates").mockResolvedValue({
-    candidates: [{ id: "save", description: "Save button" }],
-    targetsById: new Map([["save", { frameId: "main", session, backendNodeId: 42 }]]),
-    tree: 'region: "Settings"\n  [save] button: "Save"',
+    candidates: [
+      { id: "save", description: "Save button" },
+      { id: "cancel", description: "Cancel button" },
+    ],
+    targetsById: new Map([
+      ["save", { frameId: "main", session, backendNodeId: 42 }],
+      ["cancel", { frameId: "main", session, backendNodeId: 43 }],
+    ]),
+    tree: 'region: "Settings"\n  [save] button: "Save"\n  [cancel] button: "Cancel"',
   });
   const choose = vi.spyOn(runtime, "decide").mockResolvedValue({
     answers: {
@@ -261,12 +267,17 @@ describe("terminal prompt action dispatch", () => {
       expect(choose.mock.calls[0]![1]).toBe(actionProgress);
       expect(choose).toHaveBeenCalledOnce();
       expect(choose.mock.calls[0]![0]).toEqual({
-        state: [{ type: "text", text: 'region: "Settings"\n  [save] button: "Save"' }],
+        state: [
+          {
+            type: "text",
+            text: 'region: "Settings"\n  [save] button: "Save"\n  [cancel] button: "Cancel"',
+          },
+        ],
         questions: {
           target: {
             type: "choice",
             instructions: expect.stringContaining(`${decisionOperation} action`),
-            criteria: { save: null },
+            criteria: { save: null, cancel: null },
           },
           match: {
             type: "boolean",
@@ -291,16 +302,16 @@ describe("terminal prompt action dispatch", () => {
       status: "no_match",
       answers: {
         target: { type: "choice", choice: "save", confidence: 1 },
-        match: { type: "boolean", probability: 0.49 },
+        match: { type: "boolean", probability: 0.09 },
       },
       error: "PromptLocatorNoMatchError",
-      message: "No element matched the prompt: the decision model gave a match probability of 0.49",
+      message: "No element matched the prompt: the decision model gave a match probability of 0.09",
     },
     {
       status: "no_match with a refused target",
-      answers: { target: { type: "refusal" }, match: { type: "boolean", probability: 0.49 } },
+      answers: { target: { type: "refusal" }, match: { type: "boolean", probability: 0.09 } },
       error: "PromptLocatorNoMatchError",
-      message: "No element matched the prompt: the decision model gave a match probability of 0.49",
+      message: "No element matched the prompt: the decision model gave a match probability of 0.09",
     },
     {
       status: "target refused",
@@ -317,9 +328,52 @@ describe("terminal prompt action dispatch", () => {
     choose.mockResolvedValue({ answers });
     await expect(dispatch()).rejects.toMatchObject({
       name: error,
-      ...(message ? { message, reason: "below_match_threshold", matchProbability: 0.49 } : {}),
+      ...(message ? { message, reason: "below_match_threshold", matchProbability: 0.09 } : {}),
     });
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("asks for a tree of the decision model's target size", async () => {
+    const { dispatch, query } = setup();
+    vi.spyOn(Locator.prototype, "click").mockResolvedValue();
+    await dispatch();
+    expect(query.mock.calls[0]![1]).toMatchObject({ targetStateChars: 24_000 });
+  });
+
+  it("fails without asking when the scope is too large for the decision model", async () => {
+    const { dispatch, query, choose, send, session } = setup();
+    query.mockResolvedValue({
+      candidates: [
+        { id: "1", description: "Save button" },
+        { id: "2", description: "Cancel button" },
+      ],
+      targetsById: new Map([
+        ["1", { frameId: "main", session, backendNodeId: 42 }],
+        ["2", { frameId: "main", session, backendNodeId: 43 }],
+      ]),
+      tree: "x".repeat(90_001),
+    });
+    await expect(dispatch()).rejects.toMatchObject({
+      name: "PromptLocatorTooLargeError",
+      message:
+        "The prompt's scope is too large for the decision model: 2 elements support this action & need 90001 characters of page context, over the limit of 90000. Narrow the scope with a locator before getByPrompt()",
+    });
+    expect(choose).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("asks only whether a single candidate matches, & acts on it", async () => {
+    const { dispatch, choose, query, session } = setup();
+    query.mockResolvedValue({
+      candidates: [{ id: "save", description: "Save button" }],
+      targetsById: new Map([["save", { frameId: "main", session, backendNodeId: 42 }]]),
+      tree: '[save] button: "Save"',
+    });
+    const action = vi.spyOn(Locator.prototype, "click").mockResolvedValue();
+    choose.mockResolvedValue({ answers: { match: { type: "boolean", probability: 0.9 } } });
+    await expect(dispatch()).resolves.toEqual({ clicked: true });
+    expect(Object.keys(choose.mock.calls[0]![0].questions)).toEqual(["match"]);
+    expect(action).toHaveBeenCalledOnce();
   });
 
   it("acts at the match threshold with answers in reverse order", async () => {
@@ -327,7 +381,7 @@ describe("terminal prompt action dispatch", () => {
     const action = vi.spyOn(Locator.prototype, "click").mockResolvedValue();
     choose.mockResolvedValue({
       answers: {
-        match: { type: "boolean", probability: 0.5 },
+        match: { type: "boolean", probability: 0.1 },
         target: { type: "choice", choice: "save" },
       },
     });

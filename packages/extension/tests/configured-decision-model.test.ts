@@ -139,12 +139,12 @@ describe("a decision model the runtime calls itself", () => {
     const { dispatch, click } = setup(async () =>
       answered({
         target: { type: "choice", choice: "2" },
-        match: { type: "boolean", probability: 0.25 },
+        match: { type: "boolean", probability: 0.05 },
       }),
     );
     await expect(dispatch()).rejects.toMatchObject({
       name: "PromptLocatorNoMatchError",
-      message: "No element matched the prompt: the decision model gave a match probability of 0.25",
+      message: "No element matched the prompt: the decision model gave a match probability of 0.05",
     });
     expect(click).not.toHaveBeenCalled();
   });
