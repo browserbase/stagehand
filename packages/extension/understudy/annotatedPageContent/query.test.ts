@@ -83,6 +83,7 @@ describe("scoped APC candidates", () => {
                   { type: "node", value: { backendNodeId, nodeType: 1 } },
                   { type: "string", value: type },
                   { type: "boolean", value: checked },
+                  { type: "string", value: "" },
                 ],
               })),
             },

@@ -206,7 +206,11 @@ export function prepareAnnotatedPageContent(
     const own = ownsText && !isRedacted(attributes) ? collapseWhitespace(text[i]) : "";
     // A text control renders its value as content, & the value is already described.
     const fallback = own === collapseWhitespace(attributes.formControlData?.fieldValue) ? "" : own;
-    const label = collapseWhitespace(node.label) || collapseWhitespace(associated) || fallback;
+    const label =
+      collapseWhitespace(node.label) ||
+      collapseWhitespace(associated) ||
+      fallback ||
+      collapseWhitespace(node.standsFor?.source.contentAttributes?.label);
     node.description = describeApcNode(
       node.standsFor?.source.contentAttributes ?? attributes,
       label,
@@ -229,7 +233,7 @@ export function prepareAnnotatedPageContent(
 /** Offers a label in place of the checkbox or radio that Chrome left out of the page content. */
 export function offerLabelAsToggle(
   label: PreparedApcNode,
-  toggle: { type: "checkbox" | "radio"; checked: boolean },
+  toggle: { type: "checkbox" | "radio"; checked: boolean; name: string },
   progress: Progress,
 ): void {
   if (!label.missingControl) return;
@@ -244,7 +248,7 @@ export function offerLabelAsToggle(
         isChecked: toggle.checked,
       },
     },
-    label.missingControl.text,
+    label.missingControl.text || collapseWhitespace(toggle.name),
     progress,
   );
 }

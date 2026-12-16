@@ -423,6 +423,24 @@ describe("APC candidate preparation", () => {
       ]);
     });
 
+    it("names a label with no text of its own after its control", () => {
+      const named = toggle(2);
+      named.contentAttributes!.label = "Include vehicles sold in Canada";
+      expect(targets(named, label(1, 2, []))).toEqual([
+        [1, ["click"], 'input_checkbox: "Include vehicles sold in Canada" [unchecked]'],
+      ]);
+      const { nodes } = prepareAnnotatedPageContent(
+        { rootNode: { childrenNodes: [label(3, 4, [])] } },
+        progress,
+      );
+      offerLabelAsToggle(
+        nodes[1]!,
+        { type: "checkbox", checked: true, name: "Dark mode" },
+        progress,
+      );
+      expect(nodes[1]!.description).toBe('input_checkbox: "Dark mode" [checked]');
+    });
+
     it("offers one candidate for each option of a radio group", () => {
       expect(
         targets(
@@ -478,12 +496,12 @@ describe("APC candidate preparation", () => {
       expect(found!.actions).toEqual([]);
       expect(blocked!.missingControl).toBeUndefined();
 
-      offerLabelAsToggle(found!, { type: "radio", checked: true }, progress);
+      offerLabelAsToggle(found!, { type: "radio", checked: true, name: "unused" }, progress);
       expect([found!.actions, found!.description]).toEqual([
         ["click"],
         'input_radio: "Accept the terms" [checked]',
       ]);
-      offerLabelAsToggle(blocked!, { type: "checkbox", checked: false }, progress);
+      offerLabelAsToggle(blocked!, { type: "checkbox", checked: false, name: "" }, progress);
       expect(blocked!.actions).toEqual([]);
     });
 

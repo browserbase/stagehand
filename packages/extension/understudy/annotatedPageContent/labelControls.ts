@@ -3,7 +3,7 @@ import type { CDPSessionLike } from "../cdp.js";
 import { executionContexts } from "../executionContextRegistry.js";
 import type { Progress } from "../progress.js";
 
-export type LabelledToggle = { type: "checkbox" | "radio"; checked: boolean };
+export type LabelledToggle = { type: "checkbox" | "radio"; checked: boolean; name: string };
 
 /**
  * Chrome leaves a `display: none` or `visibility: hidden` input out of the page content, so its
@@ -44,7 +44,12 @@ export async function readLabelledToggles(
                 (control.type === "checkbox" || control.type === "radio") &&
                 !control.disabled
               )
-                found.push([label, control.type, control.checked]);
+                found.push([
+                  label,
+                  control.type,
+                  control.checked,
+                  control.getAttribute("aria-label") || control.title,
+                ]);
             }
             return found;
           }`,
@@ -63,15 +68,16 @@ export async function readLabelledToggles(
       );
     const toggles = new Map<number, LabelledToggle>();
     for (const entry of array(response.result.deepSerializedValue)) {
-      const [label, type, checked] = array(entry);
+      const [label, type, checked, name] = array(entry);
       const backendNodeId = label?.type === "node" ? label.value?.backendNodeId : undefined;
       if (
         typeof backendNodeId !== "number" ||
         (type?.value !== "checkbox" && type?.value !== "radio") ||
-        typeof checked?.value !== "boolean"
+        typeof checked?.value !== "boolean" ||
+        typeof name?.value !== "string"
       )
         throw new Error("Invalid APC label control from Chromium deep serialization");
-      toggles.set(backendNodeId, { type: type.value, checked: checked.value });
+      toggles.set(backendNodeId, { type: type.value, checked: checked.value, name: name.value });
     }
     return toggles;
   } finally {
