@@ -1,0 +1,62 @@
+---
+title: "Grok Build (Cursor)"
+description: "Give a Grok Build agent persistent Stagehand browser tools over MCP/stdio."
+---
+
+Install and sign in to the [unified Grok Build CLI](https://docs.grok.com/build/whats-new). Run `grok --version` to confirm you have Grok Build 2.x.
+
+<Note>
+**Using Grok Build interactively?** Install the `browse` CLI and review the [Browserbase plugin](https://github.com/browserbase/browse-plugin) before granting it permission to run on your machine with `--trust`.
+
+```bash
+npm install -g browse
+grok plugin install browserbase/browse-plugin --trust
+```
+
+Start a new `grok` session and ask it to open `https://example.com` with `browse` in a local browser. Local browsing works without a Browserbase API key. It requires Node.js 22.18 or newer and Chrome or Chromium. You can also find the [Browserbase plugin](https://cursor.com/marketplace/browserbase) in the Agents Window.
+</Note>
+
+Follow the MCP setup below when you want Grok Build to call Stagehand's `run`, `snapshot`, and `screenshot` tools directly. One server process keeps the browser session open across tool calls.
+
+## Connect the Grok Build terminal
+
+You need Node.js 24.22.1 or later in the 24.x series, pnpm 11.11.0, and Google Chrome for local browser mode.
+
+<Steps>
+  <Step title="Clone and build Stagehand">
+```bash
+git clone https://github.com/browserbase/stagehand.git
+cd stagehand
+pnpm install --frozen-lockfile
+pnpm exec turbo run build --filter @browserbasehq/stagehand-integrations
+```
+  </Step>
+  <Step title="Start Grok Build">
+By default, the server uses local Chrome unless `BROWSERBASE_API_KEY` is set. Export `STAGEHAND_BROWSER=local` or `STAGEHAND_BROWSER=browserbase` before starting Grok Build to choose a backend explicitly.
+
+The [project-scoped `.grok/config.toml`](https://docs.grok.com/build/features/mcp-servers#project-scope) points to the Stagehand MCP server. Start Grok Build from the integration directory:
+
+```bash
+cd packages/integrations/grok-build
+grok mcp list-tools stagehand
+grok
+```
+
+Check that `list-tools` reports `run`, `snapshot`, and `screenshot`. Trust the project when prompted, then open `/mcps` to check that the Stagehand server is available.
+
+If the connection fails, run `grok mcp doctor stagehand` from the same directory.
+  </Step>
+  <Step title="Try a browser task">
+```text
+Use Stagehand to open https://example.com, take a snapshot and a screenshot, and report the page title.
+```
+  </Step>
+</Steps>
+
+<Warning>
+`run` executes model-authored JavaScript in the browser. Use Browserbase for untrusted tasks and review the [integration security boundary](/v4/integrations/cli-agents/overview#security-boundary).
+</Warning>
+
+<Card title="Grok Build integration source" icon="github" href="https://github.com/browserbase/stagehand/tree/main/packages/integrations/grok-build">
+  View the project MCP configuration and browser tool instructions.
+</Card>
