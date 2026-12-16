@@ -21,21 +21,30 @@ export type DecisionRequestLimits = {
 const CHARS_PER_TOKEN = 3;
 
 /**
- * About 6,000 tokens: enough for the context near a request's candidates, & far below what any
- * provider accepts. It is the same for every model, so a request does not depend on the provider.
+ * About 6,000 tokens at the 4 characters a token measured on real page trees: enough for the
+ * context near a request's candidates, & far below what any provider accepts. It is the same
+ * for every model, so a request does not depend on the provider.
  */
 export const DECISION_STATE_TARGET_CHARS = 24_000;
 
-/** The tightest documented limit, TypeSafe's 32k tokens for the state & any one question. */
+/**
+ * The tightest documented limit is TypeSafe's 32k tokens for the state & any one question.
+ * 30k leaves the rest for the question.
+ */
 const CONSERVATIVE_STATE_CEILING_CHARS = 30_000 * CHARS_PER_TOKEN;
 
 /** Every documented provider allows 255 choices in a question. */
 const MAX_CHOICES = 255;
 
 /**
- * From each provider's documentation. OpenAI & Anthropic do not state an input size, so they
- * take the conservative ceiling. Anthropic's decision model is a language model answering a JSON
- * schema, & documents no limits of its own.
+ * From each provider's documentation, read on 2026-12-10:
+ * - https://developers.openai.com/api/docs/guides/decisions
+ * - https://aistudio.google.com/docs/decisions-api
+ * - https://docs.typesafe.ai/models#context-length
+ *
+ * OpenAI & Anthropic do not state an input size, so they take the conservative ceiling.
+ * Anthropic's decision model is a language model answering a JSON schema, & documents no limits
+ * of its own.
  */
 const providerLimits: Record<
   DecisionModelProvider,

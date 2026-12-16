@@ -279,8 +279,7 @@ describe("a decision model the runtime calls itself", () => {
       const { runtime, model } = setup(picked);
       await expect(decide(runtime, choices(256))).rejects.toMatchObject({
         name: "DecisionModelConfigurationError",
-        message:
-          'Decision question "target" has 256 choices, exceeding the configured decision model maxChoices limit of 255',
+        message: `Decision question "target" has 256 choices, exceeding openai's limit of 255`,
       });
       expect(model).not.toHaveBeenCalled();
     });
@@ -303,8 +302,7 @@ describe("a decision model the runtime calls itself", () => {
       );
       await expect(decide(runtime, { ...request, questions })).rejects.toMatchObject({
         name: "DecisionModelConfigurationError",
-        message:
-          "Decision request has 401 questions, exceeding the configured decision model maxQuestions limit of 400",
+        message: "Decision request has 401 questions, exceeding openai's limit of 400",
       });
       expect(model).not.toHaveBeenCalled();
     });

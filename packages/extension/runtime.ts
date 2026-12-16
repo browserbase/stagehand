@@ -52,6 +52,7 @@ import type {
   DomainPolicy,
   DecisionModelConfig,
   DecisionModelLimits,
+  DecisionModelProvider,
   DecisionQuestion,
   DecisionQuestionType,
   DecisionRequestParams,
@@ -572,7 +573,7 @@ export class StagehandRuntime {
     progress: Progress,
     signal?: AbortSignal,
   ): Promise<DecisionRequestResult> {
-    const { rejectAbove, request } = this.requireDecisionCapabilities(input.questions);
+    const { rejectAbove, provider, request } = this.requireDecisionCapabilities(input.questions);
     for (const [id, question] of Object.entries(input.questions)) {
       if (
         question.type === "choice" &&
@@ -580,7 +581,7 @@ export class StagehandRuntime {
         Object.keys(question.criteria).length > rejectAbove.maxChoices
       ) {
         throw new DecisionModelConfigurationError(
-          `Decision question "${id}" has ${Object.keys(question.criteria).length} choices, exceeding the configured decision model maxChoices limit of ${rejectAbove.maxChoices}`,
+          `Decision question "${id}" has ${Object.keys(question.criteria).length} choices, exceeding ${provider ? `${provider}'s limit` : "the configured decision model maxChoices limit"} of ${rejectAbove.maxChoices}`,
         );
       }
     }
@@ -602,6 +603,8 @@ export class StagehandRuntime {
      * declared. A callback that declared none is sent whatever the request holds.
      */
     rejectAbove?: DecisionModelLimits;
+    /** Set when the limits are a provider's, not ones the user declared. */
+    provider?: DecisionModelProvider;
     request: ClientDecisionRequest;
   } {
     const state = this.state.getState();
@@ -622,11 +625,13 @@ export class StagehandRuntime {
       this.configuredDecisionModels.set(configured, model);
     }
     const decisionModel = model;
-    const limits = decisionLimitsForProvider(decisionModelProvider(configured));
+    const provider = decisionModelProvider(configured);
+    const limits = decisionLimitsForProvider(provider);
     return {
       supports: supportedDecisionQuestionTypes(decisionModel),
       limits,
       rejectAbove: limits,
+      provider,
       request: (params, signal) => decideWithAiSdk(decisionModel, params, signal),
     };
   }
@@ -635,13 +640,13 @@ export class StagehandRuntime {
     questions: Readonly<Record<string, Pick<DecisionQuestion, "type">>>,
   ): ReturnType<StagehandRuntime["decisionModel"]> {
     const decisionModel = this.decisionModel();
-    const { supports, rejectAbove } = decisionModel;
+    const { supports, rejectAbove, provider } = decisionModel;
     if (
       rejectAbove?.maxQuestions !== undefined &&
       Object.keys(questions).length > rejectAbove.maxQuestions
     ) {
       throw new DecisionModelConfigurationError(
-        `Decision request has ${Object.keys(questions).length} questions, exceeding the configured decision model maxQuestions limit of ${rejectAbove.maxQuestions}`,
+        `Decision request has ${Object.keys(questions).length} questions, exceeding ${provider ? `${provider}'s limit` : "the configured decision model maxQuestions limit"} of ${rejectAbove.maxQuestions}`,
       );
     }
     for (const [id, question] of Object.entries(questions)) {
