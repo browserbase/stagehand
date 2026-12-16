@@ -23,9 +23,10 @@ eligible candidates, the action fails without calling the model.
 
 An element is eligible when it supports the action. A styled replacement can hide a file
 input or select, but both remain eligible for `setInputFiles` / `set_input_files` and
-`selectOption` / `select_option`. Other controls a pointer cannot reach are not eligible,
-including a visually hidden checkbox or radio and its styled label. A readonly input can be clicked but not filled. A password
-field that already holds a value stays eligible.
+`selectOption` / `select_option`. A checkbox or radio hidden behind a styled label is
+offered through that label for `click`. Other controls a pointer cannot reach are not
+eligible. A readonly input can be clicked but not filled. A password field that already
+holds a value stays eligible.
 
 The model receives a scoped page tree, the requested action, & your element description.
 The tree is page content. Stagehand leaves out link URLs, password values, the contents of
