@@ -424,6 +424,9 @@ importers:
 
   .:
     devDependencies:
+      '@ai-sdk/openai':
+        specifier: 'catalog:'
+        version: 4.0.128(zod@4.6.6)
       '@ast-grep/lang-python':
         specifier: 'catalog:'
         version: 0.0.6
