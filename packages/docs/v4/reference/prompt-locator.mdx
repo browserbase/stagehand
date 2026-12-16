@@ -44,7 +44,8 @@ asks only `match` and acts on that candidate when it clears the threshold. Stage
 first: a match probability below its match threshold means no match, even if the model
 selected a target with high confidence or refused to select one. At or above the
 threshold, Stagehand uses the selected target. Otherwise, a refusal on either question
-fails the action as a refusal. See the
+fails the action as a refusal, unless the candidates were divided and another group has a
+match. See the
 [callback contract](/v4/configuration/models#request-and-result).
 
 A prompt locator supports only the actions below. It has no reads, `count()`, `first()`,

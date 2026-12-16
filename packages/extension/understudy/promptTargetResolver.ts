@@ -128,26 +128,37 @@ export class PromptTargetResolver {
       const ask = (ids: readonly string[], state: string, signal?: AbortSignal) =>
         this.ask(request, ids, state, progress, signal);
       let answer: PromptAnswer;
+      let requestCount = 1;
       if (!split) {
         answer = await ask(requests[0]!.ids, requests[0]!.tree);
       } else {
         const answers = await askEach(requests, ask);
+        requestCount = requests.length;
         const contenders = answers.filter((each) => each.status === "selected");
         if (contenders.length > 1) {
-          const finalists = contenders
-            .flatMap((each) => each.ranked.slice(0, FINALISTS_PER_REQUEST))
+          const maxChoices = this.limits?.maxChoices ?? Infinity;
+          // Each group's own pick goes through before any runner-up.
+          const picks = contenders
+            .toSorted((a, b) => b.ranked[0]!.probability - a.ranked[0]!.probability)
+            .slice(0, maxChoices)
+            .map(({ id }) => id);
+          const runnersUp = contenders
+            .flatMap((each) =>
+              each.ranked.filter(({ id }) => id !== each.id).slice(0, FINALISTS_PER_REQUEST - 1),
+            )
             .sort((a, b) => b.probability - a.probability)
-            .slice(0, this.limits?.maxChoices)
-            .map(({ id }) => id)
-            .sort((a, b) => Number(a) - Number(b));
+            .slice(0, maxChoices - picks.length)
+            .map(({ id }) => id);
+          const finalists = [...picks, ...runnersUp].sort((a, b) => Number(a) - Number(b));
           const finalTree = split.treeFor(finalists);
           if (this.limits && finalTree.length > this.limits.maxStateChars)
             return {
               status: "too_large",
-              candidates: candidates.length,
+              candidates: finalists.length,
               stateChars: finalTree.length,
               maxStateChars: this.limits.maxStateChars,
             };
+          requestCount++;
           answer = await ask(finalists, finalTree);
         } else {
           answer =
@@ -163,6 +174,11 @@ export class PromptTargetResolver {
         }
       }
       progress.throwIfStopped();
+      if (requestCount > 1)
+        this.page.logger.debug("prompt target took several decision requests", {
+          candidates: candidates.length,
+          requests: requestCount,
+        });
       if (answer.status === "no_match")
         return {
           status: "no_match",
