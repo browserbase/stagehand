@@ -514,20 +514,17 @@ describe("prompt target resolution", () => {
       expect(idsAsked(choose.mock.calls[2]![0])).toEqual(["1", "2", "4", "5", "6", "8"]);
     });
 
-    it("fills the final round with group picks before any runner-up", async () => {
-      divide(["1", "2"], ["3", "4"], ["5", "6"]);
+    it("keeps a group's pick over another group's likelier runner-up", async () => {
+      divide(["1", "2"], ["3", "4"]);
       choose.mockImplementation(async (input) => {
         const ids = idsAsked(input);
-        if (ids.length === 3) return picks("4", 1);
-        if (ids.includes("1")) return picks("1", 0.9, { "1": 0.99, "2": 0.01 });
-        if (ids.includes("3")) return picks("4", 0.9, { "3": 0.45, "4": 0.55 });
-        return picks("5", 0.9, { "5": 0.6, "6": 0.4 });
+        if (ids.includes("1") && ids.includes("3")) return picks("3", 1);
+        if (ids.includes("1")) return picks("1", 0.9, { "1": 0.9, "2": 0.8 });
+        return picks("3", 0.9, { "3": 0.7, "4": 0.1 });
       });
-      limits.maxChoices = 3;
       const result = await resolver.resolve(request, progress);
-      limits.maxChoices = 2;
-      expect(result).toMatchObject({ status: "selected", target: { backendNodeId: 4 } });
-      expect(idsAsked(choose.mock.calls[3]![0])).toEqual(["1", "4", "5"]);
+      expect(result).toMatchObject({ status: "selected", target: { backendNodeId: 3 } });
+      expect(idsAsked(choose.mock.calls[2]![0])).toEqual(["1", "3"]);
     });
 
     it("stops before a final round whose tree is over what the model accepts", async () => {
