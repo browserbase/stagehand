@@ -658,6 +658,44 @@ describe("scoped APC candidates", () => {
     expect(result.tree).not.toContain("31:");
   });
 
+  it("prints a label standing in for a hidden checkbox once, as the checkbox", async () => {
+    const hidden = control(1, "FORM_CONTROL_TYPE_INPUT_CHECKBOX");
+    delete hidden.contentAttributes!.label;
+    hidden.contentAttributes!.formControlData!.isChecked = false;
+    hidden.contentAttributes!.interactionInfo = {
+      interactionDisabledReasons: ["INTERACTION_DISABLED_REASON_VISUALLY_UNREACHABLE"],
+    };
+    content.rootNode = {
+      contentAttributes: { attributeType: "CONTENT_ATTRIBUTE_ROOT" },
+      childrenNodes: [
+        {
+          contentAttributes: {
+            commonAncestorDomNodeId: 2,
+            labelForDomNodeId: 1,
+            interactionInfo: {},
+          },
+          childrenNodes: [
+            hidden,
+            {
+              contentAttributes: {
+                attributeType: "CONTENT_ATTRIBUTE_TEXT",
+                textData: { textContent: "Accept the terms" },
+              },
+            },
+          ],
+        },
+        control(3),
+      ],
+    };
+    const result = await query([documentScope()]);
+    expect(result.tree).toBe(
+      'root\n  [1] input_checkbox: "Accept the terms" [unchecked]\n  [2] button_button: "Control 3"',
+    );
+    expect([...result.targetsById.values()].map(({ backendNodeId }) => backendNodeId)).toEqual([
+      2, 3,
+    ]);
+  });
+
   it("omits unrelated field values, redacted subtrees & native-control internals from context", async () => {
     const field = control(1, "FORM_CONTROL_TYPE_INPUT_TEXT");
     field.childrenNodes = [

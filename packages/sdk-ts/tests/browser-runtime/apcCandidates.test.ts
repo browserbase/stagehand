@@ -51,6 +51,7 @@ import {
   modalPage,
   shadowPage,
   styledControlsPage,
+  togglesPage,
 } from "./fixtures/apcCandidates.js";
 
 describe("scoped APC candidates in Chrome", () => {
@@ -72,6 +73,7 @@ describe("scoped APC candidates in Chrome", () => {
       "/editable": editablePage,
       "/styled": styledControlsPage,
       "/modal": modalPage,
+      "/toggles": togglesPage,
       "/child": childPage,
       "/slow-child": async () => {
         await new Promise((resolve) => setTimeout(resolve, 1_000));
@@ -452,7 +454,7 @@ describe("scoped APC candidates in Chrome", () => {
     await page.goto(new URL("/styled", fixture.url).href);
     const scope = [documentScope()];
     // Clicking needs a reachable position; readonly inputs are reachable & often open a picker.
-    expect(await ids(await query(scope))).toEqual(["readonly-picker"]);
+    expect(await ids(await query(scope))).toEqual(["newsletter", "readonly-picker"]);
     // An unreachable text field looks the same as one behind a modal, so it is not offered.
     expect((await query(scope, "fill")).candidates).toEqual([]);
     expect(await ids(await query(scope, "selectOption"))).toEqual(["off-select"]);
@@ -460,6 +462,32 @@ describe("scoped APC candidates in Chrome", () => {
     expect(await ids(uploads)).toEqual(["off-file"]);
     expect(uploads.tree).toMatch(/\[\d+\] input_file: "Resume" \[name=""\]$/m);
     expect(uploads.tree).not.toContain("disabled");
+  });
+
+  it("offers the label of a checkbox or radio a pointer cannot reach, as the control", async () => {
+    await page.goto(new URL("/toggles", fixture.url).href);
+    const result = await query([documentScope()]);
+    expect(await ids(result)).toEqual(["terms", "news", "basic", "pro", "clipped-input"]);
+    expect(
+      result.tree
+        .split("\n")
+        .filter((line) => /\[\d+\]/.test(line))
+        .map((line) => line.trim()),
+    ).toEqual([
+      expect.stringMatching(/^\[1\] input_checkbox: ".* Accept the terms" \[name=""; unchecked\]$/),
+      '[2] input_checkbox: "Send me news" [name=""; checked]',
+      '[3] input_radio: "Basic plan" [name="plan"; checked]',
+      '[4] input_radio: "Pro plan" [name="plan"; unchecked]',
+      '[5] input_checkbox: "Remember me" [name=""; unchecked]',
+    ]);
+    expect(result.tree.match(/Accept the terms/g)).toHaveLength(1);
+    for (const operation of ["fill", "hover", "selectOption", "setInputFiles"] as const)
+      expect((await query([documentScope()], operation)).candidates).toEqual([]);
+  });
+
+  it("does not offer a hidden checkbox's label behind an open modal", async () => {
+    await page.goto(new URL("/modal", fixture.url).href);
+    expect(await ids(await query([documentScope()]))).not.toContain("background-terms");
   });
 
   it("offers captured file controls while leaving omitted hidden inputs undiscovered", async () => {
@@ -894,6 +922,29 @@ describe("scoped APC candidates in Chrome", () => {
           expect(choose).not.toHaveBeenCalled();
         },
       );
+    it("toggles hidden checkboxes & picks a radio card through their labels", async () => {
+      await page.goto(new URL("/toggles", fixture.url).href);
+      const { sdkPage, choose } = publicPage();
+      let wanted = "";
+      choose.mockImplementation(async (request) =>
+        answering(request, () => choiceFromTree(request, wanted), 1),
+      );
+      for (const [prompt, line] of [
+        ["accept the terms", "Accept the terms"],
+        ["stop sending me news", "Send me news"],
+        ["the pro plan", "Pro plan"],
+      ]) {
+        wanted = line!;
+        await sdkPage.getByPrompt(prompt!).click({ timeout: 10_000 });
+      }
+      expect(
+        await page.evaluate(() =>
+          ["terms-input", "news-input", "basic-input", "pro-input"].map(
+            (id) => (document.getElementById(id) as HTMLInputElement).checked,
+          ),
+        ),
+      ).toEqual([true, false, false, true]);
+      expect(choose).toHaveBeenCalledTimes(3);
     });
 
     it("preserves form action values & file payloads", async () => {

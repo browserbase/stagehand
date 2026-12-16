@@ -34,6 +34,8 @@ export type PreparedApcNode = {
   labelSource?: PreparedApcNode;
   /** Chrome's label for the node, unless its visible text is used in its place. */
   label?: string;
+  /** The checkbox or radio a label is offered in place of, when a pointer cannot reach it. */
+  standsFor?: PreparedApcNode;
 };
 
 /**
@@ -69,6 +71,7 @@ export function prepareAnnotatedPageContent(
   documents.push(document);
   const parents: (number | undefined)[] = [];
   const labels = new Map<string, number[]>();
+  const byDomNodeId = new Map<string, number>();
   const pending = [
     {
       source: content.rootNode,
@@ -100,6 +103,8 @@ export function prepareAnnotatedPageContent(
     };
     nodes.push(node);
     parents.push(item.parent);
+    if (!item.internal && attributes?.commonAncestorDomNodeId !== undefined)
+      byDomNodeId.set(`${item.document.id}:${attributes.commonAncestorDomNodeId}`, index);
     if (!item.internal && attributes?.labelForDomNodeId !== undefined) {
       const key = `${item.document.id}:${attributes.labelForDomNodeId}`;
       const matches = labels.get(key) ?? [];
@@ -120,6 +125,25 @@ export function prepareAnnotatedPageContent(
     const children = redacted ? [] : (item.source.childrenNodes ?? []);
     for (let i = children.length - 1; i >= 0; i--)
       pending.push({ source: children[i]!, document: childDocument, parent: index, internal });
+  }
+
+  for (const [key, indices] of labels) {
+    const control = nodes[byDomNodeId.get(key) ?? -1];
+    if (!control || control.actions.length || !isUnreachableToggle(control)) continue;
+    for (const index of indices) {
+      const label = nodes[index]!;
+      const attributes = label.source.contentAttributes!;
+      if (
+        label.actions.length ||
+        !attributes.interactionInfo ||
+        isDisabled(attributes) ||
+        isPointerBlocked(attributes) ||
+        isHiddenFromView(attributes)
+      )
+        continue;
+      label.actions = ["click"];
+      label.standsFor = control;
+    }
   }
 
   const text: string[] = [];
@@ -176,7 +200,11 @@ export function prepareAnnotatedPageContent(
     // A text control renders its value as content, & the value is already described.
     const fallback = own === collapseWhitespace(attributes.formControlData?.fieldValue) ? "" : own;
     const label = collapseWhitespace(node.label) || collapseWhitespace(associated) || fallback;
-    node.description = describeApcNode(attributes, label, progress);
+    node.description = describeApcNode(
+      node.standsFor?.source.contentAttributes ?? attributes,
+      label,
+      progress,
+    );
     usesChildText[i] = fromChildren[i]! && !!fallback && label === fallback;
     const parent = parents[i];
     if (parent !== undefined && contributed[i])
@@ -188,4 +216,16 @@ export function prepareAnnotatedPageContent(
   }
   progress.throwIfStopped();
   return { nodes, documents };
+}
+
+/** A checkbox or radio that is enabled but out of a pointer's reach. */
+function isUnreachableToggle(node: PreparedApcNode): boolean {
+  const attributes = node.source.contentAttributes;
+  const type = attributes?.formControlData?.formControlType;
+  return (
+    !!attributes &&
+    (type === "FORM_CONTROL_TYPE_INPUT_CHECKBOX" || type === "FORM_CONTROL_TYPE_INPUT_RADIO") &&
+    !isDisabled(attributes) &&
+    isPointerBlocked(attributes)
+  );
 }

@@ -36,7 +36,7 @@ export const fieldsetPage = `<!doctype html><title>Fieldset candidates</title>
 
 export const styledControlsPage = `<!doctype html><title>Styled controls</title>
   <form id="styled">
-    <label>Newsletter<input id="off-check" type="checkbox" style="position:absolute;left:-9999px"></label>
+    <label id="newsletter">Newsletter<input id="off-check" type="checkbox" style="position:absolute;left:-9999px"></label>
     <label>Resume<input id="off-file" type="file" style="position:absolute;left:-9999px"></label>
     <label>Size<select id="off-select" style="position:absolute;left:-9999px">
       <option value="s">Small</option><option value="l">Large</option></select></label>
@@ -58,8 +58,18 @@ export const editablePage = `<!doctype html><title>Editable content</title>
 export const modalPage = `<!doctype html><title>Modal</title>
   <label>Background<input id="background" name="background"></label>
   <label>Background plan<select id="background-plan"><option>Free</option></select></label>
+  <label id="background-terms">Background terms<input id="background-check" type="checkbox" style="position:absolute;left:-9999px"></label>
   <dialog id="dialog"><label>Code<input id="in-dialog" name="code"></label></dialog>
   <script>document.getElementById('dialog').showModal();</script>`;
+
+export const togglesPage = `<!doctype html><title>Toggles</title>
+  <style>.off { position: absolute; left: -9999px; } label { display: block; padding: 4px; }</style>
+  <label id="terms"><input id="terms-input" type="checkbox" class="off"><span>&#9634;</span> Accept the terms</label>
+  <input id="news-input" type="checkbox" class="off" checked><label id="news" for="news-input">Send me news</label>
+  <label id="basic"><input id="basic-input" type="radio" name="plan" class="off" checked> Basic plan</label>
+  <label id="pro"><input id="pro-input" type="radio" name="plan" class="off"> Pro plan</label>
+  <label id="clipped">Remember me<input id="clipped-input" type="checkbox"
+    style="position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0)"></label>`;
 
 export const childPage = `<!doctype html><title>Child candidate</title>
   <button id="child-button" onclick="document.body.dataset.clicked='yes'">Child action</button>`;

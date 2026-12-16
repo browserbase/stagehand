@@ -374,6 +374,104 @@ describe("APC candidate preparation", () => {
     });
   });
 
+  describe("a label for a checkbox or radio a pointer cannot reach", () => {
+    type Info = NonNullable<ApcAttributes["interactionInfo"]>;
+    const unreachable: Info = {
+      interactionDisabledReasons: ["INTERACTION_DISABLED_REASON_VISUALLY_UNREACHABLE"],
+    };
+    const toggle = (
+      id: number,
+      interactionInfo: Info = unreachable,
+      type: "CHECKBOX" | "RADIO" = "CHECKBOX",
+      isChecked = false,
+    ): ApcContentNode => ({
+      contentAttributes: {
+        commonAncestorDomNodeId: id,
+        attributeType: "CONTENT_ATTRIBUTE_FORM_CONTROL",
+        formControlData: { formControlType: `FORM_CONTROL_TYPE_INPUT_${type}`, isChecked },
+        interactionInfo,
+      },
+    });
+    const label = (
+      id: number,
+      forId: number,
+      children: ApcContentNode[],
+      interactionInfo: Info = {},
+    ): ApcContentNode => ({
+      contentAttributes: { commonAncestorDomNodeId: id, labelForDomNodeId: forId, interactionInfo },
+      childrenNodes: children,
+    });
+    const targets = (...children: ApcContentNode[]) =>
+      prepareAnnotatedPageContent({ rootNode: { childrenNodes: children } }, progress)
+        .nodes.filter((node) => node.actions.length)
+        .map((node) => [
+          node.source.contentAttributes?.commonAncestorDomNodeId,
+          node.actions,
+          node.description,
+        ]);
+
+    it("offers a wrapping label & a for= label as the control, for click only", () => {
+      expect(
+        targets(
+          label(1, 2, [toggle(2), text("Accept the terms")]),
+          toggle(4, unreachable, "CHECKBOX", true),
+          label(3, 4, [text("Send me news")]),
+        ),
+      ).toEqual([
+        [1, ["click"], 'input_checkbox: "Accept the terms" [unchecked]'],
+        [3, ["click"], 'input_checkbox: "Send me news" [checked]'],
+      ]);
+    });
+
+    it("offers one candidate for each option of a radio group", () => {
+      expect(
+        targets(
+          label(1, 2, [toggle(2, unreachable, "RADIO", true), text("Basic")]),
+          label(3, 4, [toggle(4, unreachable, "RADIO"), text("Pro")]),
+        ),
+      ).toEqual([
+        [1, ["click"], 'input_radio: "Basic" [checked]'],
+        [3, ["click"], 'input_radio: "Pro" [unchecked]'],
+      ]);
+    });
+
+    it("leaves the label alone when its control can be clicked", () => {
+      const reachable = { clickabilityReasons: ["CLICKABILITY_REASON_CLICKABLE_CONTROL" as const] };
+      expect(targets(label(1, 2, [toggle(2, reachable), text("Accept the terms")]))).toEqual([
+        [2, ["click"], 'input_checkbox: "Accept the terms" [unchecked]'],
+      ]);
+    });
+
+    it("offers nothing when the label cannot be reached either, or the control is disabled", () => {
+      expect(
+        targets(
+          label(1, 2, [toggle(2), text("Behind a modal")], unreachable),
+          label(3, 4, [
+            toggle(4, {
+              interactionDisabledReasons: [
+                "INTERACTION_DISABLED_REASON_VISUALLY_UNREACHABLE",
+                "INTERACTION_DISABLED_REASON_DISABLED",
+              ],
+            }),
+            text("Disabled"),
+          ]),
+        ),
+      ).toEqual([]);
+    });
+
+    it("does not offer the label of an unreachable control of another kind", () => {
+      const field: ApcContentNode = {
+        contentAttributes: {
+          commonAncestorDomNodeId: 2,
+          attributeType: "CONTENT_ATTRIBUTE_FORM_CONTROL",
+          formControlData: { formControlType: "FORM_CONTROL_TYPE_INPUT_TEXT" },
+          interactionInfo: unreachable,
+        },
+      };
+      expect(targets(label(1, 2, [field, text("Name")]))).toEqual([]);
+    });
+  });
+
   it("keeps a redacted control as a target without its value or rendered content", () => {
     const password: ApcContentNode = {
       contentAttributes: {
