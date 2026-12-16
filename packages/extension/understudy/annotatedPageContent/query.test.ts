@@ -346,6 +346,7 @@ describe("scoped APC candidates", () => {
       const whole = (await query([documentScope()])).tree;
       expect(whole.length).toBeGreaterThan(5000);
       const { tree, candidates } = await cut(400);
+      expect(tree.length).toBeLessThanOrEqual(400);
       expect(candidates).toHaveLength(1);
       expect(tree.length).toBeLessThanOrEqual(400);
       const unindented = tree
@@ -376,6 +377,7 @@ describe("scoped APC candidates", () => {
         ...filler("After", 20),
       );
       const { tree } = await cut(900);
+      expect(tree.length).toBeLessThanOrEqual(900);
       expect(tree.length).toBeLessThanOrEqual(900);
       expect(tree).toContain("Before paragraph 20 ");
       expect(tree).toContain("After paragraph 1 ");
@@ -415,7 +417,6 @@ describe("scoped APC candidates", () => {
       );
       const whole = await query([documentScope()]);
       expect(whole.candidates).toHaveLength(60);
-      // Room for the header, every target with its row & cell, & a little more.
       const { tree } = await cut(3200);
       expect(ids(tree)).toEqual(ids(whole.tree));
       expect(tree).toContain('text: "Customer"');
@@ -468,6 +469,7 @@ describe("scoped APC candidates", () => {
         );
       content.rootNode = node("CONTENT_ATTRIBUTE_ROOT", panel("Server", 1), panel("Deploy", 2));
       const { tree } = await cut(1500);
+      expect(tree.length).toBeLessThanOrEqual(1500);
       for (const title of ["Server", "Deploy"]) {
         expect(tree).toContain(`"${title} line 1"`);
         expect(tree).toContain(`"${title} line 6"`);
@@ -486,6 +488,7 @@ describe("scoped APC candidates", () => {
         ),
       );
       const { tree } = await cut(150);
+      expect(tree.length).toBeLessThanOrEqual(150);
       expect(tree).toContain('text: "Delivery"');
       expect(tree).toContain('[1] button_button: "Control 1"');
       expect(tree).not.toContain("Intro paragraph");
