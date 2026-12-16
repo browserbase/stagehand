@@ -51,6 +51,10 @@ export function collectXPathMatches(
   if (scope instanceof Element) {
     const relative = xp.startsWith("/") ? `.${xp}` : xp;
     if (shadowCtx?.hasShadow) {
+      if (relative.includes("[")) {
+        const native = collectNativeMatchesWithError(relative, scope, limit);
+        if (native.value.length) return native.value;
+      }
       return resolveXPathComposedMatches(
         relative.replace(/^\.\//, "/"),
         shadowCtx.getShadowRoot,
@@ -74,6 +78,12 @@ export function collectXPathMatches(
   const shadowHopMatches = resolveStagehandShadowHopMatches(xp, shadowCtx.getShadowRoot, scope);
   if (shadowHopMatches.length > 0) return shadowHopMatches.slice(0, limit);
 
+  // Keep explicit shadow hops first. Native predicate positions refer to the
+  // light DOM, so merging composed matches would change their indices.
+  if (xp.includes("[")) {
+    const native = collectNativeMatchesWithError(xp, scope, limit);
+    if (native.value.length) return native.value;
+  }
   const composed = resolveXPathComposedMatches(xp, shadowCtx.getShadowRoot, scope);
   return composed.slice(0, limit);
 }
@@ -104,6 +114,10 @@ export function countXPathMatches(rawXp: string, options?: XPathResolveOptions):
   ).length;
   if (shadowHopCount > 0) return shadowHopCount;
 
+  if (xp.includes("[")) {
+    const native = resolveNativeCountWithError(xp, scope);
+    if (native.count) return native.count;
+  }
   return resolveXPathComposedMatches(xp, shadowCtx.getShadowRoot, scope).length;
 }
 
