@@ -47,6 +47,18 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # The action marks every release it creates as the repository's latest.
+      - name: Keep the newest Stagehand release marked as latest
+        if: steps.changesets.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="$(gh release list --limit 100 --exclude-drafts --exclude-pre-releases --json tagName \
+            --jq '[.[].tagName | select(test("^@browserbasehq/stagehand@([4-9]|[1-9][0-9]+)\\."))] | first // empty')"
+          if [[ -n "$TAG" ]]; then
+            gh release edit "$TAG" --latest
+          fi
+
       - name: Publish Canary
         if: github.ref == 'refs/heads/v3'
         run: |

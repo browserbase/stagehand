@@ -320,6 +320,7 @@ jobs:
           tag_name: ${{ needs.detect.outputs.tag }}
           name: stagehand/server-v3 v${{ needs.detect.outputs.version }}
           generate_release_notes: true
+          make_latest: false
           files: |
             release-assets/openapi.v3.stagehand-server-v3-${{ needs.detect.outputs.version }}.yaml
             release-assets/stagehand-server-v3-*
