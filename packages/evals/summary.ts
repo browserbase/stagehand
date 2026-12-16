@@ -47,7 +47,7 @@ export const generateSummary = async (
       ...(promptMs === undefined ? {} : { promptMs }),
       ...(matchProbability === undefined ? {} : { matchProbability }),
       ...(failedStep === undefined ? {} : { failedStep }),
-      ...(outcome === "error" && typeof error === "string" ? { error } : {}),
+      ...(typeof error === "string" ? { error } : {}),
     };
   };
   const passed = results.filter((r) => r.output._success).map(entry);

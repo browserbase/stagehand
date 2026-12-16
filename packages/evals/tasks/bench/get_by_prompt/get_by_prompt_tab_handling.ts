@@ -2,10 +2,15 @@ import { defineBenchTask } from "../../../framework/defineTask.js";
 import { promptResult, runPrompts } from "../../../framework/promptAction.js";
 import type { Stagehand } from "@browserbasehq/stagehand";
 
-async function openedPage(stagehand: Stagehand): Promise<string | undefined> {
+async function openedOtherPage(stagehand: Stagehand): Promise<boolean> {
   await stagehand.browser.context.activePage();
-  const pages = await stagehand.browser.context.pages();
-  return pages.length === 2 ? pages[1]!.url() : undefined;
+  const [first, second, ...rest] = await stagehand.browser.context.pages();
+  if (!first || !second || rest.length) return false;
+  return (
+    (await second.url()).endsWith("/new-tab/other.html") &&
+    (await first.locator("h1").innerText()).includes("Welcome!") &&
+    (await second.locator("h1").innerText()).includes("You’re on the other page")
+  );
 }
 
 export default defineBenchTask(
@@ -19,7 +24,7 @@ export default defineBenchTask(
     const acted = runs.length === 1 && runs.every((run) => run.outcome === "acted");
 
     return {
-      _success: acted && (await openedPage(stagehand))?.endsWith("/new-tab/other.html") === true,
+      _success: acted && (await openedOtherPage(stagehand)),
       ...promptResult(runs),
       debugUrl,
       sessionUrl,

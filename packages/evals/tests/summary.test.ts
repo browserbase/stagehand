@@ -61,6 +61,15 @@ describe("generateSummary", () => {
     expect(Object.keys(passed[1])).toEqual(["eval", "model", "categories"]);
   });
 
+  it("keeps the message of a task that threw", async () => {
+    const thrown = makeResult("act/login", false);
+    thrown.output = { _success: false, error: "page.goto timed out" };
+    await generateSummary([thrown], "act-1");
+
+    const { failed } = JSON.parse(fs.readFileSync(summaryPath, "utf8"));
+    expect(failed[0].error).toBe("page.goto timed out");
+  });
+
   it("includes Braintrust scores when provided", async () => {
     await generateSummary(
       [makeResult("observe/observe_github", true), makeResult("observe/observe_github", false)],
