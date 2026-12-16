@@ -145,6 +145,18 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CHANGESETS_ACTION_PRESERVE_CHANGELOGS: "true"
 
+      # The action skips GitHub releases because the package changelogs are not committed.
+      - name: Create TypeScript SDK GitHub release
+        if: steps.changesets.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.publishedPackages }}
+        run: |
+          VERSION="$(jq -r '.[] | select(.name == "@browserbasehq/stagehand") | .version' <<< "$PUBLISHED_PACKAGES")"
+          if [[ -n "$VERSION" ]]; then
+            pnpm exec tsx scripts/release/create-github-release.ts "@browserbasehq/stagehand@$VERSION"
+          fi
+
       - name: Restore pending Browse changesets
         if: always() && steps.sdk-changesets.outputs.directory != ''
         env:
