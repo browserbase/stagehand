@@ -36,21 +36,20 @@ export const generateSummary = async (
     return resultCategories.length > 0 ? resultCategories : resolveCategories(result.input.name);
   };
 
-  const passed = results
-    .filter((r) => r.output._success)
-    .map((r) => ({
+  const entry = (r: SummaryResult) => {
+    const { outcome, promptMs, matchProbability } = r.output;
+    return {
       eval: r.input.name,
       model: r.input.modelName,
       categories: resolveResultCategories(r),
-    }));
-
-  const failed = results
-    .filter((r) => !r.output._success)
-    .map((r) => ({
-      eval: r.input.name,
-      model: r.input.modelName,
-      categories: resolveResultCategories(r),
-    }));
+      // What a get_by_prompt task measured.
+      ...(outcome === undefined ? {} : { outcome }),
+      ...(promptMs === undefined ? {} : { promptMs }),
+      ...(matchProbability === undefined ? {} : { matchProbability }),
+    };
+  };
+  const passed = results.filter((r) => r.output._success).map(entry);
+  const failed = results.filter((r) => !r.output._success).map(entry);
 
   const categorySuccessCounts: Record<string, { total: number; success: number }> = {};
   for (const result of results) {
