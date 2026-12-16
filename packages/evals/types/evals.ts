@@ -28,6 +28,7 @@ export const EvalCategorySchema = z.enum([
   "observe",
   "act",
   "extract",
+  "get_by_prompt",
   "targeted_extract",
   "regression",
   "regression_llm_providers",

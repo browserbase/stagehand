@@ -107,6 +107,20 @@ describe("native Stagehand evaluation initialization", () => {
     },
   );
 
+  it("gives a decision model to Stagehand without a language model", async () => {
+    await initStagehand({
+      logger,
+      modelName: "openai/gpt-6-luna",
+      modelRole: "decision",
+      environment: "LOCAL",
+    });
+    expect(mocks.create).toHaveBeenCalledExactlyOnceWith({
+      browser,
+      decisionModel: { modelName: "openai/gpt-6-luna", apiKey: "test-model-key" },
+      logging: { onLog: expect.any(Function) },
+    });
+  });
+
   it.each([false, true])(
     "releases the remote session after create failure even if browser close fails (%s)",
     async (closeFails) => {
