@@ -56,7 +56,7 @@ to register Stagehand over stdio for all your projects.
 | [Pi](https://docs.pi.dev/latest/mcp)                               | `pi mcp add stagehand -- npx -y stagehand-middleware`                  |
 
 Restart the agent or reload its MCP connections. Ask it to use Stagehand to
-open `https://example.com` and report the page title.
+open `https://platform.claude.com/docs/en/home` and list the available models.
 
 Each process launches its own local browser on the first tool call and closes it
 when the agent disconnects. For Browserbase, set `STAGEHAND_BROWSER=browserbase`
