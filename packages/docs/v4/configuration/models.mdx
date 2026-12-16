@@ -1942,6 +1942,7 @@ stagehand = await Stagehand.create(
 `maxChoices` / `max_choices` limits the number of criteria in each choice question.
 `maxQuestions` / `max_questions` limits the total questions in a request. Limits must
 be positive integers; an omitted limit imposes no cap. `supports` must be nonempty.
+A model you name takes no `limits`: Stagehand applies that provider's documented limits.
 
 Stagehand checks capabilities before invoking the callback. For prompt locators, it checks
 configuration, supported types, and the two-question requirement before scope resolution
