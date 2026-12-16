@@ -221,6 +221,12 @@ jobs:
         if: always() && !cancelled() && steps.status.outcome == 'success' && steps.status.outputs.has-changesets == 'false'
         run: pnpm exec tsx scripts/release/push-cli-release-tag.ts
 
+      - name: Create Browse GitHub release
+        if: steps.status.outputs.should-publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm exec tsx scripts/release/create-github-release.ts "browse@$(jq -r .version packages/cli/package.json)"
+
   publish-cli-alpha:
     name: Publish Browse alpha
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
