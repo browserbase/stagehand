@@ -50,9 +50,10 @@ export type LabelToggle = {
 
 /**
  * A page can put a whole document in `title` or `aria-label`. Past this length, a node that
- * also has visible text is described by that text.
+ * also has visible text is described by that text, unless the text is only a glyph.
  */
 const OVERSIZED_LABEL = 200;
+const SHORTEST_USABLE_TEXT = 3;
 
 export type PreparedApcContent = {
   nodes: readonly PreparedApcNode[];
@@ -217,7 +218,7 @@ export function describeAnnotatedPageContent(
       attributes?.imageData?.imageCaption;
     const fromDescendants = childText[i]!.reverse().join(" ");
     const oversized =
-      !!collapseWhitespace(rendered || fromDescendants) &&
+      collapseWhitespace(rendered || fromDescendants).length >= SHORTEST_USABLE_TEXT &&
       collapseWhitespace(attributes?.label).length > OVERSIZED_LABEL;
     if (attributes?.label && !oversized) node.label = attributes.label;
     const ownText = node.label || rendered;

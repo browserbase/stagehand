@@ -327,6 +327,20 @@ describe("APC candidate preparation", () => {
       );
     });
 
+    it.each(["i", ")", "×", "ok"])(
+      "keeps a long label over visible text that is only %j",
+      (glyph) => {
+        const label = `Show product details for the wireless keyboard ${"and more ".repeat(80)}`;
+        expect(descriptionOf(link(label, text(glyph)))).toBe(
+          `anchor: ${JSON.stringify(`${label.trim().slice(0, 499)}…`)}`,
+        );
+      },
+    );
+
+    it("uses visible text of three characters in place of a long label", () => {
+      expect(descriptionOf(link("tooltip ".repeat(60), text("Buy")))).toBe('anchor: "Buy"');
+    });
+
     it("uses a node's own rendered text in place of its long label", () => {
       const icon: ApcContentNode = {
         contentAttributes: {
