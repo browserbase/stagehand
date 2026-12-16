@@ -9,6 +9,7 @@ import {
   resolveBenchModelEntries,
 } from "../../framework/benchPlanner.js";
 import { registerBenchHarness } from "../../framework/benchHarness.js";
+import { getModelList } from "../../taskConfig.js";
 import { withEnvOverrides } from "../../tui/commands/parse.js";
 
 function makeTask(overrides: Partial<DiscoveredTask> = {}): DiscoveredTask {
@@ -179,7 +180,7 @@ describe("benchPlanner", () => {
       runs(mixed)
         .filter(([name]) => name === "dropdown")
         .map(([, model]) => model),
-    ).not.toContain("openai/gpt-6-luna");
+    ).toEqual(getModelList());
 
     const fallback = await withEnvOverrides({ EVAL_DECISION_MODELS: "" }, async () =>
       generateBenchTestcases([tasks[1]!], { harness: "stagehand" }),

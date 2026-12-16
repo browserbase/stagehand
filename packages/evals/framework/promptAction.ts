@@ -35,11 +35,13 @@ export async function runPrompt(action: () => Promise<unknown>): Promise<PromptR
 
 /** Sums the runs of a task into the fields its result reports. */
 export function promptResult(runs: readonly PromptRun[]) {
-  const last = runs.at(-1);
+  const reported = runs.find((run) => run.outcome !== "acted") ?? runs.at(-1);
   return {
-    outcome: runs.find((run) => run.outcome !== "acted")?.outcome ?? last?.outcome,
+    outcome: reported?.outcome,
     promptMs: runs.reduce((total, run) => total + run.promptMs, 0),
-    ...(last?.matchProbability === undefined ? {} : { matchProbability: last.matchProbability }),
-    ...(runs.some((run) => run.error) ? { error: runs.find((run) => run.error)!.error } : {}),
+    ...(reported?.matchProbability === undefined
+      ? {}
+      : { matchProbability: reported.matchProbability }),
+    ...(reported?.error === undefined ? {} : { error: reported.error }),
   };
 }

@@ -46,5 +46,11 @@ describe("prompt action runs", () => {
       outcome: "acted",
       promptMs: 50,
     });
+    expect(
+      promptResult([
+        { outcome: "no_match", promptMs: 10, matchProbability: 0.03 },
+        { outcome: "acted", promptMs: 10 },
+      ]),
+    ).toEqual({ outcome: "no_match", promptMs: 20, matchProbability: 0.03 });
   });
 });

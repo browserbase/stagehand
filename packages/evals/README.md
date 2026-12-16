@@ -152,8 +152,9 @@ run such as `regression`, each `get_by_prompt` task runs once per decision model
 tasks run against `EVAL_MODELS` as usual.
 
 Wrap each action in `runPrompt` from `framework/promptAction.ts`. It times the action and names how
-it ended (`acted`, `no_match`, `refused`, `too_large` or `error`), and the run summary carries
-`outcome`, `promptMs` and `matchProbability` for each task. Name tasks `get_by_prompt_<name>`:
+it ended (`acted`, `no_match`, `refused`, `too_large` or `error`). The run summary carries
+`outcome` and `promptMs` for each task, and `matchProbability` when the model reported no match
+with one. Name tasks `get_by_prompt_<name>`:
 task names are shared across categories.
 
 ## Tracing / Observability

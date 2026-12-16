@@ -121,6 +121,24 @@ describe("native Stagehand evaluation initialization", () => {
     });
   });
 
+  it("finds the key for a typesafe-ai decision model", async () => {
+    mocks.resolveKey.mockImplementation((name: string) => ({
+      value: name === "TYPESAFE_AI_API_KEY" ? "test-typesafe-key" : "",
+      source: "process-env",
+    }));
+    await initStagehand({
+      logger,
+      modelName: "typesafe-ai/decider",
+      modelRole: "decision",
+      environment: "LOCAL",
+    });
+    expect(mocks.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        decisionModel: { modelName: "typesafe-ai/decider", apiKey: "test-typesafe-key" },
+      }),
+    );
+  });
+
   it.each([false, true])(
     "releases the remote session after create failure even if browser close fails (%s)",
     async (closeFails) => {
