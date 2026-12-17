@@ -85,8 +85,8 @@ export function describeApcNode(
     }
     const states: string[] = [];
     if (option.value !== undefined) states.push(`value=${quote(option.value)}`);
-    if (option.isSelected !== undefined) states.push(option.isSelected ? "selected" : "unselected");
-    if (option.isDisabled !== undefined) states.push(option.isDisabled ? "disabled" : "enabled");
+    if (option.isSelected) states.push("selected");
+    if (option.isDisabled) states.push("disabled");
     lines.push(
       `  option${option.text !== undefined ? `: ${quote(option.text)}` : ""}${states.length ? ` [${states.join("; ")}]` : ""}`,
     );

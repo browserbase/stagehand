@@ -392,11 +392,9 @@ describe("scoped APC candidates in Chrome", () => {
     const selects = await query([controls], "selectOption");
     expect(await ids(selects)).toEqual(["single", "multiple"]);
     // Some Chrome versions omit option disabled state from APC.
+    expect(selects.candidates[0]!.description).toMatch(/^  option: "Pro" \[value="pro"\]$/m);
     expect(selects.candidates[0]!.description).toMatch(
-      /^  option: "Pro" \[value="pro"; unselected(?:; enabled)?\]$/m,
-    );
-    expect(selects.candidates[0]!.description).toMatch(
-      /^  option: "Closed" \[value="closed"; unselected(?:; disabled)?\]$/m,
+      /^  option: "Closed" \[value="closed"(?:; disabled)?\]$/m,
     );
     expect(
       await callTarget(
@@ -471,15 +469,15 @@ describe("scoped APC candidates in Chrome", () => {
     const result = await query([documentScope()], "selectOption");
     expect(await ids(result)).toEqual(["board", "license"]);
     const options = result.tree.split("\n").filter((line) => /^\s*(option|…)/u.test(line));
-    expect(options.map((line) => line.trim().replace("; enabled", ""))).toEqual([
+    expect(options.map((line) => line.trim())).toEqual([
       'option: "Accountancy" [value="a"; selected]',
-      'option: "Acupuncture" [value="b"; unselected]',
-      'option: "Architects" [value="c"; unselected]',
-      'option: "License 1" [value="1"; unselected]',
-      'option: "License 2" [value="2"; unselected]',
-      'option: "License 3" [value="3"; unselected]',
-      'option: "License 4" [value="4"; unselected]',
-      'option: "License 5" [value="5"; unselected]',
+      'option: "Acupuncture" [value="b"]',
+      'option: "Architects" [value="c"]',
+      'option: "License 1" [value="1"]',
+      'option: "License 2" [value="2"]',
+      'option: "License 3" [value="3"]',
+      'option: "License 4" [value="4"]',
+      'option: "License 5" [value="5"]',
       'option: "License 200" [value="200"; selected]',
       "… 294 more options",
     ]);

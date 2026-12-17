@@ -699,7 +699,7 @@ describe("APC candidate preparation", () => {
       progress,
     );
     expect(result.nodes[0]!.description).toBe(
-      'select_one: "Plan" [required]\n  option: "Choose"\n  option: "Free" [value=""; unselected]\n  option: "Trial" [value="trial"; unselected; enabled]\n  option: "Paid" [value="paid"; selected; disabled]',
+      'select_one: "Plan" [required]\n  option: "Choose"\n  option: "Free" [value=""]\n  option: "Trial" [value="trial"]\n  option: "Paid" [value="paid"; selected; disabled]',
     );
   });
 
@@ -726,17 +726,17 @@ describe("APC candidate preparation", () => {
   it("prints a dropdown of eight options in full", () => {
     const lines = select(8);
     expect(lines).toHaveLength(9);
-    expect(lines.at(-1)).toBe('  option: "Option 8" [unselected]');
+    expect(lines.at(-1)).toBe('  option: "Option 8"');
   });
 
   it("prints the first five options of a longer dropdown & counts the rest", () => {
     expect(select(347)).toEqual([
       'select_one: "State"',
-      '  option: "Option 1" [unselected]',
-      '  option: "Option 2" [unselected]',
-      '  option: "Option 3" [unselected]',
-      '  option: "Option 4" [unselected]',
-      '  option: "Option 5" [unselected]',
+      '  option: "Option 1"',
+      '  option: "Option 2"',
+      '  option: "Option 3"',
+      '  option: "Option 4"',
+      '  option: "Option 5"',
       "  … 342 more options",
     ]);
     expect(select(9).at(-1)).toBe("  … 4 more options");
@@ -744,7 +744,7 @@ describe("APC candidate preparation", () => {
 
   it("always prints selected options, in page order", () => {
     expect(select(50, [2, 20, 41]).slice(5)).toEqual([
-      '  option: "Option 5" [unselected]',
+      '  option: "Option 5"',
       '  option: "Option 20" [selected]',
       '  option: "Option 41" [selected]',
       "  … 43 more options",
