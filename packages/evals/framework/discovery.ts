@@ -42,6 +42,18 @@ const EXTRA_CATEGORIES: Record<string, string[]> = {
   get_by_prompt_no_match: ["regression"],
   get_by_prompt_radio_btn: ["regression"],
   get_by_prompt_shadow_dom: ["regression"],
+  get_by_prompt_csr_in_oopif: ["regression"],
+  get_by_prompt_csr_in_spif: ["regression"],
+  get_by_prompt_osr_in_oopif: ["regression"],
+  get_by_prompt_osr_in_spif: ["regression"],
+  get_by_prompt_spif_in_csr: ["regression"],
+  get_by_prompt_spif_in_osr: ["regression"],
+  get_by_prompt_oopif_in_csr: ["regression"],
+  get_by_prompt_oopif_in_osr: ["regression"],
+  get_by_prompt_iframe_same_proc: ["regression"],
+  get_by_prompt_iframes_nested: ["regression"],
+  get_by_prompt_iframe_form_filling: ["regression"],
+  get_by_prompt_tab_handling: ["regression"],
 };
 
 const CATEGORY_OVERRIDES: Record<string, string[]> = {
