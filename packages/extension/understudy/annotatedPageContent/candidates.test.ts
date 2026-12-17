@@ -1,7 +1,13 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Progress } from "../progress.js";
-import { treatLabelAsToggle, prepareAnnotatedPageContent } from "./candidates.js";
+import {
+  collectAnnotatedPageContent,
+  describeAnnotatedPageContent,
+  prepareAnnotatedPageContent,
+  type LabelToggle,
+} from "./candidates.js";
+import type { ApcAction } from "./actions.js";
 import { decodeAnnotatedPageContent } from "./decode.js";
 import type { ApcAttributes, ApcContentNode } from "./types.js";
 
@@ -410,6 +416,38 @@ describe("APC candidate preparation", () => {
           node.description,
         ]);
 
+    /** Prepares the nodes as a query does, with what the page says each label ID controls. */
+    const lookedUp = (
+      children: ApcContentNode[],
+      found: Record<number, Partial<LabelToggle>>,
+      action?: ApcAction,
+    ) => {
+      const collected = collectAnnotatedPageContent(
+        { rootNode: { childrenNodes: children } },
+        progress,
+      );
+      const toggles = new Map(
+        collected.nodes.flatMap((node) => {
+          const toggle = found[node.source.contentAttributes?.commonAncestorDomNodeId ?? -1];
+          return toggle
+            ? [
+                [
+                  node,
+                  {
+                    type: "checkbox",
+                    checked: false,
+                    fieldName: "",
+                    accessibleName: "",
+                    ...toggle,
+                  } satisfies LabelToggle,
+                ] as const,
+              ]
+            : [];
+        }),
+      );
+      return describeAnnotatedPageContent(collected, progress, { action, toggles }).nodes;
+    };
+
     it("makes a wrapping label & a for= label the click target, described as the control", () => {
       expect(
         targets(
@@ -429,16 +467,8 @@ describe("APC candidate preparation", () => {
       expect(targets(named, label(1, 2, []))).toEqual([
         [1, ["click"], 'input_checkbox: "Include vehicles sold in Canada" [unchecked]'],
       ]);
-      const { nodes } = prepareAnnotatedPageContent(
-        { rootNode: { childrenNodes: [label(3, 4, [])] } },
-        progress,
-      );
-      treatLabelAsToggle(
-        nodes[1]!,
-        { type: "checkbox", checked: true, name: "Dark mode" },
-        progress,
-      );
-      expect(nodes[1]!.description).toBe('input_checkbox: "Dark mode" [checked]');
+      const [, missing] = lookedUp([label(3, 4, [])], { 3: { accessibleName: "Dark mode" } });
+      expect(missing!.description).toBe('input_checkbox: "Dark mode" [name=""; unchecked]');
     });
 
     it("gives each option of a radio group its own candidate", () => {
@@ -491,31 +521,67 @@ describe("APC candidate preparation", () => {
     });
 
     it("marks a reachable label whose control is not in the capture, to be looked up", () => {
-      const { nodes } = prepareAnnotatedPageContent(
-        {
-          rootNode: {
-            childrenNodes: [
-              label(1, 2, [text("Accept the terms")]),
-              label(3, 4, [text("Behind a modal")], unreachable),
-            ],
-          },
-        },
+      const children = [
+        label(1, 2, [text("Accept the terms")]),
+        label(3, 4, [text("Behind a modal")], unreachable),
+      ];
+      const [found, blocked] = prepareAnnotatedPageContent(
+        { rootNode: { childrenNodes: children } },
         progress,
-      );
-      const [found, blocked] = nodes.filter(
-        (node) => node.source.contentAttributes?.labelForDomNodeId !== undefined,
-      );
-      expect(found!.missingControl).toEqual({ text: "Accept the terms" });
-      expect(found!.actions).toEqual([]);
+      ).nodes.filter((node) => node.source.contentAttributes?.labelForDomNodeId !== undefined);
+      expect(found).toMatchObject({ missingControl: true, actions: [], description: "label" });
       expect(blocked!.missingControl).toBeUndefined();
 
-      treatLabelAsToggle(found!, { type: "radio", checked: true, name: "unused" }, progress);
-      expect([found!.actions, found!.description]).toEqual([
-        ["click"],
-        'input_radio: "Accept the terms" [checked]',
+      const all = { 1: { type: "radio", checked: true, fieldName: "plan" }, 3: {} } as const;
+      const labels = lookedUp(children, all).filter(
+        (node) => node.source.contentAttributes?.labelForDomNodeId !== undefined,
+      );
+      expect(labels.map((node) => [node.actions, node.description])).toEqual([
+        [["click"], 'input_radio: "Accept the terms" [name="plan"; checked]'],
+        [[], "label"],
       ]);
-      treatLabelAsToggle(blocked!, { type: "checkbox", checked: false, name: "" }, progress);
-      expect(blocked!.actions).toEqual([]);
+    });
+
+    it("tells apart two looked-up radio groups with the same option text by their names", () => {
+      const nodes = lookedUp([label(1, 91, [text("Yes")]), label(2, 92, [text("Yes")])], {
+        1: { type: "radio", fieldName: "newsletter" },
+        2: { type: "radio", fieldName: "terms" },
+      });
+      expect(nodes.filter((node) => node.actions.length).map((node) => node.description)).toEqual([
+        'input_radio: "Yes" [name="newsletter"; unchecked]',
+        'input_radio: "Yes" [name="terms"; unchecked]',
+      ]);
+    });
+
+    it("keeps a looked-up label's text out of a clickable card around it", () => {
+      const card: ApcContentNode = {
+        contentAttributes: {
+          commonAncestorDomNodeId: 9,
+          interactionInfo: { clickabilityReasons: ["CLICKABILITY_REASON_CLICK_HANDLER"] },
+        },
+        childrenNodes: [text("Plans"), label(1, 91, [text("Large size")])],
+      };
+      const nodes = lookedUp([card], { 1: { type: "radio" } });
+      const [cardNode, labelNode] = nodes.filter((node) => node.actions.length);
+      expect(cardNode!.description).toBe('unknown: "Plans"');
+      expect(labelNode!.description).toBe('input_radio: "Large size" [name=""; unchecked]');
+      expect(nodes.filter((node) => node.labelSource === cardNode)).toHaveLength(1);
+    });
+
+    it("describes a label as its control only for a click", () => {
+      const clickable: Info = {
+        clickabilityReasons: [
+          "CLICKABILITY_REASON_CLICK_HANDLER",
+          "CLICKABILITY_REASON_MOUSE_HOVER",
+        ],
+      };
+      const children = [
+        label(1, 2, [toggle(2, unreachable, "CHECKBOX", true), text("Remember me")], clickable),
+      ];
+      const described = (action?: ApcAction) =>
+        lookedUp(children, {}, action).find((node) => node.actions.includes("hover"))!.description;
+      expect(described("click")).toBe('input_checkbox: "Remember me" [checked]');
+      expect(described("hover")).toBe('label: "Remember me"');
     });
 
     it("leaves the label of an unreachable control of another kind alone", () => {

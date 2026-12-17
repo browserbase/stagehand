@@ -84,6 +84,7 @@ describe("scoped APC candidates", () => {
                   { type: "string", value: type },
                   { type: "boolean", value: checked },
                   { type: "string", value: "" },
+                  { type: "string", value: "" },
                 ],
               })),
             },
@@ -763,8 +764,8 @@ describe("scoped APC candidates", () => {
       expect(result.tree).toBe(
         [
           "root",
-          '  [1] input_checkbox: "Accept the terms" [unchecked]',
-          '  [2] input_radio: "Pro plan" [checked]',
+          '  [1] input_checkbox: "Accept the terms" [name=""; unchecked]',
+          '  [2] input_radio: "Pro plan" [name=""; checked]',
           "  label",
           '    text: "Hidden text field"',
           '  [3] button_button: "Control 4"',
@@ -774,6 +775,41 @@ describe("scoped APC candidates", () => {
         1, 2, 4,
       ]);
       expect(lookups()).toHaveLength(1);
+    });
+
+    it("prints a looked-up label that sits inside a clickable card", async () => {
+      const card = control(5);
+      delete card.contentAttributes!.label;
+      delete card.contentAttributes!.formControlData;
+      card.contentAttributes!.interactionInfo = {
+        clickabilityReasons: ["CLICKABILITY_REASON_CLICK_HANDLER"],
+      };
+      card.childrenNodes = [label(1, 91, "Large size")];
+      content.rootNode!.childrenNodes = [card];
+      const result = await query([documentScope()]);
+      expect(result.tree).toContain('[2] input_checkbox: "Large size" [name=""; unchecked]');
+      expect(result.tree.match(/Large size/g)).toHaveLength(1);
+      expect(result.candidates).toHaveLength(2);
+    });
+
+    it("keeps the page's other candidates when the lookup fails", async () => {
+      const original = send.getMockImplementation() as (
+        method: string,
+        params: Record<string, any>,
+      ) => Promise<unknown>;
+      send.mockImplementation(async (method: string, params: Record<string, any>) => {
+        if (
+          method === "Runtime.callFunctionOn" &&
+          params.functionDeclaration.includes("labelledToggles")
+        )
+          throw new Error("-32000 Cannot find context with specified id");
+        return original(method, params);
+      });
+      const result = await query([documentScope()]);
+      expect([...result.targetsById.values()].map(({ backendNodeId }) => backendNodeId)).toEqual([
+        4,
+      ]);
+      expect(result.tree).not.toContain("input_checkbox");
     });
 
     it("looks nothing up for an action other than click, or when no label needs it", async () => {

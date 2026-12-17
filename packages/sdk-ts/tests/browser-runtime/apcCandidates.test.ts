@@ -477,6 +477,8 @@ describe("scoped APC candidates in Chrome", () => {
       "large",
       "beta",
       "signed-in",
+      "card",
+      "xl",
     ]);
     expect(
       result.tree
@@ -489,11 +491,14 @@ describe("scoped APC candidates in Chrome", () => {
       '[3] input_radio: "Basic plan" [name="plan"; checked]',
       '[4] input_radio: "Pro plan" [name="plan"; unchecked]',
       '[5] input_checkbox: "Remember me" [name=""; unchecked]',
-      '[6] input_checkbox: "Dark mode" [unchecked]',
-      '[7] input_radio: "Large size" [unchecked]',
-      '[8] input_checkbox: "Beta features" [unchecked]',
+      '[6] input_checkbox: "Dark mode" [name=""; unchecked]',
+      '[7] input_radio: "Large size" [name="size"; unchecked]',
+      '[8] input_checkbox: "Beta features" [name=""; unchecked]',
       '[9] input_checkbox: "Keep me signed in" [name=""; unchecked]',
+      expect.stringMatching(/^\[10\] /),
+      '[11] input_radio: "Extra large size" [name="size"; unchecked]',
     ]);
+    expect(result.tree.match(/Extra large size/g)).toHaveLength(1);
     expect(result.tree.match(/Accept the terms/g)).toHaveLength(1);
     for (const operation of ["fill", "hover", "selectOption", "setInputFiles"] as const)
       expect((await query([documentScope()], operation)).candidates).toEqual([]);
@@ -936,6 +941,8 @@ describe("scoped APC candidates in Chrome", () => {
           expect(choose).not.toHaveBeenCalled();
         },
       );
+    });
+
     it("toggles hidden checkboxes & picks a radio card through their labels", async () => {
       await page.goto(new URL("/toggles", fixture.url).href);
       const { sdkPage, choose } = publicPage();
@@ -950,6 +957,7 @@ describe("scoped APC candidates in Chrome", () => {
         ["turn on dark mode", "Dark mode"],
         ["the large size", "Large size"],
         ["beta features", "Beta features"],
+        ["the extra large size", "Extra large size"],
       ]) {
         wanted = line!;
         await sdkPage.getByPrompt(prompt!).click({ timeout: 10_000 });
@@ -964,10 +972,11 @@ describe("scoped APC candidates in Chrome", () => {
             "dark-input",
             "large-input",
             "beta-input",
+            "xl-input",
           ].map((id) => (document.getElementById(id) as HTMLInputElement).checked),
         ),
-      ).toEqual([true, false, false, true, true, true, true]);
-      expect(choose).toHaveBeenCalledTimes(6);
+      ).toEqual([true, false, false, true, true, false, true, true]);
+      expect(choose).toHaveBeenCalledTimes(7);
     });
 
     it("preserves form action values & file payloads", async () => {

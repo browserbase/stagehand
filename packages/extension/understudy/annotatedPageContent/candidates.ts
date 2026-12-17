@@ -11,7 +11,7 @@ import {
 } from "./actions.js";
 import type { AnnotatedPageContent } from "./decode.js";
 import { collapseWhitespace, describeApcNode } from "./describe.js";
-import type { ApcContentNode, ApcFrameData } from "./types.js";
+import type { ApcAttributes, ApcContentNode, ApcFrameData } from "./types.js";
 
 export type PreparedApcDocument = {
   /** Capture-local identity, not a CDP frame ID. */
@@ -35,9 +35,17 @@ export type PreparedApcNode = {
   /** Chrome's label for the node, unless its visible text is used in its place. */
   label?: string;
   /** The checkbox or radio a label is clicked in place of, when a pointer cannot reach it. */
-  standsFor?: PreparedApcNode;
-  /** A reachable label whose control Chrome left out of the page content, with the label's text. */
-  missingControl?: { text: string };
+  controlAttributes?: ApcAttributes;
+  /** A reachable label whose control Chrome left out of the page content. */
+  missingControl?: true;
+};
+
+/** What the page says a label's control is, when Chrome's page content leaves the control out. */
+export type LabelToggle = {
+  type: "checkbox" | "radio";
+  checked: boolean;
+  fieldName: string;
+  accessibleName: string;
 };
 
 /**
@@ -49,6 +57,12 @@ const OVERSIZED_LABEL = 200;
 export type PreparedApcContent = {
   nodes: readonly PreparedApcNode[];
   documents: readonly PreparedApcDocument[];
+};
+
+/** Nodes with their actions, before their text & descriptions are worked out. */
+export type CollectedApcContent = PreparedApcContent & {
+  parents: readonly (number | undefined)[];
+  labels: ReadonlyMap<string, readonly number[]>;
 };
 
 const textBoundaries = new Set<string | number>([
@@ -65,10 +79,17 @@ export function prepareAnnotatedPageContent(
   content: AnnotatedPageContent,
   progress: Progress,
 ): PreparedApcContent {
+  return describeAnnotatedPageContent(collectAnnotatedPageContent(content, progress), progress);
+}
+
+export function collectAnnotatedPageContent(
+  content: AnnotatedPageContent,
+  progress: Progress,
+): CollectedApcContent {
   progress.throwIfStopped();
   const nodes: PreparedApcNode[] = [];
   const documents: PreparedApcDocument[] = [];
-  if (!content.rootNode) return { nodes, documents };
+  if (!content.rootNode) return { nodes, documents, parents: [], labels: new Map() };
   const document: PreparedApcDocument = { id: "document-1", data: content.mainFrameData };
   documents.push(document);
   const parents: (number | undefined)[] = [];
@@ -144,13 +165,42 @@ export function prepareAnnotatedPageContent(
       )
         continue;
       if (!control) {
-        label.missingControl = { text: "" };
+        label.missingControl = true;
         continue;
       }
       if (!label.actions.length) label.actions = ["click"];
-      label.standsFor = control;
+      label.controlAttributes = control.source.contentAttributes;
     }
   }
+  return { nodes, documents, parents, labels };
+}
+
+/**
+ * Works out each node's text & description. A label is described as the control it is clicked
+ * in place of only for a click, the one action that reaches the control through it.
+ */
+export function describeAnnotatedPageContent(
+  { nodes, documents, parents, labels }: CollectedApcContent,
+  progress: Progress,
+  options: { action?: ApcAction; toggles?: ReadonlyMap<PreparedApcNode, LabelToggle> } = {},
+): PreparedApcContent {
+  progress.throwIfStopped();
+  for (const [label, toggle] of options.toggles ?? []) {
+    if (!label.missingControl) continue;
+    if (!label.actions.length) label.actions = ["click"];
+    label.controlAttributes = {
+      label: toggle.accessibleName,
+      formControlData: {
+        formControlType:
+          toggle.type === "radio"
+            ? "FORM_CONTROL_TYPE_INPUT_RADIO"
+            : "FORM_CONTROL_TYPE_INPUT_CHECKBOX",
+        isChecked: toggle.checked,
+        fieldName: toggle.fieldName,
+      },
+    };
+  }
+  const describesControls = options.action === undefined || options.action === "click";
 
   const text: string[] = [];
   const childText: string[][] = nodes.map(() => []);
@@ -200,23 +250,18 @@ export function prepareAnnotatedPageContent(
     // Scroll containers must not inherit an entire document as their label.
     const ownsText =
       node.actions.some((action) => action !== "scroll") ||
-      !!node.missingControl ||
       (!!attributes.formControlData &&
         attributes.formControlData.formControlType !== "FORM_CONTROL_TYPE_FIELDSET");
     const own = ownsText && !isRedacted(attributes) ? collapseWhitespace(text[i]) : "";
     // A text control renders its value as content, & the value is already described.
     const fallback = own === collapseWhitespace(attributes.formControlData?.fieldValue) ? "" : own;
+    const control = describesControls ? node.controlAttributes : undefined;
     const label =
       collapseWhitespace(node.label) ||
       collapseWhitespace(associated) ||
       fallback ||
-      collapseWhitespace(node.standsFor?.source.contentAttributes?.label);
-    node.description = describeApcNode(
-      node.standsFor?.source.contentAttributes ?? attributes,
-      label,
-      progress,
-    );
-    if (node.missingControl) node.missingControl.text = label;
+      collapseWhitespace(control?.label);
+    node.description = describeApcNode(control ?? attributes, label, progress);
     usesChildText[i] = fromChildren[i]! && !!fallback && label === fallback;
     const parent = parents[i];
     if (parent !== undefined && contributed[i])
@@ -228,29 +273,6 @@ export function prepareAnnotatedPageContent(
   }
   progress.throwIfStopped();
   return { nodes, documents };
-}
-
-/** Makes a label the target for the checkbox or radio that Chrome left out of the page content. */
-export function treatLabelAsToggle(
-  label: PreparedApcNode,
-  toggle: { type: "checkbox" | "radio"; checked: boolean; name: string },
-  progress: Progress,
-): void {
-  if (!label.missingControl) return;
-  if (!label.actions.length) label.actions = ["click"];
-  label.description = describeApcNode(
-    {
-      formControlData: {
-        formControlType:
-          toggle.type === "radio"
-            ? "FORM_CONTROL_TYPE_INPUT_RADIO"
-            : "FORM_CONTROL_TYPE_INPUT_CHECKBOX",
-        isChecked: toggle.checked,
-      },
-    },
-    label.missingControl.text || collapseWhitespace(toggle.name),
-    progress,
-  );
 }
 
 /** A checkbox or radio that is enabled but out of a pointer's reach. */

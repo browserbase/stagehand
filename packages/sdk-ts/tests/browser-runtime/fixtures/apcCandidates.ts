@@ -75,6 +75,7 @@ export const togglesPage = `<!doctype html><title>Toggles</title>
   <label id="beta"><input id="beta-input" type="checkbox" style="visibility:hidden;position:absolute"> Beta features</label>
   <label id="nickname">Nickname<input id="nickname-input" style="display:none"></label>
   <label id="signed-in" onclick="void 0"><input id="signed-in-input" type="checkbox" class="off"> Keep me signed in</label>
+  <div id="card" onclick="void 0" style="cursor:pointer"><label id="xl"><input id="xl-input" type="radio" name="size" style="display:none"> Extra large size</label></div>
   <fieldset disabled><label id="locked"><input id="locked-input" type="checkbox" style="display:none"> Locked option</label></fieldset>`;
 
 export const childPage = `<!doctype html><title>Child candidate</title>

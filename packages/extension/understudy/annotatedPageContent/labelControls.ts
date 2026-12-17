@@ -2,19 +2,18 @@ import type { Protocol } from "devtools-protocol";
 import type { CDPSessionLike } from "../cdp.js";
 import { executionContexts } from "../executionContextRegistry.js";
 import type { Progress } from "../progress.js";
-
-export type LabelledToggle = { type: "checkbox" | "radio"; checked: boolean; name: string };
+import type { LabelToggle } from "./candidates.js";
 
 /**
  * Chrome leaves a `display: none` or `visibility: hidden` input out of the page content, so its
  * label is the only trace of it. Reads what each label in the frame controls, by label node ID.
  */
-export async function readLabelledToggles(
+export async function readLabelToggles(
   session: CDPSessionLike,
   frameId: string,
   progress: Progress,
   assertFramesUnchanged: () => void,
-): Promise<ReadonlyMap<number, LabelledToggle>> {
+): Promise<ReadonlyMap<number, LabelToggle>> {
   const { contextId } = await progress.run("waiting for APC label world", () =>
     executionContexts.waitForLocatorWorld(session, frameId, 1000, progress, {
       readinessRetries: "none",
@@ -49,6 +48,7 @@ export async function readLabelledToggles(
                   control.type,
                   control.checked,
                   control.getAttribute("aria-label") || control.title,
+                  control.name,
                 ]);
             }
             return found;
@@ -66,18 +66,24 @@ export async function readLabelledToggles(
       throw new Error(
         response.exceptionDetails.exception?.description ?? response.exceptionDetails.text,
       );
-    const toggles = new Map<number, LabelledToggle>();
+    const toggles = new Map<number, LabelToggle>();
     for (const entry of array(response.result.deepSerializedValue)) {
-      const [label, type, checked, name] = array(entry);
+      const [label, type, checked, accessibleName, fieldName] = array(entry);
       const backendNodeId = label?.type === "node" ? label.value?.backendNodeId : undefined;
       if (
         typeof backendNodeId !== "number" ||
         (type?.value !== "checkbox" && type?.value !== "radio") ||
         typeof checked?.value !== "boolean" ||
-        typeof name?.value !== "string"
+        typeof accessibleName?.value !== "string" ||
+        typeof fieldName?.value !== "string"
       )
         throw new Error("Invalid APC label control from Chromium deep serialization");
-      toggles.set(backendNodeId, { type: type.value, checked: checked.value, name: name.value });
+      toggles.set(backendNodeId, {
+        type: type.value,
+        checked: checked.value,
+        accessibleName: accessibleName.value,
+        fieldName: fieldName.value,
+      });
     }
     return toggles;
   } finally {
