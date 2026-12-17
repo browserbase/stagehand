@@ -14,6 +14,7 @@ export type ElementChainTarget = {
   session: CDPSessionLike;
   frameId: string;
   backendNodeId: Protocol.DOM.BackendNodeId;
+  isFrame?: true;
 };
 
 export type ElementChainResult =

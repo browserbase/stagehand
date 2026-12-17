@@ -139,8 +139,8 @@ class FrameChainOperation {
         world,
         entries.map(({ match }) => match.id),
       );
-      entries.forEach(({ index }, i) => {
-        targets[index] = resolved[i];
+      entries.forEach(({ index, match }, i) => {
+        targets[index] = match.isFrame ? { ...resolved[i], isFrame: true } : resolved[i];
       });
     }
     this.assertWorlds();

@@ -11,6 +11,8 @@ type FrameInfo = {
   ownerSessionId?: SessionId;
 
   ownerBackendNodeId?: number;
+
+  loading?: boolean;
 };
 
 function shellFrame(id: FrameId): Protocol.Page.Frame {
@@ -84,6 +86,16 @@ export class FrameRegistry {
     const lastSeen = info.lastSeen ?? shellFrame(frameId);
     info.lastSeen = { ...lastSeen, url };
     this.setOwnerSessionIdInternal(frameId, sessionId);
+  }
+
+  onFrameLoading(frameId: FrameId, loading: boolean): void {
+    const info = this.frames.get(frameId);
+    if (info) info.loading = loading;
+  }
+
+  /** Whether the frame has started a navigation whose document is not parsed yet. */
+  isLoading(frameId: FrameId): boolean {
+    return this.frames.get(frameId)?.loading === true;
   }
 
   onFrameDetached(frameId: FrameId, reason: string = "remove"): void {

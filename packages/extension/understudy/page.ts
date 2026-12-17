@@ -490,6 +490,15 @@ export class Page {
     childSession.on<Protocol.Page.FrameDetachedEvent>("Page.frameDetached", (evt) => {
       this.onFrameDetached(evt.frameId, evt.reason ?? "remove");
     });
+    childSession.on<Protocol.Page.FrameStartedLoadingEvent>("Page.frameStartedLoading", (evt) => {
+      this.registry.onFrameLoading(evt.frameId, true);
+    });
+    childSession.on<Protocol.Page.FrameStoppedLoadingEvent>("Page.frameStoppedLoading", (evt) => {
+      this.registry.onFrameLoading(evt.frameId, false);
+    });
+    childSession.on<Protocol.Page.LifecycleEventEvent>("Page.lifecycleEvent", (evt) => {
+      if (evt.name === "DOMContentLoaded") this.registry.onFrameLoading(evt.frameId, false);
+    });
 
     const seedOwnership = (async () => {
       try {
@@ -512,6 +521,23 @@ export class Page {
       } catch {}
     })();
     void this.ensureWebMCPToolTracking(childSession, seedOwnership).catch(() => {});
+    // A frame whose document was parsed before Page.enable never reports it. Kept off the
+    // seeding promise, which WebMCP waits on, since a dialog or a long script can stall it.
+    void seedOwnership
+      .then(() =>
+        childSession.send<Protocol.Runtime.EvaluateResponse>("Runtime.evaluate", {
+          expression: "document.readyState",
+          returnByValue: true,
+        }),
+      )
+      .then(({ result }) => {
+        if (
+          result.value !== "loading" &&
+          this.registry.getOwnerSessionId(childMainFrameId) === (childSession.id ?? "child")
+        )
+          this.registry.onFrameLoading(childMainFrameId, false);
+      })
+      .catch(() => {});
   }
 
   public detachOopifSession(sessionId: string): void {

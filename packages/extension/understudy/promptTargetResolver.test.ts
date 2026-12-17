@@ -10,9 +10,11 @@ import {
   DecisionModelNotConfiguredError,
   type ClientDecisionRequest,
 } from "../clients/decisionClient.js";
+import { ApcFrameChangedError } from "./annotatedPageContent/documents.js";
 import * as apc from "./annotatedPageContent/query.js";
 import type { CDPSessionLike } from "./cdp.js";
 import type { ElementChainTarget } from "./elementChainResolver.js";
+import { LocatorWorldNotReadyError } from "./executionContextRegistry.js";
 import type { Frame } from "./frame.js";
 import { FrameChainResolver } from "./frameChainResolver.js";
 import type { Page } from "./page.js";
@@ -47,8 +49,10 @@ describe("prompt target resolution", () => {
   let query: MockInstance<typeof apc.queryAnnotatedPageContentCandidates>;
   let resolve: MockInstance<FrameChainResolver["resolve"]>;
   let resolver: PromptTargetResolver;
+  let loadingFrames: Set<string>;
 
   beforeEach(() => {
+    loadingFrames = new Set();
     progress = new Progress("prompt action", 0);
     main = session("main");
     child = session("child");
@@ -62,6 +66,7 @@ describe("prompt target resolution", () => {
           ["main", { lastSeen: { loaderId: "main-loader" } }],
           ["child", { lastSeen: { loaderId: "child-loader" } }],
         ]),
+        isLoading: (id: string) => loadingFrames.has(id),
       },
       getSessionForFrame: (id: string) => (id === "main" ? main : child),
       getFullFrameTree: () => ({
@@ -204,6 +209,167 @@ describe("prompt target resolution", () => {
     expect(query).not.toHaveBeenCalled();
     expect(choose).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
+  });
+
+  describe("a scope on an iframe that is not ready", () => {
+    const iframe = (): ElementChainTarget => ({
+      frameId: "main",
+      session: main,
+      backendNodeId: 50,
+      isFrame: true,
+    });
+    const withoutFrame = () =>
+      vi.spyOn(page, "getFullFrameTree").mockReturnValue({ frame: { id: "main" } } as never);
+
+    beforeEach(() => {
+      progress.dispose();
+      progress = new Progress("prompt action", 5_000);
+    });
+
+    describe("in an action with no timeout", () => {
+      beforeEach(() => {
+        progress.dispose();
+        progress = new Progress("prompt action", 0);
+      });
+
+      it("reports an iframe with no frame without looking again", async () => {
+        resolve.mockResolvedValue({ mode: "all", targets: [iframe()] });
+        const tree = withoutFrame();
+        await expect(resolver.resolve({ ...request, prefix }, progress)).rejects.toThrow(
+          "the prompt's scoped iframe has no frame yet",
+        );
+        expect(tree).toHaveBeenCalledOnce();
+      });
+
+      it("throws the error from a read that would otherwise be retried", async () => {
+        const changed = new ApcFrameChangedError("child");
+        query.mockRejectedValue(changed);
+        await expect(resolver.resolve(request, progress)).rejects.toBe(changed);
+        expect(query).toHaveBeenCalledOnce();
+      });
+
+      it("reports no candidates for a frame that is still loading", async () => {
+        resolve.mockResolvedValue({ mode: "all", targets: [iframe()] });
+        loadingFrames.add("child");
+        candidates = { ...candidates, candidates: [] };
+        expect(await resolver.resolve({ ...request, prefix }, progress)).toEqual({
+          status: "no_match",
+          reason: "no_candidates",
+        });
+        expect(query).toHaveBeenCalledOnce();
+      });
+    });
+
+    it("looks again until the iframe has a frame", async () => {
+      resolve.mockResolvedValue({ mode: "all", targets: [iframe()] });
+      const tree = vi
+        .spyOn(page, "getFullFrameTree")
+        .mockReturnValueOnce({ frame: { id: "main" } } as never);
+      const result = await resolver.resolve({ ...request, prefix }, progress);
+      expect(result.status).toBe("selected");
+      expect(tree).toHaveBeenCalledTimes(2);
+      expect(query).toHaveBeenCalledOnce();
+      expect(query.mock.calls[0]![1].scopes).toEqual([
+        { type: "frame", target: { frameId: "main", session: main, backendNodeId: 50 } },
+      ]);
+      expect(choose).toHaveBeenCalledOnce();
+    });
+
+    it("reads the page again when a frame changes before the request", async () => {
+      query.mockRejectedValueOnce(new ApcFrameChangedError("child"));
+      expect((await resolver.resolve(request, progress)).status).toBe("selected");
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(choose).toHaveBeenCalledOnce();
+    });
+
+    it("reads the page again when Stagehand's script is not in a frame yet", async () => {
+      query.mockRejectedValueOnce(new LocatorWorldNotReadyError("not ready for frame child"));
+      expect((await resolver.resolve(request, progress)).status).toBe("selected");
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(choose).toHaveBeenCalledOnce();
+    });
+
+    it("waits while the scoped frame is loading & has no candidates", async () => {
+      resolve.mockResolvedValue({ mode: "all", targets: [iframe()] });
+      loadingFrames.add("child");
+      query
+        .mockImplementationOnce(async () => ({ ...candidates, candidates: [] }))
+        .mockImplementationOnce(async () => {
+          loadingFrames.clear();
+          return { ...candidates, candidates: [] };
+        });
+      expect((await resolver.resolve({ ...request, prefix }, progress)).status).toBe("selected");
+      expect(query).toHaveBeenCalledTimes(3);
+    });
+
+    it("reports no match at once when the scoped frame has loaded with no candidates", async () => {
+      resolve.mockResolvedValue({ mode: "all", targets: [iframe()] });
+      candidates = { ...candidates, candidates: [] };
+      expect(await resolver.resolve({ ...request, prefix }, progress)).toEqual({
+        status: "no_match",
+        reason: "no_candidates",
+      });
+      expect(query).toHaveBeenCalledOnce();
+    });
+
+    it("retries a failed read only while the scoped frame is loading", async () => {
+      resolve.mockResolvedValue({ mode: "all", targets: [iframe()] });
+      loadingFrames.add("child");
+      query.mockImplementationOnce(async () => {
+        loadingFrames.clear();
+        throw new Error("world not ready");
+      });
+      expect((await resolver.resolve({ ...request, prefix }, progress)).status).toBe("selected");
+
+      query.mockRejectedValueOnce(new Error("world not ready"));
+      await expect(resolver.resolve({ ...request, prefix }, progress)).rejects.toThrow(
+        "world not ready",
+      );
+    });
+
+    it("does not ask again when the chosen frame changes during the decision", async () => {
+      choose.mockImplementation(async () => {
+        page.registry.frames.get("main")!.lastSeen!.loaderId = "new-loader";
+        return {
+          answers: {
+            target: { type: "choice", choice: "second" },
+            match: { type: "boolean", probability: 1 },
+          },
+        };
+      });
+      await expect(resolver.resolve(request, progress)).rejects.toThrow(
+        "Selected prompt target's frame changed during the decision",
+      );
+      expect(choose).toHaveBeenCalledOnce();
+      expect(query).toHaveBeenCalledOnce();
+    });
+
+    it("times out when the iframe never gets a frame, & says so", async () => {
+      progress.dispose();
+      progress = new Progress("prompt action", 120);
+      resolve.mockResolvedValue({ mode: "all", targets: [iframe()] });
+      withoutFrame();
+      await expect(resolver.resolve({ ...request, prefix }, progress)).rejects.toThrow(
+        /timed out after 120ms.*: the prompt's scoped iframe has no frame yet$/,
+      );
+      expect(query).not.toHaveBeenCalled();
+      expect(choose).not.toHaveBeenCalled();
+    });
+
+    it("puts the last error it retried on the timeout", async () => {
+      progress.dispose();
+      progress = new Progress("prompt action", 120);
+      const notReady = new LocatorWorldNotReadyError(
+        "Stagehand extension world not ready for frame child",
+      );
+      query.mockRejectedValue(notReady);
+      const error = await resolver.resolve(request, progress).catch((thrown: Error) => thrown);
+      expect(error).toMatchObject({ name: "TimeoutError", cause: notReady });
+      expect((error as Error).message).toMatch(
+        /timed out after 120ms.*: Stagehand extension world not ready for frame child$/,
+      );
+      expect(query.mock.calls.length).toBeGreaterThan(1);
+    });
   });
 
   it("does not invalidate an element scope when an unrelated child frame navigates", async () => {
