@@ -48,6 +48,7 @@ describe("scoped APC candidates", () => {
   let capture: ReturnType<typeof vi.fn<() => Promise<AnnotatedPageContent>>>;
   let live: Map<string, number[]>;
   let descendants: Map<number, number[]>;
+  let labelledToggles: [number, string, boolean][];
 
   beforeEach(() => {
     progress = new Progress("APC query", 0);
@@ -57,6 +58,7 @@ describe("scoped APC candidates", () => {
       ["child", [1]],
       ["nested", [1]],
     ]);
+    labelledToggles = [];
     descendants = new Map([
       [10, [2, 3]],
       [20, [1, 2]],
@@ -67,6 +69,27 @@ describe("scoped APC candidates", () => {
         return { backendNodeId: params.frameId === "child" ? 50 : 60 };
       if (method === "DOM.resolveNode")
         return { object: { objectId: `root-${params.backendNodeId}` } };
+      if (
+        method === "Runtime.callFunctionOn" &&
+        params.functionDeclaration.includes("labelledToggles")
+      )
+        return {
+          result: {
+            deepSerializedValue: {
+              type: "array",
+              value: labelledToggles.map(([backendNodeId, type, checked]) => ({
+                type: "array",
+                value: [
+                  { type: "node", value: { backendNodeId, nodeType: 1 } },
+                  { type: "string", value: type },
+                  { type: "boolean", value: checked },
+                  { type: "string", value: "" },
+                  { type: "string", value: "" },
+                ],
+              })),
+            },
+          },
+        };
       if (method === "Runtime.callFunctionOn") {
         const ids = live.get(["main", "child", "nested"][params.executionContextId - 1]!)!;
         const groups = params.arguments.map((arg: { value?: null; objectId?: string }) =>
@@ -656,6 +679,145 @@ describe("scoped APC candidates", () => {
     const result = await query([documentScope()]);
     expect(result.tree).toContain('label: "Save profile"');
     expect(result.tree).not.toContain("31:");
+  });
+
+  it("prints a label standing in for a hidden checkbox once, as the checkbox", async () => {
+    const hidden = control(1, "FORM_CONTROL_TYPE_INPUT_CHECKBOX");
+    delete hidden.contentAttributes!.label;
+    hidden.contentAttributes!.formControlData!.isChecked = false;
+    hidden.contentAttributes!.interactionInfo = {
+      interactionDisabledReasons: ["INTERACTION_DISABLED_REASON_VISUALLY_UNREACHABLE"],
+    };
+    content.rootNode = {
+      contentAttributes: { attributeType: "CONTENT_ATTRIBUTE_ROOT" },
+      childrenNodes: [
+        {
+          contentAttributes: {
+            commonAncestorDomNodeId: 2,
+            labelForDomNodeId: 1,
+            interactionInfo: {},
+          },
+          childrenNodes: [
+            hidden,
+            {
+              contentAttributes: {
+                attributeType: "CONTENT_ATTRIBUTE_TEXT",
+                textData: { textContent: "Accept the terms" },
+              },
+            },
+          ],
+        },
+        control(3),
+      ],
+    };
+    const result = await query([documentScope()]);
+    expect(result.tree).toBe(
+      'root\n  [1] input_checkbox: "Accept the terms" [unchecked]\n  [2] button_button: "Control 3"',
+    );
+    expect([...result.targetsById.values()].map(({ backendNodeId }) => backendNodeId)).toEqual([
+      2, 3,
+    ]);
+  });
+
+  describe("labels whose control is not in the capture", () => {
+    const label = (id: number, forId: number, words: string): ApcContentNode => ({
+      contentAttributes: {
+        commonAncestorDomNodeId: id,
+        labelForDomNodeId: forId,
+        interactionInfo: {},
+      },
+      childrenNodes: [
+        {
+          contentAttributes: {
+            attributeType: "CONTENT_ATTRIBUTE_TEXT",
+            textData: { textContent: words },
+          },
+        },
+      ],
+    });
+    const lookups = () =>
+      send.mock.calls.filter(
+        ([method, params]) =>
+          method === "Runtime.callFunctionOn" &&
+          params.functionDeclaration.includes("labelledToggles"),
+      );
+
+    beforeEach(() => {
+      live.set("main", [1, 2, 3, 4, 5]);
+      content.rootNode = {
+        contentAttributes: { attributeType: "CONTENT_ATTRIBUTE_ROOT" },
+        childrenNodes: [
+          label(1, 91, "Accept the terms"),
+          label(2, 92, "Pro plan"),
+          label(3, 93, "Hidden text field"),
+          control(4),
+        ],
+      };
+      labelledToggles = [
+        [1, "checkbox", false],
+        [2, "radio", true],
+      ];
+    });
+
+    it("makes the labels of a hidden checkbox & radio candidates, with one lookup for the frame", async () => {
+      const result = await query([documentScope()]);
+      expect(result.tree).toBe(
+        [
+          "root",
+          '  [1] input_checkbox: "Accept the terms" [name=""; unchecked]',
+          '  [2] input_radio: "Pro plan" [name=""; checked]',
+          "  label",
+          '    text: "Hidden text field"',
+          '  [3] button_button: "Control 4"',
+        ].join("\n"),
+      );
+      expect([...result.targetsById.values()].map(({ backendNodeId }) => backendNodeId)).toEqual([
+        1, 2, 4,
+      ]);
+      expect(lookups()).toHaveLength(1);
+    });
+
+    it("prints a looked-up label that sits inside a clickable card", async () => {
+      const card = control(5);
+      delete card.contentAttributes!.label;
+      delete card.contentAttributes!.formControlData;
+      card.contentAttributes!.interactionInfo = {
+        clickabilityReasons: ["CLICKABILITY_REASON_CLICK_HANDLER"],
+      };
+      card.childrenNodes = [label(1, 91, "Large size")];
+      content.rootNode!.childrenNodes = [card];
+      const result = await query([documentScope()]);
+      expect(result.tree).toContain('[2] input_checkbox: "Large size" [name=""; unchecked]');
+      expect(result.tree.match(/Large size/g)).toHaveLength(1);
+      expect(result.candidates).toHaveLength(2);
+    });
+
+    it("keeps the page's other candidates when the lookup fails", async () => {
+      const original = send.getMockImplementation() as (
+        method: string,
+        params: Record<string, any>,
+      ) => Promise<unknown>;
+      send.mockImplementation(async (method: string, params: Record<string, any>) => {
+        if (
+          method === "Runtime.callFunctionOn" &&
+          params.functionDeclaration.includes("labelledToggles")
+        )
+          throw new Error("-32000 Cannot find context with specified id");
+        return original(method, params);
+      });
+      const result = await query([documentScope()]);
+      expect([...result.targetsById.values()].map(({ backendNodeId }) => backendNodeId)).toEqual([
+        4,
+      ]);
+      expect(result.tree).not.toContain("input_checkbox");
+    });
+
+    it("looks nothing up for an action other than click, or when no label needs it", async () => {
+      expect((await query([documentScope()], "fill")).candidates).toEqual([]);
+      content.rootNode!.childrenNodes = [control(4)];
+      await query([documentScope()]);
+      expect(lookups()).toEqual([]);
+    });
   });
 
   it("omits unrelated field values, redacted subtrees & native-control internals from context", async () => {

@@ -5,7 +5,9 @@ import type { Progress } from "../progress.js";
 import { buildApcCandidateTree } from "./tree.js";
 import type { ApcAction } from "./actions.js";
 import {
-  prepareAnnotatedPageContent,
+  collectAnnotatedPageContent,
+  describeAnnotatedPageContent,
+  type LabelToggle,
   type PreparedApcDocument,
   type PreparedApcNode,
 } from "./candidates.js";
@@ -15,7 +17,8 @@ import {
   type ApcScope,
   type ApcScopeMembership,
 } from "./scopes.js";
-import { ApcFrameSnapshot, mapApcDocumentsToFrames } from "./documents.js";
+import { ApcFrameChangedError, ApcFrameSnapshot, mapApcDocumentsToFrames } from "./documents.js";
+import { readLabelToggles } from "./labelControls.js";
 
 export const operationActions = {
   click: "click",
@@ -66,10 +69,10 @@ export async function queryAnnotatedPageContentCandidates(
   const content = await page.captureAnnotatedPageContent(progress);
   frames.assertUnchanged();
 
-  const prepared = prepareAnnotatedPageContent(content, progress);
+  const collected = collectAnnotatedPageContent(content, progress);
   const scopes = resolveApcScopes(options.scopes, frames);
   const frameIdsByDocument = await mapApcDocumentsToFrames(
-    prepared.documents,
+    collected.documents,
     frames,
     scopes.map(({ frameId }) => frameId),
     progress,
@@ -77,6 +80,35 @@ export async function queryAnnotatedPageContentCandidates(
   const membership = await readApcScopeMembership(scopes, frames, progress);
 
   const action = operationActions[options.operation];
+  const toggles = new Map<PreparedApcNode, LabelToggle>();
+  if (action === "click") {
+    const labelsByFrame = new Map<string, PreparedApcNode[]>();
+    for (const node of collected.nodes) {
+      const frameId = node.missingControl && frameIdsByDocument.get(node.document);
+      if (!frameId || !membership.liveNodeIdsByFrame.has(frameId)) continue;
+      const labels = labelsByFrame.get(frameId);
+      if (labels) labels.push(node);
+      else labelsByFrame.set(frameId, [node]);
+    }
+    for (const [frameId, labels] of labelsByFrame) {
+      let found: ReadonlyMap<number, LabelToggle>;
+      try {
+        found = await readLabelToggles(frames.getSession(frameId), frameId, progress, () =>
+          frames.assertUnchanged(),
+        );
+      } catch (error) {
+        progress.throwIfStopped();
+        if (error instanceof ApcFrameChangedError) throw error;
+        // Hidden toggles are an extra; the page's other candidates do not depend on them.
+        continue;
+      }
+      for (const label of labels) {
+        const toggle = found.get(label.source.contentAttributes?.commonAncestorDomNodeId ?? -1);
+        if (toggle) toggles.set(label, toggle);
+      }
+    }
+  }
+  const prepared = describeAnnotatedPageContent(collected, progress, { action, toggles });
   const eligibleNodes = prepared.nodes.filter((node) => node.actions.includes(action));
   const { idsByNode, ...result } = buildCandidateResult(
     eligibleNodes,
