@@ -31,6 +31,30 @@ def role_query_step(role: AriaRole, **options: object) -> LocatorQueryStep:
     )
 
 
+def _split_frame_hops(selector: str) -> list[str]:
+    """Split on `>>` frame hops, skipping any inside quoted strings or after a backslash."""
+    parts: list[str] = []
+    quote = ""
+    start = 0
+    index = 0
+    while index < len(selector):
+        char = selector[index]
+        if char == "\\":
+            index += 1
+        elif quote:
+            if char == quote:
+                quote = ""
+        elif char in ('"', "'"):
+            quote = char
+        elif selector.startswith(">>", index):
+            parts.append(selector[start:index])
+            start = index + 2
+            index += 1
+        index += 1
+    parts.append(selector[start:])
+    return parts
+
+
 def _query(raw: str) -> LocatorQuerySelector:
     value = raw.strip()
     if value.lower().startswith("text="):
@@ -42,19 +66,19 @@ def _query(raw: str) -> LocatorQuerySelector:
         return {"kind": "xpath", "value": re.sub(r"^xpath=", "", value, flags=re.I)}
     value = re.sub(r"^css=", "", value, flags=re.I)
     if ">>" in value:
-        value = " ".join(part.strip() for part in value.split(">>") if part.strip())
+        value = " ".join(part.strip() for part in _split_frame_hops(value) if part.strip())
     return {"kind": "css", "value": value}
 
 
 def _frame_selectors(raw: str) -> list[str]:
     selector = raw.strip()
-    parts = [part.strip() for part in selector.split(">>") if part.strip()]
+    parts = [part.strip() for part in _split_frame_hops(selector) if part.strip()]
     if len(parts) > 1:
         return parts
     if (
         selector.startswith("xpath=")
         and not selector[6:].strip().startswith("/")
-        and ">>" not in selector
+        and len(_split_frame_hops(selector)) == 1
     ):
         return [selector]
     if not selector.startswith(("xpath=", "/")):

@@ -37,7 +37,7 @@ export function locatorSteps(selector: string): LocatorChain["steps"] {
   const plan =
     trimmed.startsWith("xpath=") &&
     !trimmed.slice(6).trim().startsWith("/") &&
-    !trimmed.includes(">>")
+    splitFrameHops(trimmed).length === 1
       ? { frameHopSelectors: [], finalSelector: trimmed }
       : planLegacySelector(selector);
   const [first, ...rest] = [...plan.frameHopSelectors, plan.finalSelector];
@@ -85,8 +85,7 @@ export function parseLegacySelector(raw: string): SelectorQuery {
 
   let selector = isCssPrefixed ? trimmed.replace(/^css=/i, "") : trimmed;
   if (selector.includes(">>")) {
-    selector = selector
-      .split(">>")
+    selector = splitFrameHops(selector)
       .map((piece) => piece.trim())
       .filter(Boolean)
       .join(" ");
@@ -97,8 +96,7 @@ export function parseLegacySelector(raw: string): SelectorQuery {
 
 export function planLegacySelector(raw: string): LegacySelectorPlan {
   const selector = raw.trim();
-  const parts = selector
-    .split(">>")
+  const parts = splitFrameHops(selector)
     .map((part) => part.trim())
     .filter(Boolean);
 
@@ -110,6 +108,29 @@ export function planLegacySelector(raw: string): LegacySelectorPlan {
     return planDeepXPathTarget(selector);
   }
   return { frameHopSelectors: [], finalSelector: selector };
+}
+
+// Splits on `>>` frame hops, skipping any that appear inside quoted strings or after a backslash.
+function splitFrameHops(selector: string): string[] {
+  const parts: string[] = [];
+  let quote: string | undefined;
+  let start = 0;
+  for (let i = 0; i < selector.length; i++) {
+    const char = selector[i];
+    if (char === "\\") {
+      i++;
+    } else if (quote) {
+      if (char === quote) quote = undefined;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === ">" && selector[i + 1] === ">") {
+      parts.push(selector.slice(start, i));
+      start = i + 2;
+      i++;
+    }
+  }
+  parts.push(selector.slice(start));
+  return parts;
 }
 
 export function planDeepXPathTarget(xpathOrSelector: string): LegacySelectorPlan {
