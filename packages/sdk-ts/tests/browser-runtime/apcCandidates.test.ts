@@ -46,6 +46,7 @@ import {
   candidatePage,
   controlsPage,
   childPage,
+  dropdownsPage,
   editablePage,
   fieldsetPage,
   modalPage,
@@ -72,6 +73,7 @@ describe("scoped APC candidates in Chrome", () => {
       "/fieldset": fieldsetPage,
       "/editable": editablePage,
       "/styled": styledControlsPage,
+      "/dropdowns": dropdownsPage,
       "/modal": modalPage,
       "/toggles": togglesPage,
       "/child": childPage,
@@ -462,6 +464,25 @@ describe("scoped APC candidates in Chrome", () => {
     expect(await ids(uploads)).toEqual(["off-file"]);
     expect(uploads.tree).toMatch(/\[\d+\] input_file: "Resume" \[name=""\]$/m);
     expect(uploads.tree).not.toContain("disabled");
+  });
+
+  it("prints a few options of a long dropdown & keeps a short one whole", async () => {
+    await page.goto(new URL("/dropdowns", fixture.url).href);
+    const result = await query([documentScope()], "selectOption");
+    expect(await ids(result)).toEqual(["board", "license"]);
+    const options = result.tree.split("\n").filter((line) => /^\s*(option|…)/u.test(line));
+    expect(options.map((line) => line.trim().replace("; enabled", ""))).toEqual([
+      'option: "Accountancy" [value="a"; selected]',
+      'option: "Acupuncture" [value="b"; unselected]',
+      'option: "Architects" [value="c"; unselected]',
+      'option: "License 1" [value="1"; unselected]',
+      'option: "License 2" [value="2"; unselected]',
+      'option: "License 3" [value="3"; unselected]',
+      'option: "License 4" [value="4"; unselected]',
+      'option: "License 5" [value="5"; unselected]',
+      'option: "License 200" [value="200"; selected]',
+      "… 294 more options",
+    ]);
   });
 
   it("makes the label of a checkbox or radio a pointer cannot reach the click target", async () => {
