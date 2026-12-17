@@ -182,23 +182,42 @@ describe("prompt target resolution", () => {
     expect(query.mock.calls[0]![1].scopes).toEqual([{ type: "document", frameId: "child" }]);
   });
 
-  it("keeps every prefix match in order & identifies iframe scopes once per child frame", async () => {
+  it("keeps every prefix match in order & reads an iframe's frame from its match", async () => {
     const targets: ElementChainTarget[] = [10, 50, 20].map((backendNodeId) => ({
       frameId: "main",
       session: main,
       backendNodeId,
     }));
-    resolve.mockResolvedValue({ mode: "all", targets });
+    resolve.mockResolvedValue({
+      mode: "all",
+      targets: targets.map((target) =>
+        target.backendNodeId === 50
+          ? { ...target, isFrame: true, contentFrameId: "child" }
+          : target,
+      ),
+    });
     const result = await resolver.resolve({ ...request, prefix }, progress);
     expect(resolve).toHaveBeenCalledExactlyOnceWith(prefix, { mode: "all" }, progress);
     expect(query.mock.calls[0]![1].scopes).toEqual(
-      targets.map((target) => ({
-        type: target.backendNodeId === 50 ? "frame" : "element",
-        target,
-      })),
+      targets.map((target) =>
+        target.backendNodeId === 50
+          ? { type: "frame", target, frameId: "child" }
+          : { type: "element", target },
+      ),
     );
-    expect(send).toHaveBeenCalledExactlyOnceWith("DOM.getFrameOwner", { frameId: "child" });
+    expect(send).not.toHaveBeenCalled();
     expect(result.status).toBe("selected");
+  });
+
+  it("treats a frame owner that is not an iframe & has no registered frame as an element", async () => {
+    const object = { frameId: "main", session: main, backendNodeId: 30 };
+    resolve.mockResolvedValue({
+      mode: "all",
+      targets: [{ ...object, contentFrameId: "never-registered" }],
+    });
+    expect((await resolver.resolve({ ...request, prefix }, progress)).status).toBe("selected");
+    expect(query.mock.calls[0]![1].scopes).toEqual([{ type: "element", target: object }]);
+    expect(resolve).toHaveBeenCalledOnce();
   });
 
   it("does not capture or choose when the prefix has no matches", async () => {
@@ -217,9 +236,12 @@ describe("prompt target resolution", () => {
       session: main,
       backendNodeId: 50,
       isFrame: true,
+      contentFrameId: "child",
     });
-    const withoutFrame = () =>
-      vi.spyOn(page, "getFullFrameTree").mockReturnValue({ frame: { id: "main" } } as never);
+    const unframed = (): ElementChainTarget => {
+      const { contentFrameId: _, ...target } = iframe();
+      return target;
+    };
 
     beforeEach(() => {
       progress.dispose();
@@ -233,12 +255,11 @@ describe("prompt target resolution", () => {
       });
 
       it("reports an iframe with no frame without looking again", async () => {
-        resolve.mockResolvedValue({ mode: "all", targets: [iframe()] });
-        const tree = withoutFrame();
+        resolve.mockResolvedValue({ mode: "all", targets: [unframed()] });
         await expect(resolver.resolve({ ...request, prefix }, progress)).rejects.toThrow(
           "the prompt's scoped iframe has no frame yet",
         );
-        expect(tree).toHaveBeenCalledOnce();
+        expect(resolve).toHaveBeenCalledOnce();
       });
 
       it("throws the error from a read that would otherwise be retried", async () => {
@@ -261,16 +282,23 @@ describe("prompt target resolution", () => {
     });
 
     it("looks again until the iframe has a frame", async () => {
-      resolve.mockResolvedValue({ mode: "all", targets: [iframe()] });
-      const tree = vi
-        .spyOn(page, "getFullFrameTree")
-        .mockReturnValueOnce({ frame: { id: "main" } } as never);
+      resolve
+        .mockResolvedValueOnce({ mode: "all", targets: [unframed()] })
+        .mockResolvedValueOnce({
+          mode: "all",
+          targets: [{ ...iframe(), contentFrameId: "unregistered" }],
+        })
+        .mockResolvedValue({ mode: "all", targets: [iframe()] });
       const result = await resolver.resolve({ ...request, prefix }, progress);
       expect(result.status).toBe("selected");
-      expect(tree).toHaveBeenCalledTimes(2);
+      expect(resolve).toHaveBeenCalledTimes(3);
       expect(query).toHaveBeenCalledOnce();
       expect(query.mock.calls[0]![1].scopes).toEqual([
-        { type: "frame", target: { frameId: "main", session: main, backendNodeId: 50 } },
+        {
+          type: "frame",
+          target: { frameId: "main", session: main, backendNodeId: 50 },
+          frameId: "child",
+        },
       ]);
       expect(choose).toHaveBeenCalledOnce();
     });
@@ -347,8 +375,7 @@ describe("prompt target resolution", () => {
     it("times out when the iframe never gets a frame, & says so", async () => {
       progress.dispose();
       progress = new Progress("prompt action", 120);
-      resolve.mockResolvedValue({ mode: "all", targets: [iframe()] });
-      withoutFrame();
+      resolve.mockResolvedValue({ mode: "all", targets: [unframed()] });
       await expect(resolver.resolve({ ...request, prefix }, progress)).rejects.toThrow(
         /timed out after 120ms.*: the prompt's scoped iframe has no frame yet$/,
       );
@@ -420,32 +447,6 @@ describe("prompt target resolution", () => {
       else expect(await result).toMatchObject({ status: outcome });
     },
   );
-
-  it("ignores frame owners left in the registry after their documents detach", async () => {
-    resolve.mockResolvedValue({
-      mode: "all",
-      targets: [{ frameId: "main", session: main, backendNodeId: 10 }],
-    });
-    send.mockRejectedValue(new Error("-32000 Frame with the given id was not found."));
-    expect(await resolver.resolve({ ...request, prefix }, progress)).toMatchObject({
-      status: "selected",
-    });
-    expect(query.mock.calls[0]![1].scopes).toEqual([
-      { type: "element", target: { frameId: "main", session: main, backendNodeId: 10 } },
-    ]);
-  });
-
-  it("does not hide other frame-owner failures", async () => {
-    resolve.mockResolvedValue({
-      mode: "all",
-      targets: [{ frameId: "main", session: main, backendNodeId: 10 }],
-    });
-    const error = new Error("CDP connection closed");
-    send.mockRejectedValue(error);
-    await expect(resolver.resolve({ ...request, prefix }, progress)).rejects.toBe(error);
-    expect(query).not.toHaveBeenCalled();
-    expect(choose).not.toHaveBeenCalled();
-  });
 
   it.each([
     ["click", "click"],

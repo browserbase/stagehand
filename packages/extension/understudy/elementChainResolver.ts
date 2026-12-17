@@ -15,6 +15,7 @@ export type ElementChainTarget = {
   frameId: string;
   backendNodeId: Protocol.DOM.BackendNodeId;
   isFrame?: true;
+  contentFrameId?: string;
 };
 
 export type ElementChainResult =

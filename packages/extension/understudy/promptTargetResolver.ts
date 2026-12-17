@@ -4,7 +4,6 @@ import type {
   DecisionRequestResult,
   LocatorChain,
 } from "@browserbasehq/stagehand-protocol/types";
-import type { Protocol } from "devtools-protocol";
 import { ApcFrameChangedError, ApcFrameSnapshot } from "./annotatedPageContent/documents.js";
 import {
   queryAnnotatedPageContentCandidates,
@@ -369,55 +368,21 @@ export class PromptTargetResolver {
     );
     if (matches.mode !== "all") throw new Error("Expected all prompt scope targets");
 
-    const ownersByParent = new Map<string, Set<number>>();
-    const scopeIds = new Set(
-      matches.targets.map((target) => `${target.frameId}:${target.backendNodeId}`),
-    );
-    for (const target of matches.targets) {
+    const scopes: ApcScope[] = [];
+    for (const { isFrame, contentFrameId, ...target } of matches.targets) {
       if (frames.getSession(target.frameId) !== target.session)
         throw new Error("Prompt scope target is no longer available");
-      ownersByParent.set(target.frameId, new Set());
-    }
-    // Read each frame owner once, rather than describing every prefix match.
-    const visit = async (tree: Protocol.Page.FrameTree): Promise<void> => {
-      const owners = ownersByParent.get(tree.frame.id);
-      for (const child of tree.childFrames ?? []) {
-        if (owners) {
-          let owner: Protocol.DOM.GetFrameOwnerResponse;
-          try {
-            owner = await progress.run("finding prompt frame scopes", () =>
-              frames
-                .getSession(tree.frame.id)
-                .send<Protocol.DOM.GetFrameOwnerResponse>("DOM.getFrameOwner", {
-                  frameId: child.frame.id,
-                }),
-            );
-          } catch (error) {
-            progress.throwIfStopped();
-            if (
-              !(error instanceof Error) ||
-              !/Frame with the given id (?:was|is) not found/.test(error.message)
-            )
-              throw error;
-            continue;
-          }
-          if (scopeIds.has(`${tree.frame.id}:${owner.backendNodeId}`)) {
-            scopedFrameIds.push(child.frame.id);
-            frames.getSession(child.frame.id);
-          }
-          owners.add(owner.backendNodeId);
-        }
-        await visit(child);
+      // Chrome names a frame for any frame owner, such as an <object>, whether or not it loads one.
+      if (!isFrame && (!contentFrameId || !frames.hasFrame(contentFrameId))) {
+        scopes.push({ type: "element", target });
+        continue;
       }
-    };
-    if (matches.targets.length) await visit(this.page.getFullFrameTree());
-    frames.assertUnchanged();
-    const scopes: ApcScope[] = [];
-    for (const { isFrame, ...target } of matches.targets) {
-      const hasFrame = ownersByParent.get(target.frameId)!.has(target.backendNodeId);
-      if (isFrame && !hasFrame) return undefined;
-      scopes.push({ type: hasFrame ? "frame" : "element", target });
+      if (!contentFrameId || !frames.hasFrame(contentFrameId)) return undefined;
+      scopedFrameIds.push(contentFrameId);
+      frames.getSession(contentFrameId);
+      scopes.push({ type: "frame", target, frameId: contentFrameId });
     }
+    frames.assertUnchanged();
     return scopes;
   }
 }

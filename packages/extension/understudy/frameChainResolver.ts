@@ -401,6 +401,7 @@ class FrameChainOperation {
                 session: world.session,
                 frameId: world.frameId,
                 backendNodeId: node.backendNodeId,
+                ...(node.frameId ? { contentFrameId: node.frameId } : {}),
               };
             } catch (error) {
               stopped = true;

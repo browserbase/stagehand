@@ -67,8 +67,13 @@ export async function queryAnnotatedPageContentCandidates(
   frames.assertUnchanged();
 
   const prepared = prepareAnnotatedPageContent(content, progress);
-  const frameIdsByDocument = await mapApcDocumentsToFrames(prepared.documents, frames, progress);
-  const scopes = await resolveApcScopes(options.scopes, frames);
+  const scopes = resolveApcScopes(options.scopes, frames);
+  const frameIdsByDocument = await mapApcDocumentsToFrames(
+    prepared.documents,
+    frames,
+    scopes.map(({ frameId }) => frameId),
+    progress,
+  );
   const membership = await readApcScopeMembership(scopes, frames, progress);
 
   const action = operationActions[options.operation];
