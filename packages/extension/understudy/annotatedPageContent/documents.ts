@@ -121,8 +121,7 @@ export async function mapApcDocumentsToFrames(
     const iframeNodeId = document.owner.source.contentAttributes?.commonAncestorDomNodeId;
     if (!parentFrameId || iframeNodeId === undefined) continue;
     const childFrameId = framesByOwner.get(`${parentFrameId}:${iframeNodeId}`);
-    if (childFrameId && frames.hasFrame(childFrameId))
-      frameIdsByDocument.set(document, childFrameId);
+    if (childFrameId) frameIdsByDocument.set(document, childFrameId);
   }
   return frameIdsByDocument;
 }

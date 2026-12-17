@@ -974,40 +974,40 @@ describe("scoped APC candidates", () => {
     });
   });
 
-  it("leaves out a frame that appeared after the snapshot, along with its nested frames", async () => {
-    const tree = page.getFullFrameTree();
-    vi.spyOn(page, "getFullFrameTree").mockReturnValue({
-      ...tree,
-      childFrames: [
-        ...tree.childFrames!,
-        { frame: { id: "late" }, childFrames: [{ frame: { id: "late-nested" } }] },
-      ],
-    } as ReturnType<Page["getFullFrameTree"]>);
-    const original = send.getMockImplementation() as (
-      method: string,
-      params: Record<string, any>,
-    ) => Promise<unknown>;
-    send.mockImplementation(async (method: string, params: Record<string, any>) =>
-      method === "DOM.getFrameOwner" && params.frameId === "late"
-        ? { backendNodeId: 70 }
-        : original(method, params),
-    );
+  it("reports a changed frame when a frame on the path to the scope has left the registry", async () => {
     content.rootNode!.childrenNodes!.push({
-      contentAttributes: { commonAncestorDomNodeId: 70, iframeData: {} },
+      contentAttributes: { commonAncestorDomNodeId: 50, iframeData: {} },
       childrenNodes: [
         control(1),
         {
-          contentAttributes: { commonAncestorDomNodeId: 71, iframeData: {} },
+          contentAttributes: { commonAncestorDomNodeId: 60, iframeData: {} },
           childrenNodes: [control(1)],
         },
       ],
     });
-    const result = await query([documentScope()]);
-    expect([...result.targetsById.values()].map((target) => target.frameId)).toEqual([
-      "main",
-      "main",
-      "main",
-    ]);
+    vi.spyOn(page.registry, "getParent").mockImplementation((id) =>
+      id === "nested" ? "child" : null,
+    );
+    await expect(query([documentScope("nested")])).rejects.toThrow("APC frame changed");
+  });
+
+  it("reports a changed frame when a scoped iframe is replaced while the page is read", async () => {
+    content.rootNode!.childrenNodes!.push({
+      contentAttributes: { commonAncestorDomNodeId: 50, iframeData: {} },
+      childrenNodes: [control(1)],
+    });
+    const scope: ApcScope = {
+      type: "frame",
+      target: { session: main, frameId: "main", backendNodeId: 50 },
+      frameId: "child",
+    };
+    expect((await query([scope])).candidates).toHaveLength(1);
+
+    capture.mockImplementation(async () => {
+      vi.spyOn(page.registry, "getParent").mockReturnValue(null);
+      return content;
+    });
+    await expect(query([scope])).rejects.toThrow("APC frame changed");
   });
 
   it("supports child documents sharing the main CDP session", async () => {

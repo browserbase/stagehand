@@ -372,7 +372,8 @@ export class PromptTargetResolver {
     for (const { isFrame, contentFrameId, ...target } of matches.targets) {
       if (frames.getSession(target.frameId) !== target.session)
         throw new Error("Prompt scope target is no longer available");
-      if (!isFrame && !contentFrameId) {
+      // Chrome names a frame for any frame owner, such as an <object>, whether or not it loads one.
+      if (!isFrame && (!contentFrameId || !frames.hasFrame(contentFrameId))) {
         scopes.push({ type: "element", target });
         continue;
       }

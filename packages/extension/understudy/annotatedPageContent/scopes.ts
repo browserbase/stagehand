@@ -1,6 +1,6 @@
 import type { ElementChainTarget } from "../elementChainResolver.js";
 import type { Progress } from "../progress.js";
-import type { ApcFrameSnapshot } from "./documents.js";
+import { ApcFrameChangedError, type ApcFrameSnapshot } from "./documents.js";
 import { readFrameScopeMembership } from "./scopeMembership.js";
 
 export type ApcScope =
@@ -39,7 +39,11 @@ export function resolveApcScopes(
       resolved.push({ frameId, rootNodeId: backendNodeId });
       continue;
     }
-    if (typeof scope.frameId !== "string" || frames.parentOf(scope.frameId) !== frameId)
+    const parentFrameId =
+      typeof scope.frameId === "string" ? frames.parentOf(scope.frameId) : undefined;
+    // The page can replace the iframe after the scope was resolved.
+    if (parentFrameId === null) throw new ApcFrameChangedError(scope.frameId);
+    if (parentFrameId !== frameId)
       throw new Error("APC frame scope has no attached child document");
     frames.getSession(scope.frameId);
     resolved.push({ frameId: scope.frameId });

@@ -209,6 +209,17 @@ describe("prompt target resolution", () => {
     expect(result.status).toBe("selected");
   });
 
+  it("treats a frame owner that is not an iframe & has no registered frame as an element", async () => {
+    const object = { frameId: "main", session: main, backendNodeId: 30 };
+    resolve.mockResolvedValue({
+      mode: "all",
+      targets: [{ ...object, contentFrameId: "never-registered" }],
+    });
+    expect((await resolver.resolve({ ...request, prefix }, progress)).status).toBe("selected");
+    expect(query.mock.calls[0]![1].scopes).toEqual([{ type: "element", target: object }]);
+    expect(resolve).toHaveBeenCalledOnce();
+  });
+
   it("does not capture or choose when the prefix has no matches", async () => {
     expect(await resolver.resolve({ ...request, prefix }, progress)).toEqual({
       status: "no_match",
