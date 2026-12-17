@@ -25,7 +25,8 @@ const BRIDGE_METHOD_POLICY = {
   contextAddInitScript: "allow",
   contextSetExtraHTTPHeaders: "allow",
   contextGetDomainPolicy: "allow",
-  contextSetDomainPolicy: "allow",
+  // The domain policy is the SDK user's limit on where a batch may go, so a batch cannot change it.
+  contextSetDomainPolicy: "deny",
   contextCookies: "allow",
   contextAddCookies: "allow",
   contextClearCookies: "allow",
