@@ -66,6 +66,10 @@ type ChangedHeaderLayer = {
 // runtime, then by "context" or "page:<id>".
 const changedHeaderLayers = new WeakMap<object, Map<string, ChangedHeaderLayer>>();
 
+// How long a batch waits for its header changes to be undone before it returns. Cleanup that takes
+// longer, such as waiting for a hung header call, keeps going after the batch has returned.
+const HEADER_RESTORE_WAIT_MS = 1_000;
+
 /**
  * Extra HTTP headers outlive the call that sets them and reach every tab, so a batch's header
  * changes are undone when it ends. Each layer (the context's, or one page's own) is put back to
@@ -73,8 +77,8 @@ const changedHeaderLayers = new WeakMap<object, Map<string, ChangedHeaderLayer>>
  */
 function createHeaderRestorer(router: RPCRouter) {
   const { runtime } = router;
-  const held = new Set<string>();
-  const inFlight = new Set<Promise<unknown>>();
+  // Each layer this batch changed, with the header calls on it that are still running.
+  const held = new Map<string, Set<Promise<unknown>>>();
 
   // Looked up on first use, so batches that never touch headers need no runtime.
   function sharedLayers(): Map<string, ChangedHeaderLayer> {
@@ -83,13 +87,43 @@ function createHeaderRestorer(router: RPCRouter) {
     return layers;
   }
 
-  function hold(key: string, pageId: string | undefined, read: () => Record<string, string>) {
-    if (held.has(key)) return;
+  function hold(
+    key: string,
+    pageId: string | undefined,
+    read: () => Record<string, string>,
+  ): Set<Promise<unknown>> {
+    const calls = held.get(key);
+    if (calls) return calls;
     const shared = sharedLayers();
     const layer = shared.get(key);
     if (layer) layer.holders += 1;
     else shared.set(key, { pageId, original: read(), holders: 1 });
-    held.add(key);
+    const added = new Set<Promise<unknown>>();
+    held.set(key, added);
+    return added;
+  }
+
+  /** Leaves one layer once its calls have settled, restoring it if no other batch holds it. */
+  async function release(key: string, calls: Set<Promise<unknown>>): Promise<void> {
+    // A header call still running would otherwise land after its layer was put back.
+    await Promise.allSettled(calls);
+    const shared = sharedLayers();
+    const layer = shared.get(key);
+    // No await from here until the restore has started: a batch that changes this layer in
+    // between must find either this batch still holding it, or its original already back.
+    if (!layer || --layer.holders > 0) return;
+    shared.delete(key);
+    const { pageId, original: headers } = layer;
+    if (pageId === undefined) {
+      await runtime.contextSetExtraHTTPHeaders({ headers });
+      return;
+    }
+    try {
+      runtime.resolvePage(pageId);
+    } catch {
+      return; // The page closed; its headers went with it.
+    }
+    await runtime.pageSetExtraHTTPHeaders({ pageId, headers });
   }
 
   return {
@@ -98,55 +132,52 @@ function createHeaderRestorer(router: RPCRouter) {
       request: { method: string; params?: unknown },
       call: () => Promise<Result>,
     ): Promise<Result> {
+      let calls: Set<Promise<unknown>>;
       if (request.method === StagehandMethods.contextSetExtraHTTPHeaders.name) {
-        hold("context", undefined, () => runtime.contextExtraHTTPHeaders());
+        calls = hold("context", undefined, () => runtime.contextExtraHTTPHeaders());
       } else if (request.method === StagehandMethods.pageSetExtraHTTPHeaders.name) {
         const method = StagehandMethods.pageSetExtraHTTPHeaders;
         // Bridge requests carry wire-cased params; this parse throws for a malformed call.
         const { pageId } = wireSchema(method.params, method.paramsWire).parse(request.params);
-        hold(`page:${pageId}`, pageId, () => runtime.pageExtraHTTPHeaders(pageId));
+        calls = hold(`page:${pageId}`, pageId, () => runtime.pageExtraHTTPHeaders(pageId));
       } else {
         return call();
       }
       const pending = call();
-      inFlight.add(pending);
-      pending.then(
-        () => inFlight.delete(pending),
-        () => inFlight.delete(pending),
-      );
+      calls.add(pending);
+      const settled = () => calls.delete(pending);
+      pending.then(settled, settled);
       return pending;
     },
 
-    /** Leaves every layer the batch changed, restoring those no other running batch holds. */
+    /**
+     * Leaves every layer the batch changed. Each layer waits only for its own running calls, so
+     * one hung call does not hold back the others. Rejects with the first restore that failed.
+     */
     async restore(): Promise<void> {
-      // A header call still running would otherwise land after its layer was put back.
-      await Promise.allSettled(inFlight);
-      if (held.size === 0) return;
-      const shared = sharedLayers();
-      const restores: Array<Promise<unknown>> = [];
-      // No await from here until every restore has started: a batch that changes a layer in
-      // between must find either this batch still holding it, or its original already back.
-      for (const key of held) {
-        const layer = shared.get(key);
-        if (!layer || --layer.holders > 0) continue;
-        shared.delete(key);
-        const { pageId, original: headers } = layer;
-        if (pageId === undefined) {
-          restores.push(runtime.contextSetExtraHTTPHeaders({ headers }));
-          continue;
-        }
-        try {
-          runtime.resolvePage(pageId);
-        } catch {
-          continue; // The page closed; its headers went with it.
-        }
-        restores.push(runtime.pageSetExtraHTTPHeaders({ pageId, headers }));
-      }
+      const releases = [...held].map(([key, calls]) => release(key, calls));
       held.clear();
-      const failed = (await Promise.allSettled(restores)).find((r) => r.status === "rejected");
+      const failed = (await Promise.allSettled(releases)).find((r) => r.status === "rejected");
       if (failed) throw failed.reason;
     },
   };
+}
+
+/**
+ * Waits up to `ms` for `cleanup`, rethrowing its error if it fails in that time. A cleanup still
+ * running after that keeps going on its own, and a later failure of it is dropped.
+ */
+async function settleWithin(cleanup: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const waited = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  cleanup.catch(() => undefined);
+  try {
+    await Promise.race([cleanup, waited]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function createCallbackBatchController(
@@ -214,7 +245,8 @@ export function createCallbackBatchController(
     } finally {
       clearTimeout(timeoutId);
       if (!signal.aborted) controller.abort(new Error("Stagehand callback batch has completed"));
-      await headers.restore();
+      // Bounded, so a hung header call cannot hide the batch's own result or timeout error.
+      await settleWithin(headers.restore(), HEADER_RESTORE_WAIT_MS);
     }
   }
 

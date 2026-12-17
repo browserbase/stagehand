@@ -951,6 +951,69 @@ describe("callback batch extra HTTP headers", () => {
     expect(fake.contextHeaders()).toEqual({ "x-host": "kept" });
   });
 
+  // Makes header calls on `hungMethod` wait for the returned `finish`, then apply as usual.
+  function hangCalls(fake: ReturnType<typeof headerRouter>, hungMethod: string) {
+    const handle = fake.router.handle.bind(fake.router);
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => (finish = resolve));
+    fake.router.handle = vi.fn(async (request: StagehandRpcRequest) => {
+      if (request.method === hungMethod) await finished;
+      return handle(request);
+    }) as RPCRouter["handle"];
+    return finish;
+  }
+
+  it("does not let a hung header call hold back the timeout, and restores once it lands", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = headerRouter();
+      const finishCall = hangCalls(fake, "context.set_extra_http_headers");
+      let outcome: unknown;
+      run(
+        fake.router,
+        async ({ bridge }) => {
+          void bridge.request(setContextHeaders({ "x-batch": "late" })).catch(() => {});
+          return await new Promise<never>(() => {});
+        },
+        20,
+      ).catch((error: unknown) => (outcome = error));
+      // The batch's timeout, then the bounded wait for its header cleanup.
+      await vi.advanceTimersByTimeAsync(20 + 1_000);
+      expect(outcome).toEqual(new Error("Stagehand callback batch timed out after 20ms"));
+      // The call lands after the batch returned; the cleanup still puts the original back.
+      finishCall();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fake.contextHeaders()).toEqual({ "x-host": "kept" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("restores the context's headers without waiting for a hung page call", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = headerRouter();
+      const finishCall = hangCalls(fake, "page.set_extra_http_headers");
+      let done = false;
+      void run(fake.router, async ({ bridge }) => {
+        await bridge.request(setContextHeaders({ "x-batch": "1" }));
+        void bridge.request(setPageHeaders("page-1", { "x-batch-page": "1" })).catch(() => {});
+        return {};
+      }).then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fake.contextHeaders()).toEqual({ "x-host": "kept" });
+      // The page's restore is still waiting on its call, up to the bound.
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(done).toBe(true);
+      finishCall();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fake.pages.get("page-1")).toEqual({ "x-page": "kept" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     ["the first batch ends first", ["a", "b"]],
     ["the second batch ends first", ["b", "a"]],
