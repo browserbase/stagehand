@@ -93,10 +93,9 @@ export class FrameRegistry {
     if (info) info.loading = loading;
   }
 
-  /** Whether the frame or a frame inside it has started a load that has not finished. */
+  /** Whether the frame has started a navigation whose document is not parsed yet. */
   isLoading(frameId: FrameId): boolean {
-    const info = this.frames.get(frameId);
-    return !!info && (!!info.loading || [...info.children].some((child) => this.isLoading(child)));
+    return this.frames.get(frameId)?.loading === true;
   }
 
   onFrameDetached(frameId: FrameId, reason: string = "remove"): void {

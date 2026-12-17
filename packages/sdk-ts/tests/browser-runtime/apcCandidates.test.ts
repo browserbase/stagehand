@@ -78,6 +78,11 @@ describe("scoped APC candidates in Chrome", () => {
         return childPage;
       },
       "/text": "<!doctype html><p>Nothing to press</p>",
+      "/text-with-slow-image": '<!doctype html><p>Nothing to press</p><img src="/slow-image">',
+      "/slow-image": async () => {
+        await new Promise((resolve) => setTimeout(resolve, 4_000));
+        return { status: 404, body: "" };
+      },
       "/shadows": shadowPage,
       "/nested": () =>
         `${childPage}<iframe id="inner-frame" src="${url("/child", "grandchild.test")}"></iframe>`,
@@ -742,6 +747,18 @@ describe("scoped APC candidates in Chrome", () => {
         await page.goto(new URL("/frames", fixture.url).href, { waitUntil: "load" });
         expect((await target("#same-a")).isFrame).toBe(true);
         expect((await target("#main-button")).isFrame).toBeUndefined();
+      });
+
+      it("reports no match once the iframe's document is parsed, while an image still loads", async () => {
+        const { sdkPage, choose } = publicPage();
+        await insert(childUrl("/text-with-slow-image"));
+        await sdkPage.locator("#fresh").locator("p").textContent({ timeout: 10_000 });
+        const started = performance.now();
+        await expect(
+          sdkPage.locator("#fresh").getByPrompt("child action").click({ timeout: 10_000 }),
+        ).rejects.toThrow("the scope has no elements that support this action");
+        expect(performance.now() - started).toBeLessThan(2_500);
+        expect(choose).not.toHaveBeenCalled();
       });
 
       it("times out when the iframe takes longer than the action allows", async () => {

@@ -12,6 +12,7 @@ import {
   type ApcLocatorOperation,
 } from "./annotatedPageContent/query.js";
 import type { ApcScope } from "./annotatedPageContent/scopes.js";
+import { TimeoutError } from "../errors.js";
 import type { ElementChainTarget } from "./elementChainResolver.js";
 import { LocatorWorldNotReadyError } from "./executionContextRegistry.js";
 import type { Frame } from "./frame.js";
@@ -68,6 +69,13 @@ type PromptAnswer =
   | { status: "no_match"; matchProbability: number; decision: DecisionRequestResult }
   | { status: "refused"; decision: DecisionRequestResult };
 
+/** A scoped frame was not ready, so the page should be read again while there is time. */
+type NotReady = {
+  notReady: Error;
+  /** What to report in place of the error when the action cannot wait. */
+  fallback?: Extract<PromptTargetResult, { status: "no_match" }>;
+};
+
 type PreparedPrompt = {
   frames: ApcFrameSnapshot;
   candidates: readonly { id: string }[];
@@ -87,10 +95,31 @@ export class PromptTargetResolver {
   async resolve(request: PromptTargetRequest, progress: Progress): Promise<PromptTargetResult> {
     progress.throwIfStopped();
     return progress.run("resolving prompt target", async () => {
+      // Without a deadline nothing would end the wait for a frame that never becomes ready.
+      const canWait = Number.isFinite(progress.remainingMs());
       let prepared = await this.prepare(request, progress);
-      while (!prepared) {
-        await progress.delay(FRAME_RETRY_DELAY_MS);
-        prepared = await this.prepare(request, progress);
+      let lastError: Error | undefined;
+      // The timeout is reported the moment it fires, so say then what the wait was for.
+      const explainTimeout = () => {
+        const reason: unknown = progress.signal.reason;
+        if (reason instanceof TimeoutError && lastError && reason.cause === undefined) {
+          reason.cause = lastError;
+          reason.message += `: ${lastError.message}`;
+        }
+      };
+      progress.signal.addEventListener("abort", explainTimeout, { once: true });
+      try {
+        while ("notReady" in prepared) {
+          if (!canWait) {
+            if (prepared.fallback) return prepared.fallback;
+            throw prepared.notReady;
+          }
+          lastError = prepared.notReady;
+          await progress.delay(FRAME_RETRY_DELAY_MS);
+          prepared = await this.prepare(request, progress);
+        }
+      } finally {
+        progress.signal.removeEventListener("abort", explainTimeout);
       }
       if ("status" in prepared) return prepared;
       const { frames, candidates, targets: originalTargets, requests, split } = prepared;
@@ -242,12 +271,11 @@ export class PromptTargetResolver {
     };
   }
 
-  /** Returns nothing when a scoped frame is not ready yet & the page should be read again. */
   private async prepare(
     request: PromptTargetRequest,
     progress: Progress,
   ): Promise<
-    PreparedPrompt | Extract<PromptTargetResult, { status: "no_match" | "too_large" }> | undefined
+    PreparedPrompt | Extract<PromptTargetResult, { status: "no_match" | "too_large" }> | NotReady
   > {
     const scopedFrameIds: string[] = [];
     // A load that ends partway through still leaves this attempt with the earlier document.
@@ -259,7 +287,7 @@ export class PromptTargetResolver {
       if (frames.getSession(this.root.frameId) !== this.root.session)
         throw new Error("Prompt scope frame is no longer available");
       const scopes = await this.resolveScopes(request.prefix, frames, progress, scopedFrameIds);
-      if (!scopes) return undefined;
+      if (!scopes) return { notReady: new Error("the prompt's scoped iframe has no frame yet") };
       loading();
       frames.assertUnchanged();
       if (!scopes.length) return { status: "no_match", reason: "no_scope" };
@@ -277,8 +305,17 @@ export class PromptTargetResolver {
         progress,
       );
       frames.assertUnchanged();
-      if (!candidates.length)
-        return loading() ? undefined : { status: "no_match", reason: "no_candidates" };
+      if (!candidates.length) {
+        const result = { status: "no_match", reason: "no_candidates" } as const;
+        return loading()
+          ? {
+              notReady: new Error(
+                "the prompt's scoped iframe was still loading & had no elements for this action",
+              ),
+              fallback: result,
+            }
+          : result;
+      }
       if (split && split.groups.length > MAX_REQUESTS)
         return {
           status: "too_large",
@@ -313,7 +350,7 @@ export class PromptTargetResolver {
         error instanceof LocatorWorldNotReadyError ||
         loading()
       )
-        return undefined;
+        return { notReady: error instanceof Error ? error : new Error(String(error)) };
       throw error;
     }
   }
