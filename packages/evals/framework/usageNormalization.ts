@@ -55,6 +55,7 @@ export interface NormalizeUsageInput {
  * | cursor      | SDK input excludes cache; historical CLI records explicitly report no usage            |
  * | cursor_sdk  | SDK `totalTokens` sums input, output, cacheRead and cacheWrite; input excludes cache    |
  * | claude_cua  | raw Messages API `usage.input_tokens` + separate `cache_read/creation_input_tokens`      |
+ * | gemini_cua  | `usageMetadata.promptTokenCount` total; `thoughtsTokenCount` separate from candidates   |
  */
 const HARNESS_CONVENTIONS: Readonly<Record<string, UsageConvention>> = {
   claude_code: "anthropic_cache_separate",
@@ -101,7 +102,7 @@ export function normalizeUsage({ harness, raw }: NormalizeUsageInput): Normalize
         input_uncached: Math.max(0, input - cached - cacheWrite),
         output,
         reasoning,
-        reasoning_in_output: harness !== "fx",
+        reasoning_in_output: harness !== "fx" && harness !== "gemini_cua",
         convention,
       };
     case "anthropic_cache_separate":
