@@ -77,6 +77,12 @@ describe("scoped APC candidates in Chrome", () => {
         await new Promise((resolve) => setTimeout(resolve, 1_000));
         return childPage;
       },
+      "/half-parsed-child": `<!doctype html><p>Loading</p><script src="/slow-script"></script>
+        <div id="pay">${childPage}</div>`,
+      "/slow-script": async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        return { body: "", headers: { "content-type": "text/javascript" } };
+      },
       "/text": "<!doctype html><p>Nothing to press</p>",
       "/text-with-slow-image": '<!doctype html><p>Nothing to press</p><img src="/slow-image">',
       "/slow-image": async () => {
@@ -818,6 +824,50 @@ describe("scoped APC candidates in Chrome", () => {
           sdkPage.locator("#fresh").getByPrompt("child action").click({ timeout: 10_000 }),
         ).rejects.toThrow("the scope has no elements that support this action");
         expect(performance.now() - started).toBeLessThan(2_500);
+        expect(choose).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        { name: "a same-origin iframe" },
+        { name: "an out-of-process iframe", hostname: "child.test" },
+      ])("waits for a prefix inside $name that is still being parsed", async ({ hostname }) => {
+        const { sdkPage, choose } = publicPage();
+        await insert(childUrl("/half-parsed-child", hostname));
+        await sdkPage.locator("#fresh").locator("p").textContent({ timeout: 10_000 });
+        await sdkPage
+          .locator("#fresh")
+          .locator("#pay")
+          .getByPrompt("child action")
+          .click({ timeout: 10_000 });
+        const button = await target({
+          steps: [
+            { type: "query", selector: { kind: "css", value: "#fresh" } },
+            { type: "query", selector: { kind: "css", value: "#child-button" } },
+          ],
+        });
+        expect(
+          await callTarget(
+            button,
+            "function() { return this.ownerDocument.body.dataset.clicked; }",
+          ),
+        ).toBe("yes");
+        expect(choose).toHaveBeenCalledOnce();
+      });
+
+      it("fails at once on a prefix that matches nothing in a loaded page or iframe", async () => {
+        const { sdkPage, choose } = publicPage();
+        await insert(childUrl("/text"));
+        await sdkPage.locator("#fresh").locator("p").textContent({ timeout: 10_000 });
+        for (const prefix of [
+          sdkPage.locator("#chekout"),
+          sdkPage.locator("#fresh").locator("#chekout"),
+        ]) {
+          const started = performance.now();
+          await expect(prefix.getByPrompt("pay").click({ timeout: 10_000 })).rejects.toThrow(
+            "the scope before the prompt matched no elements",
+          );
+          expect(performance.now() - started).toBeLessThan(2_000);
+        }
         expect(choose).not.toHaveBeenCalled();
       });
 
