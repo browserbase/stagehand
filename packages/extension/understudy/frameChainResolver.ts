@@ -144,7 +144,9 @@ class FrameChainOperation {
       });
     }
     this.assertWorlds();
-    return { mode: resolution.mode, targets };
+    return resolution.mode === "all"
+      ? { mode: "all", targets, enteredFrameIds: [...this.worlds.keys()] }
+      : { mode: resolution.mode, targets };
   }
 
   private async childWorld(match: Match, backendNodeId: number): Promise<ChainWorld> {

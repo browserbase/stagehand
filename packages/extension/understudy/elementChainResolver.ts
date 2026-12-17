@@ -20,7 +20,12 @@ export type ElementChainTarget = {
 
 export type ElementChainResult =
   | { mode: "count"; count: number }
-  | { mode: "selected" | "all"; targets: ElementChainTarget[] };
+  | {
+      mode: "selected" | "all";
+      targets: ElementChainTarget[];
+      /** Every frame the chain looked in, including ones where it matched nothing. */
+      enteredFrameIds?: string[];
+    };
 
 export class FrameElementChainResolver {
   constructor(

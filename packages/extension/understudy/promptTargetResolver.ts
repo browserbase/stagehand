@@ -71,6 +71,8 @@ type PromptAnswer =
 /** A scoped frame was not ready, so the page should be read again while there is time. */
 type NotReady = {
   notReady: Error;
+  /** The scoped frames, so the next read knows whether one was loading when it began. */
+  frameIds: readonly string[];
   /** What to report in place of the error when the action cannot wait. */
   fallback?: Extract<PromptTargetResult, { status: "no_match" }>;
 };
@@ -96,7 +98,7 @@ export class PromptTargetResolver {
     return progress.run("resolving prompt target", async () => {
       // Without a deadline nothing would end the wait for a frame that never becomes ready.
       const canWait = Number.isFinite(progress.remainingMs());
-      let prepared = await this.prepare(request, progress);
+      let prepared = await this.prepare(request, progress, []);
       let lastError: Error | undefined;
       // The timeout is reported the moment it fires, so say then what the wait was for.
       const explainTimeout = () => {
@@ -115,7 +117,7 @@ export class PromptTargetResolver {
           }
           lastError = prepared.notReady;
           await progress.delay(FRAME_RETRY_DELAY_MS);
-          prepared = await this.prepare(request, progress);
+          prepared = await this.prepare(request, progress, prepared.frameIds);
         }
       } finally {
         progress.signal.removeEventListener("abort", explainTimeout);
@@ -273,26 +275,40 @@ export class PromptTargetResolver {
   private async prepare(
     request: PromptTargetRequest,
     progress: Progress,
+    previousFrameIds: readonly string[],
   ): Promise<
     PreparedPrompt | Extract<PromptTargetResult, { status: "no_match" | "too_large" }> | NotReady
   > {
     const scopedFrameIds: string[] = [];
+    const isLoading = (frameId: string) => this.page.registry.isLoading(frameId);
     // A load that ends partway through still leaves this attempt with the earlier document.
-    let wasLoading = false;
-    const loading = () =>
-      (wasLoading ||= scopedFrameIds.some((frameId) => this.page.registry.isLoading(frameId)));
+    let wasLoading = previousFrameIds.some(isLoading);
+    const loading = () => (wasLoading ||= scopedFrameIds.some(isLoading));
+    const notReady = (error: Error, fallback?: NotReady["fallback"]): NotReady => ({
+      notReady: error,
+      // A read that failed before it reached the frames keeps watching the ones it knew of.
+      frameIds: scopedFrameIds.length ? scopedFrameIds : previousFrameIds,
+      ...(fallback ? { fallback } : {}),
+    });
     try {
       const frames = new ApcFrameSnapshot(this.page, progress);
       if (frames.getSession(this.root.frameId) !== this.root.session)
         throw new Error("Prompt scope frame is no longer available");
       const scopes = await this.resolveScopes(request.prefix, frames, progress, scopedFrameIds);
-      if (!scopes) return { notReady: new Error("the prompt's scoped iframe has no frame yet") };
+      if (!scopes) return notReady(new Error("the prompt's scoped iframe has no frame yet"));
       loading();
       frames.assertUnchanged();
-      if (!scopes.length)
-        return Number.isFinite(progress.remainingMs())
-          ? undefined
-          : { status: "no_match", reason: "no_scope" };
+      if (!scopes.length) {
+        const result = { status: "no_match", reason: "no_scope" } as const;
+        return loading()
+          ? notReady(
+              new Error(
+                "the scope before the prompt matched no elements in an iframe that was still loading",
+              ),
+              result,
+            )
+          : result;
+      }
 
       const { tree, candidates, targetsById, split } = await queryAnnotatedPageContentCandidates(
         this.page,
@@ -310,12 +326,12 @@ export class PromptTargetResolver {
       if (!candidates.length) {
         const result = { status: "no_match", reason: "no_candidates" } as const;
         return loading()
-          ? {
-              notReady: new Error(
+          ? notReady(
+              new Error(
                 "the prompt's scoped iframe was still loading & had no elements for this action",
               ),
-              fallback: result,
-            }
+              result,
+            )
           : result;
       }
       if (split && split.groups.length > MAX_REQUESTS)
@@ -352,7 +368,7 @@ export class PromptTargetResolver {
         error instanceof LocatorWorldNotReadyError ||
         loading()
       )
-        return { notReady: error instanceof Error ? error : new Error(String(error)) };
+        return notReady(error instanceof Error ? error : new Error(String(error)));
       throw error;
     }
   }
@@ -370,6 +386,9 @@ export class PromptTargetResolver {
       progress,
     );
     if (matches.mode !== "all") throw new Error("Expected all prompt scope targets");
+    // A prefix that goes into an iframe sees only what that iframe has loaded so far.
+    for (const frameId of matches.enteredFrameIds ?? [])
+      if (frameId !== this.root.frameId) scopedFrameIds.push(frameId);
 
     const scopes: ApcScope[] = [];
     for (const { isFrame, contentFrameId, ...target } of matches.targets) {

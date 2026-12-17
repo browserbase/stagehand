@@ -231,31 +231,79 @@ describe("prompt target resolution", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("resolves the prefix again until it matches", async () => {
-    progress.dispose();
-    progress = new Progress("prompt action", 5_000);
-    resolve
-      .mockResolvedValueOnce({ mode: "all", targets: [] })
-      .mockResolvedValueOnce({ mode: "all", targets: [] })
-      .mockResolvedValue({
-        mode: "all",
-        targets: [{ frameId: "main", session: main, backendNodeId: 10 }],
-      });
-    expect((await resolver.resolve({ ...request, prefix }, progress)).status).toBe("selected");
-    expect(resolve).toHaveBeenCalledTimes(3);
-    expect(query).toHaveBeenCalledOnce();
-    expect(choose).toHaveBeenCalledOnce();
-  });
+  describe("a prefix that matches nothing", () => {
+    const nothing = (enteredFrameIds: string[]) => ({
+      mode: "all" as const,
+      targets: [],
+      enteredFrameIds,
+    });
 
-  it("times out when the prefix never matches", async () => {
-    progress.dispose();
-    progress = new Progress("prompt action", 120);
-    await expect(resolver.resolve({ ...request, prefix }, progress)).rejects.toThrow(
-      "timed out after 120ms",
-    );
-    expect(resolve.mock.calls.length).toBeGreaterThan(1);
-    expect(query).not.toHaveBeenCalled();
-    expect(choose).not.toHaveBeenCalled();
+    beforeEach(() => {
+      progress.dispose();
+      progress = new Progress("prompt action", 5_000);
+    });
+
+    it("fails at once when no iframe it entered is loading", async () => {
+      resolve.mockResolvedValue(nothing(["main", "child"]));
+      expect(await resolver.resolve({ ...request, prefix }, progress)).toEqual({
+        status: "no_match",
+        reason: "no_scope",
+      });
+      expect(resolve).toHaveBeenCalledOnce();
+      expect(query).not.toHaveBeenCalled();
+    });
+
+    it("does not wait on the document the prompt starts in", async () => {
+      loadingFrames.add("main");
+      resolve.mockResolvedValue(nothing(["main"]));
+      expect(await resolver.resolve({ ...request, prefix }, progress)).toMatchObject({
+        reason: "no_scope",
+      });
+      expect(resolve).toHaveBeenCalledOnce();
+    });
+
+    it("resolves the prefix again while an iframe it entered is loading", async () => {
+      loadingFrames.add("child");
+      resolve
+        .mockResolvedValueOnce(nothing(["main", "child"]))
+        .mockImplementationOnce(async () => {
+          loadingFrames.clear();
+          return nothing(["main", "child"]);
+        })
+        .mockResolvedValue({
+          mode: "all",
+          targets: [{ frameId: "child", session: child, backendNodeId: 10 }],
+          enteredFrameIds: ["main", "child"],
+        });
+      expect((await resolver.resolve({ ...request, prefix }, progress)).status).toBe("selected");
+      expect(resolve).toHaveBeenCalledTimes(3);
+      expect(query).toHaveBeenCalledOnce();
+      expect(choose).toHaveBeenCalledOnce();
+    });
+
+    it("says what it was waiting for when the iframe never finishes loading", async () => {
+      progress.dispose();
+      progress = new Progress("prompt action", 120);
+      loadingFrames.add("child");
+      resolve.mockResolvedValue(nothing(["main", "child"]));
+      await expect(resolver.resolve({ ...request, prefix }, progress)).rejects.toThrow(
+        /timed out after 120ms.*: the scope before the prompt matched no elements in an iframe that was still loading$/,
+      );
+      expect(query).not.toHaveBeenCalled();
+      expect(choose).not.toHaveBeenCalled();
+    });
+
+    it("reports no scope without waiting when the action has no timeout", async () => {
+      progress.dispose();
+      progress = new Progress("prompt action", 0);
+      loadingFrames.add("child");
+      resolve.mockResolvedValue(nothing(["main", "child"]));
+      expect(await resolver.resolve({ ...request, prefix }, progress)).toEqual({
+        status: "no_match",
+        reason: "no_scope",
+      });
+      expect(resolve).toHaveBeenCalledOnce();
+    });
   });
 
   describe("a scope on an iframe that is not ready", () => {
