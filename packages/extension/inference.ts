@@ -131,16 +131,15 @@ export async function extract<T extends z.ZodObject>(params: {
   generate: GenerateLlm;
   userProvidedInstructions?: string;
   screenshot?: LLMImageContent;
-}): Promise<
-  z.infer<T> & {
-    metadata: z.infer<typeof ExtractMetadataSchema>;
-    prompt_tokens: number;
-    completion_tokens: number;
-    reasoning_tokens: number;
-    cached_input_tokens: number;
-    inference_time_ms: number;
-  }
-> {
+}): Promise<{
+  data: z.infer<T>;
+  metadata: z.infer<typeof ExtractMetadataSchema>;
+  prompt_tokens: number;
+  completion_tokens: number;
+  reasoning_tokens: number;
+  cached_input_tokens: number;
+  inference_time_ms: number;
+}> {
   const { instruction, domElements, schema, generate, userProvidedInstructions, screenshot } =
     params;
   const extraction = await generateStructured(
@@ -159,7 +158,7 @@ export async function extract<T extends z.ZodObject>(params: {
   );
 
   return {
-    ...extraction.data,
+    data: extraction.data,
     metadata: metadata.data,
     prompt_tokens: (extraction.usage?.inputTokens ?? 0) + (metadata.usage?.inputTokens ?? 0),
     completion_tokens: (extraction.usage?.outputTokens ?? 0) + (metadata.usage?.outputTokens ?? 0),
