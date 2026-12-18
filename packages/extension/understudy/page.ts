@@ -1323,8 +1323,13 @@ export class Page {
         { url },
       );
       this._currentUrl = url;
+      watcher.setExpectedLoaderId(response?.loaderId);
+      if (watcher.isSuperseded()) {
+        watcher.triggerAbort(new Error("Navigation was superseded by a new request"));
+      } else if (response?.errorText) {
+        watcher.triggerAbort(new Error(response.errorText));
+      }
       if (response?.loaderId) {
-        watcher.setExpectedLoaderId(response.loaderId);
         tracker.setExpectedLoaderId(response.loaderId);
       } else {
         tracker.expectNavigationWithoutKnownLoader();
@@ -1362,6 +1367,7 @@ export class Page {
       timeout,
       navigationCommandId,
     });
+    watcher.expectNavigationWithoutKnownLoader("reload");
 
     try {
       await this.mainSession.send("Page.reload", {
@@ -1403,6 +1409,7 @@ export class Page {
       timeout,
       navigationCommandId,
     });
+    watcher.expectNavigationWithoutKnownLoader("history");
 
     try {
       await this.mainSession.send("Page.navigateToHistoryEntry", {
@@ -1445,6 +1452,7 @@ export class Page {
       timeout,
       navigationCommandId,
     });
+    watcher.expectNavigationWithoutKnownLoader("history");
 
     try {
       await this.mainSession.send("Page.navigateToHistoryEntry", {
