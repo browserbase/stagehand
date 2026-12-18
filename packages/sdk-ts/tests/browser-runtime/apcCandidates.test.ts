@@ -46,6 +46,7 @@ import {
   candidatePage,
   controlsPage,
   childPage,
+  dropdownsPage,
   editablePage,
   iconsPage,
   fieldsetPage,
@@ -73,6 +74,7 @@ describe("scoped APC candidates in Chrome", () => {
       "/fieldset": fieldsetPage,
       "/editable": editablePage,
       "/styled": styledControlsPage,
+      "/dropdowns": dropdownsPage,
       "/modal": modalPage,
       "/toggles": togglesPage,
       "/icons": iconsPage,
@@ -392,11 +394,9 @@ describe("scoped APC candidates in Chrome", () => {
     const selects = await query([controls], "selectOption");
     expect(await ids(selects)).toEqual(["single", "multiple"]);
     // Some Chrome versions omit option disabled state from APC.
+    expect(selects.candidates[0]!.description).toMatch(/^  option: "Pro" \[value="pro"\]$/m);
     expect(selects.candidates[0]!.description).toMatch(
-      /^  option: "Pro" \[value="pro"; unselected(?:; enabled)?\]$/m,
-    );
-    expect(selects.candidates[0]!.description).toMatch(
-      /^  option: "Closed" \[value="closed"; unselected(?:; disabled)?\]$/m,
+      /^  option: "Closed" \[value="closed"(?:; disabled)?\]$/m,
     );
     expect(
       await callTarget(
@@ -464,6 +464,25 @@ describe("scoped APC candidates in Chrome", () => {
     expect(await ids(uploads)).toEqual(["off-file"]);
     expect(uploads.tree).toMatch(/\[\d+\] input_file: "Resume" \[name=""\]$/m);
     expect(uploads.tree).not.toContain("disabled");
+  });
+
+  it("prints a few options of a long dropdown & keeps a short one whole", async () => {
+    await page.goto(new URL("/dropdowns", fixture.url).href);
+    const result = await query([documentScope()], "selectOption");
+    expect(await ids(result)).toEqual(["board", "license"]);
+    const options = result.tree.split("\n").filter((line) => /^\s*(option|…)/u.test(line));
+    expect(options.map((line) => line.trim())).toEqual([
+      'option: "Accountancy" [value="a"; selected]',
+      'option: "Acupuncture" [value="b"]',
+      'option: "Architects" [value="c"]',
+      'option: "License 1" [value="1"]',
+      'option: "License 2" [value="2"]',
+      'option: "License 3" [value="3"]',
+      'option: "License 4" [value="4"]',
+      'option: "License 5" [value="5"]',
+      'option: "License 200" [value="200"; selected]',
+      "… 294 more options",
+    ]);
   });
 
   it("makes the label of a checkbox or radio a pointer cannot reach the click target", async () => {

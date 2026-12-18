@@ -47,6 +47,15 @@ export const styledControlsPage = `<!doctype html><title>Styled controls</title>
     <label>Off<input id="disabled" disabled></label>
   </form>`;
 
+export const dropdownsPage = `<!doctype html><title>Dropdowns</title>
+  <label>Board<select id="board"><option value="a">Accountancy</option>
+    <option value="b">Acupuncture</option><option value="c">Architects</option></select></label>
+  <label>License type<select id="license">${Array.from(
+    { length: 300 },
+    (_, index) =>
+      `<option value="${index + 1}"${index === 199 ? " selected" : ""}>License ${index + 1}</option>`,
+  ).join("")}</select></label>`;
+
 export const editablePage = `<!doctype html><title>Editable content</title>
   <h2>Compose</h2>
   <div id="draft" contenteditable="true">DRAFT-SECRET email <b>bold</b> body</div>

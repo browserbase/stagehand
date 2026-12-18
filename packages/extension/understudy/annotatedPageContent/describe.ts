@@ -16,6 +16,10 @@ function shorten(value: string): string {
   return `${/[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut}…`;
 }
 
+// The model picks the dropdown, not the option, so a long list only needs enough to tell it apart.
+const MAX_OPTIONS_IN_FULL = 8;
+const FIRST_OPTIONS = 5;
+
 /** JSON leaves these line separators raw; escape them so a value cannot start a new tree line. */
 function quote(value: string): string {
   return JSON.stringify(shorten(value)).replace(
@@ -70,15 +74,23 @@ export function describeApcNode(
   const lines = [
     `${name}${label ? `: ${quote(label)}` : ""}${details.length ? ` [${details.join("; ")}]` : ""}`,
   ];
-  for (const option of control?.selectOptions ?? []) {
+  const options = control?.selectOptions ?? [];
+  const capped = options.length > MAX_OPTIONS_IN_FULL;
+  let hidden = 0;
+  for (const [index, option] of options.entries()) {
     progress.throwIfStopped();
+    if (capped && index >= FIRST_OPTIONS && !option.isSelected) {
+      hidden += 1;
+      continue;
+    }
     const states: string[] = [];
     if (option.value !== undefined) states.push(`value=${quote(option.value)}`);
-    if (option.isSelected !== undefined) states.push(option.isSelected ? "selected" : "unselected");
-    if (option.isDisabled !== undefined) states.push(option.isDisabled ? "disabled" : "enabled");
+    if (option.isSelected) states.push("selected");
+    if (option.isDisabled) states.push("disabled");
     lines.push(
       `  option${option.text !== undefined ? `: ${quote(option.text)}` : ""}${states.length ? ` [${states.join("; ")}]` : ""}`,
     );
   }
+  if (hidden > 0) lines.push(`  … ${hidden} more option${hidden === 1 ? "" : "s"}`);
   return lines.join("\n");
 }
