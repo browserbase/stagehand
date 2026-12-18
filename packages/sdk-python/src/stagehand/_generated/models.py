@@ -917,6 +917,23 @@ class EmptyParams(WireModel):
     )
 
 
+class ExperimentalDecisions(WireModel):
+    """Experimental: resolve act() through the configured decisionModel before falling back to the LLM pipeline"""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        validate_by_name=True,
+    )
+    enabled: Optional[StrictBool] = None
+    retry_no_effect: Optional[StrictBool] = None
+    focus_fallback: Optional[StrictBool] = None
+    act_confidence: Annotated[Optional[StrictFloat], Field(ge=0.0, le=1.0)] = None
+    verify: Optional[Verify] = None
+    llm_fallback: Optional[StrictBool] = None
+    argument_llm: Optional[StrictBool] = None
+    page_state: Optional[StrictBool] = None
+
+
 class ExternalProxyConfig(WireModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -3074,6 +3091,8 @@ class StagehandInitParams(StagehandInitParamsValidation):
     ] = None
     cache: Optional[Caching] = None
     """Server-side caching of act/observe/extract results for this instance: a boolean toggle, or an object with an optional hit-count threshold. Requires client Browserbase transport and a browser sessionId. Can be overridden per request via options.cache."""
+    experimental_decisions: Optional[ExperimentalDecisions] = None
+    """Experimental: resolve act() through the configured decisionModel before falling back to the LLM pipeline"""
 
 
 class StagehandInitResult(WireModel):
@@ -3237,6 +3256,12 @@ class VariableValue(RootModel[Union[VariablePrimitive, DescribedVariableValue]])
 
 class Variables(RootModel[dict[StrictStr, VariableValue]]):
     root: dict[StrictStr, VariableValue]
+
+
+class Verify(StrEnum):
+    off = "off"
+    checks = "checks"
+    full = "full"
 
 
 class WebMCPAnnotation(WireModel):
