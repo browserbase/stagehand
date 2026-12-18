@@ -128,7 +128,14 @@ export interface Testcase extends EvalCase<
 
 export interface SummaryResult {
   input: EvalInput;
-  output: { _success: boolean; outcome?: string; promptMs?: number; matchProbability?: number };
+  output: {
+    _success: boolean;
+    outcome?: string;
+    promptMs?: number;
+    matchProbability?: number;
+    failedStep?: number;
+    error?: unknown;
+  };
   name: string;
   score: number;
   categories?: string[];
