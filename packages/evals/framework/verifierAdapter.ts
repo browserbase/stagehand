@@ -28,6 +28,7 @@ import { reportRowPhase } from "./rowContext.js";
 import type { TaskResult } from "./types.js";
 import { applyVerdictGates, resolveRequireGrounding, type VerdictGates } from "./verifierGates.js";
 
+import { JevVerifier, jevVerifierOptionsFromEnv } from "./jevVerifier.js";
 import { DEFAULT_VERIFIER_MODEL, resolveVerifierModel } from "./verifierModel.js";
 
 export { DEFAULT_VERIFIER_MODEL, resolveVerifierModel };
@@ -102,12 +103,30 @@ const KEYLESS_VERIFIER_PROVIDERS = new Set(["bedrock", "ollama"]);
  * alike; otherwise DEFAULT_VERIFIER_MODEL applies. A command-line modelOverride
  * takes precedence over the environment without mutating process-wide policy.
  */
-export function createVerifierEvaluator(v3: V3, modelOverride?: string): V3Evaluator {
+export function createVerifierEvaluator(
+  v3: V3,
+  modelOverride?: string,
+): Pick<V3Evaluator, "generateRubric" | "verify"> {
   const resolved = resolveVerifierModel();
   const explicitModel =
     modelOverride?.trim() || (resolved.source === "env" ? resolved.modelName : undefined);
   const modelName = explicitModel || resolved.modelName;
 
+  // Jev grades; it cannot write text, so missing rubrics still come from the
+  // default LLM verifier.
+  if (modelName.startsWith("typesafe/")) {
+    const jev = new JevVerifier(jevVerifierOptionsFromEnv(modelName.slice("typesafe/".length)));
+    const rubricWriter = createLlmEvaluator(v3, DEFAULT_VERIFIER_MODEL, false);
+    return {
+      generateRubric: (taskSpec) => rubricWriter.generateRubric(taskSpec),
+      verify: (trajectory) => jev.verify(trajectory),
+    };
+  }
+
+  return createLlmEvaluator(v3, modelName, Boolean(explicitModel));
+}
+
+function createLlmEvaluator(v3: V3, modelName: string, explicitModel: boolean): V3Evaluator {
   const provider = modelName.includes("/") ? modelName.slice(0, modelName.indexOf("/")) : undefined;
   const apiKey = loadApiKeyFromEnv(provider, () => {});
   // Only an explicit override fails loudly on a missing key; the default lets
