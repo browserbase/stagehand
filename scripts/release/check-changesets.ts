@@ -13,12 +13,37 @@ const allowedPackages = new Set([
   "browse",
 ]);
 
+const anchoredFrontmatterPattern =
+  /^\uFEFF?[ \t]*---[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*---(?=[ \t]*(?:\r?\n|$))/;
+const emptyFrontmatterPattern = /^\uFEFF?[ \t]*---[ \t]*\r?\n[ \t]*---(?=[ \t]*(?:\r?\n|$))/;
+
+function stripYamlCommentsAndWhitespace(frontmatter: string): string {
+  return frontmatter
+    .split(/\r?\n/)
+    .map((line) => line.replace(/#.*$/, "").trim())
+    .filter((line) => line.length > 0)
+    .join("");
+}
+
 export function validateChangeset(contents: string, file: string): void {
+  const emptyMatch = emptyFrontmatterPattern.exec(contents);
+  const anchoredMatch = emptyMatch === null ? anchoredFrontmatterPattern.exec(contents) : null;
+  if (emptyMatch === null && anchoredMatch === null) {
+    throw new Error(`${file} does not contain valid changeset frontmatter`);
+  }
+
   let releases: Array<{ name: string }>;
   try {
     releases = parseChangeset(contents).releases;
   } catch (error) {
     throw new Error(`${file} does not contain valid changeset frontmatter`, { cause: error });
+  }
+
+  if (releases.length === 0 && anchoredMatch !== null) {
+    const stripped = stripYamlCommentsAndWhitespace(anchoredMatch[1] ?? "");
+    if (stripped !== "" && !/^\{[ \t]*\}$/.test(stripped)) {
+      throw new Error(`${file} does not contain valid changeset frontmatter`);
+    }
   }
 
   assertNoGoChangeset(releases, file);
@@ -42,7 +67,7 @@ export async function checkChangesets(
   changesetDirectory = path.resolve(".changeset"),
 ): Promise<void> {
   const files = (await readdir(changesetDirectory))
-    .filter((file) => file.endsWith(".md") && file !== "README.md")
+    .filter((file) => !file.startsWith(".") && file.endsWith(".md") && !/^README\.md$/i.test(file))
     .sort();
 
   for (const file of files) {

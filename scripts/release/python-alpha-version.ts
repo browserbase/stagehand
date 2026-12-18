@@ -27,7 +27,7 @@ export function pythonAlphaVersion(snapshotVersion: string, devNumber: number): 
   if (base === undefined) {
     throw new Error(`Not a changesets snapshot version: ${snapshotVersion}`);
   }
-  if (!Number.isInteger(devNumber) || devNumber < 0) {
+  if (!Number.isSafeInteger(devNumber) || devNumber < 0) {
     throw new Error(`Invalid developmental release number: ${String(devNumber)}`);
   }
   return `${base}a0.dev${String(devNumber)}`;

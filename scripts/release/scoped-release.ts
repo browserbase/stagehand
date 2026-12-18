@@ -10,6 +10,16 @@ import { pathToFileURL } from "node:url";
 import { belongsToScope, parseReleaseScope, scopedChangesets } from "./release-scope.ts";
 import type { ReleaseScope } from "./release-scope.ts";
 
+export const exactSemverPattern =
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+const cliAlphaVersionPattern =
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-alpha-[a-f0-9]{40}$/;
+
+function normalizeRegistryUrl(registry: string): string {
+  return registry.replace(/\/+$/, "");
+}
+
 export async function versionScope(repositoryRoot: string, scope: ReleaseScope, snapshot = false) {
   try {
     await access(path.join(repositoryRoot, ".changeset/pre.json"));
@@ -58,13 +68,14 @@ export async function assertPublishedCliDependencies(
   waitMs = 0,
   retryIntervalMs = 15_000,
 ): Promise<void> {
+  const registryBase = normalizeRegistryUrl(registry);
   const deadline = Date.now() + waitMs;
   const packages = await getPackages(repositoryRoot);
   const browse = packages.packages.find((pkg) => pkg.packageJson.name === "browse");
   if (!browse) throw new Error("Missing browse package");
   for (const [name, range] of Object.entries(browse.packageJson.dependencies ?? {})) {
     if (!packages.packages.some((pkg) => pkg.packageJson.name === name)) continue;
-    if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(range)) {
+    if (!exactSemverPattern.test(range)) {
       throw new Error(`Browse must pin ${name} to an exact published version (received ${range})`);
     }
     for (;;) {
@@ -74,9 +85,12 @@ export async function assertPublishedCliDependencies(
           `Publish ${name}@${range} before Browse (wait timed out after ${waitMs} ms)`,
         );
       }
-      const response = await fetch(`${registry}/${encodeURIComponent(name)}/${range}`, {
-        signal: AbortSignal.timeout(requestTimeoutMs),
-      });
+      const response = await fetch(
+        `${registryBase}/${encodeURIComponent(name)}/${encodeURIComponent(range)}`,
+        {
+          signal: AbortSignal.timeout(requestTimeoutMs),
+        },
+      );
       await response.body?.cancel();
       if (response.ok) break;
       const remaining = deadline - Date.now();
@@ -97,8 +111,15 @@ export async function isCliVersionPublished(
 ): Promise<boolean> {
   const { version } = JSON.parse(
     await readFile(path.join(repositoryRoot, "packages/cli/package.json"), "utf8"),
-  );
-  const response = await fetch(`${registry}/browse/${version}`);
+  ) as { version?: unknown };
+  if (typeof version !== "string" || !exactSemverPattern.test(version)) {
+    throw new Error(`Invalid Browse version: ${String(version)}`);
+  }
+  const registryBase = normalizeRegistryUrl(registry);
+  const response = await fetch(`${registryBase}/browse/${encodeURIComponent(version)}`, {
+    signal: AbortSignal.timeout(30_000),
+  });
+  await response.body?.cancel();
   if (response.status === 404) return false;
   if (!response.ok)
     throw new Error(`Registry returned ${response.status} while checking browse@${version}`);
@@ -108,12 +129,16 @@ export async function isCliVersionPublished(
 export async function assertCliAlphaVersion(repositoryRoot: string): Promise<void> {
   const { version } = JSON.parse(
     await readFile(path.join(repositoryRoot, "packages/cli/package.json"), "utf8"),
-  );
+  ) as { version?: unknown };
   const commit = execFileSync("git", ["rev-parse", "HEAD"], {
     cwd: repositoryRoot,
     encoding: "utf8",
   }).trim();
-  if (!/^\d+\.\d+\.\d+-alpha-[a-f0-9]{40}$/.test(version) || !version.endsWith(`-${commit}`)) {
+  if (
+    typeof version !== "string" ||
+    !cliAlphaVersionPattern.test(version) ||
+    !version.endsWith(`-${commit}`)
+  ) {
     throw new Error("Prepare a Browse alpha for the current commit before publishing");
   }
 }
@@ -130,6 +155,8 @@ export async function withPublishScope(
 ): Promise<void> {
   const { packages } = await getPackages(repositoryRoot);
   const originals = new Map<string, string>();
+  let publishError: unknown;
+  let hasPublishError = false;
   try {
     for (const pkg of packages) {
       const { name } = pkg.packageJson;
@@ -144,8 +171,22 @@ export async function withPublishScope(
       );
     }
     await publish();
-  } finally {
-    for (const [file, original] of originals) await writeFile(file, original);
+  } catch (error) {
+    publishError = error;
+    hasPublishError = true;
+  }
+
+  const results = await Promise.allSettled(
+    [...originals].map(([file, original]) => writeFile(file, original)),
+  );
+  const failedRestore = results.find(
+    (result): result is PromiseRejectedResult => result.status === "rejected",
+  );
+  if (hasPublishError) {
+    throw publishError;
+  }
+  if (failedRestore !== undefined) {
+    throw failedRestore.reason;
   }
 }
 
