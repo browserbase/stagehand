@@ -4,7 +4,8 @@ import { promptResult, runPrompt } from "../../../framework/promptAction.js";
 export default defineBenchTask(
   { name: "get_by_prompt_wikipedia_baseball" },
   async ({ debugUrl, sessionUrl, page, logger }) => {
-    await page.goto("https://en.wikipedia.org/wiki/Baseball");
+    // The page closes its bottom navigation boxes after load, hiding links a prompt may pick.
+    await page.goto("https://en.wikipedia.org/wiki/Baseball", { waitUntil: "networkidle" });
 
     const run = await runPrompt(() =>
       page.getByPrompt("the link to the hit and run section").click(),
