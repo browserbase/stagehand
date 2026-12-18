@@ -28,6 +28,7 @@ from stagehand._generated.models import (
     PagePDFResult,
     PageRef,
     PageScrollParams,
+    PageSetViewportSizeParams,
     PageUrlResult,
     PageVoidResult,
     PageWebMCPCancelInvocationParams,
@@ -244,6 +245,41 @@ async def test_page_pdf_preserves_omitted_and_empty_options(
     if expected_options is not None:
         expected["options"] = expected_options
     assert recording.calls[0][1].model_dump(mode="json", exclude_unset=True) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("dsf", "is_mobile", "has_touch", "expected_options"),
+    [
+        (None, None, None, None),
+        (2, None, None, {"device_scale_factor": 2}),
+        (None, True, None, {"is_mobile": True}),
+        (None, False, None, {"is_mobile": False}),
+        (None, None, False, {"has_touch": False}),
+        (3, True, True, {"device_scale_factor": 3, "is_mobile": True, "has_touch": True}),
+    ],
+)
+async def test_page_set_viewport_size_serializes_set_fields_and_explicit_false(
+    dsf: float | None,
+    is_mobile: bool | None,
+    has_touch: bool | None,
+    expected_options: dict[str, object] | None,
+) -> None:
+    recording = RecordingRPCClient({"page.set_viewport_size": {"ok": True}})
+    page = Page(cast(RPCClient, recording), PageRef(page_id="page-1"))
+
+    await page.set_viewport_size(
+        390, 844, device_scale_factor=dsf, is_mobile=is_mobile, has_touch=has_touch
+    )
+
+    method, params, result_model = recording.calls[0]
+    assert method == "page.set_viewport_size"
+    assert isinstance(params, PageSetViewportSizeParams)
+    assert result_model is PageVoidResult
+    expected: dict[str, object] = {"page_id": "page-1", "width": 390, "height": 844}
+    if expected_options is not None:
+        expected["options"] = expected_options
+    assert params.model_dump(mode="json", by_alias=True, exclude_unset=True) == expected
 
 
 @pytest.mark.asyncio

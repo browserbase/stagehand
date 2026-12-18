@@ -1202,10 +1202,12 @@ describe("Stagehand TS object wrapper", () => {
     const client = new FakeProtocolClient();
     client.queueResponse(StagehandMethods.pageSetExtraHTTPHeaders, { ok: true });
     client.queueResponse(StagehandMethods.pageSetViewportSize, { ok: true });
+    client.queueResponse(StagehandMethods.pageSetViewportSize, { ok: true });
     const page = new Page(client, { pageId: "page-1" });
 
     await page.setExtraHTTPHeaders({ "X-Request-ID": "request-1", doNotRenameMe: "value" });
     await page.setViewportSize(1280, 720, { deviceScaleFactor: 2 });
+    await page.setViewportSize(390, 844, { isMobile: true, hasTouch: false });
 
     expect(client.calls).toStrictEqual([
       requestCall(StagehandMethods.pageSetExtraHTTPHeaders, {
@@ -1217,6 +1219,12 @@ describe("Stagehand TS object wrapper", () => {
         width: 1280,
         height: 720,
         options: { deviceScaleFactor: 2 },
+      }),
+      requestCall(StagehandMethods.pageSetViewportSize, {
+        pageId: "page-1",
+        width: 390,
+        height: 844,
+        options: { isMobile: true, hasTouch: false },
       }),
     ]);
   });
