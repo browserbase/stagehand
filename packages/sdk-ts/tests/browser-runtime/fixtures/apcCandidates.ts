@@ -78,6 +78,14 @@ export const togglesPage = `<!doctype html><title>Toggles</title>
   <div id="card" onclick="void 0" style="cursor:pointer"><label id="xl"><input id="xl-input" type="radio" name="size" style="display:none"> Extra large size</label></div>
   <fieldset disabled><label id="locked"><input id="locked-input" type="checkbox" style="display:none"> Locked option</label></fieldset>`;
 
+const longLabel = (subject: string) =>
+  `${subject}, including dimensions, weight, warranty ${"& more ".repeat(40)}`.trim();
+
+export const iconsPage = `<!doctype html><title>Icons</title>
+  <style>.icon::before { content: "i"; }</style>
+  <button id="info" type="button" class="icon" aria-label="${longLabel("Show product details for the wireless keyboard")}"></button>
+  <a id="named" href="/keyboard" title="${longLabel("A wireless keyboard")}">Wireless keyboard</a>`;
+
 export const childPage = `<!doctype html><title>Child candidate</title>
   <button id="child-button" onclick="document.body.dataset.clicked='yes'">Child action</button>`;
 

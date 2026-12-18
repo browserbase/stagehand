@@ -47,6 +47,7 @@ import {
   controlsPage,
   childPage,
   editablePage,
+  iconsPage,
   fieldsetPage,
   modalPage,
   shadowPage,
@@ -74,6 +75,7 @@ describe("scoped APC candidates in Chrome", () => {
       "/styled": styledControlsPage,
       "/modal": modalPage,
       "/toggles": togglesPage,
+      "/icons": iconsPage,
       "/child": childPage,
       "/slow-child": async () => {
         await new Promise((resolve) => setTimeout(resolve, 1_000));
@@ -507,6 +509,17 @@ describe("scoped APC candidates in Chrome", () => {
   it("leaves a hidden checkbox's label behind an open modal alone", async () => {
     await page.goto(new URL("/modal", fixture.url).href);
     expect(await ids(await query([documentScope()]))).not.toContain("background-terms");
+  });
+
+  it("keeps an icon button's long label, & uses real visible text over one", async () => {
+    await page.goto(new URL("/icons", fixture.url).href);
+    const result = await query([documentScope()]);
+    expect(await ids(result)).toEqual(["info", "named"]);
+    const lines = result.tree.split("\n").filter((line) => /\[\d+\]/.test(line));
+    expect(lines[0]).toMatch(
+      /^\s*\[1\] button_button: "Show product details for the wireless keyboard, including/,
+    );
+    expect(lines[1]).toMatch(/^\s*\[2\] anchor: "Wireless keyboard"$/);
   });
 
   it("offers captured file controls while leaving omitted hidden inputs undiscovered", async () => {

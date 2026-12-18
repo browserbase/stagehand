@@ -50,9 +50,18 @@ export type LabelToggle = {
 
 /**
  * A page can put a whole document in `title` or `aria-label`. Past this length, a node that
- * also has visible text is described by that text.
+ * also has visible text is described by that text, unless the text is only a glyph.
  */
 const OVERSIZED_LABEL = 200;
+const SHORTEST_USABLE_TEXT = 3;
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** Counted as a reader sees it: a flag or family emoji is one glyph, though many code units. */
+function isUsableText(value: string): boolean {
+  let count = 0;
+  for (const _ of graphemes.segment(value)) if (++count >= SHORTEST_USABLE_TEXT) return true;
+  return false;
+}
 
 export type PreparedApcContent = {
   nodes: readonly PreparedApcNode[];
@@ -217,8 +226,8 @@ export function describeAnnotatedPageContent(
       attributes?.imageData?.imageCaption;
     const fromDescendants = childText[i]!.reverse().join(" ");
     const oversized =
-      !!collapseWhitespace(rendered || fromDescendants) &&
-      collapseWhitespace(attributes?.label).length > OVERSIZED_LABEL;
+      collapseWhitespace(attributes?.label).length > OVERSIZED_LABEL &&
+      isUsableText(collapseWhitespace(rendered || fromDescendants));
     if (attributes?.label && !oversized) node.label = attributes.label;
     const ownText = node.label || rendered;
     text[i] = ownText || fromDescendants;

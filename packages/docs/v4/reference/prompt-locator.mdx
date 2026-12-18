@@ -33,7 +33,8 @@ The tree is page content. Stagehand leaves out link URLs, password values, the c
 fields and editable regions that are not candidates for this action, text the page marks
 `aria-hidden`, and empty structure. Text hidden in other ways, such as zero opacity, can still
 appear. Stagehand describes an element by its visible text when its `aria-label` or `title`
-is over 200 characters, and cuts any text over 500 characters, ending it in `…`.
+is over 200 characters, unless the visible text is under three characters, such as an icon's glyph.
+It cuts any text over 500 characters, ending it in `…`.
 When the tree is larger than about 24,000 characters, Stagehand sends the candidates with the
 context nearest them: their ancestors, the headings above them, and nearby text.
 When the candidates do not fit one request, Stagehand divides them in page order, asks about
