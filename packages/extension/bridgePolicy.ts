@@ -91,6 +91,7 @@ const BRIDGE_METHOD_POLICY = {
   responseServerAddr: "allow",
   responseFinished: "allow",
   requestPostData: "allow",
+  responseRequest: "allow",
 } as const satisfies Record<keyof typeof StagehandMethods, BridgePolicy>;
 
 const BRIDGE_ALLOWED_METHODS: ReadonlySet<string> = new Set(
