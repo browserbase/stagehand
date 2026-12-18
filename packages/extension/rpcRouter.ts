@@ -30,6 +30,7 @@ import type { StagehandLogger } from "./logger.js";
 import type { StagehandRuntime } from "./runtime.js";
 
 const W3C_TRACE_CONTEXT_PROPAGATOR = new W3CTraceContextPropagator();
+const PageTargetParamsSchema = wireSchema(z.looseObject({ pageId: z.string().optional() }));
 
 export type HandlerContext = {
   logger: StagehandLogger;
@@ -146,6 +147,8 @@ export class RPCRouter {
     context: HandlerContext,
     parsedInitParams?: StagehandInitParams,
   ): Promise<unknown> {
+    const target = PageTargetParamsSchema.safeParse(request.params);
+    if (target.success && target.data.pageId) await this.runtime.waitForPage(target.data.pageId);
     switch (request.method) {
       case "stagehand.init":
         return this.stagehandController.init(
