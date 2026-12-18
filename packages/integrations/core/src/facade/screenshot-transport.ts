@@ -18,9 +18,12 @@ const SCREENSHOT_BUDGET_FLAG = "--max-screenshot-base64-bytes=";
 
 export function screenshotBase64BudgetFromArgs(args: string[]): number | undefined {
   const value = args.find((arg) => arg.startsWith(SCREENSHOT_BUDGET_FLAG));
-  if (value === undefined) return undefined;
+  return parseScreenshotBase64Budget(value?.slice(SCREENSHOT_BUDGET_FLAG.length));
+}
 
-  const budget = Number(value.slice(SCREENSHOT_BUDGET_FLAG.length));
+export function parseScreenshotBase64Budget(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const budget = Number(value);
   if (!Number.isSafeInteger(budget) || budget < 1_024) {
     throw new Error(`${SCREENSHOT_BUDGET_FLAG} must be an integer of at least 1024.`);
   }
