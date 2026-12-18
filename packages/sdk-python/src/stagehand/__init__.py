@@ -70,6 +70,7 @@ from ._generated.models import (
 from .browser import StagehandBrowser, browserbase, local_browser
 from .browser_clipboard import BrowserClipboard
 from .browser_context import BrowserContext
+from .cache_store import CacheStore, CacheStoreEntry, FileCacheStore, MemoryCacheStore
 from .cdp_client import StagehandRuntimeIncompatibleError
 from .client_models import (
     BrowserbaseFetchResult,
@@ -138,6 +139,8 @@ __all__ = [
     "CacheOptions",
     "CacheMetadata",
     "CacheStatus",
+    "CacheStore",
+    "CacheStoreEntry",
     "CacheTokenSavings",
     "Caret",
     "CDPSubscription",
@@ -168,6 +171,7 @@ __all__ = [
     "DecisionContext",
     "ExternalProxyConfig",
     "ExtractResult",
+    "FileCacheStore",
     "FileInput",
     "FilePayload",
     "LLMGenerateCallback",
@@ -185,6 +189,7 @@ __all__ = [
     "Locator",
     "PromptLocator",
     "ModelConfig",
+    "MemoryCacheStore",
     "MouseButton",
     "NavigationSecurityDetails",
     "NavigationServerAddr",

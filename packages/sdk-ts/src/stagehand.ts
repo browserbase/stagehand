@@ -208,6 +208,7 @@ export class Stagehand {
       this.removeBrowserbaseTransport = registerBrowserbaseTransport(
         rpcClient,
         browserbaseConnection,
+        createConfig.cacheStore,
       );
       this.removeNotificationListener = rpcClient.onNotification((notification) =>
         handleStagehandNotification(notification, createConfig.logging),
@@ -390,6 +391,7 @@ function stagehandCreateParamsForWorker(
     decisionModel,
     apiKey: _apiKey,
     apiUrl: _apiUrl,
+    cacheStore,
     ...protocolParams
   } = createConfig;
   const protocolModel = model && "generate" in model ? { source: "client" as const } : model;
@@ -413,6 +415,7 @@ function stagehandCreateParamsForWorker(
       ? {}
       : { browser: browser.workerInitMetadata.browser }),
     ...(hasBrowserbaseConnection ? { browserbase: "client" } : {}),
+    ...(cacheStore === undefined ? {} : { cacheStore: "client" }),
     ...(protocolModel === undefined ? {} : { model: protocolModel }),
     ...(protocolDecisionModel === undefined ? {} : { decisionModel: protocolDecisionModel }),
   });

@@ -506,7 +506,7 @@ Model names always carry a provider prefix. Omit `model` entirely on a Browserba
 
 ### Caching
 
-v3's server-side cache option, `serverCache`, is now `cache`, and the local `enableCaching`/`cacheDir` options are gone. v4 caches `act()`, `observe()`, and `extract()` results on Browserbase's servers, keyed on the instruction, page content, and options:
+v3's server-side cache option, `serverCache`, is now `cache`. The local `enableCaching`/`cacheDir` options are replaced by `cacheStore: new FileCacheStore(dir)`; see [client cache store](/v4/best-practices/caching#client-cache-store). By default v4 caches `act()`, `observe()`, and `extract()` results on Browserbase's servers, keyed on the instruction, page content, and options:
 
 ```diff
 - const stagehand = new Stagehand({ env: "BROWSERBASE" });
@@ -598,7 +598,7 @@ Metrics became a method:
 | Agent streaming, callbacks, abort signal, message continuation | No equivalent. Your loop sits between steps, so log, cancel, or persist there |
 | `modelName`, `modelClientOptions` | `model: { modelName, apiKey }` |
 | `serverCache` | `cache` |
-| `enableCaching`, `cacheDir` | No equivalent; caching is server-side |
+| `enableCaching`, `cacheDir` | `cacheStore: new FileCacheStore(dir)` |
 | `verbose`, `logger` | `logging: { level, format, onLog }` |
 | `await stagehand.metrics` | `await stagehand.metrics()` |
 | `stagehand.browserbaseSessionID` | Hold the ID from `sessions.create()` |

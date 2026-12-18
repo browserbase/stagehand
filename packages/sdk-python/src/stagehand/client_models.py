@@ -27,6 +27,7 @@ from ._validation import (
     WireWebSocketUrl,
 )
 from .browserbase_session import DEFAULT_BROWSERBASE_URL
+from .cache_store import CacheStore
 from .client_types import Cache as CacheInput
 from .decision import DecisionCallback
 
@@ -233,7 +234,7 @@ class StagehandClientLoggingConfig(WireModel):
 
 
 class StagehandClientCreateConfig(WireModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+    model_config = ConfigDict(extra="forbid", strict=True, arbitrary_types_allowed=True)
 
     api_key: Annotated[str | None, Field(min_length=1)] = None
     api_url: Annotated[WireUrl | None, Field(min_length=1)] = None
@@ -246,6 +247,7 @@ class StagehandClientCreateConfig(WireModel):
         int | None, Field(gt=0, le=9_007_199_254_740_991, strict=True)
     ] = None
     cache: _models.Caching | None = None
+    cache_store: CacheStore | None = None
     logging: StagehandClientLoggingConfig = Field(default_factory=StagehandClientLoggingConfig)
 
     @field_validator("api_url")

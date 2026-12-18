@@ -1,4 +1,5 @@
 import type { DecisionCallback } from "./decisionRpc.js";
+import type { CacheStore } from "./cacheStore.js";
 import { z } from "zod/v4";
 import type Browserbase from "@browserbasehq/sdk";
 import type { ClientOptions } from "@browserbasehq/sdk";
@@ -378,6 +379,20 @@ export const StagehandClientCreateConfigSchema = z
       level: "info",
       format: "pretty",
     }),
+    cacheStore: z
+      .custom<CacheStore>(
+        (value) =>
+          typeof value === "object" &&
+          value !== null &&
+          typeof (value as Partial<CacheStore>).get === "function" &&
+          typeof (value as Partial<CacheStore>).set === "function",
+        "cacheStore must be an object with get and set methods",
+      )
+      .optional()
+      .meta({
+        description:
+          "Keep act/observe/extract cache entries in this store instead of the Browserbase server-side cache. Works with local and Browserbase browsers.",
+      }),
   })
   .strict()
   .meta({ id: "StagehandClientCreateConfig" });

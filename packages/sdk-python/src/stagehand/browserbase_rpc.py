@@ -11,10 +11,12 @@ from ._generated.models import (
     BrowserbaseRequestParams,
     BrowserbaseRequestResult,
     BrowserbaseTransportError,
+    Operation,
     Reason,
 )
 from .browserbase_connection import BrowserbaseConnection
 from .browserbase_transport import execute_browserbase_request
+from .cache_store import CacheStore, serve_cache_request
 from .rpc_client import RPCClient, RPCRequestContext
 
 
@@ -32,6 +34,7 @@ class _PendingRequest:
 def register_browserbase_transport(
     client: RPCClient,
     connection: BrowserbaseConnection | None,
+    cache_store: CacheStore | None = None,
 ) -> Callable[[], Awaitable[None]]:
     pending: dict[int, _PendingRequest] = {}
     disposal: asyncio.Task[None] | None = None
@@ -45,13 +48,14 @@ def register_browserbase_transport(
             raise RuntimeError("Browserbase transport is disposed")
         if context.request_id in pending:
             raise RuntimeError("Browserbase request ID is already in use")
-        if http_client is None and connection is not None:
-            http_client = httpx.AsyncClient(timeout=None, follow_redirects=False)
-        request = _PendingRequest(
-            asyncio.create_task(
-                execute_browserbase_request(connection, params, http_client=http_client)
-            )
-        )
+        # A client cache store replaces the Browserbase cache API, with or without a connection.
+        if cache_store is not None and params.operation is not Operation.gateway_responses:
+            operation = serve_cache_request(cache_store, params)
+        else:
+            if http_client is None and connection is not None:
+                http_client = httpx.AsyncClient(timeout=None, follow_redirects=False)
+            operation = execute_browserbase_request(connection, params, http_client=http_client)
+        request = _PendingRequest(asyncio.create_task(operation))
         pending[context.request_id] = request
         try:
             return await request.task
