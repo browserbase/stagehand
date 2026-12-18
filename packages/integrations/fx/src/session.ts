@@ -11,7 +11,6 @@ import {
   isTokenCount,
   safeJson,
   sanitizeErrorMessage,
-  toFiniteNumber,
 } from "@browserbasehq/stagehand-integrations/harness";
 
 export { toFiniteNumber } from "@browserbasehq/stagehand-integrations/harness";
@@ -155,9 +154,10 @@ export function resolveFxBin(override?: string): string {
  * the requested effort and the output-token ceiling.
  */
 export function normalizeFxModel(model: string): string | undefined {
-  if (model === "fx/default") return undefined;
-  const dashedAnthropic = /^(anthropic\/claude-[a-z]+-\d+)-(\d)$/u.exec(model);
-  return dashedAnthropic ? `${dashedAnthropic[1]}.${dashedAnthropic[2]}` : model;
+  const trimmed = model.trim();
+  if (!trimmed || trimmed === "fx/default") return undefined;
+  const dashedAnthropic = /^(anthropic\/claude-[a-z]+-\d+)-(\d)$/u.exec(trimmed);
+  return dashedAnthropic ? `${dashedAnthropic[1]}.${dashedAnthropic[2]}` : trimmed;
 }
 
 /**
@@ -314,6 +314,7 @@ export function createFxProcessRunner(
         });
         input.signal.addEventListener("abort", abort, { once: true });
         if (input.signal.aborted) abort();
+        child.stdin.on("error", () => {});
         child.stdin.end(input.stdin);
       } catch (error) {
         stderr += stringifyError(error);
@@ -373,29 +374,43 @@ const defaultSessionStore: FxSessionStore = {
   },
   async readUsageSnapshot(sessionDir) {
     try {
-      const text = await fsp.readFile(path.join(sessionDir, "usage-v2.json"), "utf8");
+      const text = stripBom(await fsp.readFile(path.join(sessionDir, "usage-v2.json"), "utf8"));
       const parsed: unknown = JSON.parse(text);
-      return isRecord(parsed) ? parsed : undefined;
+      return isPlainObject(parsed) ? parsed : undefined;
     } catch {
       return undefined;
     }
   },
   async readRecoveryCheckpoint(sessionDir) {
     try {
-      const text = await fsp.readFile(path.join(sessionDir, "recovery.json"), "utf8");
+      const text = stripBom(await fsp.readFile(path.join(sessionDir, "recovery.json"), "utf8"));
       const parsed: unknown = JSON.parse(text);
-      return isRecord(parsed) ? parsed : undefined;
+      return isPlainObject(parsed) ? parsed : undefined;
     } catch {
       return undefined;
     }
   },
   async readToolResultArtifact(sessionDir, ref, maxBytes) {
-    if (!ref || ref !== path.basename(ref)) return undefined;
+    if (
+      !ref ||
+      ref === "." ||
+      ref === ".." ||
+      ref !== path.basename(ref) ||
+      ref.includes("/") ||
+      ref.includes("\\") ||
+      ref.includes("\0") ||
+      !Number.isFinite(maxBytes) ||
+      maxBytes < 0
+    ) {
+      return undefined;
+    }
     let file: fsp.FileHandle | undefined;
     try {
       file = await fsp.open(path.join(sessionDir, "tool-results", ref), "r");
-      const { size } = await file.stat();
-      const buffer = Buffer.alloc(Math.min(size, maxBytes));
+      const stat = await file.stat();
+      if (!stat.isFile()) return undefined;
+      const { size } = stat;
+      const buffer = Buffer.alloc(Math.min(size, Math.floor(maxBytes)));
       const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
       const text = buffer.subarray(0, bytesRead).toString("utf8");
       return size > maxBytes ? `${text}\n[fx tool output truncated: ${size} bytes]` : text;
@@ -409,8 +424,8 @@ const defaultSessionStore: FxSessionStore = {
     const settingsPath = path.join(home, ".fx", "settings.json");
     let current: Record<string, unknown> = {};
     try {
-      const parsed: unknown = JSON.parse(await fsp.readFile(settingsPath, "utf8"));
-      if (isRecord(parsed)) current = parsed;
+      const parsed: unknown = JSON.parse(stripBom(await fsp.readFile(settingsPath, "utf8")));
+      if (isPlainObject(parsed)) current = parsed;
     } catch {}
     await fsp.mkdir(path.dirname(settingsPath), { recursive: true });
     await fsp.writeFile(settingsPath, `${JSON.stringify({ ...current, ...patch }, null, 2)}\n`);
@@ -714,10 +729,11 @@ export async function runFxSession(input: {
 }
 
 export function parseFxAskOutput(stdout: string): FxAskOutput | undefined {
-  if (!stdout.trim()) return undefined;
+  const cleaned = stripBom(stdout).trim();
+  if (!cleaned) return undefined;
   try {
-    const parsed: unknown = JSON.parse(stdout.trim());
-    return isRecord(parsed) ? (parsed as FxAskOutput) : undefined;
+    const parsed: unknown = JSON.parse(cleaned);
+    return isPlainObject(parsed) ? (parsed as FxAskOutput) : undefined;
   } catch {
     return undefined;
   }
@@ -725,11 +741,12 @@ export function parseFxAskOutput(stdout: string): FxAskOutput | undefined {
 
 export function parseFxEventsJsonl(text: string): FxLogEvent[] {
   const events: FxLogEvent[] = [];
-  for (const line of text.split(/\r?\n/u)) {
+  for (const rawLine of stripBom(text).split(/\r?\n/u)) {
+    const line = stripBom(rawLine);
     if (!line.trim()) continue;
     try {
       const parsed: unknown = JSON.parse(line);
-      if (isRecord(parsed)) events.push(parsed as FxLogEvent);
+      if (isPlainObject(parsed)) events.push(parsed as FxLogEvent);
     } catch {}
   }
   return events;
@@ -740,14 +757,14 @@ export function extractFxToolSteps(events: FxLogEvent[]): FxToolStep[] {
   let checkpointSteps: FxToolStep[] = [];
   let committedSteps: FxToolStep[] | undefined;
   for (const event of events) {
-    const payload = isRecord(event.payload) ? event.payload : undefined;
+    const payload = isPlainObject(event.payload) ? event.payload : undefined;
     if (event.kind === "recovery_checkpoint_set") {
-      const checkpoint = isRecord(payload?.checkpoint) ? payload.checkpoint : undefined;
-      const execution = isRecord(checkpoint?.execution) ? checkpoint.execution : undefined;
+      const checkpoint = isPlainObject(payload?.checkpoint) ? payload.checkpoint : undefined;
+      const execution = isPlainObject(checkpoint?.execution) ? checkpoint.execution : undefined;
       checkpointSteps = readToolSteps(execution?.tool_steps);
     } else if (event.kind === "history_turn_committed") {
-      const turn = isRecord(payload?.turn) ? payload.turn : undefined;
-      const execution = isRecord(turn?.execution) ? turn.execution : undefined;
+      const turn = isPlainObject(payload?.turn) ? payload.turn : undefined;
+      const execution = isPlainObject(turn?.execution) ? turn.execution : undefined;
       committedSteps = readToolSteps(execution?.tool_steps);
     }
   }
@@ -760,16 +777,16 @@ export function extractFxToolSteps(events: FxLogEvent[]): FxToolStep[] {
  * Older fx wrote `{kind, payload}` records with whole checkpoints.
  */
 function isFxStreamEvent(event: FxLogEvent): boolean {
-  return isRecord(event.event) && event.kind === undefined;
+  return isPlainObject(event.event) && event.kind === undefined;
 }
 
 function fxStreamPayload(
   event: FxLogEvent,
 ): { type: string; body: Record<string, unknown> } | undefined {
-  if (!isRecord(event.event)) return undefined;
+  if (!isPlainObject(event.event)) return undefined;
   const [type] = Object.keys(event.event);
   const body = type ? event.event[type] : undefined;
-  return type && isRecord(body) ? { type, body } : undefined;
+  return type && isPlainObject(body) ? { type, body } : undefined;
 }
 
 function extractFxStreamToolSteps(events: FxLogEvent[]): FxToolStep[] {
@@ -843,8 +860,9 @@ function hasFxTurnCompleted(events: FxLogEvent[]): boolean {
 export function extractFxRecoverySteps(
   recovery: Record<string, unknown> | undefined,
 ): FxToolStep[] {
-  const checkpoint = isRecord(recovery?.checkpoint) ? recovery.checkpoint : undefined;
-  const execution = isRecord(checkpoint?.execution) ? checkpoint.execution : undefined;
+  const root = isPlainObject(recovery) ? recovery : undefined;
+  const checkpoint = isPlainObject(root?.checkpoint) ? root.checkpoint : undefined;
+  const execution = isPlainObject(checkpoint?.execution) ? checkpoint.execution : undefined;
   return readToolSteps(execution?.tool_steps);
 }
 
@@ -889,20 +907,20 @@ function mergeFxImageBlocks(output: string, imagesText: string | undefined): str
   let images: unknown;
   let parsedOutput: unknown;
   try {
-    images = JSON.parse(imagesText);
-    parsedOutput = JSON.parse(output);
+    images = JSON.parse(stripBom(imagesText));
+    parsedOutput = JSON.parse(stripBom(output));
   } catch {
     return output;
   }
   if (!Array.isArray(images)) return output;
   const queue = images.filter(
     (block): block is Record<string, unknown> =>
-      isRecord(block) && block.type === "image" && typeof block.data === "string",
+      isPlainObject(block) && block.type === "image" && typeof block.data === "string",
   );
   if (queue.length === 0) return output;
   const fill = (value: unknown): unknown => {
     if (Array.isArray(value)) return value.map(fill);
-    if (!isRecord(value)) return value;
+    if (!isPlainObject(value)) return value;
     if (value.type === "image" && typeof value.data !== "string") {
       const block = queue.shift();
       if (!block) return value;
@@ -917,7 +935,8 @@ export function extractFxTokenUsage(
   events: FxLogEvent[],
   usageSnapshot?: Record<string, unknown>,
 ): FxTokenUsage {
-  const snapshot = isRecord(usageSnapshot?.snapshot) ? usageSnapshot.snapshot : usageSnapshot;
+  const rawSnapshot = isPlainObject(usageSnapshot) ? usageSnapshot : undefined;
+  const snapshot = isPlainObject(rawSnapshot?.snapshot) ? rawSnapshot.snapshot : rawSnapshot;
   if (snapshot && hasUsageFields(snapshot)) return usageFromRecord(snapshot);
 
   const committed = findLastCommittedTurn(events);
@@ -926,17 +945,17 @@ export function extractFxTokenUsage(
       reported: [committed.payload.total_input_tokens, committed.payload.total_output_tokens].some(
         isTokenCount,
       ),
-      input_tokens: toFiniteNumber(committed.payload.total_input_tokens),
+      input_tokens: toTokenCount(committed.payload.total_input_tokens),
       cached_input_tokens: 0,
-      output_tokens: toFiniteNumber(committed.payload.total_output_tokens),
+      output_tokens: toTokenCount(committed.payload.total_output_tokens),
       reasoning_output_tokens: 0,
     };
   }
 
   let lastUsage: Record<string, unknown> | undefined;
   for (const event of events) {
-    if (event.kind !== "usage_checkpointed" || !isRecord(event.payload)) continue;
-    if (isRecord(event.payload.usage)) lastUsage = event.payload.usage;
+    if (event.kind !== "usage_checkpointed" || !isPlainObject(event.payload)) continue;
+    if (isPlainObject(event.payload.usage)) lastUsage = event.payload.usage;
   }
   return usageFromRecord(lastUsage);
 }
@@ -1054,26 +1073,37 @@ export function logFxEvent(logger: HarnessLogger, event: FxEvent): void {
 
 export function summarizeFxEvent(event: FxEvent): { message: string; detail?: string } {
   let summary: { message: string; detail?: string };
-  if (event.type === "assistant") {
-    summary = {
-      message: `assistant: ${clip(sanitizeErrorMessage(event.text), 500)}`,
-      detail: event.text,
-    };
-  } else if (event.type === "tool_step") {
-    const names = event.tool_calls.map((call) => String(call.name ?? "tool")).join(", ");
-    summary = { message: `tools: ${names}`, detail: safeJson(event) };
-  } else if (event.type === "stderr") {
-    summary = {
-      message: `stderr: ${clip(sanitizeErrorMessage(event.line), 500)}`,
-      detail: event.line,
-    };
-  } else if (event.type === "turn_committed") {
-    summary = {
-      message: `turn committed: ${event.terminal_reason ?? event.turn_kind ?? "unknown"}`,
-      detail: safeJson(event),
-    };
-  } else {
-    summary = { message: "ask result", detail: safeJson(event.ask) };
+  switch (event.type) {
+    case "assistant":
+      summary = {
+        message: `assistant: ${clip(sanitizeErrorMessage(event.text), 500)}`,
+        detail: event.text,
+      };
+      break;
+    case "tool_step": {
+      const names = event.tool_calls.map((call) => safeString(call.name, "tool")).join(", ");
+      summary = { message: `tools: ${names}`, detail: safeJson(event) };
+      break;
+    }
+    case "stderr":
+      summary = {
+        message: `stderr: ${clip(sanitizeErrorMessage(event.line), 500)}`,
+        detail: event.line,
+      };
+      break;
+    case "turn_committed":
+      summary = {
+        message: `turn committed: ${event.terminal_reason ?? event.turn_kind ?? "unknown"}`,
+        detail: safeJson(event),
+      };
+      break;
+    case "ask_result":
+      summary = { message: "ask result", detail: safeJson(event.ask) };
+      break;
+    default: {
+      const _exhaustive: never = event;
+      summary = { message: "unknown event", detail: safeJson(_exhaustive) };
+    }
   }
   return {
     message: sanitizeErrorMessage(summary.message),
@@ -1083,13 +1113,13 @@ export function summarizeFxEvent(event: FxEvent): { message: string; detail?: st
 
 function readToolSteps(value: unknown): FxToolStep[] {
   if (!Array.isArray(value)) return [];
-  return value.filter(isRecord).map((step) => ({
+  return value.filter(isPlainObject).map((step) => ({
     assistant: typeof step.assistant === "string" ? step.assistant : "",
     tool_calls: Array.isArray(step.tool_calls)
-      ? step.tool_calls.filter(isRecord).map((call) => call as FxToolCallRecord)
+      ? step.tool_calls.filter(isPlainObject).map((call) => call as FxToolCallRecord)
       : [],
     tool_results: Array.isArray(step.tool_results)
-      ? step.tool_results.filter(isRecord).map((result) => result as FxToolResultRecord)
+      ? step.tool_results.filter(isPlainObject).map((result) => result as FxToolResultRecord)
       : [],
   }));
 }
@@ -1099,10 +1129,10 @@ function findLastCommittedTurn(
 ): { payload: Record<string, unknown>; turn?: Record<string, unknown> } | undefined {
   let found: { payload: Record<string, unknown>; turn?: Record<string, unknown> } | undefined;
   for (const event of events) {
-    if (event.kind !== "history_turn_committed" || !isRecord(event.payload)) continue;
+    if (event.kind !== "history_turn_committed" || !isPlainObject(event.payload)) continue;
     found = {
       payload: event.payload,
-      ...(isRecord(event.payload.turn) && { turn: event.payload.turn }),
+      ...(isPlainObject(event.payload.turn) && { turn: event.payload.turn }),
     };
   }
   return found;
@@ -1115,22 +1145,43 @@ function hasUsageFields(record: Record<string, unknown>): boolean {
     "cache_read_tokens",
     "reasoning_tokens",
     "total_cost",
-  ].some((key) => key in record);
+  ].some((key) => Object.hasOwn(record, key));
 }
 
 function usageFromRecord(record?: Record<string, unknown>): FxTokenUsage {
   return {
     reported: [record?.input_tokens, record?.output_tokens].some(isTokenCount),
-    input_tokens: toFiniteNumber(record?.input_tokens),
-    cached_input_tokens: toFiniteNumber(record?.cache_read_tokens),
-    output_tokens: toFiniteNumber(record?.output_tokens),
-    reasoning_output_tokens: toFiniteNumber(record?.reasoning_tokens),
+    input_tokens: toTokenCount(record?.input_tokens),
+    cached_input_tokens: toTokenCount(record?.cache_read_tokens),
+    output_tokens: toTokenCount(record?.output_tokens),
+    reasoning_output_tokens: toTokenCount(record?.reasoning_tokens),
     ...(typeof record?.total_cost === "number" &&
       Number.isFinite(record.total_cost) &&
       record.total_cost >= 0 && {
-        total_cost: record.total_cost,
+        total_cost: record.total_cost || 0,
       }),
   };
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && !Array.isArray(value);
+}
+
+function toTokenCount(value: unknown): number {
+  return isTokenCount(value) ? Number(value) || 0 : 0;
+}
+
+function stripBom(text: string): string {
+  return text.startsWith("\uFEFF") ? text.slice(1) : text;
+}
+
+function safeString(value: unknown, fallback: string): string {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
+    return String(value);
+  }
+  return safeJson(value) ?? Object.prototype.toString.call(value);
 }
 
 function positiveInteger(value: unknown): value is number {
@@ -1138,8 +1189,15 @@ function positiveInteger(value: unknown): value is number {
 }
 
 function toPositiveInteger(value: unknown): number | undefined {
-  const parsed = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : undefined;
+  const parsed =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && /^\s*\d+\s*$/u.test(value)
+        ? Number(value.trim())
+        : Number.NaN;
+  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
+  const floored = Math.floor(parsed);
+  return floored > 0 ? floored : undefined;
 }
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {
