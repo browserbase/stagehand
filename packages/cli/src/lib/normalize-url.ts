@@ -37,5 +37,5 @@ function looksLikeHost(input: string): boolean {
 
 function needsHttp(input: string): boolean {
   const host = extractHost(input);
-  return host === "localhost" || host === "127.0.0.1";
+  return host === "localhost" || /^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(host);
 }
