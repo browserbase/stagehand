@@ -55,6 +55,17 @@ describe("normalizeUrlScheme", () => {
     expect(normalizeUrlScheme("127.0.0.1")).toBe("http://127.0.0.1");
   });
 
+  it.each(["127.0.0.2:3000", "127.255.255.254:8080/health?full=1"])(
+    "prefixes http:// for IPv4 loopback address %s",
+    (input) => {
+      expect(normalizeUrlScheme(input)).toBe("http://" + input);
+    },
+  );
+
+  it("keeps https:// for hostnames starting with 127", () => {
+    expect(normalizeUrlScheme("127.example.com")).toBe("https://127.example.com");
+  });
+
   it("prefixes http:// for localhost with query string", () => {
     expect(normalizeUrlScheme("localhost?x=1")).toBe("http://localhost?x=1");
   });
