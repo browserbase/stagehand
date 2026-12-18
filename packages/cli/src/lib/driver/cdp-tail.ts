@@ -1,5 +1,6 @@
 import WebSocket from "ws";
 
+import { DriverError } from "./errors.js";
 import { resolveWsTarget } from "./resolve-ws.js";
 
 interface CdpMessage {
@@ -60,23 +61,32 @@ export async function tailCdp(target: string, options: TailCdpOptions = {}): Pro
     }
   }
 
-  await new Promise<void>((resolve) => {
+  await new Promise<void>((resolve, reject) => {
     const ws = new WebSocket(wsUrl);
     let closed = false;
+    let opened = false;
 
-    const cleanup = (): void => {
+    const cleanup = (error?: Error): void => {
       if (closed) return;
       closed = true;
+      process.off("SIGINT", stop);
+      process.off("SIGTERM", stop);
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
         ws.close();
       }
+      if (error) {
+        reject(error);
+        return;
+      }
       resolve();
     };
+    const stop = (): void => cleanup();
 
-    process.once("SIGINT", cleanup);
-    process.once("SIGTERM", cleanup);
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
 
     ws.on("open", () => {
+      opened = true;
       if (usePretty) {
         process.stderr.write(`Connected to ${wsUrl}\n`);
       }
@@ -136,16 +146,31 @@ export async function tailCdp(target: string, options: TailCdpOptions = {}): Pro
     });
 
     ws.on("error", (error: Error) => {
+      if (!opened) {
+        cleanup(unreachableError(wsUrl, error));
+        return;
+      }
       process.stderr.write(`Error: ${error.message}\n`);
     });
 
     ws.on("close", () => {
+      if (!opened) {
+        cleanup(unreachableError(wsUrl));
+        return;
+      }
       if (!closed && usePretty) {
         process.stderr.write("Disconnected.\n");
       }
       cleanup();
     });
   });
+}
+
+function unreachableError(wsUrl: string, cause?: Error): DriverError {
+  return new DriverError(
+    `Unable to connect to CDP endpoint ${wsUrl}${cause ? `: ${cause.message}` : "."}`,
+    { cause, code: "cdp_unreachable" },
+  );
 }
 
 function writeCdpMessage(message: CdpMessage, pretty: boolean): void {
