@@ -742,7 +742,11 @@ export class BrowserContext {
         }
         const pendingSeedUrl = this.pendingCreatedTargetUrl.get(info.targetId);
         this.pendingCreatedTargetUrl.delete(info.targetId);
-        page.seedCurrentUrl(pendingSeedUrl ?? info.url ?? "");
+        // The frame tree is newer than the attach-time target info, so seed only a target
+        // whose first navigation has not committed yet.
+        if (page.url() === "" || page.url() === "about:blank") {
+          page.seedCurrentUrl(pendingSeedUrl ?? info.url ?? "");
+        }
         this.installFrameEventBridges(sessionId, page);
         this.adoptPendingOopifsByParent();
         this.settleInitialTopLevelTarget(info.targetId);
