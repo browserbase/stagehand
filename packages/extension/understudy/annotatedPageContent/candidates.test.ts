@@ -327,7 +327,7 @@ describe("APC candidate preparation", () => {
       );
     });
 
-    it.each(["i", ")", "×", "ok"])(
+    it.each(["i", ")", "×", "ok", "🇺🇸", "👨‍👩‍👧‍👦", "⭐️⭐️"])(
       "keeps a long label over visible text that is only %j",
       (glyph) => {
         const label = `Show product details for the wireless keyboard ${"and more ".repeat(80)}`;
