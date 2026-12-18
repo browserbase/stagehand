@@ -1,6 +1,7 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
+import { createPerplexity } from "@ai-sdk/perplexity";
 import { createTypeSafeAi } from "@ai-sdk/typesafe-ai";
 import { APICallError, type Experimental_DecisionModel } from "ai";
 import {
@@ -16,6 +17,7 @@ import type {
   DecisionRequestResult,
 } from "@browserbasehq/stagehand-protocol/types";
 import { boundFetch } from "./boundFetch.js";
+import { createCloudflareDecisionModel } from "./cloudflareDecisionModel.js";
 
 /** A decision model instance, as opposed to an ID the AI SDK would resolve through a gateway. */
 export type AiSdkDecisionModel = Extract<Experimental_DecisionModel, { doDecide: unknown }>;
@@ -54,6 +56,10 @@ export function createAiSdkDecisionModel(config: DecisionModelConfig): AiSdkDeci
       }).decisionModel(modelId);
     case "typesafe-ai":
       return createTypeSafeAi(connection).decisionModel(modelId);
+    case "perplexity":
+      return createPerplexity(connection).decisionModel(modelId);
+    case "cloudflare":
+      return createCloudflareDecisionModel({ ...connection, accountId: config.accountId }, modelId);
   }
 }
 
