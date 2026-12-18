@@ -4,4 +4,4 @@
 "@browserbasehq/stagehand-python": patch
 ---
 
-Return an empty string from `locator.innerText()` when all of an element's text is hidden, instead of falling back to its `textContent`.
+Preserve the browser's empty string in `locator.innerText()` when a rendered element contains only hidden text.
