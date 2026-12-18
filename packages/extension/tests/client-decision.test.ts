@@ -445,7 +445,7 @@ describe("client decision requests", () => {
           match: {
             type: "boolean",
             instructions: expect.stringContaining(
-              "Is that element one of the elements marked with an [ID]?",
+              "Does any element marked with an [ID] in the tree match",
             ),
           },
         },
