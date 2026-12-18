@@ -28,6 +28,7 @@ export const EvalCategorySchema = z.enum([
   "observe",
   "act",
   "extract",
+  "get_by_prompt",
   "targeted_extract",
   "regression",
   "regression_llm_providers",
@@ -127,7 +128,7 @@ export interface Testcase extends EvalCase<
 
 export interface SummaryResult {
   input: EvalInput;
-  output: { _success: boolean };
+  output: { _success: boolean; outcome?: string; promptMs?: number; matchProbability?: number };
   name: string;
   score: number;
   categories?: string[];

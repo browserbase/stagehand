@@ -246,6 +246,15 @@ function getDefaultAgentModels(): string[] {
   return [...new Set(buildAgentModelEntries().map((entry) => entry.modelName))];
 }
 
+/** `get_by_prompt` tasks run against decision models, which `act` & the rest cannot use. */
+const getDecisionModelList = (): string[] => {
+  const models = (process.env.EVAL_DECISION_MODELS ?? "")
+    .split(",")
+    .map((model) => model.trim())
+    .filter(Boolean);
+  return models.length ? models : ["openai/gpt-6-luna"];
+};
+
 const getModelList = (category?: string): string[] => {
   if (category === "agent" || category === "external_agent_benchmarks") {
     return getDefaultAgentModels();
@@ -260,5 +269,12 @@ const MODELS: AvailableModel[] = getModelList().map((model) => {
 
 const getAgentModelEntries = (): AgentModelEntry[] => buildAgentModelEntries();
 
-export { tasksByName, MODELS, tasksConfig, getModelList, getAgentModelEntries };
+export {
+  tasksByName,
+  MODELS,
+  tasksConfig,
+  getModelList,
+  getDecisionModelList,
+  getAgentModelEntries,
+};
 export type { AgentModelEntry };

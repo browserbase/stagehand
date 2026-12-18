@@ -55,13 +55,13 @@ Set `EVALS_WELCOME_WIZARD=1` to auto-run the flow on the first REPL launch; `EVA
 
 `evals run` accepts any of these shapes:
 
-| Target                                                 | Meaning                        |
-| ------------------------------------------------------ | ------------------------------ |
-| _(none)_ / `all`                                       | All bench tasks                |
-| `bench`                                                | Entire bench tier              |
-| `act` / `extract` / `observe` / `agent`                | A category                     |
-| `extract/extract_text`                                 | A specific task                |
-| `b:webvoyager` / `b:onlineMind2Web` / `b:webtailbench` | Dataset-backed benchmark suite |
+| Target                                                    | Meaning                        |
+| --------------------------------------------------------- | ------------------------------ |
+| _(none)_ / `all`                                          | All bench tasks                |
+| `bench`                                                   | Entire bench tier              |
+| `act` / `extract` / `observe` / `get_by_prompt` / `agent` | A category                     |
+| `extract/extract_text`                                    | A specific task                |
+| `b:webvoyager` / `b:onlineMind2Web` / `b:webtailbench`    | Dataset-backed benchmark suite |
 
 `evals list` shows everything that's been discovered:
 
@@ -137,6 +137,25 @@ export default defineBenchTask({
   },
 });
 ```
+
+## `get_by_prompt` tasks
+
+Tasks in `tasks/bench/get_by_prompt/` run one prompt locator action and check the page. They run
+against decision models, not the language models the other categories use:
+
+```bash
+EVAL_DECISION_MODELS=openai/gpt-6-luna evals run get_by_prompt
+```
+
+`EVAL_DECISION_MODELS` is a comma-separated list and defaults to `openai/gpt-6-luna`. In a mixed
+run such as `regression`, each `get_by_prompt` task runs once per decision model, and the other
+tasks run against `EVAL_MODELS` as usual.
+
+Wrap each action in `runPrompt` from `framework/promptAction.ts`. It times the action and names how
+it ended (`acted`, `no_match`, `refused`, `too_large` or `error`). The run summary carries
+`outcome` and `promptMs` for each task, and `matchProbability` when the model reported no match
+with one. Name tasks `get_by_prompt_<name>`:
+task names are shared across categories.
 
 ## Tracing / Observability
 
