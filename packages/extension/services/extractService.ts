@@ -1,3 +1,8 @@
+import { decideThrough, type DecisionPort } from "./decisions/client.js";
+import { extractionCompleted } from "./decisions/extractCheck.js";
+import { runDecisionsExtract, type JsonSchema } from "./decisions/extract.js";
+import type { DecisionsConfig } from "./decisions/pipeline.js";
+import { parseOutline } from "./decisions/tree.js";
 import { z } from "zod/v4";
 import type {
   ClientModelReference,
@@ -6,6 +11,7 @@ import type {
   ModelConfig,
   StagehandExtractParams,
 } from "@browserbasehq/stagehand-protocol/types";
+import { TimeoutError } from "../errors.js";
 import * as inference from "../inference.js";
 import type { ClientLlmRequest } from "../llm/clientLlmClient.js";
 import type { GatewayContext } from "../llm/gatewayClient.js";
@@ -46,6 +52,8 @@ type ExtractServiceOptions = {
   systemPrompt?: string;
   cache?: cacheService.CacheContext;
   gateway?: GatewayContext;
+  decisions?: DecisionsConfig;
+  decisionPort?: DecisionPort;
   progress?: Progress;
 };
 
@@ -66,6 +74,8 @@ async function extractWithProgress(
     systemPrompt = "",
     cache,
     gateway,
+    decisions,
+    decisionPort,
   }: ExtractServiceOptions,
   progress: Progress,
 ): Promise<ExtractResult> {
@@ -118,6 +128,44 @@ async function extractWithProgress(
     );
 
     const schema = z.fromJSONSchema(params.schema as Parameters<typeof z.fromJSONSchema>[0]);
+
+    if (decisions?.extract === "pick" && instruction && !screenshot && decisionPort) {
+      const outcome = await runDecisionsExtract({
+        decide: decideThrough(decisionPort, progress, "stagehand.experimentalDecisions"),
+        logger,
+        instruction,
+        schema: params.schema as JsonSchema,
+        snap: { tree: combinedTree, xpathMap: {}, nodes: parseOutline(combinedTree) },
+        urlMap: (combinedUrlMap ?? {}) as Record<string, string>,
+        ensureTimeRemaining: () => progress.throwIfStopped(),
+        gate: decisions.llmFallback !== false,
+      }).catch((error: unknown) => {
+        progress.throwIfStopped();
+        if (error instanceof TimeoutError) throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        return { kind: "fallback" as const, reason: `decision_error:${message}` };
+      });
+      const valid = outcome.kind === "done" ? schema.safeParse(outcome.data) : undefined;
+      if (outcome.kind === "done" && valid?.success) {
+        return {
+          result: {
+            data: z.json().parse(valid.data),
+            metadata: { usage: zeroStagehandResultUsage(), cache: disabledCacheMetadata() },
+          },
+          cacheValue: valid.data,
+          llmUsage: { inputTokens: 0, outputTokens: 0, llmDurationMs: 0 },
+        };
+      }
+      const reason = outcome.kind === "fallback" ? outcome.reason : "schema_mismatch";
+      logger.info("Decisions extract fell back to the LLM", {
+        category: "decisions",
+        instruction,
+        reason,
+      });
+      if (decisions.llmFallback === false) {
+        throw new Error(`Decisions extract abstained (${reason})`);
+      }
+    }
     const isObjectSchema = schema instanceof z.ZodObject;
     const wrapKey = "value" as const;
     const objectSchema: z.ZodObject = isObjectSchema
@@ -147,6 +195,35 @@ async function extractWithProgress(
           ),
         userProvidedInstructions: systemPrompt,
         screenshot: screenshotContent,
+        ...(decisions && instruction && decisionPort
+          ? {
+              judgeCompleted: async (extracted: unknown) => {
+                const trace: Record<string, unknown>[] = [];
+                const verdict = await extractionCompleted(
+                  {
+                    decide: decideThrough(
+                      decisionPort,
+                      progress,
+                      "stagehand.experimentalDecisions",
+                    ),
+                    instruction,
+                    trace: trace as never,
+                    threshold: 0.5,
+                    logger,
+                    ensureTimeRemaining: () => progress.throwIfStopped(),
+                  },
+                  extracted,
+                );
+                logger.info("Decisions extract completion", {
+                  category: "decisions",
+                  instruction,
+                  score: verdict.score,
+                  trace: JSON.stringify(trace),
+                });
+                return verdict.completed;
+              },
+            }
+          : {}),
       });
     progress.throwIfStopped();
 
