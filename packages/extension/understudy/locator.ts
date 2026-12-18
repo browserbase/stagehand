@@ -13,6 +13,7 @@ import {
   prepareElementForTyping,
   readElementInnerHTML,
   readElementInnerText,
+  readElementPaddingBox,
   readElementInputValue,
   readElementTextContent,
   scrollElementToPercent,
@@ -26,7 +27,10 @@ import {
   type ResolvedNodeBatch,
 } from "./selectorResolver.js";
 import { bytesToBase64, normalizeInputFiles } from "./fileUploadUtils.js";
-import type { MouseButton } from "@browserbasehq/stagehand-protocol/types";
+import type {
+  LocatorClickOptions,
+  LocatorClickPosition,
+} from "@browserbasehq/stagehand-browser-api/locator";
 import type { SetInputFilesArgument } from "../types/private/fileUpload.js";
 import type { NormalizedFilePayload } from "../types/private/locator.js";
 
@@ -328,10 +332,7 @@ export class Locator {
     }
   }
 
-  async click(
-    options?: { button?: MouseButton; clickCount?: number },
-    progress?: Progress,
-  ): Promise<void> {
+  async click(options?: LocatorClickOptions, progress?: Progress): Promise<void> {
     const session = this.frame.session;
     const { objectId } = await this.resolveNode(progress);
 
@@ -339,7 +340,9 @@ export class Locator {
     const clickCount = options?.clickCount ?? 1;
 
     try {
-      const { x, y } = await this.getClickPoint(objectId, progress);
+      const { x, y } = await this.getClickPoint(objectId, progress, {
+        position: options?.position,
+      });
 
       const dispatches: Array<Promise<unknown>> = [];
       dispatches.push(
@@ -831,13 +834,13 @@ export class Locator {
 
   /**
    * Scroll the element into view and return the point pointer input should
-   * target. Falls back to the center of the content box when no reachable
-   * point is found.
+   * target. An explicit offset is used as-is; otherwise find a reachable point
+   * or fall back to the center of the content box.
    */
   private async getClickPoint(
     objectId: Protocol.Runtime.RemoteObjectId,
     progress: Progress | undefined,
-    options?: { bestEffortScroll?: boolean },
+    options?: { bestEffortScroll?: boolean; position?: LocatorClickPosition },
   ): Promise<{ x: number; y: number }> {
     const session = this.frame.session;
     const ignoreUnlessStopped = (error: unknown) => {
@@ -845,40 +848,75 @@ export class Locator {
       if (progress && isCdpClosedError(error)) throw error;
     };
 
+    const readBox = async () => {
+      const { model } = await runLocatorStep(progress, "reading element geometry", () =>
+        session.send<Protocol.DOM.GetBoxModelResponse>("DOM.getBoxModel", { objectId }),
+      );
+      if (!model) throw new Error(`Element not visible (no box model): ${this.description}`);
+      return model;
+    };
+    let rect: Protocol.DOM.Rect | undefined;
+    const position = options?.position;
+    let padding: ReturnType<typeof readElementPaddingBox> | undefined;
+    if (position) {
+      const size = await runLocatorStep(progress, "reading padding box dimensions", () =>
+        session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
+          objectId,
+          functionDeclaration: readElementPaddingBox.toString(),
+          returnByValue: true,
+        }),
+      );
+      if (size.exceptionDetails || !size.result.value) {
+        throw new Error(`Unable to read element padding box: ${this.description}`);
+      }
+      padding = size.result.value as ReturnType<typeof readElementPaddingBox>;
+
+      // CDP expects a rect relative to the transformed border's bounding box.
+      const model = await readBox();
+      const point = this.pointFromBoxQuad(model.padding, position, padding);
+      const [x1, y1, x2, y2, x3, y3, x4, y4] = model.border;
+      rect = {
+        x: point.x - Math.min(x1, x2, x3, x4),
+        y: point.y - Math.min(y1, y2, y3, y4),
+        width: 1,
+        height: 1,
+      };
+    }
+
     await runLocatorStep(progress, "scrolling into view", () => {
-      const scrolled = session.send("DOM.scrollIntoViewIfNeeded", { objectId });
+      const scrolled = session.send("DOM.scrollIntoViewIfNeeded", { objectId, rect });
       return options?.bestEffortScroll ? scrolled.catch(ignoreUnlessStopped) : scrolled;
     });
 
-    const hitTest = await runLocatorStep(progress, "finding a clickable point", () =>
-      session
-        .send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
-          objectId,
-          functionDeclaration: findClickablePoint.toString(),
-          returnByValue: true,
-        })
-        .then(
-          (response) => response.result?.value as ClickablePointResult | null | undefined,
-          ignoreUnlessStopped,
-        ),
-    );
+    const hitTest = position
+      ? undefined
+      : await runLocatorStep(progress, "finding a clickable point", () =>
+          session
+            .send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
+              objectId,
+              functionDeclaration: findClickablePoint.toString(),
+              returnByValue: true,
+            })
+            .then(
+              (response) => response.result?.value as ClickablePointResult | null | undefined,
+              ignoreUnlessStopped,
+            ),
+        );
 
-    const box = await runLocatorStep(progress, "reading element geometry", () =>
-      session.send<Protocol.DOM.GetBoxModelResponse>("DOM.getBoxModel", {
-        objectId,
-      }),
-    );
-    if (!box.model) throw new Error(`Element not visible (no box model): ${this.description}`);
+    const model = await readBox();
+    if (position && padding) {
+      return this.pointFromBoxQuad(model.padding, position, padding);
+    }
 
     if (
       hitTest?.status === "ok" &&
       Number.isFinite(hitTest.fx) &&
       Number.isFinite(hitTest.fy) &&
-      box.model.border?.length >= 8
+      model.border?.length >= 8
     ) {
       // The page measured with getBoundingClientRect; the border quad's
       // bounding box is the same rect in this session's input coordinates.
-      const { border } = box.model;
+      const { border } = model;
       const xs = [border[0], border[2], border[4], border[6]];
       const ys = [border[1], border[3], border[5], border[7]];
       const left = Math.min(...xs);
@@ -905,7 +943,7 @@ export class Locator {
       }
     }
 
-    const { cx, cy } = this.centerFromBoxContent(box.model.content);
+    const { cx, cy } = this.centerFromBoxContent(model.content);
     return { x: cx, y: cy };
   }
 
@@ -919,5 +957,33 @@ export class Locator {
     const cx = (xs[0] + xs[1] + xs[2] + xs[3]) / 4;
     const cy = (ys[0] + ys[1] + ys[2] + ys[3]) / 4;
     return { cx, cy };
+  }
+
+  private pointFromBoxQuad(
+    quad: number[],
+    position: LocatorClickPosition,
+    size: { width: number; height: number },
+  ): { x: number; y: number } {
+    if (!quad || quad.length < 8) {
+      throw new Error("Invalid box model padding quad");
+    }
+    if (!Number.isFinite(position.x) || !Number.isFinite(position.y)) {
+      throw new Error("locator().click() position must contain finite x and y values");
+    }
+
+    const [x1, y1, x2, y2, , , x4, y4] = quad;
+    const topX = x2 - x1;
+    const topY = y2 - y1;
+    const leftX = x4 - x1;
+    const leftY = y4 - y1;
+    const { width, height } = size;
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+      throw new Error(`Element not visible (empty box model): ${this.selector}`);
+    }
+
+    return {
+      x: x1 + (topX / width) * position.x + (leftX / height) * position.y,
+      y: y1 + (topY / width) * position.x + (leftY / height) * position.y,
+    };
   }
 }

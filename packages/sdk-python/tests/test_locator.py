@@ -6,7 +6,9 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from pydantic import ValidationError
 
+from stagehand import LocatorClickPosition
 from stagehand._generated.models import (
     LocatorClickParams,
     LocatorClickResult,
@@ -37,7 +39,8 @@ async def test_locator_methods_use_generated_models_and_keep_the_descriptor_inte
         selector="select",
     ).nth(1)
 
-    await locator.click(button="left", click_count=2)
+    position: LocatorClickPosition = {"x": 12, "y": 8.5}
+    await locator.click(button="left", click_count=2, position=position)
     count = await locator.count()
     selected = await locator.select_option("one")
 
@@ -49,7 +52,7 @@ async def test_locator_methods_use_generated_models_and_keep_the_descriptor_inte
         "page_id": "page-1",
         "selector": "select",
         "nth": 1,
-        "options": {"button": "left", "click_count": 2},
+        "options": {"button": "left", "click_count": 2, "position": {"x": 12, "y": 8.5}},
     })
     assert result_model is LocatorClickResult
     assert recording.calls[1] == (
@@ -265,3 +268,13 @@ async def test_locator_rejects_invalid_timeout_before_sending(timeout: float) ->
     with pytest.raises(ValueError):
         await locator.count(timeout=timeout)
     assert recording.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("position", [{"x": 1}, {"x": True, "y": 0}, {"x": 0, "y": float("inf")}])
+async def test_invalid_click_position_fails_before_dispatch(position: LocatorClickPosition) -> None:
+    recording = RecordingRPCClient({})
+    locator = Locator(cast(RPCClient, recording), page_id="page-1", selector="canvas")
+    with pytest.raises(ValidationError):
+        await locator.click(position=position)
+    assert not recording.calls
