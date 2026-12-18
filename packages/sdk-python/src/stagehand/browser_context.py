@@ -88,7 +88,7 @@ class BrowserContext:
     async def add_init_script(self, source: str | Path) -> None:
         if isinstance(source, Path):
             source_url = str(source).replace("\n", "")
-            script = f"{source.read_text()}\n//# sourceURL={source_url}"
+            script = f"{source.read_text(encoding='utf-8')}\n//# sourceURL={source_url}"
         else:
             script = source
         await self._rpc_client.send(
