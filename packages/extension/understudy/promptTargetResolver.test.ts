@@ -845,20 +845,20 @@ describe("prompt target resolution", () => {
 
     it("fails without asking when there are too many groups", async () => {
       divide(
-        ...Array.from({ length: 9 }, (_, index) => [String(index * 2 + 1), String(index * 2 + 2)]),
+        ...Array.from({ length: 25 }, (_, index) => [String(index * 2 + 1), String(index * 2 + 2)]),
       );
       expect(await resolver.resolve(request, progress)).toEqual({
         status: "too_large",
-        candidates: 18,
-        requests: 9,
-        maxRequests: 8,
+        candidates: 50,
+        requests: 25,
+        maxRequests: 24,
       });
       expect(choose).not.toHaveBeenCalled();
     });
 
-    it("asks about at most four groups at once", async () => {
+    it("asks about at most eight groups at once", async () => {
       divide(
-        ...Array.from({ length: 8 }, (_, index) => [String(index * 2 + 1), String(index * 2 + 2)]),
+        ...Array.from({ length: 16 }, (_, index) => [String(index * 2 + 1), String(index * 2 + 2)]),
       );
       let running = 0;
       let most = 0;
@@ -872,8 +872,8 @@ describe("prompt target resolution", () => {
         status: "selected",
         target: { backendNodeId: 15 },
       });
-      expect(most).toBe(4);
-      expect(choose).toHaveBeenCalledTimes(8);
+      expect(most).toBe(8);
+      expect(choose).toHaveBeenCalledTimes(16);
     });
 
     it("stops the other requests when one fails", async () => {
