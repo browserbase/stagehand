@@ -1019,3 +1019,54 @@ describe("resolveFamily merges", () => {
     expect(merged.confidence).toBeCloseTo(0.9);
   });
 });
+
+describe("decisions act pipeline and DOM settle", () => {
+  afterEach(() => resetDecisions());
+
+  it("asks intent while the DOM settles, and touches the page only afterwards", async () => {
+    const order: string[] = [];
+    let settle!: () => void;
+    const settled = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    scriptDecisions(() => {
+      order.push("intent");
+      setTimeout(() => {
+        order.push("settled");
+        settle();
+      }, 5);
+      const answer = (choice: string) => ({
+        type: "choice",
+        choice,
+        confidence: 0.99,
+        probabilities: { [choice]: 0.99 },
+      });
+      return {
+        family: answer("press"),
+        key: answer("Enter"),
+        mouse_button: answer("left"),
+        toggle_state: answer("unspecified"),
+        after_typing: answer("nothing"),
+        scroll_scope: answer("not_scroll"),
+      };
+    });
+    const outcome = await runDecisionsAct(
+      {},
+      {
+        page: { url: () => "https://example.com" } as never,
+        logger: new StagehandLogger({ tracer: trace.getTracer("decisions-settle-test") }, () => {}),
+        instruction: "press Enter",
+        snapshotOptions: {},
+        ensureTimeRemaining: () => {},
+        decide: scriptedDecide,
+        settled,
+        takeAction: async (action) => {
+          order.push("act");
+          return { success: true, message: "ok", actionDescription: "", actions: [action] };
+        },
+      },
+    );
+    expect(outcome.kind).toBe("done");
+    expect(order).toEqual(["intent", "settled", "act"]);
+  });
+});
