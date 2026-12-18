@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -15,9 +16,9 @@ ImageType = Literal["png", "jpeg"]
 
 def _env_bool(name: str, default: bool) -> bool:
     value = os.environ.get(name)
-    if value is None:
+    if value is None or value.strip() == "":
         return default
-    return value.lower() in {"1", "true", "yes", "on"}
+    return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
 @dataclass(frozen=True)
@@ -39,7 +40,7 @@ class RuntimeConfig:
 
     @classmethod
     def from_env(cls) -> RuntimeConfig:
-        raw_provider = os.environ.get("STAGEHAND_BROWSER", "local").lower()
+        raw_provider = os.environ.get("STAGEHAND_BROWSER", "local").strip().lower()
         if raw_provider not in {"local", "browserbase"}:
             raise ValueError("STAGEHAND_BROWSER must be 'local' or 'browserbase'")
         stagehand_model = os.environ.get("STAGEHAND_MODEL") or None
@@ -85,13 +86,17 @@ class BrowserTools:
     @classmethod
     async def start(cls, config: RuntimeConfig | None = None) -> BrowserTools:
         resolved = config or RuntimeConfig.from_env()
+        if resolved.provider not in {"local", "browserbase"}:
+            raise ValueError("STAGEHAND_BROWSER must be 'local' or 'browserbase'")
+        if resolved.stagehand_model_api_key and not resolved.stagehand_model:
+            raise ValueError("STAGEHAND_MODEL_API_KEY requires STAGEHAND_MODEL")
         if resolved.provider == "browserbase":
-            if not resolved.browserbase_api_key:
+            if not resolved.browserbase_api_key or not resolved.browserbase_api_key.strip():
                 raise ValueError(
                     "BROWSERBASE_API_KEY is required when STAGEHAND_BROWSER=browserbase"
                 )
             browser = await browserbase.launch(
-                api_key=resolved.browserbase_api_key,
+                api_key=resolved.browserbase_api_key.strip(),
                 browser_settings={"viewport": {"width": 1280.0, "height": 720.0}},
             )
         else:
@@ -137,12 +142,19 @@ class BrowserTools:
         *,
         full_page: bool | None = None,
         type: ImageType = "png",
-        quality: int | None = None,
+        quality: int | float | None = None,
     ) -> tuple[bytes, str]:
-        if quality is not None and not 0 <= quality <= 100:
-            raise ValueError("quality must be between 0 and 100")
-        if type == "png" and quality is not None:
-            raise ValueError("quality is only valid for jpeg screenshots")
+        if full_page is not None and not isinstance(full_page, bool):
+            raise TypeError("full_page must be a boolean")
+        if type not in {"png", "jpeg"}:
+            raise ValueError("screenshot type must be png or jpeg")
+        if quality is not None:
+            if isinstance(quality, bool) or not isinstance(quality, (int, float)):
+                raise TypeError("quality must be a number")
+            if not math.isfinite(quality) or not 0 <= quality <= 100:
+                raise ValueError("quality must be between 0 and 100")
+            if type == "png":
+                raise ValueError("quality is only valid for jpeg screenshots")
         image = await self._facade.screenshot(full_page=full_page, type=type, quality=quality)
         return base64.b64decode(image["data"]), image["mimeType"]
 
@@ -168,4 +180,10 @@ def stringify_result(value: object) -> str:
         return value
     if value is None:
         return "null"
-    return json.dumps(value, indent=2, ensure_ascii=False)
+    try:
+        return json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError):
+        try:
+            return json.dumps(value, indent=2, ensure_ascii=False, default=str, allow_nan=False)
+        except (TypeError, ValueError):
+            return str(value)
