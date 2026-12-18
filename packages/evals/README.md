@@ -157,6 +157,15 @@ it ended (`acted`, `no_match`, `refused`, `too_large` or `error`). The run summa
 with one. Name tasks `get_by_prompt_<name>`:
 task names are shared across categories.
 
+The tasks on large pages (hundreds of rows, a page too big for one request, several scroll panels)
+also carry the `get_by_prompt_stress` tag, so they can be run on their own:
+
+```bash
+evals run get_by_prompt_stress
+```
+
+A task that does not pass yet stays out of `regression` and keeps checking for the real result.
+
 ## Tracing / Observability
 
 Runs stream into Braintrust when `BRAINTRUST_API_KEY` is set; otherwise a local summary prints to stdout. Use `evals experiments` to inspect and diff past Braintrust runs.
