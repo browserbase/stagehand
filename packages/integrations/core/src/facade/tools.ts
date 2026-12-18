@@ -39,8 +39,20 @@ import {
   type ScreenshotArtifact,
 } from "./batch-sources.js";
 import type { PlaywrightCompatTelemetry } from "./runtime.js";
+import {
+  captureScreenshotWithinBase64Budget,
+  MAX_SCREENSHOT_SIDE_PX,
+} from "./screenshot-transport.js";
+import { transportSafeText, stringifyResult } from "./output.js";
+import {
+  focusedTree,
+  POST_RUN_BUDGET,
+  ObservedRunSchema,
+  type Observation,
+  type ObservedRun,
+} from "./post-run.js";
 
-type SnapshotState = { url: string; xpathById: Record<string, string> };
+type SnapshotState = { url: string; xpathById: Record<string, string>; partial?: boolean };
 
 export type StagehandFacadeRunReport = {
   telemetry: PlaywrightCompatTelemetry;
@@ -213,6 +225,7 @@ export const FACADE_KEEPER_PAGE_URL = "about:blank";
 export class StagehandFacadeTools {
   private readonly snapshotsByPage = new Map<string, SnapshotState>();
   private queue: Promise<void> = Promise.resolve();
+  private viewportInFlight?: { capture: Promise<Uint8Array>; waitUntil?: number };
   private loss: FacadeSessionLoss | undefined;
   private keeper: Promise<string | undefined> | undefined;
   private consecutiveDeadlines = 0;
@@ -264,30 +277,210 @@ export class StagehandFacadeTools {
     return this.enqueue("screenshot", () => this.screenshotNow(options));
   }
 
-  runActions(actions: RefAction[]): Promise<{ completed: number; url: string }> {
-    return this.enqueue("run", () => this.runActionsNow(actions));
+  runActions(
+    actions: RefAction[],
+    signal?: AbortSignal,
+  ): Promise<{ completed: number; url: string }> {
+    return this.enqueue(
+      "run",
+      async () => {
+        const { completed, page } = await this.runActionsNow(actions, signal);
+        return { completed, url: await page.url() };
+      },
+      signal,
+    );
   }
 
-  run(code: string): Promise<unknown> {
-    return this.enqueue("run", () => this.runNow(code));
+  run(code: string, signal?: AbortSignal): Promise<unknown> {
+    return this.enqueue("run", () => this.runNow(code, signal), signal);
   }
 
-  private async snapshotNow(options: { includeIframes?: boolean }): Promise<string> {
-    const page = await this.activePage();
+  /** Keep the follow-up on the same queue slot, even when the active tab changes. */
+  async runAndObserve(
+    request: ObservedRun,
+    imageBudget = POST_RUN_BUDGET,
+    signal?: AbortSignal,
+    observeUntil = Infinity,
+  ): Promise<{ value: unknown; observation: Observation }> {
+    const input = ObservedRunSchema.parse(request);
+    let completed: { value: unknown } | undefined;
+    try {
+      return await this.enqueue(
+        "run",
+        async () => {
+          signal?.throwIfAborted();
+          let value: unknown;
+          if (input.code === undefined) {
+            const batch = await this.runActionsNow(input.actions!, signal);
+            value = { completed: batch.completed };
+            completed = { value };
+            signal?.throwIfAborted();
+            if (Date.now() < observeUntil) {
+              const url = await withDeadline(
+                batch.page.url(),
+                captureTimeout(observeUntil),
+                "page.url",
+                signal,
+              );
+              value = { completed: batch.completed, url };
+            }
+          } else {
+            value = await this.runNow(input.code, signal);
+          }
+          completed = { value };
+          signal?.throwIfAborted();
+          if (this.closed)
+            return { value, observation: { kind: "unavailable", reason: "closed" } as const };
+          const valueBytes = Buffer.byteLength(
+            JSON.stringify(transportSafeText(stringifyResult(value))),
+          );
+          const remaining = POST_RUN_BUDGET - valueBytes;
+          if (remaining < 1024 || Date.now() >= observeUntil)
+            return { value, observation: { kind: "unavailable", reason: "budget" } as const };
+          if (input.observe === "snapshot") {
+            const text = await this.snapshotNow(
+              {},
+              Math.min(6000, remaining),
+              signal,
+              observeUntil,
+            );
+            return { value, observation: { kind: "snapshot", text } as const };
+          }
+          const controller = new AbortController();
+          const { image, adjusted } = await withDeadline(
+            this.captureViewport(Math.min(remaining, imageBudget), controller.signal),
+            captureTimeout(observeUntil),
+            "page.screenshot",
+            signal,
+          ).finally(() => controller.abort());
+          return { value, observation: { kind: "screenshot", image, adjusted } as const };
+        },
+        signal,
+      );
+    } catch (error) {
+      // Let enqueue classify timeouts and terminal session loss before recovering.
+      // A successful mutation must never become a retryable tool failure.
+      if (!completed) throw error;
+      const budgetExpired = error instanceof FacadeDeadlineError && error.isShortDeadline;
+      return {
+        ...completed,
+        observation: {
+          kind: "unavailable",
+          reason: this.loss ? "lost" : budgetExpired ? "budget" : "failed",
+        },
+      };
+    }
+  }
+
+  private async snapshotNow(
+    options: { includeIframes?: boolean },
+    budget?: number,
+    signal?: AbortSignal,
+    observeUntil = Infinity,
+  ): Promise<string> {
+    const page =
+      budget === undefined
+        ? await this.activePage()
+        : await withDeadline(
+            this.observationPage(),
+            captureTimeout(observeUntil),
+            "activePage",
+            signal,
+          );
+    signal?.throwIfAborted();
     this.snapshotsByPage.delete(page.pageId);
+    const before =
+      budget === undefined
+        ? undefined
+        : await withDeadline(page.url(), captureTimeout(observeUntil), "page.url", signal);
+    signal?.throwIfAborted();
     const { snapshot, url } = await withDeadline(
       (async () => {
         const snapshot = await page.snapshot({
           includeIframes: options.includeIframes ?? true,
-          timeout: 0,
+          // The transport may return early. Bound the remaining work in the extension too.
+          timeout: Number.isFinite(observeUntil) ? PAGE_CAPTURE_DEADLINE_MS : 0,
         });
-        return { snapshot, url: await page.url() };
+        const url = await page.url();
+        if (before !== undefined && before !== url)
+          throw new StagehandFacadeInputError(NAVIGATED_SNAPSHOT_ERROR);
+        return { snapshot, url };
       })(),
-      PAGE_CAPTURE_DEADLINE_MS,
+      captureTimeout(observeUntil),
       "page.snapshot",
+      signal,
     );
-    this.snapshotsByPage.set(page.pageId, { url, xpathById: { ...snapshot.xpathMap } });
-    return snapshot.formattedTree;
+    const tree =
+      budget === undefined ? snapshot.formattedTree : focusedTree(snapshot.formattedTree, budget);
+    if (tree === snapshot.formattedTree) {
+      this.snapshotsByPage.set(page.pageId, { url, xpathById: { ...snapshot.xpathMap } });
+    } else {
+      // Do not hydrate omitted IDs or send a full large tree's map back with every action.
+      const xpathById: Record<string, string> = {};
+      for (const line of tree.split("\n")) {
+        const id = /^[ \t]*\[(\d+-\d+)\]/u.exec(line)?.[1];
+        if (!id) continue;
+        const xpath = snapshot.xpathMap[id];
+        if (xpath) xpathById[id] = xpath;
+      }
+      this.snapshotsByPage.set(page.pageId, { url, xpathById, partial: true });
+    }
+    return tree;
+  }
+
+  // An optional capture may time out while looking up the tab. It must never
+  // create or activate a replacement after the queue has moved on.
+  private async observationPage(): Promise<Page> {
+    const page = await this.stagehand.browser.context.activePage();
+    if (!page || page.pageId === (await this.keeper)) throw new Error("No active page to observe");
+    return page;
+  }
+
+  private async captureViewport(budget: number, signal: AbortSignal) {
+    const page = await this.observationPage();
+    // Chrome applies CSS scaling to an explicit clip. Without one a Retina
+    // viewport can exceed the side limit even at the lowest JPEG quality.
+    signal.throwIfAborted();
+    const clip = await page.evaluate(() => ({
+      x: window.scrollX,
+      y: window.scrollY,
+      width: window.innerWidth,
+      height: window.innerHeight,
+    }));
+    if (
+      !Number.isFinite(clip.x) ||
+      !Number.isFinite(clip.y) ||
+      !Number.isSafeInteger(clip.width) ||
+      !Number.isSafeInteger(clip.height) ||
+      clip.width < 1 ||
+      clip.height < 1 ||
+      Math.max(clip.width, clip.height) > MAX_SCREENSHOT_SIDE_PX
+    ) {
+      throw new Error("Unsupported viewport dimensions.");
+    }
+    return captureScreenshotWithinBase64Budget(
+      async ({ quality }) => {
+        // A late result must not start another attempt after the queue moved on.
+        signal.throwIfAborted();
+        const capture = page.screenshot({
+          timeout: 10_000,
+          clip,
+          scale: "css",
+          type: "jpeg",
+          quality,
+          fullPage: false,
+        });
+        this.viewportInFlight = { capture };
+        try {
+          const bytes = await capture;
+          return { data: Buffer.from(bytes).toString("base64"), mimeType: "image/jpeg" };
+        } finally {
+          this.viewportInFlight = undefined;
+        }
+      },
+      { type: "jpeg", quality: 40, fullPage: false },
+      budget,
+    );
   }
 
   private async screenshotNow(options: {
@@ -315,7 +508,10 @@ export class StagehandFacadeTools {
     };
   }
 
-  private async runActionsNow(actions: RefAction[]): Promise<{ completed: number; url: string }> {
+  private async runActionsNow(
+    actions: RefAction[],
+    signal?: AbortSignal,
+  ): Promise<{ completed: number; page: Page }> {
     const parsed = RefActionSchema.array().min(1).parse(actions);
     const page = await this.activePage();
     const snapshot = this.snapshotsByPage.get(page.pageId);
@@ -326,6 +522,13 @@ export class StagehandFacadeTools {
       throw new StagehandFacadeInputError(NAVIGATED_SNAPSHOT_ERROR);
     }
 
+    // Filtering can make a previously ambiguous backend ID look unique.
+    // Require the displayed frame prefix for partial snapshots.
+    if (snapshot.partial) {
+      const missing = parsed.find(({ id }) => !Object.hasOwn(snapshot.xpathById, id));
+      if (missing) throw new StagehandFacadeInputError(staleSnapshotIdError(missing.id));
+    }
+    signal?.throwIfAborted();
     const result = await this.stagehand.experimentalBatch(
       actionRunner,
       { actions: parsed, xpathById: snapshot.xpathById },
@@ -334,10 +537,10 @@ export class StagehandFacadeTools {
     if (result?.staleId !== undefined) {
       throw new StagehandFacadeInputError(staleSnapshotIdError(result.staleId));
     }
-    return { completed: result?.completed ?? parsed.length, url: await page.url() };
+    return { completed: result?.completed ?? parsed.length, page };
   }
 
-  private async runNow(code: string): Promise<unknown> {
+  private async runNow(code: string, signal?: AbortSignal): Promise<unknown> {
     const page = await this.activePage();
     const callback = runCallback(code);
     const startedAt = performance.now();
@@ -347,7 +550,7 @@ export class StagehandFacadeTools {
       ...(keeperPageId && { hiddenPageIds: [keeperPageId] }),
       ...(quietWait && { quietWait: true }),
     };
-    const envelope = await this.runBatchWithActivePageFallback(callback, input, page);
+    const envelope = await this.runBatchWithActivePageFallback(callback, input, page, signal);
     if (!isRunEnvelope(envelope)) throw new StagehandFacadeInputError(RUN_RESULT_MALFORMED_ERROR);
     let runError: unknown;
     let runFailed = false;
@@ -389,7 +592,9 @@ export class StagehandFacadeTools {
     callback: ExperimentalBatchCallback<RunInput, RunEnvelope>,
     input: RunInput,
     page: Page,
+    signal?: AbortSignal,
   ): Promise<unknown> {
+    signal?.throwIfAborted();
     try {
       return await this.stagehand.experimentalBatch(callback, input, {
         page,
@@ -400,6 +605,7 @@ export class StagehandFacadeTools {
         throw error;
       }
       const fallback = await this.activePage();
+      signal?.throwIfAborted();
       return await this.stagehand.experimentalBatch(callback, input, {
         page: fallback,
         timeout: RUN_BATCH_TIMEOUT_MS,
@@ -554,10 +760,30 @@ export class StagehandFacadeTools {
     return keeper.pageId;
   }
 
-  private enqueue<Result>(tool: string, operation: () => Promise<Result>): Promise<Result> {
+  private enqueue<Result>(
+    tool: string,
+    operation: () => Promise<Result>,
+    signal?: AbortSignal,
+  ): Promise<Result> {
     const guarded = async (): Promise<Result> => {
+      signal?.throwIfAborted();
       if (this.loss) throw new StagehandFacadeSessionLostError(this.loss);
       if (this.closed) throw new StagehandFacadeInputError(FACADE_BROWSER_CLOSED_ERROR);
+      // A late screenshot can still activate a tab. Waiting for that same RPC
+      // must not count as another capture timeout.
+      const pending = this.viewportInFlight;
+      if (pending) {
+        pending.waitUntil ??= Date.now() + PAGE_CAPTURE_DEADLINE_MS;
+        const remaining = pending.waitUntil - Date.now();
+        if (remaining <= 0)
+          throw new FacadeDeadlineError("pending screenshot", PAGE_CAPTURE_DEADLINE_MS);
+        await withDeadline(
+          pending.capture.catch(() => {}),
+          remaining,
+          "pending screenshot",
+          signal,
+        );
+      }
       try {
         await this.ensureKeeperPage();
         const value = await operation();
@@ -565,6 +791,8 @@ export class StagehandFacadeTools {
         return value;
       } catch (error) {
         if (error instanceof FacadeDeadlineError) {
+          // A shorter request budget says nothing about executor health.
+          if (error.isShortDeadline) throw error;
           this.consecutiveDeadlines += 1;
           if (this.consecutiveDeadlines < StagehandFacadeTools.MAX_CONSECUTIVE_DEADLINES) {
             throw error;
@@ -641,28 +869,38 @@ function decodedBase64Length(value: string): number {
 
 class FacadeDeadlineError extends Error {
   override readonly name = "FacadeDeadlineError";
+  readonly isShortDeadline: boolean;
+
   constructor(operation: string, timeoutMs: number) {
     super(`${operation} received no response within ${timeoutMs}ms`);
+    this.isShortDeadline = timeoutMs < PAGE_CAPTURE_DEADLINE_MS;
   }
 }
 
-function withDeadline<T>(promise: Promise<T>, timeoutMs: number, operation: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new FacadeDeadlineError(operation, timeoutMs)),
-      timeoutMs,
-    );
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(error);
-      },
-    );
+function captureTimeout(observeUntil: number): number {
+  return Math.min(PAGE_CAPTURE_DEADLINE_MS, Math.max(0, observeUntil - Date.now()));
+}
+
+async function withDeadline<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  operation: string,
+  signal?: AbortSignal,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  let onAbort: () => void;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new FacadeDeadlineError(operation, timeoutMs)), timeoutMs);
+    onAbort = () => reject(new Error("Observation cancelled"));
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener("abort", onAbort, { once: true });
   });
+  try {
+    return await Promise.race([promise, deadline]);
+  } finally {
+    clearTimeout(timer!);
+    signal?.removeEventListener("abort", onAbort!);
+  }
 }
 
 function sessionLossCause(error: unknown): string | undefined {

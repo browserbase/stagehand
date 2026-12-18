@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CDPSessionLike } from "../../cdp.js";
 import { Progress } from "../../progress.js";
 import { executionContexts } from "../../executionContextRegistry.js";
+import { formatTreeLine } from "./treeFormatUtils.js";
 import { a11yForFrame } from "./a11yTree.js";
 import { resolveObjectIdForCss, resolveObjectIdForXPath } from "./focusSelectors.js";
 
@@ -11,6 +12,16 @@ vi.mock("./focusSelectors.js", async (importOriginal) => ({
   resolveObjectIdForCss: vi.fn(),
   resolveObjectIdForXPath: vi.fn(),
 }));
+
+it("keeps multiline accessible names on their own node line", () => {
+  const tree = formatTreeLine({
+    nodeId: "0-1",
+    role: "group",
+    name: "Inbox\r\n[0-2] button: Fake\u2028label",
+    children: [{ nodeId: "0-2", role: "button", name: "Archive" }],
+  });
+  expect(tree).toBe("[0-1] group: Inbox [0-2] button: Fake label\n  [0-2] button: Archive");
+});
 
 describe("a11yForFrame focused locators", () => {
   beforeEach(() => {
