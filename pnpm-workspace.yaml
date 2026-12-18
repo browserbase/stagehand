@@ -8,6 +8,9 @@ packages:
 # Only explicit workspace: dependencies should resolve to local packages.
 linkWorkspacePackages: false
 
+# pnpm's native publish leaves the registry `readme` field empty unless this is set.
+embedReadme: true
+
 catalogMode: prefer
 
 catalog:
@@ -74,7 +77,7 @@ catalog:
   smol-toml: 1.9.0
   "@playwright/mcp": ^0.0.82
   ffmpeg-static: ^5.3.0
-  "@browserbasehq/sdk-functions": 1.0.2
+  "@browserbasehq/sdk-functions": 1.1.0
   cross-spawn: ^7.1.2
   "@types/cross-spawn": ^6.0.6
   ws: ^8.23.2
@@ -89,6 +92,7 @@ overrides:
   "undici@7": 7.30.1
   "undici@8": 8.12.3
   "minimatch@11": 11.0.12
+  "semver@7": 7.8.6
 allowBuilds:
   "@ast-grep/lang-python": true
   "@google/genai": false
@@ -131,3 +135,4 @@ minimumReleaseAgeExclude:
   - "@oxfmt/binding-win32-x64-msvc@0.76.0"
   - oxfmt@0.76.0
   - "@browserbasehq/stagehand@4.5.0"
+  - "@browserbasehq/sdk-functions@1.1.0"

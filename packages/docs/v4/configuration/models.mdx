@@ -1758,7 +1758,7 @@ For example, a prompt locator asks which candidate to select and whether any can
     },
     "match": {
       "type": "boolean",
-      "instructions": "Does any element marked with an [ID] in the tree match the request to save billing settings?"
+      "instructions": "The user described an element as \"save billing settings\". Is that element one of the elements marked with an [ID]?"
     }
   },
   "metadata": { "source": "getByPrompt", "operation": "click" }
@@ -1939,14 +1939,16 @@ stagehand = await Stagehand.create(
 </Tab>
 </Tabs>
 
-`maxChoices` / `max_choices` limits the number of criteria in each choice question.
-`maxQuestions` / `max_questions` limits the total questions in a request. Limits must
-be positive integers; an omitted limit imposes no cap. `supports` must be nonempty.
+`maxChoices` / `max_choices` limits the number of criteria in each choice question. Stagehand
+divides a longer list across requests, and uses 255 when you omit it.
+`maxQuestions` / `max_questions` limits the total questions in a request; when omitted,
+there is no cap. Limits must be positive integers. `supports` must be nonempty.
+A model you name takes no `limits`: Stagehand applies that provider's documented limits.
 
 Stagehand checks capabilities before invoking the callback. For prompt locators, it checks
 configuration, supported types, and the two-question requirement before scope resolution
-or capture; it checks the choice count after discovering eligible candidates. An unsupported
-question type or exceeded limit fails with a configuration error. Prompt locators require both
+or capture. An unsupported question type or exceeded question limit fails with a
+configuration error. Prompt locators require both
 `choice` and `boolean` and capacity for two questions, so `supports: ["choice"]` or a
 `maxQuestions` / `max_questions` limit of 1 cannot handle them.
 

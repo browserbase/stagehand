@@ -48,6 +48,7 @@ describe("scoped APC candidates", () => {
   let capture: ReturnType<typeof vi.fn<() => Promise<AnnotatedPageContent>>>;
   let live: Map<string, number[]>;
   let descendants: Map<number, number[]>;
+  let labelledToggles: [number, string, boolean][];
 
   beforeEach(() => {
     progress = new Progress("APC query", 0);
@@ -57,6 +58,7 @@ describe("scoped APC candidates", () => {
       ["child", [1]],
       ["nested", [1]],
     ]);
+    labelledToggles = [];
     descendants = new Map([
       [10, [2, 3]],
       [20, [1, 2]],
@@ -67,6 +69,27 @@ describe("scoped APC candidates", () => {
         return { backendNodeId: params.frameId === "child" ? 50 : 60 };
       if (method === "DOM.resolveNode")
         return { object: { objectId: `root-${params.backendNodeId}` } };
+      if (
+        method === "Runtime.callFunctionOn" &&
+        params.functionDeclaration.includes("labelledToggles")
+      )
+        return {
+          result: {
+            deepSerializedValue: {
+              type: "array",
+              value: labelledToggles.map(([backendNodeId, type, checked]) => ({
+                type: "array",
+                value: [
+                  { type: "node", value: { backendNodeId, nodeType: 1 } },
+                  { type: "string", value: type },
+                  { type: "boolean", value: checked },
+                  { type: "string", value: "" },
+                  { type: "string", value: "" },
+                ],
+              })),
+            },
+          },
+        };
       if (method === "Runtime.callFunctionOn") {
         const ids = live.get(["main", "child", "nested"][params.executionContextId - 1]!)!;
         const groups = params.arguments.map((arg: { value?: null; objectId?: string }) =>
@@ -98,6 +121,7 @@ describe("scoped APC candidates", () => {
         frames: new Map(
           [...sessions.keys()].map((id) => [id, { lastSeen: { loaderId: `${id}-loader` } }]),
         ),
+        getParent: (id: string) => ({ child: "main", nested: "child" })[id] ?? null,
       },
       mainFrameId: () => "main",
       getSessionForFrame: (id: string) => sessions.get(id)!,
@@ -292,6 +316,358 @@ describe("scoped APC candidates", () => {
     expect(result.tree).toMatch(/^\[\d+\] button_button$/u);
   });
 
+  describe("a tree cut down to a size target", () => {
+    type Type = NonNullable<ApcContentNode["contentAttributes"]>["attributeType"];
+    const node = (attributeType: Type, ...childrenNodes: ApcContentNode[]): ApcContentNode => ({
+      contentAttributes: { attributeType },
+      childrenNodes,
+    });
+    const words = (textContent: string): ApcContentNode => ({
+      contentAttributes: { attributeType: "CONTENT_ATTRIBUTE_TEXT", textData: { textContent } },
+    });
+    const heading = (title: string) => node("CONTENT_ATTRIBUTE_HEADING", words(title));
+    const paragraph = (text: string) => node("CONTENT_ATTRIBUTE_PARAGRAPH", words(text));
+    const section = (title: string, ...children: ApcContentNode[]) =>
+      node("CONTENT_ATTRIBUTE_CONTAINER", heading(title), ...children);
+    const filler = (label: string, count: number) =>
+      Array.from({ length: count }, (_, index) =>
+        paragraph(`${label} paragraph ${index + 1} ${"lorem ipsum ".repeat(8)}`),
+      );
+    const cut = (targetStateChars: number, operation: ApcLocatorOperation = "click") =>
+      queryAnnotatedPageContentCandidates(
+        page,
+        { scopes: [documentScope()], operation, targetStateChars },
+        progress,
+      );
+    const ids = (tree: string) => [...tree.matchAll(/^\s*\[(\d+)\] /gmu)].map((match) => match[1]);
+
+    it("leaves a tree that fits exactly as it is", async () => {
+      content.rootNode = node(
+        "CONTENT_ATTRIBUTE_ROOT",
+        section("Profile", paragraph("About you"), control(1)),
+        section("Billing", paragraph("Cards"), control(2)),
+      );
+      const whole = (await query([documentScope()])).tree;
+      expect((await cut(whole.length)).tree).toBe(whole);
+      expect((await cut(1_000_000)).tree).toBe(whole);
+    });
+
+    it("keeps a target, what is above it & what is beside it, & drops what is far away", async () => {
+      content.rootNode = node(
+        "CONTENT_ATTRIBUTE_ROOT",
+        section("Release notes", ...filler("Notes", 30)),
+        section(
+          "Billing",
+          node(
+            "CONTENT_ATTRIBUTE_FORM",
+            paragraph("Card on file ends in 4242"),
+            control(1),
+            paragraph("You are charged monthly"),
+          ),
+        ),
+        section("Terms", ...filler("Terms", 30)),
+      );
+      const whole = (await query([documentScope()])).tree;
+      expect(whole.length).toBeGreaterThan(5000);
+      const { tree, candidates } = await cut(400);
+      expect(tree.length).toBeLessThanOrEqual(400);
+      expect(candidates).toHaveLength(1);
+      expect(tree.length).toBeLessThanOrEqual(400);
+      const unindented = tree
+        .split("\n")
+        .map((line) => line.trim())
+        .join("\n");
+      expect(unindented).toContain(
+        [
+          "heading",
+          'text: "Billing"',
+          "form",
+          "paragraph",
+          'text: "Card on file ends in 4242"',
+          '[1] button_button: "Control 1"',
+          "paragraph",
+          'text: "You are charged monthly"',
+        ].join("\n"),
+      );
+      expect(tree).not.toContain("Notes paragraph");
+      expect(tree).not.toContain("Terms paragraph 2");
+    });
+
+    it("fills what room is left with the text nearest the target", async () => {
+      content.rootNode = node(
+        "CONTENT_ATTRIBUTE_ROOT",
+        ...filler("Before", 20),
+        control(1),
+        ...filler("After", 20),
+      );
+      const { tree } = await cut(900);
+      expect(tree.length).toBeLessThanOrEqual(900);
+      expect(tree.length).toBeLessThanOrEqual(900);
+      expect(tree).toContain("Before paragraph 20 ");
+      expect(tree).toContain("After paragraph 1 ");
+      expect(tree).not.toContain("Before paragraph 1 ");
+      expect(tree).not.toContain("After paragraph 20 ");
+    });
+
+    it("keeps a table's header row & the target's own row, not the other rows", async () => {
+      const row = (...cells: ApcContentNode[]) =>
+        node(
+          "CONTENT_ATTRIBUTE_TABLE_ROW",
+          ...cells.map((cell) => node("CONTENT_ATTRIBUTE_TABLE_CELL", cell)),
+        );
+      const order = (id: number): ApcContentNode => ({
+        contentAttributes: { ...control(id).contentAttributes, label: "Edit" },
+      });
+      live.set(
+        "main",
+        Array.from({ length: 60 }, (_, index) => index + 1),
+      );
+      content.rootNode = node(
+        "CONTENT_ATTRIBUTE_ROOT",
+        node(
+          "CONTENT_ATTRIBUTE_TABLE",
+          row(words("Order"), words("Customer"), words("Actions")),
+          ...Array.from({ length: 60 }, (_, index) =>
+            row(words(`ORD-${index + 1}`), words(`Customer ${index + 1}`), order(index + 1)),
+          ),
+          ...Array.from({ length: 40 }, (_, index) =>
+            row(
+              words(`OLD-${index + 1}`),
+              words(`Archived customer ${index + 1}`),
+              words("Closed"),
+            ),
+          ),
+        ),
+      );
+      const whole = await query([documentScope()]);
+      expect(whole.candidates).toHaveLength(60);
+      const { tree } = await cut(3200);
+      expect(ids(tree)).toEqual(ids(whole.tree));
+      expect(tree).toContain('text: "Customer"');
+      expect(tree.match(/table_row/gu)).toHaveLength(61);
+      expect(whole.tree).toContain("Archived customer 40");
+      expect(tree).not.toContain("Archived customer");
+    });
+
+    it("prints every target & what it cannot do without, even past the target size", async () => {
+      live.set(
+        "main",
+        Array.from({ length: 40 }, (_, index) => index + 1),
+      );
+      content.rootNode = node(
+        "CONTENT_ATTRIBUTE_ROOT",
+        ...Array.from({ length: 40 }, (_, index) =>
+          section(`Section ${index + 1}`, ...filler(`S${index + 1}`, 4), control(index + 1)),
+        ),
+      );
+      const whole = await query([documentScope()]);
+      const { tree, candidates } = await cut(200);
+      expect(candidates).toEqual(whole.candidates);
+      expect(ids(tree)).toEqual(ids(whole.tree));
+      expect(tree.length).toBeGreaterThan(200);
+      expect(tree.length).toBeLessThan(whole.tree.length / 3);
+      expect(tree).toContain('text: "Section 17"');
+      expect(tree).not.toContain("lorem ipsum");
+    });
+
+    it("fills room with a panel's own first lines, not the end of the panel before it", async () => {
+      const line = (text: string, wrapped: boolean) =>
+        node(
+          "CONTENT_ATTRIBUTE_LIST_ITEM",
+          wrapped ? node("CONTENT_ATTRIBUTE_CONTAINER", words(text), words("INFO")) : words(text),
+          ...(wrapped ? [] : [words("INFO")]),
+        );
+      const panel = (title: string, id: number) =>
+        node(
+          "CONTENT_ATTRIBUTE_CONTAINER",
+          node("CONTENT_ATTRIBUTE_CONTAINER", heading(title), control(id)),
+          node(
+            "CONTENT_ATTRIBUTE_CONTAINER",
+            node(
+              "CONTENT_ATTRIBUTE_UNORDERED_LIST",
+              ...Array.from({ length: 60 }, (_, index) =>
+                line(`${title} line ${index + 1}`, index < 5),
+              ),
+            ),
+          ),
+        );
+      content.rootNode = node("CONTENT_ATTRIBUTE_ROOT", panel("Server", 1), panel("Deploy", 2));
+      const { tree } = await cut(1500);
+      expect(tree.length).toBeLessThanOrEqual(1500);
+      for (const title of ["Server", "Deploy"]) {
+        expect(tree).toContain(`"${title} line 1"`);
+        expect(tree).toContain(`"${title} line 6"`);
+        expect(tree).not.toContain(`"${title} line 60"`);
+      }
+    });
+
+    it("keeps a legend or caption above a target, as it does a heading", async () => {
+      content.rootNode = node(
+        "CONTENT_ATTRIBUTE_ROOT",
+        ...filler("Intro", 20),
+        node(
+          "CONTENT_ATTRIBUTE_CONTAINER",
+          node("CONTENT_ATTRIBUTE_LABEL", words("Delivery")),
+          node("CONTENT_ATTRIBUTE_CONTAINER", ...filler("Options", 60), control(1)),
+        ),
+      );
+      const { tree } = await cut(150);
+      expect(tree.length).toBeLessThanOrEqual(150);
+      expect(tree).toContain('text: "Delivery"');
+      expect(tree).toContain('[1] button_button: "Control 1"');
+      expect(tree).not.toContain("Intro paragraph");
+    });
+  });
+
+  describe("candidates divided across requests", () => {
+    type Type = NonNullable<ApcContentNode["contentAttributes"]>["attributeType"];
+    const node = (attributeType: Type, ...childrenNodes: ApcContentNode[]): ApcContentNode => ({
+      contentAttributes: { attributeType },
+      childrenNodes,
+    });
+    const words = (textContent: string): ApcContentNode => ({
+      contentAttributes: { attributeType: "CONTENT_ATTRIBUTE_TEXT", textData: { textContent } },
+    });
+    const button = (id: number, label: string): ApcContentNode => ({
+      contentAttributes: { ...control(id).contentAttributes, label },
+    });
+    const cell = (child: ApcContentNode) => node("CONTENT_ATTRIBUTE_TABLE_CELL", child);
+    const ordersTable = (rows: number) => {
+      live.set(
+        "main",
+        Array.from({ length: rows * 2 }, (_, index) => index + 1),
+      );
+      return node(
+        "CONTENT_ATTRIBUTE_ROOT",
+        node("CONTENT_ATTRIBUTE_HEADING", words("Orders")),
+        node(
+          "CONTENT_ATTRIBUTE_TABLE",
+          node(
+            "CONTENT_ATTRIBUTE_TABLE_ROW",
+            cell(words("Order")),
+            cell(words("Customer")),
+            cell(words("Actions")),
+          ),
+          ...Array.from({ length: rows }, (_, index) =>
+            node(
+              "CONTENT_ATTRIBUTE_TABLE_ROW",
+              cell(words(`ORD-${index + 1}`)),
+              cell(words(`Customer ${index + 1}`)),
+              cell(
+                node(
+                  "CONTENT_ATTRIBUTE_CONTAINER",
+                  button(index * 2 + 1, "Edit"),
+                  button(index * 2 + 2, "Delete"),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    };
+    const divided = (maxChoices: number, targetStateChars = 1_000_000) =>
+      queryAnnotatedPageContentCandidates(
+        page,
+        { scopes: [documentScope()], operation: "click", maxChoices, targetStateChars },
+        progress,
+      );
+    const printedIds = (tree: string) =>
+      [...tree.matchAll(/^\s*\[(\d+)\] /gmu)].map((match) => match[1]!);
+
+    it("does not divide candidates that fit one request", async () => {
+      content.rootNode = ordersTable(10);
+      const result = await divided(20);
+      expect(result.candidates).toHaveLength(20);
+      expect(result).not.toHaveProperty("split");
+    });
+
+    it("divides too many candidates in page order, keeping a row's buttons together", async () => {
+      content.rootNode = ordersTable(300);
+      const { candidates, split } = await divided(255);
+      expect(candidates).toHaveLength(600);
+      expect(split!.groups.map((group) => group.length)).toEqual([254, 254, 92]);
+      expect(split!.groups.flat()).toEqual(candidates.map(({ id }) => id));
+    });
+
+    it("prints a group's tree with exactly its IDs, its rows & what they sit under", async () => {
+      content.rootNode = ordersTable(300);
+      const { split } = await divided(255, 20_000);
+      const second = split!.groups[1]!;
+      const tree = split!.treeFor(second);
+      expect(printedIds(tree)).toEqual(second);
+      expect(tree.length).toBeLessThanOrEqual(20_000);
+      expect(tree).toContain('text: "Orders"');
+      expect(tree).toContain('text: "Customer"');
+      expect(tree).toContain(`text: "ORD-${Number(second[0]) / 2 + 0.5}"`);
+      expect(tree).not.toContain('text: "ORD-1"');
+      expect(tree.match(/button_button/gu)).toHaveLength(second.length);
+    });
+
+    it("divides candidates whose context is too large, even when there are few", async () => {
+      content.rootNode = ordersTable(40);
+      const whole = await divided(255);
+      expect(whole).not.toHaveProperty("split");
+      const { split } = await divided(255, 2500);
+      expect(split!.groups.length).toBeGreaterThan(1);
+      expect(split!.groups.flat()).toHaveLength(80);
+      for (const group of split!.groups) {
+        expect(group.length % 2).toBe(0);
+        expect(split!.treeFor(group).length).toBeLessThanOrEqual(2500);
+      }
+    });
+
+    it("prints a tree for candidates picked from different groups", async () => {
+      content.rootNode = ordersTable(300);
+      const { split } = await divided(255, 20_000);
+      const finalists = ["3", "301", "598"];
+      const tree = split!.treeFor(finalists);
+      expect(printedIds(tree)).toEqual(finalists);
+      for (const order of ["ORD-2", "ORD-151", "ORD-299"]) expect(tree).toContain(`"${order}"`);
+    });
+
+    it("keeps the rest of a target's row with it, & sizes groups to hold them", async () => {
+      content.rootNode = ordersTable(300);
+      const { split } = await divided(255, 6000);
+      expect(split!.groups.length).toBeGreaterThan(3);
+      for (const group of split!.groups) {
+        const tree = split!.treeFor(group);
+        expect(tree.length).toBeLessThanOrEqual(6000);
+        for (const id of [group[0]!, group.at(-1)!])
+          expect(tree).toContain(`"ORD-${Math.ceil(Number(id) / 2)}"`);
+      }
+    });
+
+    it("makes requests larger when dividing would take more of them than allowed", async () => {
+      content.rootNode = ordersTable(300);
+      const options = { scopes: [documentScope()], operation: "click" as const, maxChoices: 255 };
+      const small = await queryAnnotatedPageContentCandidates(
+        page,
+        { ...options, targetStateChars: 3000 },
+        progress,
+      );
+      const capped = await queryAnnotatedPageContentCandidates(
+        page,
+        { ...options, targetStateChars: 3000, maxRequests: 4, maxStateChars: 200_000 },
+        progress,
+      );
+      expect(small.split!.groups.length).toBeGreaterThan(8);
+      expect(capped.split!.groups.length).toBeLessThanOrEqual(4);
+      expect(capped.split!.groups.flat()).toHaveLength(600);
+      const fewest = await queryAnnotatedPageContentCandidates(
+        page,
+        { ...options, targetStateChars: 3000, maxRequests: 2, maxStateChars: 200_000 },
+        progress,
+      );
+      expect(fewest.split!.groups).toHaveLength(3);
+    });
+
+    it("gives a candidate too large for the size its own group", async () => {
+      content.rootNode = ordersTable(3);
+      const { split } = await divided(255, 10);
+      expect(split!.groups).toEqual([["1"], ["2"], ["3"], ["4"], ["5"], ["6"]]);
+    });
+  });
+
   it("uses label metadata when Chromium supplies an unknown attribute enum", async () => {
     content.rootNode!.childrenNodes!.unshift({
       contentAttributes: {
@@ -303,6 +679,145 @@ describe("scoped APC candidates", () => {
     const result = await query([documentScope()]);
     expect(result.tree).toContain('label: "Save profile"');
     expect(result.tree).not.toContain("31:");
+  });
+
+  it("prints a label standing in for a hidden checkbox once, as the checkbox", async () => {
+    const hidden = control(1, "FORM_CONTROL_TYPE_INPUT_CHECKBOX");
+    delete hidden.contentAttributes!.label;
+    hidden.contentAttributes!.formControlData!.isChecked = false;
+    hidden.contentAttributes!.interactionInfo = {
+      interactionDisabledReasons: ["INTERACTION_DISABLED_REASON_VISUALLY_UNREACHABLE"],
+    };
+    content.rootNode = {
+      contentAttributes: { attributeType: "CONTENT_ATTRIBUTE_ROOT" },
+      childrenNodes: [
+        {
+          contentAttributes: {
+            commonAncestorDomNodeId: 2,
+            labelForDomNodeId: 1,
+            interactionInfo: {},
+          },
+          childrenNodes: [
+            hidden,
+            {
+              contentAttributes: {
+                attributeType: "CONTENT_ATTRIBUTE_TEXT",
+                textData: { textContent: "Accept the terms" },
+              },
+            },
+          ],
+        },
+        control(3),
+      ],
+    };
+    const result = await query([documentScope()]);
+    expect(result.tree).toBe(
+      'root\n  [1] input_checkbox: "Accept the terms" [unchecked]\n  [2] button_button: "Control 3"',
+    );
+    expect([...result.targetsById.values()].map(({ backendNodeId }) => backendNodeId)).toEqual([
+      2, 3,
+    ]);
+  });
+
+  describe("labels whose control is not in the capture", () => {
+    const label = (id: number, forId: number, words: string): ApcContentNode => ({
+      contentAttributes: {
+        commonAncestorDomNodeId: id,
+        labelForDomNodeId: forId,
+        interactionInfo: {},
+      },
+      childrenNodes: [
+        {
+          contentAttributes: {
+            attributeType: "CONTENT_ATTRIBUTE_TEXT",
+            textData: { textContent: words },
+          },
+        },
+      ],
+    });
+    const lookups = () =>
+      send.mock.calls.filter(
+        ([method, params]) =>
+          method === "Runtime.callFunctionOn" &&
+          params.functionDeclaration.includes("labelledToggles"),
+      );
+
+    beforeEach(() => {
+      live.set("main", [1, 2, 3, 4, 5]);
+      content.rootNode = {
+        contentAttributes: { attributeType: "CONTENT_ATTRIBUTE_ROOT" },
+        childrenNodes: [
+          label(1, 91, "Accept the terms"),
+          label(2, 92, "Pro plan"),
+          label(3, 93, "Hidden text field"),
+          control(4),
+        ],
+      };
+      labelledToggles = [
+        [1, "checkbox", false],
+        [2, "radio", true],
+      ];
+    });
+
+    it("makes the labels of a hidden checkbox & radio candidates, with one lookup for the frame", async () => {
+      const result = await query([documentScope()]);
+      expect(result.tree).toBe(
+        [
+          "root",
+          '  [1] input_checkbox: "Accept the terms" [name=""; unchecked]',
+          '  [2] input_radio: "Pro plan" [name=""; checked]',
+          "  label",
+          '    text: "Hidden text field"',
+          '  [3] button_button: "Control 4"',
+        ].join("\n"),
+      );
+      expect([...result.targetsById.values()].map(({ backendNodeId }) => backendNodeId)).toEqual([
+        1, 2, 4,
+      ]);
+      expect(lookups()).toHaveLength(1);
+    });
+
+    it("prints a looked-up label that sits inside a clickable card", async () => {
+      const card = control(5);
+      delete card.contentAttributes!.label;
+      delete card.contentAttributes!.formControlData;
+      card.contentAttributes!.interactionInfo = {
+        clickabilityReasons: ["CLICKABILITY_REASON_CLICK_HANDLER"],
+      };
+      card.childrenNodes = [label(1, 91, "Large size")];
+      content.rootNode!.childrenNodes = [card];
+      const result = await query([documentScope()]);
+      expect(result.tree).toContain('[2] input_checkbox: "Large size" [name=""; unchecked]');
+      expect(result.tree.match(/Large size/g)).toHaveLength(1);
+      expect(result.candidates).toHaveLength(2);
+    });
+
+    it("keeps the page's other candidates when the lookup fails", async () => {
+      const original = send.getMockImplementation() as (
+        method: string,
+        params: Record<string, any>,
+      ) => Promise<unknown>;
+      send.mockImplementation(async (method: string, params: Record<string, any>) => {
+        if (
+          method === "Runtime.callFunctionOn" &&
+          params.functionDeclaration.includes("labelledToggles")
+        )
+          throw new Error("-32000 Cannot find context with specified id");
+        return original(method, params);
+      });
+      const result = await query([documentScope()]);
+      expect([...result.targetsById.values()].map(({ backendNodeId }) => backendNodeId)).toEqual([
+        4,
+      ]);
+      expect(result.tree).not.toContain("input_checkbox");
+    });
+
+    it("looks nothing up for an action other than click, or when no label needs it", async () => {
+      expect((await query([documentScope()], "fill")).candidates).toEqual([]);
+      content.rootNode!.childrenNodes = [control(4)];
+      await query([documentScope()]);
+      expect(lookups()).toEqual([]);
+    });
   });
 
   it("omits unrelated field values, redacted subtrees & native-control internals from context", async () => {
@@ -536,6 +1051,7 @@ describe("scoped APC candidates", () => {
     const frameScope: ApcScope = {
       type: "frame",
       target: { session: main, frameId: "main", backendNodeId: 50 },
+      frameId: "child",
     };
     const result = await query([elementScope(main, 10), frameScope, documentScope()]);
     expect(
@@ -562,40 +1078,98 @@ describe("scoped APC candidates", () => {
     );
   });
 
-  it("leaves out a frame that appeared after the snapshot, along with its nested frames", async () => {
-    const tree = page.getFullFrameTree();
-    vi.spyOn(page, "getFullFrameTree").mockReturnValue({
-      ...tree,
-      childFrames: [
-        ...tree.childFrames!,
-        { frame: { id: "late" }, childFrames: [{ frame: { id: "late-nested" } }] },
-      ],
-    } as ReturnType<Page["getFullFrameTree"]>);
-    const original = send.getMockImplementation() as (
-      method: string,
-      params: Record<string, any>,
-    ) => Promise<unknown>;
-    send.mockImplementation(async (method: string, params: Record<string, any>) =>
-      method === "DOM.getFrameOwner" && params.frameId === "late"
-        ? { backendNodeId: 70 }
-        : original(method, params),
-    );
+  describe("frame owner lookups", () => {
+    const iframe = (nodeId: number, children: ReturnType<typeof control>[] = []) => ({
+      contentAttributes: { commonAncestorDomNodeId: nodeId, iframeData: {} },
+      childrenNodes: [control(1), ...children],
+    });
+    const lookups = () =>
+      send.mock.calls
+        .filter(([method]) => method === "DOM.getFrameOwner")
+        .map(([, params]) => params);
+
+    beforeEach(() => {
+      content.rootNode!.childrenNodes!.push(
+        iframe(50, [iframe(60)]),
+        ...Array.from({ length: 20 }, (_, index) => iframe(100 + index)),
+      );
+    });
+
+    it("makes none for a scope on the main document", async () => {
+      expect((await query([documentScope()])).candidates).toHaveLength(3);
+      expect(lookups()).toEqual([]);
+    });
+
+    it("makes one for a scope on an iframe, however many siblings it has", async () => {
+      const result = await query([documentScope("child")]);
+      expect([...result.targetsById.values()].map(({ frameId }) => frameId)).toEqual(["child"]);
+      expect(lookups()).toEqual([{ frameId: "child" }]);
+    });
+
+    it("makes one for each level of a nested iframe, & one for a frame two scopes share", async () => {
+      const result = await query([documentScope("nested"), documentScope("child")]);
+      expect([...result.targetsById.values()].map(({ frameId }) => frameId).sort()).toEqual([
+        "child",
+        "nested",
+      ]);
+      expect(lookups()).toEqual([{ frameId: "nested" }, { frameId: "child" }]);
+    });
+
+    it("reports a changed frame when a frame on the path is gone, & keeps other failures", async () => {
+      const original = send.getMockImplementation() as (
+        method: string,
+        params: Record<string, any>,
+      ) => Promise<unknown>;
+      send.mockImplementation(async (method: string, params: Record<string, any>) => {
+        if (method === "DOM.getFrameOwner")
+          throw new Error("-32000 Frame with the given id was not found.");
+        return original(method, params);
+      });
+      await expect(query([documentScope("child")])).rejects.toThrow("APC frame changed");
+
+      const closed = new Error("CDP connection closed");
+      send.mockImplementation(async (method: string, params: Record<string, any>) => {
+        if (method === "DOM.getFrameOwner") throw closed;
+        return original(method, params);
+      });
+      await expect(query([documentScope("child")])).rejects.toBe(closed);
+    });
+  });
+
+  it("reports a changed frame when a frame on the path to the scope has left the registry", async () => {
     content.rootNode!.childrenNodes!.push({
-      contentAttributes: { commonAncestorDomNodeId: 70, iframeData: {} },
+      contentAttributes: { commonAncestorDomNodeId: 50, iframeData: {} },
       childrenNodes: [
         control(1),
         {
-          contentAttributes: { commonAncestorDomNodeId: 71, iframeData: {} },
+          contentAttributes: { commonAncestorDomNodeId: 60, iframeData: {} },
           childrenNodes: [control(1)],
         },
       ],
     });
-    const result = await query([documentScope()]);
-    expect([...result.targetsById.values()].map((target) => target.frameId)).toEqual([
-      "main",
-      "main",
-      "main",
-    ]);
+    vi.spyOn(page.registry, "getParent").mockImplementation((id) =>
+      id === "nested" ? "child" : null,
+    );
+    await expect(query([documentScope("nested")])).rejects.toThrow("APC frame changed");
+  });
+
+  it("reports a changed frame when a scoped iframe is replaced while the page is read", async () => {
+    content.rootNode!.childrenNodes!.push({
+      contentAttributes: { commonAncestorDomNodeId: 50, iframeData: {} },
+      childrenNodes: [control(1)],
+    });
+    const scope: ApcScope = {
+      type: "frame",
+      target: { session: main, frameId: "main", backendNodeId: 50 },
+      frameId: "child",
+    };
+    expect((await query([scope])).candidates).toHaveLength(1);
+
+    capture.mockImplementation(async () => {
+      vi.spyOn(page.registry, "getParent").mockReturnValue(null);
+      return content;
+    });
+    await expect(query([scope])).rejects.toThrow("APC frame changed");
   });
 
   it("supports child documents sharing the main CDP session", async () => {

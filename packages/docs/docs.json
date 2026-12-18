@@ -410,6 +410,174 @@
   },
   "redirects": [
     {
+      "source": "/introduction",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/get_started/introduction",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/get_started/quickstart",
+      "destination": "/v4/first-steps/quickstart"
+    },
+    {
+      "source": "/get_started/walkthrough",
+      "destination": "/v4/first-steps/quickstart"
+    },
+    {
+      "source": "/get_started/integrate_stagehand",
+      "destination": "/v4/first-steps/quickstart"
+    },
+    {
+      "source": "/get_started/best_practices",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/get_started/guides",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/concepts/act",
+      "destination": "/v4/basics/act"
+    },
+    {
+      "source": "/reference/act",
+      "destination": "/v4/basics/act"
+    },
+    {
+      "source": "/concepts/agent",
+      "destination": "/v4/integrations/agent-frameworks/overview"
+    },
+    {
+      "source": "/reference/agent",
+      "destination": "/v4/integrations/agent-frameworks/overview"
+    },
+    {
+      "source": "/reference/extract",
+      "destination": "/v4/basics/extract"
+    },
+    {
+      "source": "/reference/observe",
+      "destination": "/v4/basics/observe"
+    },
+    {
+      "source": "/reference/introduction",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/reference/initialization_config",
+      "destination": "/v4/configuration/browser"
+    },
+    {
+      "source": "/reference/logging",
+      "destination": "/v4/configuration/logging"
+    },
+    {
+      "source": "/reference/model_support",
+      "destination": "/v4/configuration/models"
+    },
+    {
+      "source": "/best-practices/playwright-interop",
+      "destination": "/v4/migrations/playwright"
+    },
+    {
+      "source": "/reference/playwright_interop",
+      "destination": "/v4/migrations/playwright"
+    },
+    {
+      "source": "/integrations/claude-code",
+      "destination": "/v4/integrations/cli-agents/claude-code"
+    },
+    {
+      "source": "/integrations/cursor",
+      "destination": "/v4/integrations/cli-agents/cursor"
+    },
+    {
+      "source": "/integrations/cline",
+      "destination": "/v4/integrations/cli-agents/overview"
+    },
+    {
+      "source": "/integrations/windsurf",
+      "destination": "/v4/integrations/cli-agents/overview"
+    },
+    {
+      "source": "/integrations/mcp-server",
+      "destination": "/v4/integrations/overview"
+    },
+    {
+      "source": "/integrations/guides",
+      "destination": "/v4/integrations/overview"
+    },
+    {
+      "source": "/v4/best-practices/mcp-integrations",
+      "destination": "/v4/integrations/overview"
+    },
+    {
+      "source": "/examples/caching",
+      "destination": "/v4/best-practices/caching"
+    },
+    {
+      "source": "/examples/computer_use",
+      "destination": "/v4/integrations/agent-frameworks/overview"
+    },
+    {
+      "source": "/examples/custom_llms",
+      "destination": "/v4/configuration/models"
+    },
+    {
+      "source": "/examples/customize_browser",
+      "destination": "/v4/configuration/browser"
+    },
+    {
+      "source": "/examples/nextjs",
+      "destination": "/v4/cookbooks/overview"
+    },
+    {
+      "source": "/examples/running_evals",
+      "destination": "/v4/cookbooks/overview"
+    },
+    {
+      "source": "/examples/best_practices",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/examples/contributing",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/best-practices/best-practices",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/best-practices/build-agent",
+      "destination": "/v4/integrations/agent-frameworks/overview"
+    },
+    {
+      "source": "/best-practices/contributing",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/contributions/contributing",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/best-practices/debugging-workflows",
+      "destination": "/v4/configuration/observability"
+    },
+    {
+      "source": "/best-practices/working-with-iframes",
+      "destination": "/v4/basics/act"
+    },
+    {
+      "source": "/v3/best-practices/working-with-iframes",
+      "destination": "/v4/basics/act"
+    },
+    {
+      "source": "/configuration/evals",
+      "destination": "/v4/configuration/observability"
+    },
+    {
       "source": "/v2/:slug*",
       "destination": "/v2-retired"
     },

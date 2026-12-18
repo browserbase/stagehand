@@ -2,10 +2,12 @@ import type { Locator } from "../locator.js";
 import type { ElementChainTarget } from "../elementChainResolver.js";
 import type { Page } from "../page.js";
 import type { Progress } from "../progress.js";
-import { formatApcCandidateTree } from "./tree.js";
+import { buildApcCandidateTree } from "./tree.js";
 import type { ApcAction } from "./actions.js";
 import {
-  prepareAnnotatedPageContent,
+  collectAnnotatedPageContent,
+  describeAnnotatedPageContent,
+  type LabelToggle,
   type PreparedApcDocument,
   type PreparedApcNode,
 } from "./candidates.js";
@@ -15,7 +17,8 @@ import {
   type ApcScope,
   type ApcScopeMembership,
 } from "./scopes.js";
-import { ApcFrameSnapshot, mapApcDocumentsToFrames } from "./documents.js";
+import { ApcFrameChangedError, ApcFrameSnapshot, mapApcDocumentsToFrames } from "./documents.js";
+import { readLabelToggles } from "./labelControls.js";
 
 export const operationActions = {
   click: "click",
@@ -34,11 +37,25 @@ export type ApcCandidateResult = {
   tree: string;
   candidates: readonly { id: string; description: string }[];
   targetsById: ReadonlyMap<string, ElementChainTarget>;
+  /** Present when the candidates do not fit one request. */
+  split?: {
+    groups: string[][];
+    /** The tree for a set of candidates, in which exactly those carry IDs. */
+    treeFor(ids: readonly string[]): string;
+  };
 };
 
 export async function queryAnnotatedPageContentCandidates(
   page: Page,
-  options: { operation: ApcLocatorOperation; scopes: readonly ApcScope[] },
+  options: {
+    operation: ApcLocatorOperation;
+    scopes: readonly ApcScope[];
+    /** How large the tree may be before it is cut down to the context nearest the targets. */
+    targetStateChars?: number;
+    maxChoices?: number;
+    maxRequests?: number;
+    maxStateChars?: number;
+  },
   progress: Progress,
 ): Promise<ApcCandidateResult> {
   progress.throwIfStopped();
@@ -52,12 +69,46 @@ export async function queryAnnotatedPageContentCandidates(
   const content = await page.captureAnnotatedPageContent(progress);
   frames.assertUnchanged();
 
-  const prepared = prepareAnnotatedPageContent(content, progress);
-  const frameIdsByDocument = await mapApcDocumentsToFrames(prepared.documents, frames, progress);
-  const scopes = await resolveApcScopes(options.scopes, frames);
+  const collected = collectAnnotatedPageContent(content, progress);
+  const scopes = resolveApcScopes(options.scopes, frames);
+  const frameIdsByDocument = await mapApcDocumentsToFrames(
+    collected.documents,
+    frames,
+    scopes.map(({ frameId }) => frameId),
+    progress,
+  );
   const membership = await readApcScopeMembership(scopes, frames, progress);
 
   const action = operationActions[options.operation];
+  const toggles = new Map<PreparedApcNode, LabelToggle>();
+  if (action === "click") {
+    const labelsByFrame = new Map<string, PreparedApcNode[]>();
+    for (const node of collected.nodes) {
+      const frameId = node.missingControl && frameIdsByDocument.get(node.document);
+      if (!frameId || !membership.liveNodeIdsByFrame.has(frameId)) continue;
+      const labels = labelsByFrame.get(frameId);
+      if (labels) labels.push(node);
+      else labelsByFrame.set(frameId, [node]);
+    }
+    for (const [frameId, labels] of labelsByFrame) {
+      let found: ReadonlyMap<number, LabelToggle>;
+      try {
+        found = await readLabelToggles(frames.getSession(frameId), frameId, progress, () =>
+          frames.assertUnchanged(),
+        );
+      } catch (error) {
+        progress.throwIfStopped();
+        if (error instanceof ApcFrameChangedError) throw error;
+        // Hidden toggles are an extra; the page's other candidates do not depend on them.
+        continue;
+      }
+      for (const label of labels) {
+        const toggle = found.get(label.source.contentAttributes?.commonAncestorDomNodeId ?? -1);
+        if (toggle) toggles.set(label, toggle);
+      }
+    }
+  }
+  const prepared = describeAnnotatedPageContent(collected, progress, { action, toggles });
   const eligibleNodes = prepared.nodes.filter((node) => node.actions.includes(action));
   const { idsByNode, ...result } = buildCandidateResult(
     eligibleNodes,
@@ -67,15 +118,38 @@ export async function queryAnnotatedPageContentCandidates(
     progress,
   );
   frames.assertUnchanged();
+  const tree = buildApcCandidateTree(
+    prepared.nodes,
+    frameIdsByDocument,
+    membership,
+    idsByNode,
+    progress,
+  );
+  const { maxChoices, maxRequests, maxStateChars } = options;
+  let targetChars = options.targetStateChars;
+  let groups: string[][] = [];
+  if (maxChoices !== undefined && targetChars !== undefined) {
+    groups = tree.groups({ maxChoices, targetChars });
+    // Larger requests are better than more of them than an action may make.
+    while (
+      maxRequests !== undefined &&
+      maxStateChars !== undefined &&
+      groups.length > maxRequests &&
+      targetChars < maxStateChars
+    ) {
+      targetChars = Math.min(targetChars * 2, maxStateChars);
+      groups = tree.groups({ maxChoices, targetChars });
+    }
+  }
+  const size = targetChars;
   return {
     ...result,
-    tree: formatApcCandidateTree(
-      prepared.nodes,
-      frameIdsByDocument,
-      membership,
-      idsByNode,
-      progress,
-    ),
+    tree: tree.print({ targetChars: size }),
+    ...(groups.length > 1
+      ? {
+          split: { groups, treeFor: (ids) => tree.print({ ids: new Set(ids), targetChars: size }) },
+        }
+      : {}),
   };
 }
 

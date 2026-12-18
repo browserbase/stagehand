@@ -1,6 +1,7 @@
 import type {
   DecisionChoiceQuestion,
   DecisionRequestParams,
+  DecisionRequestResult,
 } from "@browserbasehq/stagehand-protocol/types";
 import { STAGEHAND_PROTOCOL_VERSION } from "@browserbasehq/stagehand-protocol/schemas";
 import type { z } from "zod/v4";
@@ -50,6 +51,7 @@ import {
   modalPage,
   shadowPage,
   styledControlsPage,
+  togglesPage,
 } from "./fixtures/apcCandidates.js";
 
 describe("scoped APC candidates in Chrome", () => {
@@ -71,7 +73,31 @@ describe("scoped APC candidates in Chrome", () => {
       "/editable": editablePage,
       "/styled": styledControlsPage,
       "/modal": modalPage,
+      "/toggles": togglesPage,
       "/child": childPage,
+      "/slow-child": async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        return childPage;
+      },
+      "/half-parsed-child": `<!doctype html><p>Loading</p><script src="/slow-script"></script>
+        <div id="pay">${childPage}</div>`,
+      "/slow-script": async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        return { body: "", headers: { "content-type": "text/javascript" } };
+      },
+      "/text": "<!doctype html><p>Nothing to press</p>",
+      "/text-with-slow-image": '<!doctype html><p>Nothing to press</p><img src="/slow-image">',
+      "/slow-image": async () => {
+        await new Promise((resolve) => setTimeout(resolve, 4_000));
+        return { status: 404, body: "" };
+      },
+      "/siblings": (request) => {
+        const count = Number(new URL(request.url!, fixture.url).searchParams.get("count"));
+        return `<!doctype html><button id="main-button" onclick="document.body.dataset.clicked='main'">Main action</button>${Array.from(
+          { length: count },
+          (_, index) => `<iframe id="frame-${index}" src="${url("/child")}"></iframe>`,
+        ).join("")}`;
+      },
       "/shadows": shadowPage,
       "/nested": () =>
         `${childPage}<iframe id="inner-frame" src="${url("/child", "grandchild.test")}"></iframe>`,
@@ -138,7 +164,11 @@ describe("scoped APC candidates in Chrome", () => {
 
   const documentScope = (frameId = page.mainFrameId()): ApcScope => ({ type: "document", frameId });
   const elementScope = (target: ElementChainTarget): ApcScope => ({ type: "element", target });
-  const frameScope = (target: ElementChainTarget): ApcScope => ({ type: "frame", target });
+  const frameScope = ({ isFrame: _, contentFrameId, ...target }: ElementChainTarget): ApcScope => ({
+    type: "frame",
+    target,
+    frameId: contentFrameId!,
+  });
   const query = (scopes: ApcScope[], operation: ApcLocatorOperation = "click") =>
     runWithProgress({ name: "query APC candidates", timeout: 10_000 }, (progress) =>
       queryAnnotatedPageContentCandidates(page, { scopes, operation }, progress),
@@ -211,6 +241,23 @@ describe("scoped APC candidates in Chrome", () => {
     const question = request.questions.target!;
     if (question.type !== "choice") throw new Error("Expected choice question");
     return question;
+  }
+
+  /** Answers what was asked: a lone candidate is asked only whether it matches. */
+  function answering(
+    request: Omit<DecisionRequestParams, "remainingTimeoutMs">,
+    choose: (ids: string[]) => string,
+    probability: number,
+  ): DecisionRequestResult {
+    const target = request.questions.target;
+    return {
+      answers: {
+        ...(target?.type === "choice"
+          ? { target: { type: "choice" as const, choice: choose(Object.keys(target.criteria)) } }
+          : {}),
+        match: { type: "boolean", probability },
+      },
+    };
   }
 
   function choiceFromTree(request: Parameters<PromptDecision>[0], text: string): string {
@@ -407,7 +454,7 @@ describe("scoped APC candidates in Chrome", () => {
     await page.goto(new URL("/styled", fixture.url).href);
     const scope = [documentScope()];
     // Clicking needs a reachable position; readonly inputs are reachable & often open a picker.
-    expect(await ids(await query(scope))).toEqual(["readonly-picker"]);
+    expect(await ids(await query(scope))).toEqual(["newsletter", "readonly-picker"]);
     // An unreachable text field looks the same as one behind a modal, so it is not offered.
     expect((await query(scope, "fill")).candidates).toEqual([]);
     expect(await ids(await query(scope, "selectOption"))).toEqual(["off-select"]);
@@ -415,6 +462,51 @@ describe("scoped APC candidates in Chrome", () => {
     expect(await ids(uploads)).toEqual(["off-file"]);
     expect(uploads.tree).toMatch(/\[\d+\] input_file: "Resume" \[name=""\]$/m);
     expect(uploads.tree).not.toContain("disabled");
+  });
+
+  it("makes the label of a checkbox or radio a pointer cannot reach the click target", async () => {
+    await page.goto(new URL("/toggles", fixture.url).href);
+    const result = await query([documentScope()]);
+    expect(await ids(result)).toEqual([
+      "terms",
+      "news",
+      "basic",
+      "pro",
+      "clipped-input",
+      "dark",
+      "large",
+      "beta",
+      "signed-in",
+      "card",
+      "xl",
+    ]);
+    expect(
+      result.tree
+        .split("\n")
+        .filter((line) => /\[\d+\]/.test(line))
+        .map((line) => line.trim()),
+    ).toEqual([
+      expect.stringMatching(/^\[1\] input_checkbox: ".* Accept the terms" \[name=""; unchecked\]$/),
+      '[2] input_checkbox: "Send me news" [name=""; checked]',
+      '[3] input_radio: "Basic plan" [name="plan"; checked]',
+      '[4] input_radio: "Pro plan" [name="plan"; unchecked]',
+      '[5] input_checkbox: "Remember me" [name=""; unchecked]',
+      '[6] input_checkbox: "Dark mode" [name=""; unchecked]',
+      '[7] input_radio: "Large size" [name="size"; unchecked]',
+      '[8] input_checkbox: "Beta features" [name=""; unchecked]',
+      '[9] input_checkbox: "Keep me signed in" [name=""; unchecked]',
+      expect.stringMatching(/^\[10\] /),
+      '[11] input_radio: "Extra large size" [name="size"; unchecked]',
+    ]);
+    expect(result.tree.match(/Extra large size/g)).toHaveLength(1);
+    expect(result.tree.match(/Accept the terms/g)).toHaveLength(1);
+    for (const operation of ["fill", "hover", "selectOption", "setInputFiles"] as const)
+      expect((await query([documentScope()], operation)).candidates).toEqual([]);
+  });
+
+  it("leaves a hidden checkbox's label behind an open modal alone", async () => {
+    await page.goto(new URL("/modal", fixture.url).href);
+    expect(await ids(await query([documentScope()]))).not.toContain("background-terms");
   });
 
   it("offers captured file controls while leaving omitted hidden inputs undiscovered", async () => {
@@ -473,12 +565,9 @@ describe("scoped APC candidates in Chrome", () => {
         },
       });
       vi.spyOn(runtime, "resolveUnderstudyPage").mockReturnValue(page);
-      const choose = vi.spyOn(runtime, "decide").mockImplementation(async (input) => ({
-        answers: {
-          target: { type: "choice", choice: Object.keys(choiceQuestion(input).criteria)[0]! },
-          match: { type: "boolean", probability: 1 },
-        },
-      }));
+      const choose = vi
+        .spyOn(runtime, "decide")
+        .mockImplementation(async (input) => answering(input, (ids) => ids[0]!, 1));
       const router = new RPCRouter(runtime);
       let id = 0;
       const client: StagehandCommandClient = {
@@ -627,12 +716,9 @@ describe("scoped APC candidates in Chrome", () => {
           `function() { this.addEventListener('click', () => { this.dataset.clicked = 'yes'; }); }`,
         );
         const { sdkPage, choose } = publicPage();
-        choose.mockImplementation(async (request) => ({
-          answers: {
-            target: { type: "choice", choice: choiceFromTree(request, "Nested action") },
-            match: { type: "boolean", probability: 1 },
-          },
-        }));
+        choose.mockImplementation(async (request) =>
+          answering(request, () => choiceFromTree(request, "Nested action"), 1),
+        );
         await sdkPage.locator(`#${mode}`).getByPrompt("nested action").click({ timeout: 10_000 });
         expect(await callTarget(expected, "function() { return this.dataset.clicked; }")).toBe(
           "yes",
@@ -669,7 +755,7 @@ describe("scoped APC candidates in Chrome", () => {
       }
       for (const selector of ["#same-a", "#cross"]) {
         await sdkPage.locator(selector).getByPrompt("child action").click({ timeout: 10_000 });
-        expect(Object.keys(choiceQuestion(choose.mock.calls.at(-1)![0]).criteria)).toHaveLength(1);
+        expect(Object.keys(choose.mock.calls.at(-1)![0].questions)).toEqual(["match"]);
       }
       for (const { selectors, target: child, clicked } of childTargets) {
         expect(
@@ -682,6 +768,215 @@ describe("scoped APC candidates in Chrome", () => {
       }
       expect(await page.evaluate(() => document.body.dataset.clicked)).toBeUndefined();
       expect(choose).toHaveBeenCalledTimes(2);
+    });
+
+    const childUrl = (path: string, hostname?: string) => {
+      const value = new URL(path, fixture.url);
+      if (hostname) value.hostname = hostname;
+      return value.href;
+    };
+
+    describe("frame lookups on a page with many iframes", () => {
+      const open = (count: number) =>
+        page.goto(new URL(`/siblings?count=${count}`, fixture.url).href, { waitUntil: "load" });
+      const ownerLookups = () => {
+        const send = vi.spyOn(page.mainSession, "send");
+        return () => send.mock.calls.filter(([method]) => method === "DOM.getFrameOwner").length;
+      };
+
+      it("makes none for a prompt on the page", async () => {
+        await open(20);
+        const { sdkPage, choose } = publicPage();
+        const lookups = ownerLookups();
+        await sdkPage.getByPrompt("main action").click({ timeout: 10_000 });
+        expect(await page.evaluate(() => document.body.dataset.clicked)).toBe("main");
+        expect(Object.keys(choose.mock.calls[0]![0].questions)).toEqual(["match"]);
+        expect(lookups()).toBe(0);
+      });
+
+      it("makes the same number for a prompt on one iframe, however many siblings it has", async () => {
+        const counts: number[] = [];
+        for (const siblings of [2, 20]) {
+          await open(siblings);
+          const { sdkPage } = publicPage();
+          const lookups = ownerLookups();
+          await sdkPage.locator("#frame-1").getByPrompt("child action").click({ timeout: 10_000 });
+          counts.push(lookups());
+          vi.restoreAllMocks();
+        }
+        expect(counts).toEqual([1, 1]);
+      });
+
+      it("reads the page once while an unrelated iframe keeps reloading", async () => {
+        await open(3);
+        const { sdkPage, choose } = publicPage();
+        const capture = vi.spyOn(page, "captureAnnotatedPageContent");
+        await page.evaluate((src) => {
+          const frame = document.getElementById("frame-2") as HTMLIFrameElement;
+          setInterval(() => (frame.src = `${src}?${Math.random()}`), 20);
+        }, childUrl("/child"));
+        await sdkPage.locator("#frame-0").getByPrompt("child action").click({ timeout: 10_000 });
+        expect(capture).toHaveBeenCalledOnce();
+        expect(choose).toHaveBeenCalledOnce();
+      });
+    });
+
+    describe("a scope on an iframe that is still loading", () => {
+      const insert = (src: string) =>
+        page.evaluate((url) => {
+          const frame = document.createElement("iframe");
+          frame.id = "fresh";
+          frame.src = url;
+          document.body.append(frame);
+        }, src);
+      it.each([
+        { name: "a same-origin iframe", path: "/child" },
+        { name: "a slow same-origin iframe", path: "/slow-child" },
+        { name: "a slow out-of-process iframe", path: "/slow-child", hostname: "child.test" },
+      ])("waits for $name inserted just before the action", async ({ path, hostname }) => {
+        const { sdkPage, choose } = publicPage();
+        await insert(childUrl(path, hostname));
+        await sdkPage.locator("#fresh").getByPrompt("child action").click({ timeout: 10_000 });
+        const button = await target({
+          steps: [
+            { type: "query", selector: { kind: "css", value: "#fresh" } },
+            { type: "query", selector: { kind: "css", value: "#child-button" } },
+          ],
+        });
+        expect(
+          await callTarget(
+            button,
+            "function() { return this.ownerDocument.body.dataset.clicked; }",
+          ),
+        ).toBe("yes");
+        expect(choose).toHaveBeenCalledOnce();
+      });
+
+      it("knows which prefix matches are iframes", async () => {
+        await page.goto(new URL("/frames", fixture.url).href, { waitUntil: "load" });
+        const iframe = await target("#same-a");
+        expect(iframe.isFrame).toBe(true);
+        expect(page.registry.getParent(iframe.contentFrameId!)).toBe(page.mainFrameId());
+        const button = await target("#main-button");
+        expect(button.isFrame).toBeUndefined();
+        expect(button.contentFrameId).toBeUndefined();
+      });
+
+      it("reports no match once the iframe's document is parsed, while an image still loads", async () => {
+        const { sdkPage, choose } = publicPage();
+        await insert(childUrl("/text-with-slow-image"));
+        await sdkPage.locator("#fresh").locator("p").textContent({ timeout: 10_000 });
+        const started = performance.now();
+        await expect(
+          sdkPage.locator("#fresh").getByPrompt("child action").click({ timeout: 10_000 }),
+        ).rejects.toThrow("the scope has no elements that support this action");
+        expect(performance.now() - started).toBeLessThan(2_500);
+        expect(choose).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        { name: "a same-origin iframe" },
+        { name: "an out-of-process iframe", hostname: "child.test" },
+      ])("waits for a prefix inside $name that is still being parsed", async ({ hostname }) => {
+        const { sdkPage, choose } = publicPage();
+        await insert(childUrl("/half-parsed-child", hostname));
+        await sdkPage.locator("#fresh").locator("p").textContent({ timeout: 10_000 });
+        await sdkPage
+          .locator("#fresh")
+          .locator("#pay")
+          .getByPrompt("child action")
+          .click({ timeout: 10_000 });
+        const button = await target({
+          steps: [
+            { type: "query", selector: { kind: "css", value: "#fresh" } },
+            { type: "query", selector: { kind: "css", value: "#child-button" } },
+          ],
+        });
+        expect(
+          await callTarget(
+            button,
+            "function() { return this.ownerDocument.body.dataset.clicked; }",
+          ),
+        ).toBe("yes");
+        expect(choose).toHaveBeenCalledOnce();
+      });
+
+      it("fails at once on a prefix that matches nothing in a loaded page or iframe", async () => {
+        const { sdkPage, choose } = publicPage();
+        await insert(childUrl("/text"));
+        await sdkPage.locator("#fresh").locator("p").textContent({ timeout: 10_000 });
+        for (const prefix of [
+          sdkPage.locator("#chekout"),
+          sdkPage.locator("#fresh").locator("#chekout"),
+        ]) {
+          const started = performance.now();
+          await expect(prefix.getByPrompt("pay").click({ timeout: 10_000 })).rejects.toThrow(
+            "the scope before the prompt matched no elements",
+          );
+          expect(performance.now() - started).toBeLessThan(2_000);
+        }
+        expect(choose).not.toHaveBeenCalled();
+      });
+
+      it("times out when the iframe takes longer than the action allows", async () => {
+        const { sdkPage, choose } = publicPage();
+        await insert(childUrl("/slow-child"));
+        await expect(
+          sdkPage.locator("#fresh").getByPrompt("child action").click({ timeout: 300 }),
+        ).rejects.toThrow("timed out after 300ms");
+        expect(choose).not.toHaveBeenCalled();
+      });
+
+      it.each([{ name: "same-origin" }, { name: "out-of-process", hostname: "child.test" }])(
+        "reports no match at once for a loaded $name iframe with no candidates",
+        async ({ hostname }) => {
+          const { sdkPage, choose } = publicPage();
+          await insert(childUrl("/text", hostname));
+          await sdkPage.locator("#fresh").locator("p").textContent({ timeout: 10_000 });
+          const started = performance.now();
+          await expect(
+            sdkPage.locator("#fresh").getByPrompt("child action").click({ timeout: 10_000 }),
+          ).rejects.toThrow("the scope has no elements that support this action");
+          expect(performance.now() - started).toBeLessThan(3_000);
+          expect(choose).not.toHaveBeenCalled();
+        },
+      );
+    });
+
+    it("toggles hidden checkboxes & picks a radio card through their labels", async () => {
+      await page.goto(new URL("/toggles", fixture.url).href);
+      const { sdkPage, choose } = publicPage();
+      let wanted = "";
+      choose.mockImplementation(async (request) =>
+        answering(request, () => choiceFromTree(request, wanted), 1),
+      );
+      for (const [prompt, line] of [
+        ["accept the terms", "Accept the terms"],
+        ["stop sending me news", "Send me news"],
+        ["the pro plan", "Pro plan"],
+        ["turn on dark mode", "Dark mode"],
+        ["the large size", "Large size"],
+        ["beta features", "Beta features"],
+        ["the extra large size", "Extra large size"],
+      ]) {
+        wanted = line!;
+        await sdkPage.getByPrompt(prompt!).click({ timeout: 10_000 });
+      }
+      expect(
+        await page.evaluate(() =>
+          [
+            "terms-input",
+            "news-input",
+            "basic-input",
+            "pro-input",
+            "dark-input",
+            "large-input",
+            "beta-input",
+            "xl-input",
+          ].map((id) => (document.getElementById(id) as HTMLInputElement).checked),
+        ),
+      ).toEqual([true, false, false, true, true, false, true, true]);
+      expect(choose).toHaveBeenCalledTimes(7);
     });
 
     it("preserves form action values & file payloads", async () => {
@@ -731,22 +1026,12 @@ describe("scoped APC candidates in Chrome", () => {
       return result.target;
     };
     const chooseFirst = () =>
-      vi.fn<PromptDecision>(async (input) => ({
-        answers: {
-          target: { type: "choice", choice: Object.keys(choiceQuestion(input).criteria)[0]! },
-          match: { type: "boolean", probability: 1 },
-        },
-      }));
+      vi.fn<PromptDecision>(async (input) => answering(input, (ids) => ids[0]!, 1));
 
     it("offers all scoped matches & selects a live target under the later section", async () => {
       const expected = await target("#third");
       const capture = vi.spyOn(page, "captureAnnotatedPageContent");
-      const choose = vi.fn<PromptDecision>(async (input) => ({
-        answers: {
-          target: { type: "choice", choice: Object.keys(choiceQuestion(input).criteria)[2]! },
-          match: { type: "boolean", probability: 1 },
-        },
-      }));
+      const choose = vi.fn<PromptDecision>(async (input) => answering(input, (ids) => ids[2]!, 1));
       const result = await resolvePrompt(choose, {
         prompt: "save in the last section",
         prefix: css("section"),
@@ -787,7 +1072,7 @@ describe("scoped APC candidates in Chrome", () => {
       });
       expect(selected(result)).toEqual(await target("#third"));
       expect(choose).toHaveBeenCalledOnce();
-      expect(Object.keys(choiceQuestion(choose.mock.calls[0]![0]).criteria)).toHaveLength(1);
+      expect(Object.keys(choose.mock.calls[0]![0].questions)).toEqual(["match"]);
     });
 
     it("skips inference for empty prefixes & scopes without eligible descendants", async () => {
@@ -807,32 +1092,18 @@ describe("scoped APC candidates in Chrome", () => {
     });
 
     it("keeps no match & refusal distinct even with one eligible candidate", async () => {
-      const choose = vi.fn<PromptDecision>(async (input) => ({
-        answers: {
-          target: { type: "choice", choice: Object.keys(choiceQuestion(input).criteria)[0]! },
-          match: { type: "boolean", probability: 0 },
-        },
-      }));
-      expect(await resolvePrompt(choose, { prefix: css("#b") })).toMatchObject({
+      const choose = vi.fn<PromptDecision>(async (input) => answering(input, (ids) => ids[0]!, 0));
+      expect(await resolvePrompt(choose, { prefix: css("#b") })).toEqual({
         status: "no_match",
         reason: "below_match_threshold",
         matchProbability: 0,
-        decision: {
-          answers: {
-            target: { type: "choice" },
-            match: { type: "boolean", probability: 0 },
-          },
-        },
+        decision: { answers: { match: { type: "boolean", probability: 0 } } },
       });
-      expect(Object.keys(choiceQuestion(choose.mock.calls[0]![0]).criteria)).toHaveLength(1);
-      choose.mockResolvedValue({
-        answers: { target: { type: "refusal" }, match: { type: "boolean", probability: 1 } },
-      });
+      expect(Object.keys(choose.mock.calls[0]![0].questions)).toEqual(["match"]);
+      choose.mockResolvedValue({ answers: { match: { type: "refusal" } } });
       expect(await resolvePrompt(choose, { prefix: css("#b") })).toEqual({
         status: "refused",
-        decision: {
-          answers: { target: { type: "refusal" }, match: { type: "boolean", probability: 1 } },
-        },
+        decision: { answers: { match: { type: "refusal" } } },
       });
     });
 
@@ -850,23 +1121,17 @@ describe("scoped APC candidates in Chrome", () => {
       "selects live nested & slotted targets within a %s shadow root scope",
       async (mode) => {
         await page.goto(new URL("/shadows", fixture.url).href);
-        const choose = vi.fn<PromptDecision>(async (request) => ({
-          answers: {
-            target: { type: "choice", choice: choiceFromTree(request, "Nested action") },
-            match: { type: "boolean", probability: 1 },
-          },
-        }));
+        const choose = vi.fn<PromptDecision>(async (request) =>
+          answering(request, () => choiceFromTree(request, "Nested action"), 1),
+        );
         const result = await resolvePrompt(choose, { prefix: css(`#${mode}`) });
         expect(Object.keys(choiceQuestion(choose.mock.calls[0]![0]).criteria)).toHaveLength(3);
         expect(
           await callTarget(selected(result), "function() { return [this.id, this.isConnected]; }"),
         ).toEqual([`${mode}-nested`, true]);
-        choose.mockImplementation(async (request) => ({
-          answers: {
-            target: { type: "choice", choice: choiceFromTree(request, "Slotted action") },
-            match: { type: "boolean", probability: 1 },
-          },
-        }));
+        choose.mockImplementation(async (request) =>
+          answering(request, () => choiceFromTree(request, "Slotted action"), 1),
+        );
         const slotted = await resolvePrompt(choose, { prefix: css(`#${mode}`) });
         expect(
           await callTarget(selected(slotted), "function() { return [this.id, this.isConnected]; }"),
@@ -879,7 +1144,7 @@ describe("scoped APC candidates in Chrome", () => {
       const choose = chooseFirst();
       const unscoped = await resolvePrompt(choose);
       expect(selected(unscoped)).toEqual(await target("#main-button"));
-      expect(Object.keys(choiceQuestion(choose.mock.calls[0]![0]).criteria)).toHaveLength(1);
+      expect(Object.keys(choose.mock.calls[0]![0].questions)).toEqual(["match"]);
       const frameTargets: ElementChainTarget[] = [];
       for (const selector of ["#same-a", "#same-b", "#cross"]) {
         const result = await resolvePrompt(choose, { prefix: css(selector) });
@@ -887,7 +1152,7 @@ describe("scoped APC candidates in Chrome", () => {
         expect(
           await callTarget(resolved, "function() { return [this.id, this.isConnected]; }"),
         ).toEqual(["child-button", true]);
-        expect(Object.keys(choiceQuestion(choose.mock.calls.at(-1)![0]).criteria)).toHaveLength(1);
+        expect(Object.keys(choose.mock.calls.at(-1)![0].questions)).toEqual(["match"]);
         frameTargets.push(resolved);
       }
       const [a, b, cross] = frameTargets;

@@ -1,7 +1,13 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Progress } from "../progress.js";
-import { prepareAnnotatedPageContent } from "./candidates.js";
+import {
+  collectAnnotatedPageContent,
+  describeAnnotatedPageContent,
+  prepareAnnotatedPageContent,
+  type LabelToggle,
+} from "./candidates.js";
+import type { ApcAction } from "./actions.js";
 import { decodeAnnotatedPageContent } from "./decode.js";
 import type { ApcAttributes, ApcContentNode } from "./types.js";
 
@@ -159,7 +165,34 @@ describe("APC candidate preparation", () => {
     expect(result.nodes.find((node) => node.source === container)!.description).toBe(
       'unknown: "Parent"',
     );
-    expect(result.nodes.find((node) => node.source === scroll)!.description).toBe("unknown");
+    expect(result.nodes.find((node) => node.source === scroll)!.description).toBe(
+      "unknown [scrollable]",
+    );
+  });
+
+  it.each([
+    ["a panel that scrolls down", { userScrollableVertical: true }, "container [scrollable]"],
+    ["a panel that scrolls sideways", { userScrollableHorizontal: true }, "container [scrollable]"],
+    ["a clipped box a user cannot scroll", { userScrollableVertical: false }, "container"],
+  ])("marks %s", (_, scrollerInfo, description) => {
+    const panel: ApcContentNode = {
+      contentAttributes: {
+        attributeType: "CONTENT_ATTRIBUTE_CONTAINER",
+        interactionInfo: { scrollerInfo },
+      },
+    };
+    const result = prepareAnnotatedPageContent({ rootNode: { childrenNodes: [panel] } }, progress);
+    expect(result.nodes.find((node) => node.source === panel)!.description).toBe(description);
+  });
+
+  it("does not mark the page's own scrolling on the root", () => {
+    const rootNode: ApcContentNode = {
+      contentAttributes: {
+        attributeType: "CONTENT_ATTRIBUTE_ROOT",
+        interactionInfo: { scrollerInfo: { userScrollableVertical: true } },
+      },
+    };
+    expect(prepareAnnotatedPageContent({ rootNode }, progress).nodes[0]!.description).toBe("root");
   });
 
   it("names a legend or caption as a label, without a control it points at", () => {
@@ -344,6 +377,223 @@ describe("APC candidate preparation", () => {
 
     it("leaves text at the limit alone", () => {
       expect(descriptionOf(link("w".repeat(500)))).toBe(`anchor: "${"w".repeat(500)}"`);
+    });
+  });
+
+  describe("a label for a checkbox or radio a pointer cannot reach", () => {
+    type Info = NonNullable<ApcAttributes["interactionInfo"]>;
+    const unreachable: Info = {
+      interactionDisabledReasons: ["INTERACTION_DISABLED_REASON_VISUALLY_UNREACHABLE"],
+    };
+    const toggle = (
+      id: number,
+      interactionInfo: Info = unreachable,
+      type: "CHECKBOX" | "RADIO" = "CHECKBOX",
+      isChecked = false,
+    ): ApcContentNode => ({
+      contentAttributes: {
+        commonAncestorDomNodeId: id,
+        attributeType: "CONTENT_ATTRIBUTE_FORM_CONTROL",
+        formControlData: { formControlType: `FORM_CONTROL_TYPE_INPUT_${type}`, isChecked },
+        interactionInfo,
+      },
+    });
+    const label = (
+      id: number,
+      forId: number,
+      children: ApcContentNode[],
+      interactionInfo: Info = {},
+    ): ApcContentNode => ({
+      contentAttributes: { commonAncestorDomNodeId: id, labelForDomNodeId: forId, interactionInfo },
+      childrenNodes: children,
+    });
+    const targets = (...children: ApcContentNode[]) =>
+      prepareAnnotatedPageContent({ rootNode: { childrenNodes: children } }, progress)
+        .nodes.filter((node) => node.actions.length)
+        .map((node) => [
+          node.source.contentAttributes?.commonAncestorDomNodeId,
+          node.actions,
+          node.description,
+        ]);
+
+    /** Prepares the nodes as a query does, with what the page says each label ID controls. */
+    const lookedUp = (
+      children: ApcContentNode[],
+      found: Record<number, Partial<LabelToggle>>,
+      action?: ApcAction,
+    ) => {
+      const collected = collectAnnotatedPageContent(
+        { rootNode: { childrenNodes: children } },
+        progress,
+      );
+      const toggles = new Map(
+        collected.nodes.flatMap((node) => {
+          const toggle = found[node.source.contentAttributes?.commonAncestorDomNodeId ?? -1];
+          return toggle
+            ? [
+                [
+                  node,
+                  {
+                    type: "checkbox",
+                    checked: false,
+                    fieldName: "",
+                    accessibleName: "",
+                    ...toggle,
+                  } satisfies LabelToggle,
+                ] as const,
+              ]
+            : [];
+        }),
+      );
+      return describeAnnotatedPageContent(collected, progress, { action, toggles }).nodes;
+    };
+
+    it("makes a wrapping label & a for= label the click target, described as the control", () => {
+      expect(
+        targets(
+          label(1, 2, [toggle(2), text("Accept the terms")]),
+          toggle(4, unreachable, "CHECKBOX", true),
+          label(3, 4, [text("Send me news")]),
+        ),
+      ).toEqual([
+        [1, ["click"], 'input_checkbox: "Accept the terms" [unchecked]'],
+        [3, ["click"], 'input_checkbox: "Send me news" [checked]'],
+      ]);
+    });
+
+    it("names a label with no text of its own after its control", () => {
+      const named = toggle(2);
+      named.contentAttributes!.label = "Include vehicles sold in Canada";
+      expect(targets(named, label(1, 2, []))).toEqual([
+        [1, ["click"], 'input_checkbox: "Include vehicles sold in Canada" [unchecked]'],
+      ]);
+      const [, missing] = lookedUp([label(3, 4, [])], { 3: { accessibleName: "Dark mode" } });
+      expect(missing!.description).toBe('input_checkbox: "Dark mode" [name=""; unchecked]');
+    });
+
+    it("gives each option of a radio group its own candidate", () => {
+      expect(
+        targets(
+          label(1, 2, [toggle(2, unreachable, "RADIO", true), text("Basic")]),
+          label(3, 4, [toggle(4, unreachable, "RADIO"), text("Pro")]),
+        ),
+      ).toEqual([
+        [1, ["click"], 'input_radio: "Basic" [checked]'],
+        [3, ["click"], 'input_radio: "Pro" [unchecked]'],
+      ]);
+    });
+
+    it("describes a label the page already made clickable as the control it hides", () => {
+      const clickable: Info = {
+        clickabilityReasons: [
+          "CLICKABILITY_REASON_CLICK_HANDLER",
+          "CLICKABILITY_REASON_MOUSE_HOVER",
+        ],
+      };
+      const result = targets(
+        label(1, 2, [toggle(2, unreachable, "CHECKBOX", true), text("Remember me")], clickable),
+      );
+      expect(result).toEqual([[1, ["click", "hover"], 'input_checkbox: "Remember me" [checked]']]);
+    });
+
+    it("leaves the label alone when its control can be clicked", () => {
+      const reachable = { clickabilityReasons: ["CLICKABILITY_REASON_CLICKABLE_CONTROL" as const] };
+      expect(targets(label(1, 2, [toggle(2, reachable), text("Accept the terms")]))).toEqual([
+        [2, ["click"], 'input_checkbox: "Accept the terms" [unchecked]'],
+      ]);
+    });
+
+    it("adds no candidate when the label cannot be reached either, or the control is disabled", () => {
+      expect(
+        targets(
+          label(1, 2, [toggle(2), text("Behind a modal")], unreachable),
+          label(3, 4, [
+            toggle(4, {
+              interactionDisabledReasons: [
+                "INTERACTION_DISABLED_REASON_VISUALLY_UNREACHABLE",
+                "INTERACTION_DISABLED_REASON_DISABLED",
+              ],
+            }),
+            text("Disabled"),
+          ]),
+        ),
+      ).toEqual([]);
+    });
+
+    it("marks a reachable label whose control is not in the capture, to be looked up", () => {
+      const children = [
+        label(1, 2, [text("Accept the terms")]),
+        label(3, 4, [text("Behind a modal")], unreachable),
+      ];
+      const [found, blocked] = prepareAnnotatedPageContent(
+        { rootNode: { childrenNodes: children } },
+        progress,
+      ).nodes.filter((node) => node.source.contentAttributes?.labelForDomNodeId !== undefined);
+      expect(found).toMatchObject({ missingControl: true, actions: [], description: "label" });
+      expect(blocked!.missingControl).toBeUndefined();
+
+      const all = { 1: { type: "radio", checked: true, fieldName: "plan" }, 3: {} } as const;
+      const labels = lookedUp(children, all).filter(
+        (node) => node.source.contentAttributes?.labelForDomNodeId !== undefined,
+      );
+      expect(labels.map((node) => [node.actions, node.description])).toEqual([
+        [["click"], 'input_radio: "Accept the terms" [name="plan"; checked]'],
+        [[], "label"],
+      ]);
+    });
+
+    it("tells apart two looked-up radio groups with the same option text by their names", () => {
+      const nodes = lookedUp([label(1, 91, [text("Yes")]), label(2, 92, [text("Yes")])], {
+        1: { type: "radio", fieldName: "newsletter" },
+        2: { type: "radio", fieldName: "terms" },
+      });
+      expect(nodes.filter((node) => node.actions.length).map((node) => node.description)).toEqual([
+        'input_radio: "Yes" [name="newsletter"; unchecked]',
+        'input_radio: "Yes" [name="terms"; unchecked]',
+      ]);
+    });
+
+    it("keeps a looked-up label's text out of a clickable card around it", () => {
+      const card: ApcContentNode = {
+        contentAttributes: {
+          commonAncestorDomNodeId: 9,
+          interactionInfo: { clickabilityReasons: ["CLICKABILITY_REASON_CLICK_HANDLER"] },
+        },
+        childrenNodes: [text("Plans"), label(1, 91, [text("Large size")])],
+      };
+      const nodes = lookedUp([card], { 1: { type: "radio" } });
+      const [cardNode, labelNode] = nodes.filter((node) => node.actions.length);
+      expect(cardNode!.description).toBe('unknown: "Plans"');
+      expect(labelNode!.description).toBe('input_radio: "Large size" [name=""; unchecked]');
+      expect(nodes.filter((node) => node.labelSource === cardNode)).toHaveLength(1);
+    });
+
+    it("describes a label as its control only for a click", () => {
+      const clickable: Info = {
+        clickabilityReasons: [
+          "CLICKABILITY_REASON_CLICK_HANDLER",
+          "CLICKABILITY_REASON_MOUSE_HOVER",
+        ],
+      };
+      const children = [
+        label(1, 2, [toggle(2, unreachable, "CHECKBOX", true), text("Remember me")], clickable),
+      ];
+      const described = (action?: ApcAction) =>
+        lookedUp(children, {}, action).find((node) => node.actions.includes("hover"))!.description;
+      expect(described("click")).toBe('input_checkbox: "Remember me" [checked]');
+      expect(described("hover")).toBe('label: "Remember me"');
+    });
+
+    it("leaves the label of an unreachable control of another kind alone", () => {
+      const field: ApcContentNode = {
+        contentAttributes: {
+          commonAncestorDomNodeId: 2,
+          attributeType: "CONTENT_ATTRIBUTE_FORM_CONTROL",
+          formControlData: { formControlType: "FORM_CONTROL_TYPE_INPUT_TEXT" },
+          interactionInfo: unreachable,
+        },
+      };
+      expect(targets(label(1, 2, [field, text("Name")]))).toEqual([]);
     });
   });
 

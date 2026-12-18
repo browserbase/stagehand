@@ -454,7 +454,18 @@ function renderStagehandLog(
   if (format === "json") return JSON.stringify(log);
 
   const data = Object.keys(log.data).length === 0 ? "" : ` ${JSON.stringify(log.data)}`;
-  return `[stagehand] ${log.level.toUpperCase()} ${log.message}${data}`;
+  return `[stagehand] ${log.level.toUpperCase()} ${escapeControlChars(log.message + data)}`;
+}
+
+function escapeControlChars(message: string): string {
+  // oxlint-disable-next-line no-control-regex -- Match controls intentionally to keep logs on one line.
+  return message.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (char) => {
+    const code = char.charCodeAt(0);
+    // JSON.stringify only escapes C0 controls; escape the remaining controls explicitly.
+    return code < 0x20
+      ? JSON.stringify(char).slice(1, -1)
+      : `\\u${code.toString(16).padStart(4, "0")}`;
+  });
 }
 
 function reportOnLogError(error: unknown): void {

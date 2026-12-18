@@ -226,7 +226,8 @@ The callback receives an `ExperimentalBatchContext`, not the outer SDK `Stagehan
 - `metrics`: the normal Stagehand metrics operation.
 
 The context intentionally does not expose `context.close()`, Stagehand lifecycle methods, nested
-callback batches, or page event subscriptions. Host-only behavior such as local file paths and
+callback batches, or page event subscriptions. Callbacks can read the domain policy with
+`context.getDomainPolicy()` but can't change it; call `context.setDomainPolicy()` outside the batch. Host-only behavior such as local file paths and
 screenshot output paths is also unavailable because the callback runs in a browser page, not
 Node.js. Each run gets its own sandboxed page with no network access and no extension APIs.
 
@@ -1069,7 +1070,8 @@ The first JavaScript argument is a batch context, not the outer Python `Stagehan
 - `batch.metrics()`: Stagehand metrics.
 
 The context does not expose `context.close()`, Stagehand lifecycle methods, nested batches, or page
-event subscriptions. Node.js APIs, local filesystem paths, screenshot output paths, and other
+event subscriptions. Callbacks can read the domain policy with `batch.context.getDomainPolicy()` but
+can't change it; call `browser.context.set_domain_policy()` outside the batch. Node.js APIs, local filesystem paths, screenshot output paths, and other
 host-only behavior are unavailable in the browser page. Each run gets its own sandboxed page with no
 network access and no extension APIs.
 
@@ -1919,7 +1921,8 @@ The first JavaScript argument is a batch context, not the outer Go `Stagehand` c
 - `batch.metrics()`: Stagehand metrics.
 
 The context does not expose `context.close()`, Stagehand lifecycle methods, nested batches, or page
-event subscriptions. Node.js APIs, local filesystem paths, screenshot output paths, and other
+event subscriptions. Callbacks can read the domain policy with `batch.context.getDomainPolicy()` but
+can't change it; call `SetDomainPolicy()` on the browser context outside the batch. Node.js APIs, local filesystem paths, screenshot output paths, and other
 host-only behavior are unavailable in the browser page. Each run gets its own sandboxed page with no
 network access and no extension APIs.
 

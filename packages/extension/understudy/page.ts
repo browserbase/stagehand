@@ -83,6 +83,8 @@ type WebMCPToolsChange =
   | Pick<PageToolsAddedNotification, "event" | "tools">
   | Pick<PageToolsRemovedNotification, "event" | "tools">;
 const WEBMCP_SETTLED_INVOCATION_RETENTION_MS = 5 * 60 * 1_000;
+// Bounds responses held for invocations whose invokeTool command has not resolved yet.
+export const WEBMCP_MAX_EARLY_RESPONSES_PER_SESSION = 1_000;
 
 type PageCDPEventMethod = PageCDPEvent["method"];
 
@@ -108,6 +110,8 @@ type WebMCPResponseSessionState = {
   handler: (event: Protocol.WebMCP.ToolRespondedEvent) => void;
   invocationIds: Set<string>;
   pendingCommands: number;
+  /** Responses that arrived before their invokeTool command resolved, kept only while one is pending. */
+  earlyResponses: Map<string, Protocol.WebMCP.ToolRespondedEvent>;
 };
 
 // Older Chrome versions omit the registration ID from tool events.
@@ -227,13 +231,38 @@ export class Page {
     event: Protocol.WebMCP.ToolRespondedEvent,
   ): void {
     const record = this.webMCPInvocations.get(event.invocationId);
-    if (!record || record.session !== session || record.result !== undefined) return;
+    if (!record) {
+      // The event can beat the invokeTool response that tells us this ID exists. Hold it while
+      // a command is in flight; the first response wins, as it does for registered invocations.
+      const responseState = this.webMCPResponseSessions.get(session);
+      if (
+        responseState &&
+        responseState.pendingCommands > 0 &&
+        !responseState.earlyResponses.has(event.invocationId)
+      ) {
+        responseState.earlyResponses.set(event.invocationId, event);
+        if (responseState.earlyResponses.size > WEBMCP_MAX_EARLY_RESPONSES_PER_SESSION) {
+          // Drop the oldest held response so one stuck command cannot grow this without bound.
+          const oldest = responseState.earlyResponses.keys().next().value;
+          if (oldest !== undefined) responseState.earlyResponses.delete(oldest);
+        }
+      }
+      return;
+    }
+    if (record.session !== session || record.result !== undefined) return;
+    this.settleWebMCPInvocation(event.invocationId, record, event);
+  }
 
+  private settleWebMCPInvocation(
+    invocationId: string,
+    record: WebMCPInvocationRecord,
+    event: Protocol.WebMCP.ToolRespondedEvent,
+  ): void {
     const result = webMCPToolResponse(event);
     record.result = result;
     record.deferred.resolve(result);
     record.retentionTimer = setTimeout(() => {
-      this.removeWebMCPInvocation(event.invocationId, record);
+      this.removeWebMCPInvocation(invocationId, record);
     }, WEBMCP_SETTLED_INVOCATION_RETENTION_MS);
   }
 
@@ -461,6 +490,15 @@ export class Page {
     childSession.on<Protocol.Page.FrameDetachedEvent>("Page.frameDetached", (evt) => {
       this.onFrameDetached(evt.frameId, evt.reason ?? "remove");
     });
+    childSession.on<Protocol.Page.FrameStartedLoadingEvent>("Page.frameStartedLoading", (evt) => {
+      this.registry.onFrameLoading(evt.frameId, true);
+    });
+    childSession.on<Protocol.Page.FrameStoppedLoadingEvent>("Page.frameStoppedLoading", (evt) => {
+      this.registry.onFrameLoading(evt.frameId, false);
+    });
+    childSession.on<Protocol.Page.LifecycleEventEvent>("Page.lifecycleEvent", (evt) => {
+      if (evt.name === "DOMContentLoaded") this.registry.onFrameLoading(evt.frameId, false);
+    });
 
     const seedOwnership = (async () => {
       try {
@@ -483,6 +521,23 @@ export class Page {
       } catch {}
     })();
     void this.ensureWebMCPToolTracking(childSession, seedOwnership).catch(() => {});
+    // A frame whose document was parsed before Page.enable never reports it. Kept off the
+    // seeding promise, which WebMCP waits on, since a dialog or a long script can stall it.
+    void seedOwnership
+      .then(() =>
+        childSession.send<Protocol.Runtime.EvaluateResponse>("Runtime.evaluate", {
+          expression: "document.readyState",
+          returnByValue: true,
+        }),
+      )
+      .then(({ result }) => {
+        if (
+          result.value !== "loading" &&
+          this.registry.getOwnerSessionId(childMainFrameId) === (childSession.id ?? "child")
+        )
+          this.registry.onFrameLoading(childMainFrameId, false);
+      })
+      .catch(() => {});
   }
 
   public detachOopifSession(sessionId: string): void {
@@ -984,11 +1039,13 @@ export class Page {
         input,
       } satisfies Protocol.WebMCP.InvokeToolRequest);
     } catch (error) {
-      responseState.pendingCommands -= 1;
+      this.finishWebMCPCommand(responseState);
       this.removeWebMCPResponseListenerIfIdle(session);
       throw error;
     }
-    responseState.pendingCommands -= 1;
+    const earlyResponse = responseState.earlyResponses.get(response.invocationId);
+    responseState.earlyResponses.delete(response.invocationId);
+    this.finishWebMCPCommand(responseState);
     if (this.webMCPResponseSessions.get(session) !== responseState) {
       throw new Error(
         `WebMCP session for frame "${frameId}" was disposed before invocation registration ` +
@@ -1013,13 +1070,21 @@ export class Page {
       this.removeWebMCPResponseListenerIfIdle(session);
       throw error;
     }
-    this.webMCPInvocations.set(response.invocationId, {
+    const record: WebMCPInvocationRecord = {
       descriptor,
       session,
       deferred: createDeferred<WebMCPToolResponse>(),
-    });
+    };
+    this.webMCPInvocations.set(response.invocationId, record);
     responseState.invocationIds.add(response.invocationId);
+    if (earlyResponse) this.settleWebMCPInvocation(response.invocationId, record, earlyResponse);
     return descriptor;
+  }
+
+  private finishWebMCPCommand(state: WebMCPResponseSessionState): void {
+    state.pendingCommands -= 1;
+    // Once no command is in flight, unclaimed early responses can never be matched.
+    if (state.pendingCommands === 0) state.earlyResponses.clear();
   }
 
   public async waitForWebMCPInvocationResult(
@@ -1074,6 +1139,7 @@ export class Page {
       handler: (event) => this.onWebMCPToolResponded(session, event),
       invocationIds: new Set<string>(),
       pendingCommands: 0,
+      earlyResponses: new Map(),
     };
     session.on<Protocol.WebMCP.ToolRespondedEvent>("WebMCP.toolResponded", state.handler);
     this.webMCPResponseSessions.set(session, state);
@@ -1107,6 +1173,7 @@ export class Page {
   ): void {
     const responseState = this.webMCPResponseSessions.get(session);
     if (responseState) {
+      responseState.earlyResponses.clear();
       session.off<Protocol.WebMCP.ToolRespondedEvent>(
         "WebMCP.toolResponded",
         responseState.handler,

@@ -145,6 +145,18 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CHANGESETS_ACTION_PRESERVE_CHANGELOGS: "true"
 
+      # The action skips GitHub releases because the package changelogs are not committed.
+      - name: Create TypeScript SDK GitHub release
+        if: steps.changesets.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.publishedPackages }}
+        run: |
+          VERSION="$(jq -r '.[] | select(.name == "@browserbasehq/stagehand") | .version' <<< "$PUBLISHED_PACKAGES")"
+          if [[ -n "$VERSION" ]]; then
+            pnpm exec tsx scripts/release/create-github-release.ts "@browserbasehq/stagehand@$VERSION"
+          fi
+
       - name: Restore pending Browse changesets
         if: always() && steps.sdk-changesets.outputs.directory != ''
         env:
@@ -208,6 +220,12 @@ jobs:
       - name: Push Browse release tag
         if: always() && !cancelled() && steps.status.outcome == 'success' && steps.status.outputs.has-changesets == 'false'
         run: pnpm exec tsx scripts/release/push-cli-release-tag.ts
+
+      - name: Create Browse GitHub release
+        if: steps.status.outputs.should-publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm exec tsx scripts/release/create-github-release.ts "browse@$(jq -r .version packages/cli/package.json)"
 
   publish-cli-alpha:
     name: Publish Browse alpha

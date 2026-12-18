@@ -14,11 +14,18 @@ export type ElementChainTarget = {
   session: CDPSessionLike;
   frameId: string;
   backendNodeId: Protocol.DOM.BackendNodeId;
+  isFrame?: true;
+  contentFrameId?: string;
 };
 
 export type ElementChainResult =
   | { mode: "count"; count: number }
-  | { mode: "selected" | "all"; targets: ElementChainTarget[] };
+  | {
+      mode: "selected" | "all";
+      targets: ElementChainTarget[];
+      /** Every frame the chain looked in, including ones where it matched nothing. */
+      enteredFrameIds?: string[];
+    };
 
 export class FrameElementChainResolver {
   constructor(

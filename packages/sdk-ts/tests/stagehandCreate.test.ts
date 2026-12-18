@@ -809,6 +809,105 @@ describe("Stagehand.create", () => {
     await browser.close();
   });
 
+  it.each([
+    { name: "single-line", message: "Page opened", rendered: "Page opened" },
+    {
+      name: "newlines",
+      message: "First line\nSecond line\rThird line",
+      rendered: String.raw`First line\nSecond line\rThird line`,
+    },
+    {
+      name: "spacing",
+      message: "Left\tMiddle\bRight\fEnd",
+      rendered: String.raw`Left\tMiddle\bRight\fEnd`,
+    },
+    {
+      name: "controls",
+      message: "First\u0000\u001b\u007f\u0085\u009bLast",
+      rendered: String.raw`First\u0000\u001b\u007f\u0085\u009bLast`,
+    },
+    {
+      name: "line-separators",
+      message: "First\u2028Second\u2029Last",
+      rendered: String.raw`First\u2028Second\u2029Last`,
+    },
+    {
+      name: "unicode",
+      message: 'Café "quoted" \\ path 😀',
+      rendered: 'Café "quoted" \\ path 😀',
+    },
+  ])(
+    "writes single-line $name logs and preserves the callback message",
+    async ({ message, rendered }) => {
+      const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      const onLog = vi.fn();
+      const cdp = new FakeCDPClient();
+      const { localBrowser } = createBrowserFactoriesForTest({
+        connectCdp: async () => cdp as unknown as CDPClient,
+      });
+      const browser = await localBrowser.connect({ cdpUrl: cdp.webSocketDebuggerUrl });
+      const stagehand = await Stagehand.create({
+        browser,
+        logging: { level: "info", format: "pretty", onLog },
+      });
+      const log = { level: "info" as const, message, data: { pageId: "page-1" } };
+
+      await cdp.emit({ jsonrpc: "2.0", method: "stagehand.log", params: log });
+
+      expect(stderr).toHaveBeenCalledExactlyOnceWith(
+        `[stagehand] INFO ${rendered} {"pageId":"page-1"}\n`,
+      );
+      expect(onLog).toHaveBeenCalledExactlyOnceWith(log);
+      expect(log.message).toBe(message);
+
+      await stagehand.close();
+      await browser.close();
+    },
+  );
+
+  it.each(["pretty", "json"] as const)(
+    "renders %s log data and preserves callback values",
+    async (format) => {
+      const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      const onLog = vi.fn();
+      const cdp = new FakeCDPClient();
+      const { localBrowser } = createBrowserFactoriesForTest({
+        connectCdp: async () => cdp as unknown as CDPClient,
+      });
+      const browser = await localBrowser.connect({ cdpUrl: cdp.webSocketDebuggerUrl });
+      const stagehand = await Stagehand.create({
+        browser,
+        logging: { level: "info", format, onLog },
+      });
+      const log = {
+        level: "info" as const,
+        message: "Page opened",
+        data: {
+          ["label\u2028"]: "First\u2028Second\u2029Last",
+          nested: {
+            notes: ['Café "quoted" \\ path 😀', "\n\r\t\b\f\u0000\u001b\u007f\u0085\u009b"],
+          },
+        },
+      };
+      const original = structuredClone(log);
+
+      await cdp.emit({ jsonrpc: "2.0", method: "stagehand.log", params: log });
+
+      if (format === "pretty") {
+        const data = String.raw`{"label\u2028":"First\u2028Second\u2029Last","nested":{"notes":["Café \"quoted\" \\ path 😀","\n\r\t\b\f\u0000\u001b\u007f\u0085\u009b"]}}`;
+        expect(stderr).toHaveBeenCalledExactlyOnceWith(`[stagehand] INFO Page opened ${data}\n`);
+      } else {
+        expect(stderr).toHaveBeenCalledExactlyOnceWith(`${JSON.stringify(original)}\n`);
+        expect(JSON.parse(String(stderr.mock.calls[0][0]))).toStrictEqual(original);
+      }
+      expect(onLog).toHaveBeenCalledExactlyOnceWith(original);
+      expect(log).toStrictEqual(original);
+
+      await stagehand.close();
+      await browser.close();
+    },
+  );
+
   it("writes JSON logs and invokes onLog with the structured event", async () => {
     const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     const onLog = vi.fn();
@@ -823,14 +922,15 @@ describe("Stagehand.create", () => {
     });
     const log = {
       level: "debug" as const,
-      message: "CDP call",
+      message: 'Café "quoted" \\ path 😀\n\r\t\b\f\u0000\u001b\u007f\u0085\u009b\u2028\u2029',
       data: { method: "Page.navigate" },
     };
 
     await cdp.emit({ jsonrpc: "2.0", method: "stagehand.log", params: log });
 
-    expect(stderr).toHaveBeenCalledWith(`${JSON.stringify(log)}\n`);
-    expect(onLog).toHaveBeenCalledWith(log);
+    expect(stderr).toHaveBeenCalledExactlyOnceWith(`${JSON.stringify(log)}\n`);
+    expect(JSON.parse(String(stderr.mock.calls[0][0]))).toStrictEqual(log);
+    expect(onLog).toHaveBeenCalledExactlyOnceWith(log);
 
     await stagehand.close();
     await browser.close();
