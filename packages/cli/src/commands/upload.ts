@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+
 import { Args, Flags } from "@oclif/core";
 
 import { BrowseCommand } from "../base.js";
@@ -35,10 +37,8 @@ export default class Upload extends BrowseCommand {
 
   async run(): Promise<void> {
     const { args, flags } = await this.parse(Upload);
-    await runDriverCommandFromFlags(
-      "upload",
-      { files: [args.file, ...(flags.file ?? [])], selector: args.selector },
-      flags,
-    );
+    // The daemon may run in another directory, so send absolute paths.
+    const files = [args.file, ...(flags.file ?? [])].map((file) => resolve(file));
+    await runDriverCommandFromFlags("upload", { files, selector: args.selector }, flags);
   }
 }
