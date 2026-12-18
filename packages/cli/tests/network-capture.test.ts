@@ -119,6 +119,64 @@ describe("NetworkCapture", () => {
     }
   });
 
+  it("records the redirect response of each hop that shares a request id", async () => {
+    const daemonDir = await fs.mkdtemp(join(tmpdir(), "browse-network-redirect-"));
+    cleanupPaths.push(daemonDir);
+    const previousDaemonDir = process.env.BROWSE_DAEMON_DIR;
+    process.env.BROWSE_DAEMON_DIR = daemonDir;
+    const session = new FakeCdpSession();
+    const sidecar = {
+      attach: vi.fn(async () => session),
+      close: vi.fn(),
+    };
+    const capture = new NetworkCapture("redirect", sidecar as unknown as NetworkCdpSidecar);
+
+    try {
+      await capture.enable({ pageId: "page-1" }, "ws://browser.test");
+
+      session.emit("Network.requestWillBeSent", {
+        request: { method: "GET", url: "http://example.com/old" },
+        requestId: "request-1",
+        type: "Document",
+      });
+      session.emit("Network.requestWillBeSent", {
+        redirectResponse: {
+          headers: { location: "https://example.com/new" },
+          mimeType: "text/html",
+          status: 301,
+          statusText: "Moved Permanently",
+        },
+        request: { method: "GET", url: "https://example.com/new" },
+        requestId: "request-1",
+        type: "Document",
+      });
+      session.emit("Network.responseReceived", {
+        requestId: "request-1",
+        response: { mimeType: "text/html", status: 200, statusText: "OK" },
+      });
+      session.emit("Network.loadingFinished", { requestId: "request-1" });
+
+      const networkDir = join(daemonDir, "redirect-network");
+      const redirectPath = join(networkDir, "000-GET-example.com-old", "response.json");
+      const finalPath = join(networkDir, "001-GET-example.com-new", "response.json");
+      await waitForFile(finalPath);
+      await waitForFile(redirectPath);
+      await expect(readJson(redirectPath)).resolves.toMatchObject({
+        body: null,
+        headers: { location: "https://example.com/new" },
+        status: 301,
+        statusText: "Moved Permanently",
+      });
+      await expect(readJson(finalPath)).resolves.toMatchObject({
+        body: "ok",
+        status: 200,
+      });
+    } finally {
+      await capture.close();
+      restoreEnv("BROWSE_DAEMON_DIR", previousDaemonDir);
+    }
+  });
+
   it("serializes overlapping enable operations", async () => {
     const daemonDir = await fs.mkdtemp(join(tmpdir(), "browse-network-overlap-"));
     cleanupPaths.push(daemonDir);
