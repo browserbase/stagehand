@@ -649,7 +649,7 @@ Reach for `page.locator()` everywhere a selector is stable. A model call per ste
 | `page.setDefaultTimeout()`, `setDefaultNavigationTimeout()` | No equivalent. Pass `timeout` per call |
 | `page.waitForFunction()` | Same name, arguments, and defaults; returns a detached JSON value, not a `JSHandle`, and `arg` must be JSON, not a handle |
 | `page.waitForResponse()`, `waitForRequest()`, `waitForEvent()` | No equivalent |
-| `page.on("request")`, `on("response")`, `on("dialog")` | `page.onConsole(handler)` for console events (`page.on("console", handler)` is deprecated) |
+| `page.on("request")`, `on("response")`, `on("dialog")` | `page.onRequest(handler)` for requests, `page.onResponse(handler)` for responses, and `page.onConsole(handler)` for console events (`page.on("console", handler)` is deprecated). No dialog equivalent |
 | `expect(locator).toBeVisible()` | `waitForSelector()`, then your runner's assertion |
 | `expect(locator).toHaveText()` | `innerText()`, or `extract()` with a schema |
 

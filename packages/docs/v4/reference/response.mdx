@@ -1,6 +1,6 @@
 ---
 title: "response"
-description: "Inspect network responses from page navigation and response callbacks"
+description: "Inspect network responses and requests from page navigation and network callbacks"
 icon: "globe"
 ---
 
@@ -84,7 +84,19 @@ Body access is lazy. Each SDK call requests the body through the response handle
 
 ## Request
 
-A Request describes a network request. Stagehand captures its metadata when the browser issues the request, so these methods never make an RPC call.
+`page.onRequest()` callbacks receive a Request when the page or a child frame issues a network request. Request callbacks only observe traffic and cannot modify, block, or delay the request. WebSocket connections aren't observed: Chrome reports their handshakes outside the request events that `onRequest()` follows.
+
+```typescript
+const subscription = await page.onRequest(async (request) => {
+  if (request.resourceType() === "fetch" && request.method() === "POST") {
+    console.log(request.url(), await request.postDataJSON());
+  }
+});
+```
+
+### Request metadata
+
+Stagehand captures this metadata when the browser issues the request, so these methods never make an RPC call:
 
 ```typescript
 request.url(): string
@@ -96,6 +108,16 @@ request.frameId(): string | null
 ```
 
 `url()` includes the URL fragment. `headers()` returns the headers known when the request was issued, with lowercase names, and returns a new object on every call; headers that Chrome adds later, such as `cookie`, may be missing. `resourceType()` returns a lowercase type such as `document`, `stylesheet`, `image`, `script`, `xhr`, `fetch`, or `other`. `isNavigationRequest()` is `true` when the request drives a frame's navigation. `frameId()` returns the issuing frame's ID, or `null` when Chrome did not report one.
+
+### Request body
+
+```typescript
+request.postDataBuffer(): Promise<Uint8Array | null>
+request.postData(): Promise<string | null>
+request.postDataJSON(): Promise<unknown>
+```
+
+Body access is lazy, like the response body. Requests without a body resolve to `null` without an RPC call. Otherwise Stagehand reads the body through the request handle once and reuses it, including large bodies that Chrome does not inline in the request event. `postDataBuffer()` returns the exact bytes. `postData()` decodes them as UTF-8. `postDataJSON()` parses `application/x-www-form-urlencoded` bodies into an object of strings and other bodies as JSON, preserving parse errors. Like response handles, request handles become invalid when the session closes, and the runtime may collect older handles after enough newer requests arrive.
 
 </Tab>
 
@@ -164,6 +186,43 @@ await response.finished() -> Exception | None
 ```
 
 Body access is lazy. Each SDK call requests the body through the response handle; Stagehand reuses the underlying browser body retrieval. UTF-8 decoding and JSON parsing preserve their native errors. `finished()` returns `None` after success or an exception describing the loading failure.
+
+## Request
+
+`page.on_request()` callbacks receive a Request when the page or a child frame issues a network request. Request callbacks only observe traffic and cannot modify, block, or delay the request. WebSocket connections aren't observed: Chrome reports their handshakes outside the request events that `on_request()` follows.
+
+```python
+async def handle_request(request):
+    if request.resource_type == "fetch" and request.method == "POST":
+        print(request.url, await request.post_data_json())
+
+subscription = await page.on_request(handle_request)
+```
+
+### Request metadata
+
+Stagehand captures this metadata when the browser issues the request, so these properties never make an RPC call:
+
+```python
+request.url: str
+request.method: str
+request.headers: dict[str, str]
+request.resource_type: str
+request.is_navigation_request: bool
+request.frame_id: str | None
+```
+
+`url` includes the URL fragment. `headers` contains the headers known when the request was issued, with lowercase names, and returns a new dictionary on every access; headers that Chrome adds later, such as `cookie`, may be missing. `resource_type` is a lowercase type such as `document`, `stylesheet`, `image`, `script`, `xhr`, `fetch`, or `other`. `is_navigation_request` is `True` when the request drives a frame's navigation. `frame_id` is the issuing frame's ID, or `None` when Chrome did not report one.
+
+### Request body
+
+```python
+await request.post_data_buffer() -> bytes | None
+await request.post_data() -> str | None
+await request.post_data_json() -> JsonValue
+```
+
+Body access is lazy, like the response body. Requests without a body return `None` without an RPC call. Otherwise Stagehand reads the body through the request handle once and reuses it, including large bodies that Chrome does not inline in the request event. `post_data_buffer()` returns the exact bytes. `post_data()` decodes them as UTF-8. `post_data_json()` parses `application/x-www-form-urlencoded` bodies into a dictionary of strings and other bodies as JSON, preserving parse errors. Like response handles, request handles become invalid when the session closes, and the runtime may collect older handles after enough newer requests arrive.
 
 </Tab>
 

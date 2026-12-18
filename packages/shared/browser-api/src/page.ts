@@ -39,6 +39,8 @@ import {
   normalizeInitScriptSource,
 } from "./pageScripts.js";
 import type { StagehandCommandClient } from "./commandClient.js";
+import { Request } from "./request.js";
+import { isOlderRuntimeRejection, olderRuntimeError } from "./runtimeErrors.js";
 import { Response } from "./response.js";
 import { WebMCPTool } from "./webmcp.js";
 import type { WebMCPToolsOptions } from "./schemas.js";
@@ -66,6 +68,7 @@ export interface PageEventListener {
 }
 export type ConsoleListener = PageEventListener;
 export type ResponseListener = (response: Response) => unknown;
+export type RequestListener = (request: Request) => unknown;
 export type ToolsAddedListener = (tools: WebMCPTool[]) => unknown;
 export type ToolsRemovedListener = (tools: WebMCPToolIdentity[]) => unknown;
 
@@ -249,6 +252,25 @@ export class Page {
         return listener(notification.params.event);
       }
     });
+  }
+
+  /** Observe future requests from this page and its child frames, including redirect hops. */
+  async onRequest(listener: RequestListener): Promise<CDPSubscription> {
+    try {
+      return await this.subscribe("request", (notification) => {
+        if (
+          notification.method === StagehandNotifications.pageEvent.name &&
+          notification.params.event === "request"
+        ) {
+          return listener(new Request(this.rpcClient, notification.params.request));
+        }
+      });
+    } catch (error) {
+      if (isOlderRuntimeRejection(error, "event")) {
+        throw olderRuntimeError("page.onRequest()", error);
+      }
+      throw error;
+    }
   }
 
   /** Observe future response headers. Body methods wait for completion automatically. */

@@ -1045,6 +1045,19 @@
           },
           "required": ["params", "result"],
           "additionalProperties": false
+        },
+        "request.post_data": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/$defs/RequestIdParams"
+            },
+            "result": {
+              "$ref": "#/$defs/RequestPostDataResult"
+            }
+          },
+          "required": ["params", "result"],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -1127,7 +1140,8 @@
         "response.headers_array",
         "response.security_details",
         "response.server_addr",
-        "response.finished"
+        "response.finished",
+        "request.post_data"
       ],
       "additionalProperties": false
     },
@@ -4660,7 +4674,7 @@
     },
     "PageSubscriptionEventName": {
       "type": "string",
-      "enum": ["console", "toolsadded", "toolsremoved", "response"]
+      "enum": ["console", "toolsadded", "toolsremoved", "response", "request"]
     },
     "PageOffParams": {
       "type": "object",
@@ -6539,6 +6553,28 @@
       "required": ["message"],
       "additionalProperties": false
     },
+    "RequestIdParams": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": ["request_id"],
+      "additionalProperties": false
+    },
+    "RequestPostDataResult": {
+      "type": "object",
+      "properties": {
+        "post_data": {
+          "description": "Request body encoded as base64, or null when the request has no body",
+          "type": ["string", "null"]
+        }
+      },
+      "required": ["post_data"],
+      "additionalProperties": false
+    },
     "DecisionCancelParams": {
       "type": "object",
       "properties": {
@@ -6725,6 +6761,9 @@
         },
         {
           "$ref": "#/$defs/PageResponseNotification"
+        },
+        {
+          "$ref": "#/$defs/PageRequestNotification"
         }
       ]
     },
@@ -6841,6 +6880,94 @@
         }
       },
       "required": ["subscription_id", "page_id", "session_id", "target_id", "event", "response"],
+      "additionalProperties": false
+    },
+    "PageRequestNotification": {
+      "type": "object",
+      "properties": {
+        "subscription_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "page_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "event": {
+          "type": "string",
+          "const": "request"
+        },
+        "request": {
+          "$ref": "#/$defs/RequestDescriptor"
+        }
+      },
+      "required": ["subscription_id", "page_id", "session_id", "target_id", "event", "request"],
+      "additionalProperties": false
+    },
+    "RequestDescriptor": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "headers": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Request headers known when the request was issued, with lowercase names. Security-related headers such as cookie may be absent."
+        },
+        "has_post_data": {
+          "type": "boolean",
+          "description": "Whether the request has a body; the body itself is read lazily through the handle"
+        },
+        "resource_type": {
+          "type": "string",
+          "description": "Lowercase resource type, such as document, stylesheet, image, script, xhr, fetch, or other"
+        },
+        "is_navigation_request": {
+          "type": "boolean"
+        },
+        "frame_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "request_id",
+        "url",
+        "method",
+        "headers",
+        "has_post_data",
+        "resource_type",
+        "is_navigation_request",
+        "frame_id"
+      ],
       "additionalProperties": false
     },
     "BrowserbaseSessionCreateParams": {
@@ -9247,6 +9374,33 @@
             },
             "params": {
               "$ref": "#/$defs/ResponseIdParams"
+            },
+            "traceparent": {
+              "type": "string"
+            },
+            "tracestate": {
+              "type": "string"
+            }
+          },
+          "required": ["jsonrpc", "id", "method", "params"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "type": "string",
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/JSONRPCRequestId"
+            },
+            "method": {
+              "type": "string",
+              "const": "request.post_data"
+            },
+            "params": {
+              "$ref": "#/$defs/RequestIdParams"
             },
             "traceparent": {
               "type": "string"

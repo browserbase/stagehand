@@ -1727,6 +1727,20 @@ export const RequestDescriptorSchema = z
   })
   .meta({ id: "RequestDescriptor" });
 
+export const RequestIdParamsSchema = z
+  .strictObject({
+    requestId: z.string().min(1),
+  })
+  .meta({ id: "RequestIdParams" });
+
+export const RequestPostDataResultSchema = z
+  .strictObject({
+    postData: z.string().nullable().meta({
+      description: "Request body encoded as base64, or null when the request has no body",
+    }),
+  })
+  .meta({ id: "RequestPostDataResult" });
+
 export const NavigationResponseDescriptorSchema = z
   .strictObject({
     responseId: z.string().min(1),
@@ -1791,7 +1805,7 @@ export const ResponseFinishedResultSchema = z
 export const PageEventNameSchema = z.enum(["console"]).meta({ id: "PageEventName" });
 
 export const PageSubscriptionEventNameSchema = z
-  .enum(["console", "toolsadded", "toolsremoved", "response"])
+  .enum(["console", "toolsadded", "toolsremoved", "response", "request"])
   .meta({ id: "PageSubscriptionEventName" });
 
 export const PageCDPEventParamsSchema = z
@@ -1879,11 +1893,20 @@ export const PageResponseNotificationSchema = z
   })
   .meta({ id: "PageResponseNotification" });
 
+export const PageRequestNotificationSchema = z
+  .strictObject({
+    ...pageEventRoutingShape,
+    event: z.literal("request"),
+    request: RequestDescriptorSchema,
+  })
+  .meta({ id: "PageRequestNotification" });
+
 export const PageEventNotificationSchema = z
   .discriminatedUnion("event", [
     PageToolsAddedNotificationSchema,
     PageToolsRemovedNotificationSchema,
     PageResponseNotificationSchema,
+    PageRequestNotificationSchema,
   ])
   .meta({ id: "PageEventNotification" });
 
