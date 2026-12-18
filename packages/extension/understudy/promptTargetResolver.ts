@@ -22,8 +22,8 @@ import type { Progress } from "./progress.js";
 const MATCH_PROBABILITY_THRESHOLD = 0.1;
 const FRAME_RETRY_DELAY_MS = 50;
 
-const MAX_REQUESTS = 8;
-const CONCURRENT_REQUESTS = 4;
+const MAX_REQUESTS = 24;
+const CONCURRENT_REQUESTS = 8;
 const FINALISTS_PER_REQUEST = 3;
 
 export type PromptDecision = (
