@@ -37,6 +37,20 @@ describe("normalizeUsage", () => {
     expect(usage.input_total + usage.output + usage.reasoning).toBe(1250);
   });
 
+  it("keeps Gemini CUA thoughts outside output", () => {
+    const usage = normalizeUsage({
+      harness: "gemini_cua",
+      raw: {
+        inputTokens: 200_000,
+        outputTokens: 20_000,
+        reasoningOutputTokens: 80_000,
+        totalTokens: 300_000,
+      },
+    });
+    expect(usage).toMatchObject({ output: 20_000, reasoning: 80_000, reasoning_in_output: false });
+    expect(usage.input_total + usage.output + usage.reasoning).toBe(300_000);
+  });
+
   it.each(["eve", "mastra", "pi", "codex", "cursor", "cursor_sdk"])(
     "treats zero-filled %s telemetry with no presence flag as unknown",
     (harness) => {
