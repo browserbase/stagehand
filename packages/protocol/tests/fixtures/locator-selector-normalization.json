@@ -38,9 +38,25 @@
   },
   {
     "selector": "text=\"a >> b\"",
+    "steps": [["query", "text", "a >> b"]]
+  },
+  {
+    "selector": "div[title=\"a >> b\"]",
+    "steps": [["query", "css", "div[title=\"a >> b\"]"]]
+  },
+  {
+    "selector": "iframe#x >> div[title='a >> b']",
     "steps": [
-      ["query", "text", "\"a"],
-      ["frame", "css", "b\""]
+      ["query", "css", "iframe#x"],
+      ["frame", "css", "div[title='a >> b']"]
     ]
+  },
+  {
+    "selector": "xpath=//div[@title='a >> b']",
+    "steps": [["query", "xpath", "//div[@title='a >> b']"]]
+  },
+  {
+    "selector": "xpath=.//div[@title='a >> b']",
+    "steps": [["query", "xpath", ".//div[@title='a >> b']"]]
   }
 ]

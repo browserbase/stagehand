@@ -109,9 +109,14 @@ export const legacyEngineCases: Array<{ name: string; input: string; query: Sele
     query: { kind: "css", value: "iframe button" },
   },
   {
-    name: "CSS hop splitting is not quote-aware",
+    name: "CSS hops inside quoted attribute values stay literal",
     input: 'css=[data-label="a >> b"]',
-    query: { kind: "css", value: '[data-label="a b"]' },
+    query: { kind: "css", value: '[data-label="a >> b"]' },
+  },
+  {
+    name: "CSS hops outside quotes still become descendant spaces",
+    input: "iframe >> [data-label='a >> b'] >> button",
+    query: { kind: "css", value: "iframe [data-label='a >> b'] button" },
   },
   {
     name: "empty CSS hop segments are discarded",
@@ -169,16 +174,34 @@ export const legacyRoutingCases: Array<{
     selector: "",
   },
   {
-    name: "quoted text is still split on hop delimiters",
+    name: "hop delimiters inside quoted text stay literal",
     input: 'text="a >> b"',
-    hops: ['text="a'],
-    selector: 'b"',
+    hops: [],
+    selector: 'text="a >> b"',
   },
   {
-    name: "quoted CSS attributes are still split on hop delimiters",
-    input: '[data-label="a >> b"]',
-    hops: ['[data-label="a'],
-    selector: 'b"]',
+    name: "hop delimiters inside quoted CSS attributes stay literal",
+    input: 'div[title="a >> b"]',
+    hops: [],
+    selector: 'div[title="a >> b"]',
+  },
+  {
+    name: "explicit hop before a quoted CSS attribute containing a delimiter",
+    input: "iframe#x >> div[title='a >> b']",
+    hops: ["iframe#x"],
+    selector: "div[title='a >> b']",
+  },
+  {
+    name: "escaped quotes do not end a quoted CSS attribute",
+    input: String.raw`iframe >> [title="say \" >> hi"]`,
+    hops: ["iframe"],
+    selector: String.raw`[title="say \" >> hi"]`,
+  },
+  {
+    name: "hop delimiters inside quoted XPath predicates stay literal",
+    input: "xpath=//div[@title='a >> b']",
+    hops: [],
+    selector: "xpath=//div[@title='a >> b']",
   },
   {
     name: "generated indexed iframe XPath",
