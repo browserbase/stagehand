@@ -64,7 +64,7 @@ export const scrollTool = (v3: V3) =>
         scrolledPixels: scrollDistance,
       };
     },
-    toModelOutput: (result) => {
+    toModelOutput: ({ output: result }) => {
       if (result.success === false || result.error !== undefined) {
         return {
           type: "content",
@@ -169,7 +169,7 @@ export const scrollVisionTool = (v3: V3, provider?: string) =>
         screenshotBase64,
       };
     },
-    toModelOutput: (result) => {
+    toModelOutput: ({ output: result }) => {
       if (result.success === false || result.error !== undefined) {
         return {
           type: "content",
@@ -189,9 +189,9 @@ export const scrollVisionTool = (v3: V3, provider?: string) =>
       ];
       if (result.screenshotBase64) {
         content.push({
-          type: "media",
+          type: "file",
           mediaType: "image/png",
-          data: result.screenshotBase64,
+          data: { type: "data", data: result.screenshotBase64 },
         });
       }
       return { type: "content", value: content };

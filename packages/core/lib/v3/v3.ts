@@ -1,4 +1,4 @@
-import type { LanguageModelV2Middleware } from "@ai-sdk/provider";
+import type { LanguageModelMiddleware } from "ai";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -106,7 +106,7 @@ const DEFAULT_AGENT_TOOL_TIMEOUT_MS = 45000;
 type ResolvedModelConfiguration = {
   modelName: AvailableModel;
   clientOptions?: ClientOptions;
-  middleware?: LanguageModelV2Middleware;
+  middleware?: LanguageModelMiddleware;
 };
 
 export function resolveModelConfiguration(
@@ -617,7 +617,7 @@ export class V3 {
 
     let modelName: AvailableModel | string;
     let clientOptions: ClientOptions | undefined;
-    let perCallMiddleware: LanguageModelV2Middleware | undefined;
+    let perCallMiddleware: LanguageModelMiddleware | undefined;
 
     if (typeof model === "string") {
       modelName = model;

@@ -1,4 +1,4 @@
-import type { LanguageModelV2 } from "@ai-sdk/provider";
+import type { LanguageModelV4 } from "@ai-sdk/provider";
 import { generateObject, generateText } from "ai";
 import { z } from "zod";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,8 +20,8 @@ const mockGenerateText = vi.mocked(generateText);
 function createModel(modelId: string) {
   return {
     modelId,
-    specificationVersion: "v2",
-  } as unknown as LanguageModelV2;
+    specificationVersion: "v4",
+  } as unknown as LanguageModelV4;
 }
 
 describe("AISdkClient structured output provider options", () => {
@@ -32,8 +32,12 @@ describe("AISdkClient structured output provider options", () => {
       usage: {
         inputTokens: 1,
         outputTokens: 2,
-        reasoningTokens: 0,
-        cachedInputTokens: 0,
+        inputTokenDetails: {
+          noCacheTokens: 1,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        },
+        outputTokenDetails: { textTokens: 2, reasoningTokens: 0 },
         totalTokens: 3,
       },
     } as never);
@@ -136,8 +140,12 @@ describe("AISdkClient allowSystemInMessages", () => {
       usage: {
         inputTokens: 1,
         outputTokens: 2,
-        reasoningTokens: 0,
-        cachedInputTokens: 0,
+        inputTokenDetails: {
+          noCacheTokens: 1,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        },
+        outputTokenDetails: { textTokens: 2, reasoningTokens: 0 },
         totalTokens: 3,
       },
     } as never);
@@ -150,8 +158,12 @@ describe("AISdkClient allowSystemInMessages", () => {
       usage: {
         inputTokens: 1,
         outputTokens: 2,
-        reasoningTokens: 0,
-        cachedInputTokens: 0,
+        inputTokenDetails: {
+          noCacheTokens: 1,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        },
+        outputTokenDetails: { textTokens: 2, reasoningTokens: 0 },
         totalTokens: 3,
       },
     } as never);

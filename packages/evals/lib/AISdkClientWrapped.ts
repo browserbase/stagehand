@@ -1,8 +1,8 @@
 import {
-  CoreAssistantMessage,
+  AssistantModelMessage,
   ModelMessage,
-  CoreSystemMessage,
-  CoreUserMessage,
+  SystemModelMessage,
+  UserModelMessage,
   ImagePart,
   NoObjectGeneratedError,
   TextPart,
@@ -10,7 +10,7 @@ import {
   Tool,
 } from "ai";
 import * as ai from "ai";
-import type { LanguageModelV2 } from "@ai-sdk/provider";
+import type { LanguageModelV4 } from "@ai-sdk/provider";
 import { ChatCompletion } from "openai/resources";
 import {
   AvailableModel,
@@ -38,7 +38,7 @@ async function loadWrappedAISDK(): Promise<WrappedAI> {
 
 export class AISdkClientWrapped extends LLMClient {
   public type = "aisdk" as const;
-  private model: LanguageModelV2;
+  private model: LanguageModelV4;
   private logger?: (message: LogLine) => void;
 
   constructor({
@@ -46,7 +46,7 @@ export class AISdkClientWrapped extends LLMClient {
     logger,
     clientOptions,
   }: {
-    model: LanguageModelV2;
+    model: LanguageModelV4;
     logger?: (message: LogLine) => void;
     clientOptions?: ClientOptions;
   }) {
@@ -58,7 +58,7 @@ export class AISdkClientWrapped extends LLMClient {
     }
   }
 
-  public getLanguageModel(): LanguageModelV2 {
+  public getLanguageModel(): LanguageModelV4 {
     return this.model;
   }
 
@@ -98,7 +98,7 @@ export class AISdkClientWrapped extends LLMClient {
       (message) => {
         if (Array.isArray(message.content)) {
           if (message.role === "system") {
-            const systemMessage: CoreSystemMessage = {
+            const systemMessage: SystemModelMessage = {
               role: "system",
               content: message.content
                 .map((c) => ("text" in c ? c.text : ""))
@@ -124,7 +124,7 @@ export class AISdkClientWrapped extends LLMClient {
           });
 
           if (message.role === "user") {
-            const userMessage: CoreUserMessage = {
+            const userMessage: UserModelMessage = {
               role: "user",
               content: contentParts,
             };
@@ -134,7 +134,7 @@ export class AISdkClientWrapped extends LLMClient {
               type: "text" as const,
               text: part.type === "image" ? "[Image]" : part.text,
             }));
-            const assistantMessage: CoreAssistantMessage = {
+            const assistantMessage: AssistantModelMessage = {
               role: "assistant",
               content: textOnlyParts,
             };
@@ -182,6 +182,7 @@ You must respond in JSON format. respond WITH JSON. Do not include any other tex
           messages: formattedMessages,
           schema: options.response_model.schema,
           temperature,
+          allowSystemInMessages: true,
           providerOptions: resolvedReasoningEffort
             ? {
                 openai: {
@@ -237,8 +238,10 @@ You must respond in JSON format. respond WITH JSON. Do not include any other tex
         usage: {
           prompt_tokens: objectResponse.usage.inputTokens ?? 0,
           completion_tokens: objectResponse.usage.outputTokens ?? 0,
-          reasoning_tokens: objectResponse.usage.reasoningTokens ?? 0,
-          cached_input_tokens: objectResponse.usage.cachedInputTokens ?? 0,
+          reasoning_tokens:
+            objectResponse.usage.outputTokenDetails.reasoningTokens ?? 0,
+          cached_input_tokens:
+            objectResponse.usage.inputTokenDetails.cacheReadTokens ?? 0,
           total_tokens: objectResponse.usage.totalTokens ?? 0,
         },
       } as T;
@@ -291,6 +294,7 @@ You must respond in JSON format. respond WITH JSON. Do not include any other tex
                 : "auto"
             : undefined,
         temperature,
+        allowSystemInMessages: true,
       });
 
     // Transform AI SDK response to match LLMResponse format expected by operator handler.
@@ -331,8 +335,10 @@ You must respond in JSON format. respond WITH JSON. Do not include any other tex
       usage: {
         prompt_tokens: textResponse.usage.inputTokens ?? 0,
         completion_tokens: textResponse.usage.outputTokens ?? 0,
-        reasoning_tokens: textResponse.usage.reasoningTokens ?? 0,
-        cached_input_tokens: textResponse.usage.cachedInputTokens ?? 0,
+        reasoning_tokens:
+          textResponse.usage.outputTokenDetails.reasoningTokens ?? 0,
+        cached_input_tokens:
+          textResponse.usage.inputTokenDetails.cacheReadTokens ?? 0,
         total_tokens: textResponse.usage.totalTokens ?? 0,
       },
     } as T;

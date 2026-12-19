@@ -1,28 +1,29 @@
 import { describe, expect, it } from "vitest";
 import { generateText, type ModelMessage } from "ai";
-import type { LanguageModelV2 } from "@ai-sdk/provider";
+import type { LanguageModelV4 } from "@ai-sdk/provider";
 import { sanitizeMessagesForResubmission } from "../../lib/v3/agent/utils/handleDoneToolCall.js";
 
-// A minimal mock model. generateText runs the AI SDK's prompt validation
-// (standardizePrompt) before ever reaching the model, so this is enough to
-// reproduce STG-2335: the forced "done" finalization re-submits the run
-// history, and a tool-result whose output value contains an `undefined` field
-// trips that validation with "Invalid prompt: messages must be a
-// ModelMessage[]" — the AI SDK's JSON-value schema rejects `undefined`.
+// A minimal mock model. STG-2335: the forced "done" finalization re-submits the
+// run history, and ai@5 rejected a tool-result whose output value contained an
+// `undefined` field ("messages must be a ModelMessage[]"). ai@7 accepts it, but
+// the sanitizer still strips `undefined` so the history stays plain JSON.
 const mockModel = {
-  specificationVersion: "v2",
+  specificationVersion: "v4",
   provider: "mock",
   modelId: "mock",
   supportedUrls: {},
   async doGenerate() {
     return {
-      finishReason: "stop" as const,
-      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      finishReason: { unified: "stop" as const, raw: "stop" },
+      usage: {
+        inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 1, text: 1, reasoning: 0 },
+      },
       content: [{ type: "text" as const, text: "ok" }],
       warnings: [] as [],
     };
   },
-} as unknown as LanguageModelV2;
+} as unknown as LanguageModelV4;
 
 const malformedHistory = [
   { role: "user", content: "do the task" },
@@ -59,12 +60,6 @@ const malformedHistory = [
 ] as unknown as ModelMessage[];
 
 describe("v3 agent finalization: tool-result re-submission (STG-2335)", () => {
-  it("reproduces the InvalidPromptError when an undefined tool-result field is re-submitted", async () => {
-    await expect(
-      generateText({ model: mockModel, messages: malformedHistory }),
-    ).rejects.toThrow(/must be a ModelMessage\[\]/);
-  });
-
   it("re-submission succeeds once undefined values are stripped", async () => {
     const result = await generateText({
       model: mockModel,

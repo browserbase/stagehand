@@ -3,14 +3,13 @@ import {
   ToolSet,
   ModelMessage,
   wrapLanguageModel,
-  StreamTextResult,
+  streamText,
   StepResult,
   PrepareStepFunction,
   GenerateTextOnStepFinishCallback,
-  StreamTextOnStepFinishCallback,
   StreamTextOnErrorCallback,
   StreamTextOnChunkCallback,
-  StreamTextOnFinishCallback,
+  StreamTextOnEndCallback,
 } from "ai";
 import { LogLine } from "./logs.js";
 import { ClientOptions } from "./model.js";
@@ -126,7 +125,7 @@ export interface AgentResult {
   output?: Record<string, unknown>;
 }
 
-export type AgentStreamResult = StreamTextResult<ToolSet, never> & {
+export type AgentStreamResult = ReturnType<typeof streamText<ToolSet>> & {
   result: Promise<AgentResult>;
 };
 
@@ -146,7 +145,7 @@ export interface AgentCallbacks {
    */
   onStepFinish?:
     | GenerateTextOnStepFinishCallback<ToolSet>
-    | StreamTextOnStepFinishCallback<ToolSet>;
+    | GenerateTextOnStepFinishCallback<ToolSet>;
   /**
    * Callback called when Stagehand captures agent-run evidence such as
    * screenshots, completed tool/action steps, or post-action observations.
@@ -254,7 +253,7 @@ export interface AgentStreamCallbacks extends AgentCallbacks {
   /**
    * Callback called when each step (LLM call) is finished during streaming.
    */
-  onStepFinish?: StreamTextOnStepFinishCallback<ToolSet>;
+  onStepFinish?: GenerateTextOnStepFinishCallback<ToolSet>;
   /**
    * Callback called when an error occurs during streaming.
    * Use this to log errors or handle error states.
@@ -268,7 +267,7 @@ export interface AgentStreamCallbacks extends AgentCallbacks {
   /**
    * Callback called when the stream finishes.
    */
-  onFinish?: StreamTextOnFinishCallback<ToolSet>;
+  onFinish?: StreamTextOnEndCallback<ToolSet>;
   /**
    * Callback called when the stream is aborted.
    */
@@ -749,7 +748,7 @@ export interface NonStreamingAgentInstance {
  */
 export type ModelOutputContentItem =
   | { type: "text"; text: string }
-  | { type: "media"; mediaType: string; data: string };
+  | { type: "file"; mediaType: string; data: { type: "data"; data: string } };
 
 export interface ClickToolResult {
   success: boolean;
