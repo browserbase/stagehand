@@ -6,6 +6,7 @@ import { BrowserContext } from "../understudy/context.js";
 
 const PAGE_SESSION = "page-session";
 const CHILD_SESSION = "child-session";
+const GRANDCHILD_SESSION = "grandchild-session";
 const PAGE_TARGET = { targetId: "page-target", type: "page", url: "https://app.example.com/" };
 type Command = {
   id: number;
@@ -25,6 +26,8 @@ type DelayedResponse = {
 class HeaderBrowser implements CdpWebSocketTransport {
   connected = true;
   private readonly appliedHeaders = new Map<string, Record<string, string>[]>();
+  /** The headers each session had when it was resumed, before its first request. */
+  readonly headersAtResume = new Map<string, Record<string, string> | undefined>();
   private messageHandler: (data: string) => void = () => {};
   private readonly delays: DelayedResponse[] = [];
   private childParentId = "main";
@@ -55,6 +58,25 @@ class HeaderBrowser implements CdpWebSocketTransport {
             targetId: "child-target",
             type: "iframe",
             url: "https://child.example.net/",
+            attached: true,
+          },
+          waitingForDebugger: true,
+        },
+      }),
+    );
+  }
+
+  attachGrandchild(): void {
+    this.messageHandler(
+      JSON.stringify({
+        method: "Target.attachedToTarget",
+        sessionId: CHILD_SESSION,
+        params: {
+          sessionId: GRANDCHILD_SESSION,
+          targetInfo: {
+            targetId: "grandchild-target",
+            type: "iframe",
+            url: "https://grandchild.example.org/",
             attached: true,
           },
           waitingForDebugger: true,
@@ -109,8 +131,14 @@ class HeaderBrowser implements CdpWebSocketTransport {
       return reply({
         frameTree: {
           frame: {
-            id: sessionId === CHILD_SESSION ? "child-frame" : "main",
+            id:
+              sessionId === CHILD_SESSION
+                ? "child-frame"
+                : sessionId === GRANDCHILD_SESSION
+                  ? "grandchild-frame"
+                  : "main",
             ...(sessionId === CHILD_SESSION && { parentId: this.childParentId }),
+            ...(sessionId === GRANDCHILD_SESSION && { parentId: "child-frame" }),
             loaderId: "main-loader",
             url: PAGE_TARGET.url,
             domainAndRegistry: "example.com",
@@ -122,6 +150,9 @@ class HeaderBrowser implements CdpWebSocketTransport {
           },
         },
       });
+    }
+    if (method === "Runtime.runIfWaitingForDebugger" && sessionId) {
+      this.headersAtResume.set(sessionId, this.headers(sessionId));
     }
     if (method === "Network.setExtraHTTPHeaders" && sessionId) {
       const writes = this.appliedHeaders.get(sessionId) ?? [];
@@ -296,4 +327,74 @@ describe("concurrent HTTP header updates", () => {
       );
     },
   );
+
+  describe("iframe startup requests", () => {
+    it("sends the owning page's headers before a child resumes", async () => {
+      const { browser, page } = await connect();
+      await page.setExtraHTTPHeaders({ "x-page": "page-v1", "X-CONTEXT": "page-wins" });
+      browser.attachChild();
+
+      await vi.waitFor(() => expect(browser.headersAtResume.has(CHILD_SESSION)).toBe(true));
+      expect(browser.headersAtResume.get(CHILD_SESSION)).toEqual({
+        "x-page": "page-v1",
+        "X-CONTEXT": "page-wins",
+      });
+    });
+
+    it("sends page headers before a nested child resumes while its parent is pending", async () => {
+      const { browser, context, page } = await connect();
+      await page.setExtraHTTPHeaders({ "x-page": "page-v1" });
+      const frameTree = browser.delayResponse("Page.getFrameTree", CHILD_SESSION);
+      browser.attachChild();
+      await vi.waitFor(() => expect(frameTree.reply).toBeDefined());
+      browser.attachGrandchild();
+
+      try {
+        await vi.waitFor(() => expect(browser.headersAtResume.has(GRANDCHILD_SESSION)).toBe(true));
+        expect(context.sessionOwnerPage.has(CHILD_SESSION)).toBe(false);
+        expect(browser.headersAtResume.get(GRANDCHILD_SESSION)).toEqual({
+          "x-context": "context-v1",
+          "x-page": "page-v1",
+        });
+      } finally {
+        frameTree.reply!();
+      }
+      await vi.waitFor(() => expect(context.sessionOwnerPage.get(GRANDCHILD_SESSION)).toBe(page));
+    });
+
+    it.each<{ name: string; pageHeaders: Record<string, string> }>([
+      { name: "update", pageHeaders: { "x-page": "page-v2" } },
+      { name: "clear", pageHeaders: {} },
+    ])("keeps a page $name made while a child waits for adoption", async ({ pageHeaders }) => {
+      const { browser, context, page } = await connect();
+      await context.setExtraHTTPHeaders({});
+      await page.setExtraHTTPHeaders({ "x-page": "page-v1" });
+      const frameTree = browser.delayResponse("Page.getFrameTree", CHILD_SESSION);
+      browser.attachChild();
+      await vi.waitFor(() => expect(frameTree.reply).toBeDefined());
+      expect(browser.headersAtResume.get(CHILD_SESSION)).toEqual({ "x-page": "page-v1" });
+
+      await page.setExtraHTTPHeaders(pageHeaders);
+      const writes = browser.headerWriteCount(CHILD_SESSION);
+      frameTree.reply!();
+      await vi.waitFor(() => expect(browser.headerWriteCount(CHILD_SESSION)).toBe(writes + 1));
+      expect(browser.headers(CHILD_SESSION)).toEqual(pageHeaders);
+    });
+
+    it("keeps a context clear made while a child waits for adoption", async () => {
+      const { browser, context, page } = await connect();
+      await page.setExtraHTTPHeaders({ "x-page": "page-v1" });
+      const frameTree = browser.delayResponse("Page.getFrameTree", CHILD_SESSION);
+      browser.attachChild();
+      await vi.waitFor(() => expect(frameTree.reply).toBeDefined());
+
+      await context.setExtraHTTPHeaders({});
+      expect(browser.headers(CHILD_SESSION)).toEqual({ "x-page": "page-v1" });
+      frameTree.reply!();
+      await vi.waitFor(() => expect(context.sessionOwnerPage.get(CHILD_SESSION)).toBe(page));
+      await vi.waitFor(() =>
+        expect(browser.headers(CHILD_SESSION)).toEqual({ "x-page": "page-v1" }),
+      );
+    });
+  });
 });

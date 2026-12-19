@@ -458,6 +458,7 @@ export class Page {
     childMainFrameId: string,
     onFrameTreeSeeded?: () => void,
     networkCapture?: SessionNetworkCapture,
+    sentPageHeadersBeforeResume = false,
   ): void {
     if (this.disposed) {
       networkCapture?.dispose();
@@ -473,9 +474,10 @@ export class Page {
 
     this.networkManager.trackSession(childSession, networkCapture, childMainFrameId);
     // The context already sent its headers before the child resumed. Skip the extra
-    // write when both header layers are empty.
+    // write when both header layers are empty, unless this page's headers were sent
+    // then and have since been cleared.
     const extraHTTPHeaders = this.mergedExtraHTTPHeaders();
-    if (Object.keys(extraHTTPHeaders).length > 0)
+    if (sentPageHeadersBeforeResume || Object.keys(extraHTTPHeaders).length > 0)
       void this.applyExtraHTTPHeadersToSession(childSession).catch(() => {});
 
     void this.applyInitScriptsToSession(childSession).catch(() => {});

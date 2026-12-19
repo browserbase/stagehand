@@ -83,6 +83,10 @@ export class BrowserContext {
   pagesByTarget = new Map<TargetId, Page>();
   mainFrameToTarget = new Map<string, TargetId>();
   sessionOwnerPage = new Map<SessionId, Page>();
+  /** The session that auto-attached each child session. */
+  private readonly parentSessionByChild = new Map<SessionId, SessionId>();
+  /** Child sessions whose pre-resume headers have not been reconciled by adoption yet. */
+  private readonly preResumeHeaderSessions = new Set<SessionId>();
   frameOwnerPage = new Map<string, Page>();
   private readonly pendingNetworkCaptures = new Map<
     SessionId,
@@ -131,6 +135,7 @@ export class BrowserContext {
     this._targetSessionListeners.add(sessionId);
 
     session.on<Protocol.Target.AttachedToTargetEvent>("Target.attachedToTarget", (evt) => {
+      this.parentSessionByChild.set(evt.sessionId, sessionId);
       void this.onAttachedToTarget(evt.targetInfo, evt.sessionId);
     });
     session.on<Protocol.Target.DetachedFromTargetEvent>("Target.detachedFromTarget", (evt) => {
@@ -298,7 +303,7 @@ export class BrowserContext {
       sessions.map(async (session) => {
         await session.send("Network.enable");
         // Keep each page's own headers on top of the context's.
-        const owner = session.id ? this.sessionOwnerPage.get(session.id) : undefined;
+        const owner = session.id ? this.headerOwnerForSession(session.id) : undefined;
         await session.send("Network.setExtraHTTPHeaders", {
           headers: owner ? owner.mergedExtraHTTPHeaders() : (this.extraHTTPHeaders ?? {}),
         });
@@ -626,10 +631,16 @@ export class BrowserContext {
       dispatched: Promise<boolean>;
       response: Promise<boolean>;
     }> = [];
-    if (this.extraHTTPHeaders) {
-      const headers = { ...this.extraHTTPHeaders };
+    // A child target can send requests as soon as it resumes, before adoption. Send the
+    // page layer too when the page that owns the attaching session is already known.
+    const headerOwner = isTopLevelPage(info) ? undefined : this.headerOwnerForSession(sessionId);
+    const headers = headerOwner
+      ? headerOwner.mergedExtraHTTPHeaders()
+      : { ...this.extraHTTPHeaders };
+    if (this.extraHTTPHeaders || Object.keys(headers).length > 0) {
       if (!networkCapture) headerPreResumeOps.push(queuePreResume("Network.enable"));
       headerPreResumeOps.push(queuePreResume("Network.setExtraHTTPHeaders", { headers }));
+      if (headerOwner) this.preResumeHeaderSessions.add(sessionId);
     }
     if (this.initScripts.length) {
       for (const source of this.initScripts) {
@@ -790,6 +801,7 @@ export class BrowserContext {
   adoptOopif(owner: Page, session: CdpSession, childMainId: string): void {
     const pending = this.pendingNetworkCaptures.get(session.id);
     this.pendingNetworkCaptures.delete(session.id);
+    const sentPageHeadersBeforeResume = this.preResumeHeaderSessions.delete(session.id);
     try {
       owner.adoptOopifSession(
         session,
@@ -798,6 +810,7 @@ export class BrowserContext {
           this.adoptPendingOopifsByParent();
         },
         pending?.capture,
+        sentPageHeadersBeforeResume,
       );
     } catch (error) {
       pending?.capture.dispose();
@@ -932,6 +945,8 @@ export class BrowserContext {
 
   onDetachedFromTarget(sessionId: SessionId, targetId: string | null): void {
     this.disposePendingNetworkCapture(sessionId);
+    this.parentSessionByChild.delete(sessionId);
+    this.preResumeHeaderSessions.delete(sessionId);
     const closingPage = targetId ? this.pagesByTarget.get(targetId) : undefined;
     if (closingPage) this.removePendingOopifsForPage(closingPage);
 
@@ -1068,6 +1083,15 @@ export class BrowserContext {
 
   wireSessionToOwnerPage(sessionId: SessionId, owner: Page): void {
     this.sessionOwnerPage.set(sessionId, owner);
+  }
+
+  /** The page that owns a session, or the owner of its nearest ancestor session. */
+  private headerOwnerForSession(sessionId: SessionId): Page | undefined {
+    for (let id: SessionId | undefined = sessionId; id; id = this.parentSessionByChild.get(id)) {
+      const owner = this.sessionOwnerPage.get(id);
+      if (owner) return owner;
+    }
+    return undefined;
   }
 
   findTargetIdByPage(page: Page): TargetId | undefined {
