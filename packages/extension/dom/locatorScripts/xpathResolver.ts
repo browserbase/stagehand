@@ -1,4 +1,9 @@
-import { applyPredicates, parseXPathSteps, type XPathStep } from "./xpathParser.js";
+import {
+  applyPredicates,
+  parseXPathSteps,
+  type XPathPredicate,
+  type XPathStep,
+} from "./xpathParser.js";
 import { documentHasShadowRoot, getOpenOrClosedShadowRoot } from "./shadowRoots.js";
 
 type ShadowRootGetter = (host: Element) => ShadowRoot | null;
@@ -20,6 +25,22 @@ const normalizeXPath = (selector: string): string => {
   if (!raw) return "";
   return raw.replace(/^xpath=/i, "").trim();
 };
+
+function needsNativePredicate(predicate: XPathPredicate): boolean {
+  if (predicate.type === "and" || predicate.type === "or") {
+    return predicate.predicates.some(needsNativePredicate);
+  }
+  if (predicate.type === "not") return needsNativePredicate(predicate.predicate);
+  return predicate.type === "index" || predicate.type === "unsupported";
+}
+
+function needsNativeXPath(xp: string): boolean {
+  return (
+    xp.startsWith("(") ||
+    (xp.includes("[") &&
+      parseXPathSteps(xp).some((step) => step.predicates.some(needsNativePredicate)))
+  );
+}
 
 export function resolveXPathFirst(rawXp: string, options?: XPathResolveOptions): Element | null {
   return resolveXPathAtIndex(rawXp, 0, options);
@@ -51,6 +72,10 @@ export function collectXPathMatches(
   if (scope instanceof Element) {
     const relative = xp.startsWith("/") ? `.${xp}` : xp;
     if (shadowCtx?.hasShadow) {
+      if (needsNativeXPath(relative.replace(/^\.\//, "/"))) {
+        const native = collectNativeMatchesWithError(relative, scope, limit);
+        if (!native.error) return native.value;
+      }
       return resolveXPathComposedMatches(
         relative.replace(/^\.\//, "/"),
         shadowCtx.getShadowRoot,
@@ -74,6 +99,12 @@ export function collectXPathMatches(
   const shadowHopMatches = resolveStagehandShadowHopMatches(xp, shadowCtx.getShadowRoot, scope);
   if (shadowHopMatches.length > 0) return shadowHopMatches.slice(0, limit);
 
+  // Keep explicit shadow hops first. Native predicate positions refer to the
+  // light DOM, so merging composed matches would change their indices.
+  if (needsNativeXPath(xp)) {
+    const native = collectNativeMatchesWithError(xp, scope, limit);
+    if (!native.error) return native.value;
+  }
   const composed = resolveXPathComposedMatches(xp, shadowCtx.getShadowRoot, scope);
   return composed.slice(0, limit);
 }
@@ -104,6 +135,10 @@ export function countXPathMatches(rawXp: string, options?: XPathResolveOptions):
   ).length;
   if (shadowHopCount > 0) return shadowHopCount;
 
+  if (needsNativeXPath(xp)) {
+    const native = resolveNativeCountWithError(xp, scope);
+    if (!native.error) return native.count;
+  }
   return resolveXPathComposedMatches(xp, shadowCtx.getShadowRoot, scope).length;
 }
 
