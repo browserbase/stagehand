@@ -6,7 +6,7 @@ export default defineBenchTask(
   async ({ debugUrl, sessionUrl, page, logger }) => {
     await page.goto("https://stagehand-eval-sites.vercel.app/sites/login/");
 
-    const runs = await runPrompts([() => page.getByPrompt("the username field").type("business")]);
+    const runs = await runPrompts([() => page.getByPrompt("the email field").type("business")]);
     const acted = runs.length === 1 && runs.every((run) => run.outcome === "acted");
 
     return {
