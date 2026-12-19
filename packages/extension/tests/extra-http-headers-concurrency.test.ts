@@ -381,6 +381,26 @@ describe("concurrent HTTP header updates", () => {
       expect(browser.headers(CHILD_SESSION)).toEqual(pageHeaders);
     });
 
+    it("clears page headers that a context update sent to a child waiting for adoption", async () => {
+      const browser = new HeaderBrowser();
+      const context = new BrowserContext(new CdpConnection(browser, logger), logger, chromeTabs);
+      contexts.push(context);
+      await context.bootstrap();
+      await vi.waitFor(() => expect(context.pages()).toHaveLength(1));
+      const page = context.pages()[0]!;
+      const frameTree = browser.delayResponse("Page.getFrameTree", CHILD_SESSION);
+      browser.attachChild();
+      await vi.waitFor(() => expect(frameTree.reply).toBeDefined());
+
+      await page.setExtraHTTPHeaders({ "x-page": "page-v1" });
+      await context.setExtraHTTPHeaders({});
+      expect(browser.headers(CHILD_SESSION)).toEqual({ "x-page": "page-v1" });
+      await page.setExtraHTTPHeaders({});
+      frameTree.reply!();
+      await vi.waitFor(() => expect(context.sessionOwnerPage.get(CHILD_SESSION)).toBe(page));
+      await vi.waitFor(() => expect(browser.headers(CHILD_SESSION)).toEqual({}));
+    });
+
     it("keeps a context clear made while a child waits for adoption", async () => {
       const { browser, context, page } = await connect();
       await page.setExtraHTTPHeaders({ "x-page": "page-v1" });

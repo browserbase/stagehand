@@ -304,6 +304,10 @@ export class BrowserContext {
         await session.send("Network.enable");
         // Keep each page's own headers on top of the context's.
         const owner = session.id ? this.headerOwnerForSession(session.id) : undefined;
+        // A child that is not adopted yet now has page headers that adoption must rewrite.
+        if (owner && session.id && !this.sessionOwnerPage.has(session.id)) {
+          this.preResumeHeaderSessions.add(session.id);
+        }
         await session.send("Network.setExtraHTTPHeaders", {
           headers: owner ? owner.mergedExtraHTTPHeaders() : (this.extraHTTPHeaders ?? {}),
         });
@@ -474,6 +478,8 @@ export class BrowserContext {
           this.domainPolicyClosingTargets.clear();
           this.domainPolicyClosePromises.clear();
           this._sessionInit.clear();
+          this.parentSessionByChild.clear();
+          this.preResumeHeaderSessions.clear();
         }
       }
     });
