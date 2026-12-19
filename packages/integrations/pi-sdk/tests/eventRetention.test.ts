@@ -4,6 +4,32 @@ import { compactPiEvent, runPiSession, summarizePiEvent, type PiEvent } from "..
 afterEach(() => vi.restoreAllMocks());
 
 describe("Pi retained event limits", () => {
+  it("retains a native MCP screenshot once without mutating the wire result", () => {
+    const data = Buffer.from("screenshot").toString("base64");
+    const wire = {
+      content: [{ type: "image", data, mimeType: "image/png" }],
+      structuredContent: { id: "shot" },
+    };
+    const event = { type: "tool_execution_end", result: { ...wire, structuredContent: wire } };
+    const retained = compactPiEvent(event);
+    expect(retained.result).toMatchObject({
+      content: [{ bytes: Buffer.from("screenshot") }],
+      structuredContent: { structuredContent: { id: "shot" } },
+    });
+    expect(JSON.stringify(retained)).not.toContain(data);
+    const message = { role: "toolResult", ...event.result };
+    for (const duplicate of [
+      { type: "message_start", message },
+      { type: "message_end", message },
+      { type: "turn_end", toolResults: [message] },
+      { type: "agent_end", messages: [message] },
+      { type: "tool_execution_update", partialResult: event.result },
+    ]) {
+      expect(JSON.stringify(compactPiEvent(duplicate))).not.toContain(data);
+    }
+    expect(wire.content[0].data).toBe(data);
+  });
+
   it.each(["assistant", "tool", "unknown"])("redacts before clipping %s details", (kind) => {
     const secret = `AIza${"A".repeat(35)}`;
     const makeEvent = (text: string): PiEvent =>

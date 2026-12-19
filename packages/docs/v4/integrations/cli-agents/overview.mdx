@@ -27,9 +27,7 @@ CLI agents that support stdio MCP can connect to the Stagehand MCP adapter. One 
 | Codex | MCP server configured in `~/.codex/config.toml`. | [Codex](/v4/integrations/cli-agents/codex#connect-a-running-codex-cli) |
 | Cursor | MCP server configured in a project `.cursor/mcp.json`. | [Cursor](/v4/integrations/cli-agents/cursor#connect-a-running-cursor-cli) |
 | fx | MCP server configured in `~/.fx/mcp.json`. | [fx](/v4/integrations/cli-agents/fx) |
-| Pi | Native extension that registers Stagehand tools directly. | [Pi](/v4/integrations/cli-agents/pi) |
-
-Agents with a native extension integration can register the browser tools directly. Follow the individual agent guide for that setup; the steps below cover the MCP adapter.
+| Pi | MCP server configured in a project `.pi/mcp.json`. | [Pi](/v4/integrations/cli-agents/pi) |
 
 <Note>
 These integrations are experimental and run from the Stagehand repository. The shared adapter is not published as a standalone package.
@@ -101,7 +99,7 @@ Keep one MCP connection open throughout the task. Starting a new server for each
 
 ## Security boundary
 
-`run` executes agent-authored JavaScript in the Stagehand browser extension's service worker. It can control the browser and access data available in that session.
+`run` executes agent-authored JavaScript in a sandboxed page in the Stagehand browser extension. It can control the browser and access data available in that session through Stagehand's browser tools.
 
 Use Browserbase for untrusted browser tasks, and configure tool permissions in your CLI agent. Treat authenticated browser sessions as privileged. The adapter does not change the permissions of the agent's other tools.
 

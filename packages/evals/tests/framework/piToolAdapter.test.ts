@@ -1,5 +1,6 @@
 import fsp from "node:fs/promises";
 import os from "node:os";
+import { runPiSession, type PiEvent } from "@browserbasehq/stagehand-integrations-pi-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AGENT_RUN_TOOL_NAME, type AgentMount } from "../../core/contracts/tool.js";
 import type { ExternalHarnessTaskPlan } from "../../framework/externalHarnessPlan.js";
@@ -225,10 +226,16 @@ describe("pi tool adapter", () => {
 
   it("prepares, observes, and idempotently cleans an MCP runtime", async () => {
     let cleanupCount = 0;
+    let url = "";
+    const pages = ["first", "second", "third"];
     runtimeMock.mockResolvedValue({
       running: {
         agentMount: mcpMount(),
-        captureEvidence: async () => ({ url: "https://after" }),
+        captureEvidence: async () => {
+          const evidence = { url };
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          return evidence;
+        },
       },
       cleanup: async () => {
         cleanupCount += 1;
@@ -242,9 +249,38 @@ describe("pi tool adapter", () => {
     });
     expect(adapter.cwd.startsWith(os.tmpdir())).toBe(true);
     await expect(fsp.stat(adapter.cwd)).resolves.toBeDefined();
-    adapter.onToolResult?.("mcp__stagehand__run");
+    expect(adapter.onToolResult?.("mcp__other__run")).toBeUndefined();
+    let emit: (event: PiEvent) => void;
+    await runPiSession({
+      model: "pi/default",
+      prompt: "browse",
+      logger,
+      session: {},
+      onToolResult: adapter.onToolResult,
+      sdk: {
+        async createSession() {
+          return {
+            agent: { state: {} },
+            subscribe(listener) {
+              emit = listener;
+              return () => {};
+            },
+            async prompt() {
+              for (url of pages) {
+                emit({ type: "tool_execution_end", toolName: "mcp__stagehand__run" });
+                await Promise.resolve();
+              }
+            },
+            async abort() {},
+            dispose() {},
+          };
+        },
+      },
+    });
     const observations = await adapter.drainStepObservations?.();
-    expect(observations).toEqual([{ runIndex: 0, evidence: { url: "https://after" } }]);
+    expect(observations?.sort((a, b) => a.runIndex - b.runIndex)).toEqual(
+      pages.map((url, runIndex) => ({ runIndex, evidence: { url } })),
+    );
     await adapter.cleanup();
     await adapter.cleanup();
     expect(cleanupCount).toBe(1);

@@ -12,7 +12,6 @@ import {
   AGENT_RUN_TOOL_NAME,
   type BrowserSessionLoss,
   type AgentMount,
-  type AgentRunToolSpec,
   type StartupProfile,
   type ToolSurface,
 } from "../core/contracts/tool.js";
@@ -46,7 +45,6 @@ export interface PreparedPiToolAdapter {
   toolSurface: ToolSurface;
   startupProfile: StartupProfile;
   cwd: string;
-  env: Record<string, string>;
   promptInstructions: string;
   browserSession: BrowserSessionInfo;
   mcpServers?: Record<string, PiMcpServerSpec>;
@@ -100,7 +98,6 @@ export function buildPiMountConfig(input: {
         const snippet = executeCodeExposureSnippet({
           code,
           handles: mount.handles,
-          runToolSpec: mount.runTool,
           plan: input.plan,
           logger: input.logger,
         });
@@ -196,7 +193,6 @@ export async function preparePiToolAdapter(
       toolSurface,
       startupProfile,
       cwd,
-      env: { ...process.env } as Record<string, string>,
       promptInstructions: config.promptInstructions,
       browserSession: runtime.browserSession,
       ...(config.mcpServers && { mcpServers: config.mcpServers }),
@@ -263,7 +259,6 @@ function boundedCaptureEvidence(
 async function executeCodeExposureSnippet(input: {
   code: string;
   handles: Record<string, unknown>;
-  runToolSpec: AgentRunToolSpec;
   plan: ExternalHarnessTaskPlan;
   logger: EvalLogger;
 }): Promise<unknown> {

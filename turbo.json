@@ -283,9 +283,6 @@
     "stagehand-cookbook-persisted-login#typecheck": {
       "dependsOn": ["^build"]
     },
-    "@browserbasehq/stagehand-integrations-example-pi-facade#typecheck": {
-      "dependsOn": ["^build"]
-    },
     "@browserbasehq/stagehand-integrations-eve-harness#typecheck": {
       "dependsOn": ["^build"]
     },

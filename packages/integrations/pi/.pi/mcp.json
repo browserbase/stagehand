@@ -1,0 +1,11 @@
+{
+  "$schema": "https://pi.dev/schemas/mcp.schema.json",
+  "mcpServers": {
+    "stagehand": {
+      "command": "node",
+      "args": ["../core/dist/facade/stdio-server.mjs"],
+      "exposure": "direct",
+      "description": "Persistent Stagehand browser tools"
+    }
+  }
+}
