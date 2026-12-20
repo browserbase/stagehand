@@ -192,11 +192,13 @@ function buildCandidateResult(
       included.push({ node, target });
     }
   }
-  // Number only the targets, in page order, so the IDs in the tree read 1, 2, 3 from the top.
+  // Number only the targets, in page order, so the IDs in the tree read 0, 1, 2 from the top.
+  // Start at 0: the AI SDK's generic decision wrapper (used by Anthropic) relabels choices
+  // c0, c1, ... by position, and models answer with the ID they saw in the tree.
   const chosen = new Set(included.map(({ node }) => node));
   const idsByNode = new Map<PreparedApcNode, string>();
   for (const { node } of resolvedCandidates)
-    if (chosen.has(node)) idsByNode.set(node, String(idsByNode.size + 1));
+    if (chosen.has(node)) idsByNode.set(node, String(idsByNode.size));
   return {
     candidates: included.map(({ node }) => ({
       id: idsByNode.get(node)!,
