@@ -111,6 +111,28 @@ describe("page request events", () => {
     page.dispose();
   });
 
+  it("keeps prototype-named headers as plain headers", async () => {
+    const { page, session } = setup();
+    const received: Request[] = [];
+    await page.subscribeRequest((delivered) => received.push(delivered));
+    request(session, {
+      request: {
+        headers: JSON.parse('{"constructor":"x","__proto__":"y","Accept":"a","accept":"b"}'),
+      },
+    });
+
+    const headers = received[0]!.headers();
+    expect(Object.entries(headers).sort()).toStrictEqual([
+      ["__proto__", "y"],
+      ["accept", "a, b"],
+      ["constructor", "x"],
+    ]);
+    expect(JSON.parse(JSON.stringify(received[0]!.metadata().headers))).toStrictEqual(
+      JSON.parse('{"constructor":"x","__proto__":"y","accept":"a, b"}'),
+    );
+    page.dispose();
+  });
+
   it("marks navigation requests and decodes post data entries exactly", async () => {
     const { page, session } = setup();
     const received: Request[] = [];

@@ -7,14 +7,15 @@ import { base64ToBytes } from "./response.js";
 export type RequestMetadata = Omit<RequestDescriptor, "requestId">;
 
 function normaliseHeaders(headers: Protocol.Network.Headers | undefined): Record<string, string> {
-  const normalised: Record<string, string> = {};
+  // A prototype-free map keeps names like `constructor` and `__proto__` as plain headers.
+  const normalised = Object.create(null) as Record<string, string>;
   for (const [name, value] of Object.entries(headers ?? {})) {
     if (value === undefined || value === null) continue;
     const lower = name.toLowerCase();
     const text = String(value);
     normalised[lower] = lower in normalised ? `${normalised[lower]}, ${text}` : text;
   }
-  return normalised;
+  return { ...normalised };
 }
 
 function inlinePostData(request: Protocol.Network.Request): Uint8Array | null {
