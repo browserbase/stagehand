@@ -4,4 +4,4 @@
 "@browserbasehq/stagehand-python": patch
 ---
 
-Make `goto()`, `reload()`, `goBack()`, and `goForward()` reject when a later navigation replaces the active command.
+Detect interruptions before a page becomes active, follow subsequent redirects, and report browser failures and downloads in `goto()`.

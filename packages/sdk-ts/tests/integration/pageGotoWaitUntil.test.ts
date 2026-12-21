@@ -228,6 +228,15 @@ describe("Page navigation after the requested document appears", () => {
         body: "Local navigation fixture",
       }),
       "/script": '<!doctype html><script>location.replace("/replacement")</script>',
+      "/inline-form": `<!doctype html><form method="POST" action="/replacement"></form>
+        <script>document.forms[0].submit()</script>`,
+      "/onload-form": `<!doctype html><form method="POST" action="/replacement"></form>
+        <script>window.onload = () => document.forms[0].submit()</script>`,
+      "/onload-link": `<!doctype html><a href="/replacement">Continue</a>
+        <script>window.onload = () => document.links[0].click()</script>`,
+      "/onload-location": `<!doctype html><script>
+        window.onload = () => location.href = "/replacement"
+      </script>`,
       "/meta": '<!doctype html><meta http-equiv="refresh" content="0;url=/replacement">',
       "/header": {
         headers: { refresh: "0;url=/replacement" },
@@ -274,15 +283,75 @@ describe("Page navigation after the requested document appears", () => {
     }
   }
 
+  async function waitForDownload(existingFiles: Set<string>) {
+    await expect
+      .poll(
+        async () =>
+          (await readdir(downloadsPath)).some(
+            (file) => !existingFiles.has(file) && file.endsWith(".txt"),
+          ),
+        { timeout: 5_000 },
+      )
+      .toBe(true);
+  }
+
+  it("reports a download when goto targets an attachment directly", async () => {
+    const existingFiles = new Set(await readdir(downloadsPath));
+    const page = await stagehand.browser.context.newPage();
+    try {
+      const originalUrl = await page.url();
+      await expect(page.goto(`${fixtureServer.url}attachment`)).rejects.toThrow(
+        "Download is starting",
+      );
+      await waitForDownload(existingFiles);
+      await expect(page.url()).resolves.toBe(originalUrl);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it("waits for a form redirect when a download marks the outgoing page complete", async () => {
+    const existingFiles = new Set(await readdir(downloadsPath));
+    const { page, completion } = await startPendingNavigation("load");
+    try {
+      // A normal download link reproduces the same gap as a redirect. Chrome
+      // marks the page complete without firing load while the image is pending.
+      await page.locator("#download").click();
+      await waitForDownload(existingFiles);
+      await page.evaluate('setTimeout(() => document.getElementById("post").form.submit(), 350)');
+      expect((await completion).error).toBeUndefined();
+      await expect(page.title()).resolves.toBe("replacement");
+    } finally {
+      releaseImage?.();
+      releaseImage = undefined;
+      await page.close();
+    }
+  });
+
+  it("still rejects a committed navigation superseded by a second goto", async () => {
+    const { page, completion } = await startPendingNavigation("load");
+    try {
+      await page.goto(`${fixtureServer.url}replacement`);
+      expect((await completion).error).toBe("Navigation was superseded by a new request");
+      await expect(page.title()).resolves.toBe("replacement");
+    } finally {
+      releaseImage?.();
+      releaseImage = undefined;
+      await page.close();
+    }
+  });
+
   describe.each(["load", "networkidle"] as const)("while waiting for %s", (waitUntil) => {
-    it.each(["link", "get", "post"])("rejects a later %s replacement", async (selector) => {
+    it.each(["link", "get", "post"])("follows a later %s replacement", async (selector) => {
       const { page, completion } = await startPendingNavigation(waitUntil);
       try {
         await page.locator(`#${selector}`).click();
 
-        expect((await completion).error).toBe("Navigation was interrupted by another navigation");
-        await page.waitForFunction('document.title === "replacement"');
+        const result = await completion;
+        expect(result.error).toBeUndefined();
+        expect(result.response?.url()).toBe(`${fixtureServer.url}interactive`);
         expect(new URL(await page.url()).pathname).toBe("/replacement");
+        await expect(page.evaluate("document.readyState")).resolves.toBe("complete");
       } finally {
         releaseImage?.();
         releaseImage = undefined;
@@ -297,15 +366,7 @@ describe("Page navigation after the requested document appears", () => {
         const { page, completion } = await startPendingNavigation(waitUntil);
         try {
           await page.locator(`#${selector}`).click();
-          await expect
-            .poll(
-              async () =>
-                (await readdir(downloadsPath)).some(
-                  (file) => !existingFiles.has(file) && file.endsWith(".txt"),
-                ),
-              { timeout: 5_000 },
-            )
-            .toBe(true);
+          await waitForDownload(existingFiles);
           await expect(page.title()).resolves.toBe("interactive");
           releaseImage?.();
 
@@ -321,6 +382,28 @@ describe("Page navigation after the requested document appears", () => {
       },
     );
   });
+
+  describe.each(["domcontentloaded", "load", "networkidle"] as const)(
+    "automatic follow-ups with waitUntil %s",
+    (waitUntil) => {
+      it.each(["inline-form", "onload-form", "onload-link", "onload-location"])(
+        "allows %s",
+        async (kind) => {
+          const page = await stagehand.browser.context.newPage();
+          try {
+            await page.goto(`${fixtureServer.url}${kind}`, { waitUntil });
+            // An earlier milestone can finish before the page triggers the follow-up.
+            if (waitUntil !== "networkidle") {
+              await page.waitForFunction('document.title === "replacement"');
+            }
+            await expect(page.url()).resolves.toBe(`${fixtureServer.url}replacement`);
+          } finally {
+            await page.close();
+          }
+        },
+      );
+    },
+  );
 
   it.each(["script", "meta", "header"])("allows an automatic %s redirect", async (kind) => {
     const page = await stagehand.browser.context.newPage();

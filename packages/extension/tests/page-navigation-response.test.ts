@@ -1,5 +1,5 @@
 import type { Protocol } from "devtools-protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { TimeoutError } from "../errors.js";
 import type { StagehandLogger } from "../logger.js";
 import type { CDPSessionLike, CdpConnection } from "../understudy/cdp.js";
@@ -9,6 +9,7 @@ import { Page } from "../understudy/page.js";
 const MAIN_FRAME_ID = "frame-1";
 
 type NavigationOptions = {
+  commitBeforeReply?: boolean;
   emitResponse?: boolean;
   finalUrl?: string;
   finishAfterLifecycle?: boolean;
@@ -17,6 +18,7 @@ type NavigationOptions = {
   followupReason?: Protocol.Page.ClientNavigationReason;
   skipFollowupCommit?: boolean;
   historyRewriteBeforeCommit?: boolean;
+  isDownload?: boolean;
   navigationError?: string;
   navigationType?: Protocol.Page.FrameStartedNavigatingEvent["navigationType"];
   omitCommandedStart?: boolean;
@@ -53,6 +55,13 @@ class NavigationCDPSession implements CDPSessionLike {
 
     if (method === "Page.navigate") {
       const url = String((params as { url?: string } | undefined)?.url ?? "");
+      if (this.navigationOptions.isDownload) {
+        return {
+          frameId: MAIN_FRAME_ID,
+          isDownload: true,
+          errorText: this.navigationOptions.navigationError,
+        } as Result;
+      }
       this.currentUrl = url;
       const loaderId = this.dispatchNavigation(url, {
         ...this.navigationOptions,
@@ -244,7 +253,7 @@ class NavigationCDPSession implements CDPSessionLike {
 
     if (options.synchronousResponse) emitResponse();
 
-    setTimeout(() => {
+    const commit = () => {
       if (options.sameDocument) {
         this.emit<Protocol.Page.NavigatedWithinDocumentEvent>("Page.navigatedWithinDocument", {
           frameId: MAIN_FRAME_ID,
@@ -302,7 +311,9 @@ class NavigationCDPSession implements CDPSessionLike {
         timestamp: sequence,
       });
       if (options.finishAfterLifecycle) setTimeout(emitFinished, 0);
-    }, 0);
+    };
+    if (options.commitBeforeReply) commit();
+    else setTimeout(commit, 0);
 
     return loaderId;
   }
@@ -325,7 +336,17 @@ function networkResponse(url: string, status: number): Protocol.Network.Response
 
 function createPage(session: NavigationCDPSession): Page {
   executionContexts.register(session, MAIN_FRAME_ID, 1);
-  return new Page({} as CdpConnection, session, "target-1", MAIN_FRAME_ID, {} as StagehandLogger);
+  const page = new Page(
+    {} as CdpConnection,
+    session,
+    "target-1",
+    MAIN_FRAME_ID,
+    {} as StagehandLogger,
+  );
+  session.on<Protocol.Page.FrameNavigatedEvent>("Page.frameNavigated", ({ frame }) => {
+    page.onFrameNavigated(frame, session);
+  });
+  return page;
 }
 
 function historyEntry(id: number, url: string): Protocol.Page.NavigationEntry {
@@ -397,6 +418,20 @@ describe("Page navigation responses", () => {
     expect(response!.status()).toBe(200);
     await expect(response!.finished()).resolves.toBeNull();
   });
+
+  it.each(["net::ERR_ABORTED", undefined])(
+    "reports a direct download even when Chrome returns %s",
+    async (navigationError) => {
+      const session = new NavigationCDPSession();
+      session.navigationOptions = { isDownload: true, navigationError };
+      const page = createPage(session);
+
+      await expect(page.goto("https://example.test/download", { timeout: 100 })).rejects.toThrow(
+        "Download is starting",
+      );
+      expect(session.committedUrls).toHaveLength(0);
+    },
+  );
 
   it("captures reload responses with the default options", async () => {
     const session = new NavigationCDPSession();
@@ -557,9 +592,41 @@ describe("Page navigation responses", () => {
     },
   );
 
+  it("tracks the latest document when both commits precede the goto reply", async () => {
+    const session = new NavigationCDPSession();
+    const followupUrl = "https://example.test/dashboard";
+    session.navigationOptions = { commitBeforeReply: true, followupUrl };
+    const page = createPage(session);
+    const idle = vi.spyOn(page.networkManager, "waitForIdle").mockReturnValue({
+      promise: Promise.resolve(),
+      dispose: () => {},
+    });
+
+    const response = await page.goto("https://example.test/login", { waitUntil: "networkidle" });
+
+    expect(response?.url()).toBe("https://example.test/login");
+    expect(page.url()).toBe(followupUrl);
+    const filter = idle.mock.calls[0]![0].filter!;
+    expect(filter({ loaderId: "loader-1-followup" } as never)).toBe(true);
+    expect(filter({ loaderId: "loader-1" } as never)).toBe(false);
+  });
+
+  it.each(["goBack", "goForward"] as const)(
+    "preserves the URL of a follow-up that commits before %s replies",
+    async (method) => {
+      const session = new NavigationCDPSession();
+      const followupUrl = "https://example.test/dashboard";
+      session.navigationOptions = { commitBeforeReply: true, followupUrl };
+      const page = createPage(session);
+
+      await runNavigation(page, session, method);
+      expect(page.url()).toBe(followupUrl);
+    },
+  );
+
   describe.each(navigationMethods)("%s after the commanded document commits", (method) => {
     it.each(["anchorClick", "formSubmissionGet", "formSubmissionPost"] as const)(
-      "rejects a replacement caused by %s",
+      "follows a replacement caused by %s",
       async (followupReason) => {
         const session = new NavigationCDPSession();
         session.navigationOptions = {
@@ -568,9 +635,8 @@ describe("Page navigation responses", () => {
         };
         const page = createPage(session);
 
-        await expect(runNavigation(page, session, method)).rejects.toThrow(
-          "Navigation was interrupted by another navigation",
-        );
+        await expect(runNavigation(page, session, method)).resolves.not.toBeNull();
+        expect(page.url()).toBe("https://example.test/replacement");
       },
     );
   });
@@ -594,7 +660,7 @@ describe("Page navigation responses", () => {
   );
 
   it.each(["newTab", "newWindow", "download"] as const)(
-    "does not let a %s request excuse a later current-tab interruption",
+    "follows a current-tab replacement without a reported reason after a %s request",
     async (disposition) => {
       const session = new NavigationCDPSession();
       session.navigationOptions = {
@@ -604,9 +670,9 @@ describe("Page navigation responses", () => {
       };
       const page = createPage(session);
 
-      await expect(page.goto("https://example.test/destination")).rejects.toThrow(
-        "Navigation was interrupted by another navigation",
-      );
+      const response = await page.goto("https://example.test/destination");
+      expect(response?.url()).toBe("https://example.test/destination");
+      expect(session.committedUrls.at(-1)).toBe("https://example.test/replacement");
     },
   );
 

@@ -198,6 +198,7 @@ export class Page {
 
   readonly pageId: string;
   _currentUrl: string = "about:blank";
+  private mainFrameStoppedLoading = false;
 
   navigationCommandSeq = 0;
   latestNavigationCommandId = 0;
@@ -254,6 +255,12 @@ export class Page {
 
     this.networkManager = new NetworkManager(this);
     this.networkManager.trackSession(this.mainSession);
+
+    const onStopped = (event: Protocol.Page.FrameStoppedLoadingEvent) => {
+      if (event.frameId === this.mainFrameId()) this.mainFrameStoppedLoading = true;
+    };
+    mainSession.on("Page.frameStoppedLoading", onStopped);
+    this.pageEventDisposers.add(() => mainSession.off("Page.frameStoppedLoading", onStopped));
   }
 
   async installInitScriptOnSession(session: CDPSessionLike, source: string): Promise<void> {
@@ -395,6 +402,7 @@ export class Page {
     }
 
     if (frame.id === this.mainFrameId()) {
+      this.mainFrameStoppedLoading = false;
       try {
         this._currentUrl = String((frame as { url?: string })?.url ?? this._currentUrl);
       } catch {}
@@ -1229,13 +1237,15 @@ export class Page {
         "Page.navigate",
         { url },
       );
-      this._currentUrl = url;
-      watcher.setExpectedLoaderId(response?.loaderId);
       if (watcher.isSuperseded()) {
-        watcher.triggerAbort(new Error("Navigation was superseded by a new request"));
-      } else if (response?.errorText) {
-        watcher.triggerAbort(new Error(response.errorText));
+        throw new Error("Navigation was superseded by a new request");
       }
+      if (response?.isDownload) throw new Error("Download is starting");
+      if (response?.errorText) throw new Error(response.errorText);
+
+      watcher.setExpectedLoaderId(response?.loaderId);
+      // A fast redirect can update the main frame's URL before the command replies.
+      if (!watcher.commandedLoaderCommitted) this._currentUrl = url;
       if (response?.loaderId) {
         tracker.setExpectedLoaderId(response.loaderId);
       } else {
@@ -1322,7 +1332,7 @@ export class Page {
       await this.mainSession.send("Page.navigateToHistoryEntry", {
         entryId: prev.id,
       });
-      this._currentUrl = prev.url ?? this._currentUrl;
+      if (!watcher.commandedLoaderCommitted) this._currentUrl = prev.url ?? this._currentUrl;
 
       await watcher.wait();
       return await tracker.navigationCompleted();
@@ -1365,7 +1375,7 @@ export class Page {
       await this.mainSession.send("Page.navigateToHistoryEntry", {
         entryId: next.id,
       });
-      this._currentUrl = next.url ?? this._currentUrl;
+      if (!watcher.commandedLoaderCommitted) this._currentUrl = next.url ?? this._currentUrl;
 
       await watcher.wait();
       return await tracker.navigationCompleted();
@@ -2458,10 +2468,16 @@ export class Page {
   async isMainLoadStateReady(state: "domcontentloaded" | "load"): Promise<boolean> {
     try {
       const ctxId = await this.mainWorldExecutionContextId();
+      // A redirect can mark the outgoing page complete without firing load.
+      // A download can do the same but leave that page in place, in which
+      // case Chrome signals frameStoppedLoading once its resources finish.
       const { result } = await this.mainSession.send<Protocol.Runtime.EvaluateResponse>(
         "Runtime.evaluate",
         {
-          expression: "document.readyState",
+          expression:
+            state === "load" && !this.mainFrameStoppedLoading
+              ? 'performance.getEntriesByType("navigation")[0]?.loadEventStart === 0 ? "loading" : document.readyState'
+              : "document.readyState",
           contextId: ctxId,
           returnByValue: true,
         },
