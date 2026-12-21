@@ -2225,10 +2225,15 @@ class PageCDPEvent(WireModel):
         validate_by_name=True,
     )
     page_id: Annotated[StrictStr, Field(min_length=1)]
-    method: Literal["Runtime.consoleAPICalled"]
+    method: PageCDPEventMethod
     params: PageCDPEventParams
     session_id: Annotated[StrictStr, Field(min_length=1)]
     target_id: Annotated[StrictStr, Field(min_length=1)]
+
+
+class PageCDPEventMethod(StrEnum):
+    runtime_console_api_called = "Runtime.consoleAPICalled"
+    runtime_exception_thrown = "Runtime.exceptionThrown"
 
 
 class PageCDPEventNotification(WireModel):
@@ -2322,8 +2327,9 @@ class PageEvaluateResult(WireModel):
     value: Optional[FieldSchema10]
 
 
-class PageEventName(RootModel[Literal["console"]]):
-    root: Literal["console"]
+class PageEventName(StrEnum):
+    console = "console"
+    pageerror = "pageerror"
 
 
 class PageGoBackParams(WireModel):
@@ -2649,6 +2655,7 @@ class PageSubscriptionEventName(StrEnum):
     toolsadded = "toolsadded"
     toolsremoved = "toolsremoved"
     response = "response"
+    pageerror = "pageerror"
 
 
 class PageTitleResult(RootModel[StrictStr]):
