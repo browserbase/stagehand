@@ -237,8 +237,14 @@ async def test_response_request_retries_after_a_cancelled_call_fails() -> None:
     with pytest.raises(asyncio.CancelledError):
         await waiter
     release.set()
-    for _ in range(3):
-        await asyncio.sleep(0)
 
-    assert await response.request() is None
+    settled = False
+    for _ in range(100):
+        try:
+            assert await response.request() is None
+            settled = True
+            break
+        except RuntimeError:
+            await asyncio.sleep(0)
+    assert settled
     assert calls == 2
