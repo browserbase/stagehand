@@ -493,7 +493,7 @@ describe("scoped APC candidates in Chrome", () => {
     await page.goto(new URL("/tall", fixture.url).href);
     const whole = await query([documentScope()], "scrollTo");
     expect(await ids(whole)).toEqual(["doc", "panel"]);
-    expect(whole.tree).toMatch(/^\[1\] root \[scrollable\]$/m);
+    expect(whole.tree).toMatch(/^\[1\] page \[scrollable\]$/m);
     expect(
       await callTarget(
         [...whole.targetsById.values()][0]!,
@@ -503,7 +503,7 @@ describe("scoped APC candidates in Chrome", () => {
     expect(await ids(await query([elementScope(await target("#wrap"))], "scrollTo"))).toEqual([
       "panel",
     ]);
-    expect((await query([documentScope()], "hover")).tree).not.toContain("root [scrollable]");
+    expect((await query([documentScope()], "hover")).tree).not.toContain("page [scrollable]");
 
     await page.goto(new URL("/child", fixture.url).href);
     expect((await query([documentScope()], "scrollTo")).candidates).toEqual([]);

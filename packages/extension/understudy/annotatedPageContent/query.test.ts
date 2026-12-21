@@ -1293,7 +1293,7 @@ describe("scoped APC candidates", () => {
         1, 2,
       ]);
       expect(result.tree.split("\n").map((line) => line.trim())).toEqual([
-        "[1] root [scrollable]",
+        "[1] page [scrollable]",
         '[2] container: "Logs" [scrollable]',
       ]);
     });

@@ -27,7 +27,7 @@ input or select, but both remain eligible for `setInputFiles` / `set_input_files
 prompt can click the label instead, as long as a pointer can reach it. Other controls a
 pointer cannot reach are not eligible. A readonly input can be clicked but not filled. A
 password field that already holds a value stays eligible. A page that scrolls is itself
-eligible for `scrollTo` / `scroll_to`, as `root` in the tree, unless a locator before the
+eligible for `scrollTo` / `scroll_to`, as `page` in the tree, unless a locator before the
 prompt narrows the scope to an element. A prompt chained into an iframe can scroll that
 iframe's document the same way.
 
