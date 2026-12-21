@@ -555,7 +555,7 @@ Each of these is a direct substitution:
 | `mouse.wheel(dx, dy)` | `page.scroll(x, y, dx, dy)` |
 | `request.fetch(url)` | `page.evaluate(async (u) => (await fetch(u)).text(), url)` |
 
-What doesn't rebuild this way is anything that needs the network layer rather than the DOM: `page.route()`, request mocking, `waitForResponse()`, `waitForRequest()`, and the `request`, `response`, and `download` page events. The SDK exposes no CDP escape hatch and `page.onConsole()` carries console events only, so those stay unported.
+What doesn't rebuild this way is anything that changes or waits on the network layer rather than the DOM: `page.route()`, request mocking, `waitForResponse()`, `waitForRequest()`, and the `download` page event. The SDK exposes no CDP escape hatch, so those stay unported. To observe traffic, use `page.onRequest()` and `page.onResponse()`; they report requests and responses but can't modify or block them.
 
 ## What to convert after the port
 
@@ -921,9 +921,10 @@ NAVIGATION AND WAITING
   (url) => location.href === url, url, { timeout }). For a RegExp, pass
   [re.source, re.flags] and test with new RegExp(source, flags); convert
   globs to a RegExp first. Both keep waiting across the load.
-- No waitForResponse, waitForRequest, or waitForEvent. page.on() supports
-  "console" only: no request, response, requestfailed, download, dialog,
-  popup, or pageerror events, and no CDP escape hatch.
+- No waitForResponse, waitForRequest, or waitForEvent. Observe traffic with
+  page.onRequest() and page.onResponse() (read-only). page.on() supports
+  "console" only: no requestfailed, download, dialog, popup, or pageerror
+  events, and no CDP escape hatch.
 - No setDefaultTimeout or setDefaultNavigationTimeout. Pass timeout per call.
   waitForLoadState takes it positionally: waitForLoadState(state, timeout).
   domSettleTimeoutMs on Stagehand.create() covers DOM settling.
