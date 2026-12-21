@@ -394,7 +394,7 @@ await subscription.unsubscribe();
 
 Subscribe to future network requests from this page and its child frames. The callback
 receives a [Request](/v4/reference/response#request) when the browser issues the request, once per
-request. Each redirect hop is delivered as a separate request. Subscriptions remain active
+request. Stagehand delivers each redirect hop as a separate request. Subscriptions remain active
 across navigation and do not replay earlier requests. Callbacks observe requests and cannot
 modify or block them. Async callbacks may overlap.
 
@@ -1446,7 +1446,7 @@ await subscription.unsubscribe()
 
 Subscribe to future network requests from this page and its child frames. The callback
 receives a [Request](/v4/reference/response#request) when the browser issues the request, once per
-request. Each redirect hop is delivered as a separate request. Subscriptions remain active
+request. Stagehand delivers each redirect hop as a separate request. Subscriptions remain active
 across navigation and do not replay previous requests. Callbacks observe requests and cannot
 modify or block them.
 
