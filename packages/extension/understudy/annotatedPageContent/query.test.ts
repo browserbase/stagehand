@@ -25,7 +25,11 @@ function control(
   };
 }
 
-function serialized(ids: number[], groups: number[][]): Protocol.Runtime.DeepSerializedValue {
+function serialized(
+  ids: number[],
+  groups: number[][],
+  scroller?: number,
+): Protocol.Runtime.DeepSerializedValue {
   const array = (
     value: Protocol.Runtime.DeepSerializedValue[],
   ): Protocol.Runtime.DeepSerializedValue => ({ type: "array", value });
@@ -34,6 +38,7 @@ function serialized(ids: number[], groups: number[][]): Protocol.Runtime.DeepSer
     array(
       groups.map((group) => array(group.map((id) => ({ type: "number", value: ids.indexOf(id) })))),
     ),
+    scroller === undefined ? { type: "null" } : { type: "number", value: ids.indexOf(scroller) },
   ]);
 }
 
@@ -47,6 +52,7 @@ describe("scoped APC candidates", () => {
   let send: ReturnType<typeof vi.fn>;
   let capture: ReturnType<typeof vi.fn<() => Promise<AnnotatedPageContent>>>;
   let live: Map<string, number[]>;
+  let scrollers: Map<string, number>;
   let descendants: Map<number, number[]>;
   let labelledToggles: [number, string, boolean][];
 
@@ -59,6 +65,7 @@ describe("scoped APC candidates", () => {
       ["nested", [1]],
     ]);
     labelledToggles = [];
+    scrollers = new Map();
     descendants = new Map([
       [10, [2, 3]],
       [20, [1, 2]],
@@ -91,11 +98,14 @@ describe("scoped APC candidates", () => {
           },
         };
       if (method === "Runtime.callFunctionOn") {
-        const ids = live.get(["main", "child", "nested"][params.executionContextId - 1]!)!;
+        const frameId = ["main", "child", "nested"][params.executionContextId - 1]!;
+        const ids = live.get(frameId)!;
         const groups = params.arguments.map((arg: { value?: null; objectId?: string }) =>
           arg.objectId ? (descendants.get(Number(arg.objectId.slice(5))) ?? []) : ids,
         );
-        return { result: { deepSerializedValue: serialized(ids, groups) } };
+        return {
+          result: { deepSerializedValue: serialized(ids, groups, scrollers.get(frameId)) },
+        };
       }
       if (method === "Runtime.releaseObjectGroup") return {};
       throw new Error(`Unexpected CDP method: ${method}`);
@@ -1248,6 +1258,85 @@ describe("scoped APC candidates", () => {
         (target) => target.backendNodeId,
       ),
     ).toEqual([2]);
+  });
+
+  describe("a document that scrolls", () => {
+    const scrollingRoot = (children: ApcContentNode[]): ApcContentNode => ({
+      contentAttributes: {
+        attributeType: "CONTENT_ATTRIBUTE_ROOT",
+        commonAncestorDomNodeId: 99,
+        interactionInfo: { scrollerInfo: { userScrollableVertical: true } },
+      },
+      childrenNodes: children,
+    });
+    const panel: ApcContentNode = {
+      contentAttributes: {
+        attributeType: "CONTENT_ATTRIBUTE_CONTAINER",
+        commonAncestorDomNodeId: 2,
+        label: "Logs",
+        interactionInfo: { scrollerInfo: { userScrollableVertical: true } },
+      },
+    };
+    const targets = async (scopes: ApcScope[], operation: ApcLocatorOperation = "scrollTo") =>
+      [...(await query(scopes, operation)).targetsById.values()].map(
+        ({ frameId, backendNodeId }) => `${frameId}:${backendNodeId}`,
+      );
+
+    beforeEach(() => {
+      content.rootNode = scrollingRoot([panel]);
+      scrollers.set("main", 1);
+    });
+
+    it("can be scrolled through its scrolling element, ahead of the panels inside it", async () => {
+      const result = await query([documentScope()], "scrollTo");
+      expect([...result.targetsById.values()].map((target) => target.backendNodeId)).toEqual([
+        1, 2,
+      ]);
+      expect(result.tree.split("\n").map((line) => line.trim())).toEqual([
+        "[1] root [scrollable]",
+        '[2] container: "Logs" [scrollable]',
+      ]);
+    });
+
+    it("is left out when the document does not scroll", async () => {
+      content.rootNode = {
+        contentAttributes: { attributeType: "CONTENT_ATTRIBUTE_ROOT", commonAncestorDomNodeId: 99 },
+        childrenNodes: [panel],
+      };
+      expect(await targets([documentScope()])).toEqual(["main:2"]);
+    });
+
+    it("is left out under a narrowing locator", async () => {
+      descendants.set(3, [2]);
+      expect(await targets([elementScope(main, 3)])).toEqual(["main:2"]);
+    });
+
+    it("is left out of every other action", async () => {
+      content.rootNode!.contentAttributes!.interactionInfo!.clickabilityReasons = [
+        "CLICKABILITY_REASON_CURSOR_POINTER",
+      ];
+      expect(await targets([documentScope()], "click")).toEqual([]);
+      expect((await query([documentScope()], "click")).tree).not.toContain("scrollable");
+    });
+
+    it("is left out when the page reports no scrolling element", async () => {
+      scrollers.delete("main");
+      expect(await targets([documentScope()])).toEqual(["main:2"]);
+    });
+
+    it("scrolls an iframe's own document when the prompt is chained into it", async () => {
+      content.rootNode = {
+        childrenNodes: [
+          {
+            contentAttributes: { commonAncestorDomNodeId: 50, iframeData: {} },
+            childrenNodes: [scrollingRoot([control(1)])],
+          },
+        ],
+      };
+      scrollers.set("child", 1);
+      expect(await targets([documentScope("child")])).toEqual(["child:1"]);
+      expect(await targets([documentScope()])).toEqual([]);
+    });
   });
 
   it("does not add protocol round trips per candidate", async () => {

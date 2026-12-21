@@ -32,6 +32,7 @@ export function describeApcNode(
   attributes: ApcAttributes,
   label: string | undefined,
   progress: Progress,
+  scrollingRoot = false,
 ): string {
   const control = attributes.formControlData;
   const controlType =
@@ -68,7 +69,7 @@ export function describeApcNode(
   // The page's own scrolling is on the root, which every tree would otherwise carry a line for.
   if (
     (scroller?.userScrollableVertical || scroller?.userScrollableHorizontal) &&
-    attributes.attributeType !== "CONTENT_ATTRIBUTE_ROOT"
+    (scrollingRoot || attributes.attributeType !== "CONTENT_ATTRIBUTE_ROOT")
   )
     details.push("scrollable");
   const lines = [

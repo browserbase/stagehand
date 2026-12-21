@@ -100,10 +100,9 @@ describe("APC scope identity export", () => {
       Element,
       __stagehandLocatorScripts: { queryAll: query },
     });
-    expect(run(root, null)).toEqual([
-      [root, descendant],
-      [[1], [0, 1]],
-    ]);
+    expect(run(root, null)).toEqual([[root, descendant], [[1], [0, 1]], null]);
+    Object.assign(document, { scrollingElement: root });
+    expect(run(root, null)[2]).toBe(0);
     expect(
       query.mock.calls.every(([selector]) => selector.kind === "css" && selector.value === "*"),
     ).toBe(true);
@@ -112,6 +111,19 @@ describe("APC scope identity export", () => {
     root.isConnected = true;
     root.ownerDocument = {};
     expect(() => run(root)).toThrow("no longer attached");
+  });
+
+  it("reports the element that scrolls the document", async () => {
+    const reply = response();
+    reply.result.deepSerializedValue.value.push({ type: "number", value: 0 } as never);
+    send.mockImplementation(async (method) =>
+      method === "Runtime.callFunctionOn" ? reply : { object: { objectId: "scope" } },
+    );
+    expect(await read()).toEqual({
+      liveNodeIds: new Set([8]),
+      nodeIdsByScope: [new Set([8])],
+      scrollingElementId: 8,
+    });
   });
 
   it.each(["DOM.resolveNode", "Runtime.callFunctionOn"])(
