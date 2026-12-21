@@ -6,7 +6,7 @@ icon: 'arrow-right-arrow-left'
 
 Stagehand v4 drives Chromium over the Chrome DevTools Protocol and has no Playwright dependency, so you can't hand a Playwright `Page` to `act()`. There is no interop; moving a flow to Stagehand means porting it.
 
-The deterministic API is familiar but smaller. `page.goto()`, `page.locator()`, `locator.fill()`, and `page.screenshot()` behave the way you expect, but auto-waiting, `getBy*` locators, `expect()`, and route interception don't exist.
+The deterministic API is familiar but smaller. `page.goto()`, `page.locator()`, `locator.fill()`, and `page.screenshot()` behave the way you expect, but auto-waiting, `expect()`, and route interception don't exist. The `getBy*` locators are available, though with some differences from Playwright. See [Locators](#locators).
 
 In exchange you get [`act()`](/v4/basics/act), [`extract()`](/v4/basics/extract), and [`observe()`](/v4/basics/observe): natural-language steps that survive the UI changes that break selectors, plus [server-side caching](/v4/best-practices/caching) that removes inference from a flow once it's stable.
 
@@ -78,7 +78,7 @@ Most of the work is mechanical, so consider handing it to a coding assistant wit
 
 1. Port one script end to end, keeping selectors exactly as they are. Get it launching, navigating, and closing on v4 first.
 2. Add explicit waits wherever you relied on Playwright's auto-waiting.
-3. Replace `getBy*` locators and assertions, which have no direct equivalent.
+3. Update `getBy*` locators: keep `getByRole()` and `getByText()` as-is in TypeScript and Python; rewrite the rest as attribute selectors.
 4. Swap the selectors that break most often for `act()` and `extract()`.
 5. Turn on `cache` once the flow is stable.
 
@@ -114,8 +114,8 @@ const stagehand = await Stagehand.create({ browser });
 try {
   const page = await browser.context.newPage("https://news.ycombinator.com");
 
-  // getByRole() has no built-in equivalent, and the link has no stable selector.
-  await stagehand.act("Click the 'new' link in the top navigation");
+  // getByRole() is available; use it when the accessible name is stable.
+  await page.getByRole("link", { name: "new" }).click();
   await page.waitForLoadState("domcontentloaded");
 
   // extract() replaces the allTextContents() loop and returns typed data in one call.
@@ -181,35 +181,80 @@ A Stagehand browser has exactly one context, so there's no isolation-per-context
 
 `page.locator()` takes CSS, XPath (`xpath=` or a leading `/`), or `text=`. CSS selectors pierce shadow DOM, including closed roots, and `>>` hops through iframes, so `page.locator("iframe#checkout >> button.submit")` reaches the button inside the frame. That replaces `frameLocator()`.
 
-The `getBy*` family has no equivalent. In order of preference:
+#### getByRole and getByText
 
-**Rewrite as CSS**, when the app gives you something stable:
+`page.getByRole()` and `page.getByText()` have Playwright-compatible behavior in TypeScript and Python. `getByRole()` queries the accessibility tree; `getByText()` finds the smallest elements containing the text. Both support chaining and work inside iframes. In Go, use CSS, XPath, or the [tag-and-locate pattern](#the-tag-and-locate-pattern).
+
+```typescript
+// Direct port from Playwright, no model needed
+await page.getByRole("button", { name: "Add to cart" }).click();
+await page.getByText("Save", { exact: true }).click();
+```
+
+Differences from Playwright:
+
+- **No regex** for `name` or `getByText()`. Strings only; use a substring match or `page.locator("text=...")` with the [smallest-match rule](#the-smallest-match-rule) for patterns.
+- **No `includeHidden`**. `getByRole()` always excludes hidden elements.
+- **State filters**. `getByRole()` supports `checked`, `pressed`, `expanded`, `disabled`, `selected`, and `level`. An absent state does not match `false` (except `disabled`).
+- **Closed shadow roots** require an `http:` or `https:` page. Closed-shadow-root traversal is unavailable on `about:blank` or `data:` URLs; ordinary DOM queries still work.
+
+See the [page reference](/v4/reference/page#getbyrole) for the full option set.
+
+#### Other getBy* methods
+
+The remaining Playwright locators port to attribute selectors:
 
 ```diff
 - page.getByTestId("submit")
 + page.locator("[data-testid=submit]")
+
+- page.getByPlaceholder("Search")
++ page.locator("[placeholder*=Search i]")
+
+- page.getByAltText("Logo"), page.getByTitle("Help")
++ page.locator("[alt*=Logo i]"), page.locator("[title*=Help i]")
 ```
 
-**Use `text=`**, which matches a case-insensitive substring of the element's text:
+The `i` flag makes the match case-insensitive, like Playwright's default.
 
-```diff
-- page.getByText("Add to cart")
-+ page.locator("text=Add to cart")
+For `getByLabel()`, use `getByRole()` with the control's role, or the [tag-and-locate pattern](#the-tag-and-locate-pattern) if you need explicit label association.
+
+#### Locator chaining
+
+Locator chaining is available in TypeScript and Python. Chain `.locator()` to search within elements or into iframe documents:
+
+```typescript
+const cards = page.locator(".card");
+const buttons = cards.nth(1).locator("button");
+await buttons.first().click();
+
+// Enter an iframe and query inside it
+const checkout = page.locator("iframe#checkout").locator("form");
+await checkout.locator("button.submit").click();
 ```
 
-**Ask a model**, when the original describes the target by role or context rather than markup. `observe()` returns candidate actions with real selectors attached, so you can inspect one, then drive it deterministically:
+Role and text locators also chain: `cards.getByRole("button")` or `checkout.getByText("Pay")`.
 
-```diff
-- await page.getByRole("button", { name: "Add to cart" }).click();
-+ const { data: actions } = await stagehand.observe("the add to cart button");
-+ await page.locator(actions[0].selector).click();
+#### Filtering
+
+Narrow results with `count()` and `nth()`, or [filter in the page](#filter-and-strict-mode):
+
+```typescript
+const cards = page.locator(".card");
+const count = await cards.count();
+for (let i = 0; i < count; i++) {
+  const text = await cards.nth(i).textContent();
+  // Normalize whitespace and compare case-insensitively
+  if (text?.replace(/\s+/g, " ").trim().toLowerCase().includes("billing")) {
+    await cards.nth(i).locator("button").click();
+    break;
+  }
+}
 ```
 
-Passing that action straight to `act()` replays it with no further inference. See [observe use cases](/v4/best-practices/usecase-observe).
+#### Combining methods
 
-**Rebuild it**, when you want the original semantics with no model in the loop. Role, accessible name, and label lookups are DOM logic, and [Rebuilding the missing APIs](#rebuilding-the-missing-apis) implements them.
-
-Chaining and filtering are gone: no `locator.locator()`, `filter()`, `and()`, or `or()`. Write one selector, narrow with `observe()`, or [filter in the page](#filter-and-strict-mode). `first()` and `nth()` work; build `last()` and `all()` from `count()`:
+There's no `and()` or `or()`. Combine conditions with CSS (`:is()`, `:not()`), or run separate queries and merge results manually. `first()` and `nth()` work; build `last()` and `all()` from `count()`:
 
 ```diff
 - const titles = await page.locator(".titleline > a").allTextContents();
@@ -248,7 +293,7 @@ A single wait isn't the same as Playwright's per-action retry. When a step races
 
 There are no default-timeout setters. `page.setDefaultTimeout()` and `setDefaultNavigationTimeout()` have no equivalent, so pass `timeout` per call: on `goto()`, `waitForSelector()`, `waitForFunction()`, `waitForLoadState()`, and on `act()`, `observe()`, and `extract()`. [`domSettleTimeoutMs`](/v4/configuration/browser#dom-settle-timeout) on `Stagehand.create()` sets how long the runtime waits for the DOM to settle.
 
-Event-based waits have no equivalent: no `waitForResponse()`, `waitForRequest()`, or `waitForEvent()`. `page.onConsole()` subscribes to console events; the older `page.on("console", handler)` form is deprecated. For navigation, `page.waitForFunction()` runs inside the browser and keeps waiting across the page load, so it stands in for `waitForNavigation()` and `waitForURL()`. Pass a `timeout`: unlike those methods, it has no deadline by default. You can also wait for something that only exists on the destination page.
+There's no `waitForResponse()`, `waitForRequest()`, or `waitForEvent()`. Subscribe with `page.onResponse()` or `page.onConsole()` and collect matches yourself (see [Network, storage, and files](#network-storage-and-files)). The older `page.on("console", handler)` form is deprecated. For navigation, `page.waitForFunction()` runs inside the browser and keeps waiting across the page load, so it stands in for `waitForNavigation()` and `waitForURL()`. Pass a `timeout`: unlike those methods, it has no deadline by default. You can also wait for something that only exists on the destination page.
 
 Where a wait condition is hard to express as a selector, `act()` absorbs it. The model reads the page when the call runs, so it sees whatever has rendered by then.
 
@@ -305,6 +350,35 @@ Dialogs have no handler. There's no `page.on("dialog")` and no `dialog.accept()`
 
 Stagehand configures downloads at launch rather than exposing them as events. Pass `acceptDownloads` and `downloadsPath` to `localBrowser.launch()`, and note that Stagehand requires `downloadsPath` whenever `acceptDownloads` is `true`. Stagehand emits no download event and provides no `download.saveAs()`, so watch the directory yourself instead of awaiting the download.
 
+Watch traffic and logs with subscriptions instead of `page.on()`. Subscribe before `goto()` so you catch requests the page makes on load:
+
+```typescript
+const bodies: unknown[] = [];
+const logs: string[] = [];
+
+const responses = await page.onResponse(async (response) => {
+  if (response.url().includes("/api/") && response.ok()) bodies.push(await response.json());
+});
+
+// The handler gets the raw CDP Runtime.consoleAPICalled event, not a Playwright
+// ConsoleMessage. There is no msg.text(); read params.args instead. params is
+// typed as generic JSON, so cast it. Object arguments have no value; use description.
+type ConsoleArg = { value?: unknown; description?: string };
+const consoleSub = await page.onConsole((event) => {
+  const args = (event.params as { args?: ConsoleArg[] }).args ?? [];
+  logs.push(args.map((arg) => String(arg.value ?? arg.description ?? "")).join(" "));
+});
+
+await page.goto(url);
+// ...
+await responses.unsubscribe();
+await consoleSub.unsubscribe();
+```
+
+<Warning>
+An exception inside a subscription handler is swallowed. A ported `msg.text()` doesn't crash; it silently collects nothing.
+</Warning>
+
 ### Debugging
 
 `page.pause()`, the Playwright Inspector, the trace viewer, `page.video()`, and `npx playwright codegen` are all Playwright test tooling, so none of them come along.
@@ -313,73 +387,41 @@ On Browserbase, the session inspector gives you live view, a full recording with
 
 ## Rebuilding the missing APIs
 
-Most of what Playwright gives you and v4 doesn't is DOM logic: `getByRole()` reads roles and accessible names, `filter()` compares text, and auto-waiting is a polling loop. All of that runs in the page, so `page.evaluate()` plus `page.locator()` is enough to rebuild it. These are the implementations Browserbase uses for its own agent integrations.
+Use the built-in `getByRole()`, `getByText()`, and locator chaining when they fit. Tag-and-locate is the escape hatch for queries Stagehand doesn't support natively, like finding elements by computed style or geometry.
 
 ### The tag-and-locate pattern
 
 One obstacle shapes every recipe here: `page.evaluate()` returns JSON, so it can't hand an element back. Work around it by stamping matches with a temporary attribute inside the page, then addressing them with an ordinary locator.
 
-That gives you an escape hatch for any query you can express as JavaScript. Here's `getByRole()`:
+Here's an example that finds visible elements by computed style (something the built-in locators can't do):
 
 ```typescript
+import type { Page, Locator } from "@browserbasehq/stagehand";
+
 const TAG = "data-sh-tag";
 
-// Tag every element matching a role and accessible name, then return one locator per match.
-async function locateByRole(page: Page, role: string, name?: string): Promise<Locator[]> {
+// Tag visible elements whose computed color matches, then return one locator per match.
+async function locateByColor(page: Page, color: string): Promise<Locator[]> {
   const count = await page.evaluate(
-    ({ tag, role, name }) => {
-      const normalize = (value: string) => value.replace(/\s+/g, " ").trim().toLowerCase();
-
-      const roleOf = (element: Element) => {
-        const explicit = element.getAttribute("role");
-        if (explicit) return explicit.trim().split(/\s+/)[0];
-        const tagName = element.tagName.toLowerCase();
-        if (tagName === "button") return "button";
-        if (tagName === "a") return element.hasAttribute("href") ? "link" : undefined;
-        if (/^h[1-6]$/.test(tagName)) return "heading";
-        if (tagName === "textarea") return "textbox";
-        if (tagName === "select") return element.hasAttribute("multiple") ? "listbox" : "combobox";
-        if (tagName !== "input") return undefined;
-        const type = (element.getAttribute("type") || "text").toLowerCase();
-        if (["button", "submit", "reset", "image"].includes(type)) return "button";
-        if (["checkbox", "radio"].includes(type)) return type;
-        return ["hidden", "file"].includes(type) ? undefined : "textbox";
-      };
-
-      const labelOf = (element: Element) => {
-        const id = element.getAttribute("id");
-        const explicit = id && document.querySelector(`label[for="${id}"]`);
-        return explicit?.textContent || element.closest("label")?.textContent || "";
-      };
-
-      const nameOf = (element: Element) =>
-        element.getAttribute("aria-label") ||
-        labelOf(element) ||
-        element.getAttribute("alt") ||
-        element.textContent ||
-        "";
-
-      const isVisible = (element: Element) => {
-        const style = getComputedStyle(element);
+    ({ tag, color }) => {
+      const isVisible = (el: Element) => {
+        const style = getComputedStyle(el);
         if (style.visibility === "hidden" || style.display === "none") return false;
-        const rect = element.getBoundingClientRect();
+        const rect = el.getBoundingClientRect();
         return rect.width > 0 && rect.height > 0;
       };
 
       const matches = [...document.querySelectorAll("*")].filter(
-        (element) =>
-          roleOf(element) === role &&
-          isVisible(element) &&
-          (name === undefined || normalize(nameOf(element)).includes(normalize(name))),
+        (el) => isVisible(el) && getComputedStyle(el).color === color,
       );
 
-      matches.forEach((element, index) => element.setAttribute(tag, String(index)));
+      matches.forEach((el, i) => el.setAttribute(tag, String(i)));
       return matches.length;
     },
-    { tag: TAG, role, name },
+    { tag: TAG, color },
   );
 
-  return Array.from({ length: count }, (_, index) => page.locator(`[${TAG}="${index}"]`));
+  return Array.from({ length: count }, (_, i) => page.locator(`[${TAG}="${i}"]`));
 }
 
 // Drop the attributes once you're done with the locators.
@@ -392,43 +434,21 @@ async function clearTags(page: Page): Promise<void> {
 ```
 
 ```typescript
-const [addToCart] = await locateByRole(page, "button", "Add to cart");
-await addToCart.click();
+// Find all elements rendered in red
+const redElements = await locateByColor(page, "rgb(255, 0, 0)");
+console.log(`Found ${redElements.length} visible red elements`);
 await clearTags(page);
 ```
 
 Worth knowing about the pattern:
 
 - Tag immediately before you act, and clear afterwards. A tag written before a re-render points at a detached node.
-- The role map above covers the tags that carry an implicit role in practice. `option`, `list`, `listitem`, `table`, `row`, `columnheader`, `cell`, `navigation`, `main`, `form`, `slider`, `spinbutton`, and `searchbox` follow the same shape if you need them.
-- Accessible name precedence is `aria-label`, then the associated label's text, then `alt` on an image, then `value` on an `<input>` of type `button`, `submit`, or `reset`, then `textContent`, then `title`. The snippet stops at `textContent`, which covers most targets. Add the rest when a page needs it. Playwright's `name` option is a case-insensitive substring match unless you pass `exact: true`.
 - `document.querySelectorAll()` stops at the main document. To reach shadow DOM, recurse through `element.shadowRoot`, which exposes open roots only. `page.locator()` pierces both open and closed roots, so prefer a plain selector when the target sits inside one.
+- For role and text queries, use the built-in `page.getByRole()` and `page.getByText()` instead of hand-rolling them.
 
-### getByText and the smallest-match rule
+### The smallest-match rule
 
-`page.locator("text=Add to cart")` matches every element whose text contains the string, including wrappers, so it can resolve a `<div>` around the button rather than the button. Playwright targets the smallest match. That rule is one line: keep an element only when no child also matches.
-
-```typescript
-async function locateByText(page: Page, text: string): Promise<Locator[]> {
-  const count = await page.evaluate(
-    ({ tag, text }) => {
-      const normalize = (value: string) => value.replace(/\s+/g, " ").trim().toLowerCase();
-      const target = normalize(text);
-      const hasText = (element: Element) => normalize(element.textContent).includes(target);
-
-      const matches = [...document.querySelectorAll("*")].filter(
-        (element) => hasText(element) && ![...element.children].some(hasText),
-      );
-
-      matches.forEach((element, index) => element.setAttribute(tag, String(index)));
-      return matches.length;
-    },
-    { tag: TAG, text },
-  );
-
-  return Array.from({ length: count }, (_, index) => page.locator(`[${TAG}="${index}"]`));
-}
-```
+`page.locator("text=Add to cart")` matches every element whose text contains the string, including wrappers, so it can resolve a `<div>` around the button rather than the button. The built-in `page.getByText()` handles this automatically by targeting the smallest match. Use it instead of hand-rolling the logic.
 
 ### filter() and strict mode
 
@@ -547,7 +567,7 @@ Each of these is a direct substitution:
 | `page.getByTestId(x)` | `page.locator('[data-testid="x"]')` |
 | `page.getByPlaceholder(x)` | `page.locator('[placeholder*="x"]')`, substring like Playwright's default |
 | `page.getByAltText(x)`, `getByTitle(x)` | `page.locator('[alt*="x"]')`, `page.locator('[title*="x"]')` |
-| `page.getByLabel(x)` | Tag with the `label[for]` and wrapping-label lookup from `locateByRole()` |
+| `page.getByLabel(x)` | Use `getByRole()` with the control's role, or tag-and-locate with `label[for]` and wrapping-label lookup |
 | `page.waitForNavigation()` | Mark the document with `page.evaluate(() => { document.documentElement.dataset.stagehandBefore = "1"; })`, then `page.waitForFunction(() => !document.documentElement.dataset.stagehandBefore, undefined, { timeout })`. This catches reloads and redirects back to the same URL. For `pushState` route changes, compare `location.href` instead |
 | `page.waitForFunction(fn, arg, options)` | `page.waitForFunction(fn, arg, options)` polls in the browser and returns the truthy JSON value, not a `JSHandle` |
 | `keyboard.press(key)`, `keyboard.type(text)` | `page.keyPress(key)`, `page.type(text)` |
@@ -555,7 +575,7 @@ Each of these is a direct substitution:
 | `mouse.wheel(dx, dy)` | `page.scroll(x, y, dx, dy)` |
 | `request.fetch(url)` | `page.evaluate(async (u) => (await fetch(u)).text(), url)` |
 
-What doesn't rebuild this way is anything that needs the network layer rather than the DOM: `page.route()`, request mocking, `waitForResponse()`, `waitForRequest()`, and the `request`, `response`, and `download` page events. The SDK exposes no CDP escape hatch and `page.onConsole()` carries console events only, so those stay unported.
+What doesn't rebuild this way is anything that needs route interception: `page.route()` and request mocking. For response observation, `page.onResponse()` delivers responses as they arrive. Use it to monitor API calls or wait for specific responses. `waitForResponse()` and `waitForRequest()` have no direct equivalent; subscribe with `onResponse()` and collect matches yourself. The `request` and `download` page events aren't available.
 
 ## What to convert after the port
 
@@ -609,16 +629,19 @@ Reach for `page.locator()` everywhere a selector is stable. A model call per ste
 | `page.locator(css)` | Same, and it pierces shadow DOM |
 | `page.locator("xpath=...")` | Same, or a leading `/` |
 | `page.locator("text=...")` | Same, matches a case-insensitive substring |
-| `page.getByRole()`, `getByLabel()` | `observe()`, or [rebuild the query](#the-tag-and-locate-pattern) |
+| `page.getByRole()` | Same (TS/Python only). No regex for `name`; no `includeHidden` |
+| `page.getByText()` | Same (TS/Python only). No regex |
+| `page.getByLabel()` | Use `getByRole()` with the control's role, or [tag and locate](#the-tag-and-locate-pattern) |
 | `page.getByPlaceholder()`, `getByAltText()`, `getByTitle()` | `page.locator('[placeholder*="..."]')`, and the same for `alt` and `title` |
-| `page.getByText()` | `page.locator("text=...")`, plus the [leaf rule](#getbytext-and-the-smallest-match-rule) |
 | `page.getByTestId()` | `page.locator("[data-testid=...]")` |
-| `locator.locator()`, `filter()`, `and()`, `or()` | One selector, `observe()`, or [a count and nth loop](#filter-and-strict-mode) |
+| `locator.locator()` | Same (TS/Python only). Chain into iframes |
+| `locator.filter()` | Use `count()` + `nth()` loop |
+| `locator.and()`, `or()` | Use CSS `:is()`, `:not()`, or separate queries |
 | `locator.first()`, `nth()` | Same names |
 | `locator.last()` | `nth(count - 1)` |
 | `locator.all()`, `allTextContents()` | `count()` plus `nth()`, or `extract()` |
 | Strict mode | Not enforced. [Assert `count() === 1`](#filter-and-strict-mode) |
-| `frameLocator("iframe").locator(x)` | `page.locator("iframe >> x")` |
+| `frameLocator("iframe").locator(x)` | `page.locator("iframe").locator(x)` or `page.locator("iframe >> x")` |
 | `page.frames()` | No equivalent. Selectors cross frames |
 
 ### Actions
@@ -648,8 +671,13 @@ Reach for `page.locator()` everywhere a selector is stable. A model call per ste
 | `page.waitForLoadState()`, `waitForTimeout()` | Same names |
 | `page.setDefaultTimeout()`, `setDefaultNavigationTimeout()` | No equivalent. Pass `timeout` per call |
 | `page.waitForFunction()` | Same name, arguments, and defaults; returns a detached JSON value, not a `JSHandle`, and `arg` must be JSON, not a handle |
-| `page.waitForResponse()`, `waitForRequest()`, `waitForEvent()` | No equivalent |
-| `page.on("request")`, `on("response")`, `on("dialog")` | `page.onConsole(handler)` for console events (`page.on("console", handler)` is deprecated) |
+| `page.waitForResponse()`, `waitForRequest()` | No direct equivalent. Use `page.onResponse()` to subscribe and collect matches |
+| `page.waitForEvent("response")` | Use `page.onResponse()` and collect matches |
+| `page.waitForEvent("console")` | Use `page.onConsole()` and collect matches |
+| `page.waitForEvent("download")`, other events | No equivalent |
+| `page.on("response")` | `page.onResponse(handler)` delivers responses as headers arrive |
+| `page.on("console")` | `page.onConsole(handler)`. `page.on("console", handler)` is deprecated |
+| `page.on("request")`, `on("dialog")` | No equivalent |
 | `expect(locator).toBeVisible()` | `waitForSelector()`, then your runner's assertion |
 | `expect(locator).toHaveText()` | `innerText()`, or `extract()` with a schema |
 
@@ -752,60 +780,55 @@ SELECTORS
 - page.locator() accepts CSS, xpath= or a leading /, css=, and text=.
   It pierces shadow DOM including closed roots. Use >> to hop into an iframe:
   page.locator("iframe#checkout >> button.submit").
-- frameLocator("f").locator("x") -> page.locator("f >> x").
-  There is no page.frames() and no frame objects.
+- frameLocator("f").locator("x") -> page.locator("f").locator("x") or
+  page.locator("f >> x"). There is no page.frames() and no frame objects.
+- getByRole(role, { name }) -> page.getByRole(role, { name }) (TS/Python only).
+  No regex for name; no includeHidden. State filters (checked, pressed, etc.)
+  are supported.
+- getByText(text) -> page.getByText(text) (TS/Python only). No regex.
+- getByLabel(x) -> use getByRole() with the control's role, or tagAndLocate
+  below for explicit label association.
 - getByTestId(x) -> page.locator('[data-testid="x"]').
 - getByPlaceholder(x) -> page.locator('[placeholder*="x"]').
   Same shape for getByAltText -> [alt*="x"] and getByTitle -> [title*="x"].
   Use *= because Playwright's default is a substring match.
-- getByText(x) -> page.locator("text=x"), which is a case-insensitive
-  substring match. WARNING: it also matches wrapper elements, so it can
-  resolve a container instead of the leaf. When the port depends on
-  Playwright's leaf match, use tagAndLocate below with the leaf rule.
-- getByRole and getByLabel have no selector form. Options, in order:
-  1. Rewrite as CSS when the markup is stable.
-  2. const { data } = await stagehand.observe("<description>"), then
-     page.locator(data[0].selector), or hand data[0] to act().
-  3. Rebuild with tagAndLocate below.
-- No locator.locator(), filter(), and(), or or(). Collapse to one selector,
-  or filter with a count() and nth() loop.
+- locator.locator(x) -> same (TS/Python only). Chain into iframes:
+  page.locator("iframe").locator("button.submit").
+- locator.filter({ hasText, hasNotText }) -> use a count() and nth() loop
+  to filter matches.
+- No locator.and() or or(). Use CSS :is() or :not(), or separate queries.
 - first() and nth() exist. last() is nth(await locator.count() - 1).
   all() and allTextContents() are a count() and nth() loop, or one extract().
 - STRICT MODE IS NOT ENFORCED. A locator matching several elements acts on the
   first. Where the original relied on strict mode, assert count() === 1 first.
 - Stuck finding a target? Read (await page.snapshot()).formattedTree, which is
   the accessibility tree, and use the paired xpathMap.
+- Go SDK: getByRole, getByText, and locator.locator() are TypeScript/Python only.
+  Use CSS, XPath, or tagAndLocate below.
 
-TAG AND LOCATE (rebuilding getByRole, getByLabel, and any custom query)
-page.evaluate() returns JSON and cannot hand back an element, so run the query
-in the page, stamp matches with an attribute, then address them with a locator:
+TAG AND LOCATE (Go SDK, or custom queries the built-ins don't cover)
+In TypeScript/Python, use page.getByRole() and page.getByText() for role and
+text queries. In Go, or for queries the built-ins don't support (computed style,
+geometry), stamp matches with an attribute in page.evaluate(), then address them
+with a locator:
 
   const TAG = "data-sh-tag";
-
-  // Write the query inline in the callback. Do not build it with new Function()
-  // or eval(): that is page-level eval and a strict CSP blocks it.
-  async function locateByRole(page, role, name) {
-    const count = await page.evaluate(
-      ({ tag, role, name }) => {
-        const normalize = (v) => v.replace(/\s+/g, " ").trim().toLowerCase();
-        const roleOf = (el) => { /* implicit role map, see below */ };
-        const nameOf = (el) => { /* accessible name precedence, see below */ };
-        const isVisible = (el) => { /* see below */ };
-
-        const matches = [...document.querySelectorAll("*")].filter(
-          (el) =>
-            roleOf(el) === role &&
-            isVisible(el) &&
-            (name === undefined || normalize(nameOf(el)).includes(normalize(name))),
-        );
-        matches.forEach((el, i) => el.setAttribute(tag, String(i)));
-        return matches.length;
-      },
-      { tag: TAG, role, name },
-    );
+  async function locateByColor(page, color) {
+    const count = await page.evaluate(({ tag, color }) => {
+      const isVisible = (el) => {
+        const style = getComputedStyle(el);
+        if (style.visibility === "hidden" || style.display === "none") return false;
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      };
+      const matches = [...document.querySelectorAll("*")].filter(
+        (el) => isVisible(el) && getComputedStyle(el).color === color,
+      );
+      matches.forEach((el, i) => el.setAttribute(tag, String(i)));
+      return matches.length;
+    }, { tag: TAG, color });
     return Array.from({ length: count }, (_, i) => page.locator(`[${TAG}="${i}"]`));
   }
-
   async function clearTags(page) {
     await page.evaluate(
       (tag) => document.querySelectorAll(`[${tag}]`).forEach((el) => el.removeAttribute(tag)),
@@ -813,26 +836,12 @@ in the page, stamp matches with an attribute, then address them with a locator:
     );
   }
 
-Rules for it:
+Rules for tag-and-locate:
 - page.evaluate() serializes the callback and JSON-stringifies its argument, so
   the callback captures nothing from the calling scope. Pass everything it needs
   as the second argument, and return only JSON.
-- Write one helper per query shape (role, label, leaf text) on this pattern.
 - Tag immediately before acting and clear afterwards. A tag written before a
   re-render points at a detached node.
-- Implicit roles: button->button, a[href]->link, h1-h6->heading,
-  textarea->textbox, select->combobox (listbox when multiple), input by type
-  (button/submit/reset/image->button, checkbox, radio, range->slider,
-  number->spinbutton, search->searchbox, otherwise textbox). An explicit
-  role attribute wins.
-- Accessible name precedence: aria-label, then associated label text
-  (aria-labelledby ids, then label[for=id], then a wrapping label), then alt,
-  then value on an <input> of type button, submit, or reset, then textContent,
-  then title. Playwright's name
-  option is a case-insensitive substring unless exact: true.
-- Normalize text before comparing: value.replace(/\s+/g, " ").trim() and
-  lowercase, matching Playwright.
-- Leaf rule for text queries: keep an element only when no child also matches.
 - Visibility: getComputedStyle display and visibility, plus a
   getBoundingClientRect with non-zero width and height.
 - document.querySelectorAll() stops at the main document. Recurse
@@ -921,9 +930,17 @@ NAVIGATION AND WAITING
   (url) => location.href === url, url, { timeout }). For a RegExp, pass
   [re.source, re.flags] and test with new RegExp(source, flags); convert
   globs to a RegExp first. Both keep waiting across the load.
-- No waitForResponse, waitForRequest, or waitForEvent. page.on() supports
-  "console" only: no request, response, requestfailed, download, dialog,
-  popup, or pageerror events, and no CDP escape hatch.
+- page.on("response", r => ...) -> await page.onResponse(r => ...). The
+  Response has url(), status(), ok(), headers(), text(), json(). Subscribe
+  BEFORE goto(). Both return a subscription; call unsubscribe() when done.
+- page.on("console", msg => ... msg.text()) -> page.onConsole(event => ...).
+  The handler receives the raw CDP Runtime.consoleAPICalled event; there is NO
+  msg.text(), msg.type() is event.params.type. event.params is typed as generic
+  JSON, so cast it: (event.params as { args?: { value?: unknown; description?: string }[] }).args.
+  Object arguments have no value; use description. page.on("console") is deprecated.
+- Handler exceptions are swallowed silently. Never assume a handler ran.
+- No page.on() for request, requestfailed, download, dialog, popup, or
+  pageerror events.
 - No setDefaultTimeout or setDefaultNavigationTimeout. Pass timeout per call.
   waitForLoadState takes it positionally: waitForLoadState(state, timeout).
   domSettleTimeoutMs on Stagehand.create() covers DOM settling.
@@ -991,7 +1008,9 @@ DEBUGGING WHAT YOU PORTED
 
 **`page.click()` clicks the wrong thing, or nothing.** You passed a selector to the coordinate API. Use `page.locator(selector).click()`.
 
-**`Property 'getByRole' does not exist on type 'Page'`.** The `getBy*` family has no equivalent. Rewrite as CSS, use `text=`, or resolve the element with `observe()`.
+**`Property 'getByRole' does not exist on type 'Page'`.** Upgrade to the latest `@browserbasehq/stagehand`. In Go, use CSS, `text=`, or the [tag-and-locate pattern](#the-tag-and-locate-pattern).
+
+**Console handler collects nothing.** `onConsole()` passes a CDP event, not a `ConsoleMessage`. Read `event.params.args`, not `msg.text()`. Cast `event.params` first; it's typed as generic JSON.
 
 **A Playwright page won't type-check as `act()`'s `page` option.** v4 has no page interop, so that option only accepts a page from `browser.context`.
 
