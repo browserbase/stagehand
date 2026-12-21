@@ -121,8 +121,15 @@ const AiSdkGenerationSchema = z
         inputTokens: z.number().int().nonnegative().nullish(),
         outputTokens: z.number().int().nonnegative().nullish(),
         totalTokens: z.number().int().nonnegative().nullish(),
-        reasoningTokens: z.number().int().nonnegative().nullish(),
-        cachedInputTokens: z.number().int().nonnegative().nullish(),
+        // AI SDK 7 reports these counts only in the nested detail objects.
+        inputTokenDetails: z
+          .object({ cacheReadTokens: z.number().int().nonnegative().nullish() })
+          .strip()
+          .nullish(),
+        outputTokenDetails: z
+          .object({ reasoningTokens: z.number().int().nonnegative().nullish() })
+          .strip()
+          .nullish(),
       })
       .strip(),
   })
@@ -242,12 +249,12 @@ export async function generateWithAiSdk(
         inputTokens: value.usage.inputTokens ?? 0,
         outputTokens: value.usage.outputTokens ?? 0,
         totalTokens: value.usage.totalTokens ?? 0,
-        ...(value.usage.reasoningTokens === undefined
+        ...(value.usage.outputTokenDetails?.reasoningTokens == null
           ? {}
-          : { reasoningTokens: value.usage.reasoningTokens }),
-        ...(value.usage.cachedInputTokens === undefined
+          : { reasoningTokens: value.usage.outputTokenDetails.reasoningTokens }),
+        ...(value.usage.inputTokenDetails?.cacheReadTokens == null
           ? {}
-          : { cachedInputTokens: value.usage.cachedInputTokens }),
+          : { cachedInputTokens: value.usage.inputTokenDetails.cacheReadTokens }),
       },
     };
 

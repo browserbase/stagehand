@@ -138,7 +138,14 @@ describe("gateway inference end to end", () => {
       content: { type: "text", text: "Hello from the gateway" },
       stopReason: "stop",
       outputFormat: "text",
-      usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+      // The OpenAI Responses provider reports 0 when the usage details are absent.
+      usage: {
+        inputTokens: 10,
+        outputTokens: 5,
+        totalTokens: 15,
+        reasoningTokens: 0,
+        cachedInputTokens: 0,
+      },
     });
   });
 
