@@ -53,6 +53,7 @@ import {
   modalPage,
   shadowPage,
   styledControlsPage,
+  tallPage,
   togglesPage,
 } from "./fixtures/apcCandidates.js";
 
@@ -77,6 +78,9 @@ describe("scoped APC candidates in Chrome", () => {
       "/dropdowns": dropdownsPage,
       "/modal": modalPage,
       "/toggles": togglesPage,
+      "/tall": tallPage,
+      "/framed-tall": () =>
+        `<!doctype html><iframe id="tall-frame" src="${url("/tall")}" style="width:400px;height:300px"></iframe>`,
       "/icons": iconsPage,
       "/child": childPage,
       "/slow-child": async () => {
@@ -483,6 +487,31 @@ describe("scoped APC candidates in Chrome", () => {
       'option: "License 200" [value="200"; selected]',
       "… 294 more options",
     ]);
+  });
+
+  it("makes a document that scrolls a scroll target, for a whole-document scope only", async () => {
+    await page.goto(new URL("/tall", fixture.url).href);
+    const whole = await query([documentScope()], "scrollTo");
+    expect(await ids(whole)).toEqual(["doc", "panel"]);
+    expect(whole.tree).toMatch(/^\[1\] root \[scrollable\]$/m);
+    expect(
+      await callTarget(
+        [...whole.targetsById.values()][0]!,
+        "function() { return this === document.scrollingElement; }",
+      ),
+    ).toBe(true);
+    expect(await ids(await query([elementScope(await target("#wrap"))], "scrollTo"))).toEqual([
+      "panel",
+    ]);
+    expect((await query([documentScope()], "hover")).tree).not.toContain("root [scrollable]");
+
+    await page.goto(new URL("/child", fixture.url).href);
+    expect((await query([documentScope()], "scrollTo")).candidates).toEqual([]);
+
+    await page.goto(new URL("/framed-tall", fixture.url).href);
+    expect((await query([documentScope()], "scrollTo")).candidates).toEqual([]);
+    const framed = await query([frameScope(await target("#tall-frame"))], "scrollTo");
+    expect(await ids(framed)).toEqual(["doc", "panel"]);
   });
 
   it("makes the label of a checkbox or radio a pointer cannot reach the click target", async () => {
@@ -1009,6 +1038,23 @@ describe("scoped APC candidates in Chrome", () => {
         ),
       ).toEqual([true, false, false, true, true, false, true, true]);
       expect(choose).toHaveBeenCalledTimes(7);
+    });
+
+    it("scrolls the page by prompt", async () => {
+      await page.goto(new URL("/tall", fixture.url).href);
+      const { sdkPage, choose } = publicPage();
+      await sdkPage.getByPrompt("the page").scrollTo(50, { timeout: 10_000 });
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            Math.round((scrollY / (document.documentElement.scrollHeight - innerHeight)) * 100),
+          ),
+        )
+        .toBe(50);
+      expect(
+        await page.evaluate(() => (document.getElementById("panel") as HTMLElement).scrollTop),
+      ).toBe(0);
+      expect(choose).toHaveBeenCalledOnce();
     });
 
     it("preserves form action values & file payloads", async () => {
