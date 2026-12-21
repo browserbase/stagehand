@@ -144,6 +144,7 @@ const EXTRA_CATEGORIES: Record<string, string[]> = {
   get_by_prompt_multi_scroll_refresh: ["regression", "get_by_prompt_stress"],
   get_by_prompt_multi_scroll_open_file: ["regression", "get_by_prompt_stress"],
   get_by_prompt_multi_scroll_no_match: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_multi_scroll_page: ["regression", "get_by_prompt_stress"],
   get_by_prompt_file_upload: ["regression", "get_by_prompt_stress"],
   get_by_prompt_wikipedia_baseball: ["get_by_prompt_stress"],
 };
