@@ -5,6 +5,7 @@ import base64
 from typing import cast
 
 import pytest
+from pydantic import BaseModel
 
 from stagehand import Request
 from stagehand._generated.models import RequestDescriptor, RequestIdParams
@@ -132,3 +133,33 @@ async def test_request_rejects_invalid_base64_and_retries_after_failures() -> No
     recording.responses["request.post_data"] = {"post_data": "YT0x"}
     assert await request.post_data_buffer() == b"a=1"
     assert len(recording.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_request_retries_after_a_cancelled_read_fails() -> None:
+    release = asyncio.Event()
+    calls = 0
+
+    class BlockingClient:
+        async def send(
+            self, method: str, params: object, result_model: type[BaseModel]
+        ) -> BaseModel:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                await release.wait()
+                raise RuntimeError("transport closed")
+            return result_model.model_validate({"post_data": "YT0x"})
+
+    request = Request(cast(RPCClient, BlockingClient()), descriptor())
+    waiter = asyncio.ensure_future(request.post_data_buffer())
+    await asyncio.sleep(0)
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    release.set()
+    for _ in range(3):
+        await asyncio.sleep(0)
+
+    assert await request.post_data_buffer() == b"a=1"
+    assert calls == 2

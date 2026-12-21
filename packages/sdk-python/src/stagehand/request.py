@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import base64
 import binascii
 import json
@@ -9,6 +8,7 @@ from urllib.parse import parse_qsl
 
 from pydantic import JsonValue
 
+from ._cached_call import CachedCall
 from ._generated.models import RequestDescriptor, RequestIdParams, RequestPostDataResult
 from .rpc_client import RPCClient
 
@@ -17,7 +17,7 @@ class Request:
     def __init__(self, rpc_client: RPCClient, descriptor: RequestDescriptor) -> None:
         self._rpc_client = rpc_client
         self._descriptor = descriptor.model_copy(deep=True)
-        self._post_data: asyncio.Future[bytes | None] | None = None
+        self._post_data = CachedCall(self._load_post_data)
 
     @property
     def url(self) -> str:
@@ -47,13 +47,7 @@ class Request:
     async def post_data_buffer(self) -> bytes | None:
         if not self._descriptor.has_post_data:
             return None
-        if self._post_data is None:
-            self._post_data = asyncio.ensure_future(self._load_post_data())
-        try:
-            return await asyncio.shield(self._post_data)
-        except Exception:
-            self._post_data = None
-            raise
+        return await self._post_data()
 
     async def post_data(self) -> str | None:
         post_data = await self.post_data_buffer()
