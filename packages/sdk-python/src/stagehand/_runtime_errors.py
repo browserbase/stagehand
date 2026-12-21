@@ -41,5 +41,6 @@ def is_older_runtime_rejection(error: BaseException, rejected_param: str | None 
 
 def older_runtime_error(operation: str) -> RuntimeError:
     return RuntimeError(
-        f"{operation} is unavailable because the connected Stagehand runtime is older than this SDK"
+        f"{operation} is unavailable because the connected Stagehand extension "
+        "is older than this SDK"
     )

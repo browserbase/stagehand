@@ -84,7 +84,7 @@ describe("cross-version compatibility against the last published extension", () 
       const subscription = await page.onRequest(() => {}).catch((error: unknown) => error);
       if (subscription instanceof Error) {
         expect(subscription.message).toBe(
-          "page.onRequest() is unavailable because the connected Stagehand runtime is older than this SDK",
+          "page.onRequest() is unavailable because the connected Stagehand extension is older than this SDK",
         );
       } else {
         await (subscription as Awaited<ReturnType<typeof page.onRequest>>).unsubscribe();

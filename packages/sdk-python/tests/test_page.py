@@ -1153,7 +1153,7 @@ async def test_on_request_explains_older_runtimes_and_keeps_other_failures() -> 
     with pytest.raises(RuntimeError) as raised:
         await page.on_request(lambda _: None)
     assert str(raised.value) == (
-        "page.on_request() is unavailable because the connected Stagehand runtime "
+        "page.on_request() is unavailable because the connected Stagehand extension "
         "is older than this SDK"
     )
     assert raised.value.__cause__ is None

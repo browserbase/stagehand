@@ -767,7 +767,7 @@ describe("Stagehand TS object wrapper", () => {
     const page = new Page(client, { pageId: "page-1" });
     const error = (await page.onRequest(() => {}).catch((caught: unknown) => caught)) as Error;
     expect(error.message).toBe(
-      "page.onRequest() is unavailable because the connected Stagehand runtime is older than this SDK",
+      "page.onRequest() is unavailable because the connected Stagehand extension is older than this SDK",
     );
     expect(error.cause).toStrictEqual({ code: -32602 });
     expect(client.calls.map((call) => call.method)).toStrictEqual(["page.on", "page.off"]);

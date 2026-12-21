@@ -48,7 +48,7 @@ export function isOlderRuntimeRejection(error: unknown, rejectedParam?: string):
 
 export function olderRuntimeError(operation: string, error: unknown): Error {
   return new Error(
-    `${operation} is unavailable because the connected Stagehand runtime is older than this SDK`,
+    `${operation} is unavailable because the connected Stagehand extension is older than this SDK`,
     { cause: { code: runtimeRejection(error)?.code } },
   );
 }
