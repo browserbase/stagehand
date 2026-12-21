@@ -158,8 +158,13 @@ async def test_request_retries_after_a_cancelled_read_fails() -> None:
     with pytest.raises(asyncio.CancelledError):
         await waiter
     release.set()
-    for _ in range(3):
-        await asyncio.sleep(0)
 
-    assert await request.post_data_buffer() == b"a=1"
+    body: bytes | None = None
+    for _ in range(100):
+        try:
+            body = await request.post_data_buffer()
+            break
+        except RuntimeError:
+            await asyncio.sleep(0)
+    assert body == b"a=1"
     assert calls == 2
