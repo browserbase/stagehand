@@ -26,7 +26,10 @@ input or select, but both remain eligible for `setInputFiles` / `set_input_files
 `selectOption` / `select_option`. When a styled label hides an enabled checkbox or radio, a
 prompt can click the label instead, as long as a pointer can reach it. Other controls a
 pointer cannot reach are not eligible. A readonly input can be clicked but not filled. A
-password field that already holds a value stays eligible.
+password field that already holds a value stays eligible. A page that scrolls is itself
+eligible for `scrollTo` / `scroll_to`, as `root` in the tree, unless a locator before the
+prompt narrows the scope to an element. A prompt chained into an iframe can scroll that
+iframe's document the same way.
 
 The model receives a scoped page tree, the requested action, & your element description.
 The tree is page content. Stagehand leaves out link URLs, password values, the contents of
