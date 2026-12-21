@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import base64
 import binascii
 import json
@@ -8,6 +7,7 @@ from typing import cast
 
 from pydantic import JsonValue
 
+from ._cached_call import CachedCall
 from ._generated.models import (
     NavigationResponseDescriptor,
     NavigationSecurityDetails,
@@ -30,16 +30,10 @@ class Response:
     def __init__(self, rpc_client: RPCClient, descriptor: NavigationResponseDescriptor) -> None:
         self._rpc_client = rpc_client
         self._descriptor = descriptor.model_copy(deep=True)
-        self._request: asyncio.Future[Request | None] | None = None
+        self._request = CachedCall(self._load_request)
 
     async def request(self) -> Request | None:
-        if self._request is None:
-            self._request = asyncio.ensure_future(self._load_request())
-        try:
-            return await asyncio.shield(self._request)
-        except Exception:
-            self._request = None
-            raise
+        return await self._request()
 
     async def _load_request(self) -> Request | None:
         try:

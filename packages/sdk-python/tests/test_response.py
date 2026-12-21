@@ -4,6 +4,7 @@ import asyncio
 from typing import cast
 
 import pytest
+from pydantic import BaseModel
 
 from stagehand import Request, Response
 from stagehand._generated.models import (
@@ -211,3 +212,33 @@ async def test_response_request_explains_older_runtimes_and_retries_other_failur
     recording.responses["response.request"] = {"request": None}
     assert await response.request() is None
     assert len(recording.calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_response_request_retries_after_a_cancelled_call_fails() -> None:
+    release = asyncio.Event()
+    calls = 0
+
+    class BlockingClient:
+        async def send(
+            self, method: str, params: object, result_model: type[BaseModel]
+        ) -> BaseModel:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                await release.wait()
+                raise RuntimeError("transport closed")
+            return result_model.model_validate({"request": None})
+
+    response = Response(cast(RPCClient, BlockingClient()), descriptor())
+    waiter = asyncio.ensure_future(response.request())
+    await asyncio.sleep(0)
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    release.set()
+    for _ in range(3):
+        await asyncio.sleep(0)
+
+    assert await response.request() is None
+    assert calls == 2
