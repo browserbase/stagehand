@@ -1,0 +1,116 @@
+name: Release orca
+
+# Publishes @browserbasehq/orca, the private build of this branch for the
+# Stagehand API servers. It never publishes @browserbasehq/stagehand.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact version to publish, for example 3.7.2-preview.3.
+        required: true
+        type: string
+      dist_tag:
+        description: npm dist-tag.
+        required: true
+        default: preview
+        type: string
+      dry_run:
+        description: Pack and check only. Do not publish.
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency: ${{ github.workflow }}
+
+jobs:
+  release:
+    name: Release orca
+    if: github.ref == 'refs/heads/orca'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+      DIST_TAG: ${{ inputs.dist_tag }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Check inputs
+        run: |
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$ ]]; then
+            echo "::error::Version must be a prerelease, for example 3.7.2-preview.3. Got '$VERSION'."
+            exit 1
+          fi
+          # "latest" is the default tag for npm install. Keep it for a deliberate manual move.
+          if [[ ! "$DIST_TAG" =~ ^[a-z][a-z0-9-]*$ || "$DIST_TAG" == "latest" ]]; then
+            echo "::error::dist_tag must be lowercase and must not be 'latest'. Got '$DIST_TAG'."
+            exit 1
+          fi
+          if npm view "@browserbasehq/orca@$VERSION" version >/dev/null 2>&1; then
+            echo "::error::@browserbasehq/orca@$VERSION is already on npm."
+            exit 1
+          fi
+
+      - name: Checkout Repo
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - uses: ./.github/actions/setup-node-pnpm-turbo
+        with:
+          use-prebuilt-artifacts: "false"
+          restore-turbo-cache: "false"
+
+      - name: Configure npm registry for Trusted Publishing
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "24.22.1"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Update npm for Trusted Publishing
+        run: npm install -g npm@11.18.0
+
+      # Set the version before the build so that STAGEHAND_VERSION in the bundle matches it.
+      - name: Set version
+        working-directory: packages/core
+        run: npm pkg set version="$VERSION"
+
+      - name: Run Lint & Build
+        run: pnpm exec turbo run lint && pnpm exec turbo run build
+
+      # Rename after the build, because the turbo and pnpm filters use the source name.
+      - name: Rename package to @browserbasehq/orca
+        working-directory: packages/core
+        run: |
+          npm pkg set name="@browserbasehq/orca"
+          NAME="$(npm pkg get name | tr -d '"')"
+          if [[ "$NAME" != "@browserbasehq/orca" ]]; then
+            echo "::error::Package name is '$NAME'. Refusing to publish anything but @browserbasehq/orca."
+            exit 1
+          fi
+
+      - name: Pack
+        working-directory: packages/core
+        run: |
+          npm pack --dry-run --json > pack.json
+          node -e '
+            const [p] = require("./pack.json");
+            if (p.name !== "@browserbasehq/orca" || p.version !== process.env.VERSION) {
+              console.error(`::error::Packed ${p.name}@${p.version}, expected @browserbasehq/orca@${process.env.VERSION}.`);
+              process.exit(1);
+            }
+            console.log(`Packed ${p.name}@${p.version}: ${p.entryCount} files, ${p.size} bytes.`);
+          '
+          rm pack.json
+
+      - name: Publish
+        if: env.DRY_RUN != 'true'
+        working-directory: packages/core
+        run: npm publish --access public --provenance --tag "$DIST_TAG"
+
+      - name: Summary
+        run: |
+          if [[ "$DRY_RUN" == "true" ]]; then
+            echo "Dry run. Would publish @browserbasehq/orca@$VERSION with tag $DIST_TAG." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Published @browserbasehq/orca@$VERSION with tag $DIST_TAG." >> "$GITHUB_STEP_SUMMARY"
+          fi
