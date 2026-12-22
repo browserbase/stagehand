@@ -116,6 +116,7 @@ export async function queryAnnotatedPageContentCandidates(
     membership,
     frames,
     progress,
+    action === "scroll",
   );
   frames.assertUnchanged();
   const tree = buildApcCandidateTree(
@@ -159,12 +160,25 @@ function buildCandidateResult(
   membership: ApcScopeMembership,
   frames: ApcFrameSnapshot,
   progress: Progress,
+  scrollsDocuments = false,
 ): Omit<ApcCandidateResult, "tree"> & { idsByNode: ReadonlyMap<PreparedApcNode, string> } {
+  const wholeDocuments = new Set(
+    membership.scopes
+      .filter((scope) => scope.rootNodeId === undefined)
+      .map(({ frameId }) => frameId),
+  );
   const resolvedCandidates: { node: PreparedApcNode; target: ElementChainTarget }[] = [];
   for (const node of eligibleNodes) {
     progress.throwIfStopped();
     const frameId = frameIdsByDocument.get(node.document);
-    const backendNodeId = node.source.contentAttributes?.commonAncestorDomNodeId;
+    const attributes = node.source.contentAttributes;
+    // A document's root is the document, not an element: its scrolling element stands in for it.
+    const backendNodeId =
+      attributes?.attributeType !== "CONTENT_ATTRIBUTE_ROOT"
+        ? attributes?.commonAncestorDomNodeId
+        : scrollsDocuments && frameId && wholeDocuments.has(frameId)
+          ? membership.scrollingElementByFrame.get(frameId)
+          : undefined;
     if (
       !frameId ||
       !frames.hasFrame(frameId) ||

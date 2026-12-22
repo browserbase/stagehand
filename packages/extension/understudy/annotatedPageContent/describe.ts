@@ -32,6 +32,7 @@ export function describeApcNode(
   attributes: ApcAttributes,
   label: string | undefined,
   progress: Progress,
+  scrollingRoot = false,
 ): string {
   const control = attributes.formControlData;
   const controlType =
@@ -42,9 +43,15 @@ export function describeApcNode(
     controlType ??
     attributes.ariaRole ??
     (attributes.labelForDomNodeId !== undefined ? "label" : attributes.attributeType);
-  const name = String(typeof type === "number" ? "unknown" : (type ?? "unknown"))
-    .replace(/^(FORM_CONTROL_TYPE_|AX_ROLE_|CONTENT_ATTRIBUTE_)/u, "")
-    .toLowerCase();
+  const scroller = attributes.interactionInfo?.scrollerInfo;
+  const scrolls = !!(scroller?.userScrollableVertical || scroller?.userScrollableHorizontal);
+  const isRoot = attributes.attributeType === "CONTENT_ATTRIBUTE_ROOT";
+  const name =
+    isRoot && scrolls && scrollingRoot
+      ? "page"
+      : String(typeof type === "number" ? "unknown" : (type ?? "unknown"))
+          .replace(/^(FORM_CONTROL_TYPE_|AX_ROLE_|CONTENT_ATTRIBUTE_)/u, "")
+          .toLowerCase();
   const details: string[] = [];
   const add = (key: string, value: string | undefined) => {
     if (value !== undefined) details.push(`${key}=${quote(value)}`);
@@ -64,13 +71,8 @@ export function describeApcNode(
   const reasons = attributes.interactionInfo?.clickabilityReasons;
   if (reasons?.includes("CLICKABILITY_REASON_ARIA_EXPANDED_TRUE")) details.push("expanded");
   if (reasons?.includes("CLICKABILITY_REASON_ARIA_EXPANDED_FALSE")) details.push("collapsed");
-  const scroller = attributes.interactionInfo?.scrollerInfo;
   // The page's own scrolling is on the root, which every tree would otherwise carry a line for.
-  if (
-    (scroller?.userScrollableVertical || scroller?.userScrollableHorizontal) &&
-    attributes.attributeType !== "CONTENT_ATTRIBUTE_ROOT"
-  )
-    details.push("scrollable");
+  if (scrolls && (scrollingRoot || !isRoot)) details.push("scrollable");
   const lines = [
     `${name}${label ? `: ${quote(label)}` : ""}${details.length ? ` [${details.join("; ")}]` : ""}`,
   ];

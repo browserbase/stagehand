@@ -56,6 +56,11 @@ export const dropdownsPage = `<!doctype html><title>Dropdowns</title>
       `<option value="${index + 1}"${index === 199 ? " selected" : ""}>License ${index + 1}</option>`,
   ).join("")}</select></label>`;
 
+export const tallPage = `<!doctype html><html id="doc"><title>Tall</title>
+  <div id="wrap"><div id="panel" style="height:80px;width:200px;overflow:auto">
+    <div style="height:800px">Log lines</div></div></div>
+  <div style="height:4000px">Long content</div></html>`;
+
 export const editablePage = `<!doctype html><title>Editable content</title>
   <h2>Compose</h2>
   <div id="draft" contenteditable="true">DRAFT-SECRET email <b>bold</b> body</div>

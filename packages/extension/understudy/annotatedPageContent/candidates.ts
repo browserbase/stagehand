@@ -270,7 +270,12 @@ export function describeAnnotatedPageContent(
       collapseWhitespace(associated) ||
       fallback ||
       collapseWhitespace(control?.label);
-    node.description = describeApcNode(control ?? attributes, label, progress);
+    node.description = describeApcNode(
+      control ?? attributes,
+      label,
+      progress,
+      options.action === "scroll",
+    );
     usesChildText[i] = fromChildren[i]! && !!fallback && label === fallback;
     const parent = parents[i];
     if (parent !== undefined && contributed[i])

@@ -12,6 +12,7 @@ type ResolvedApcScope = { frameId: string; rootNodeId?: number };
 
 export type ApcScopeMembership = {
   liveNodeIdsByFrame: ReadonlyMap<string, ReadonlySet<number>>;
+  scrollingElementByFrame: ReadonlyMap<string, number>;
   scopes: readonly { frameId: string; rootNodeId?: number; nodeIds: ReadonlySet<number> }[];
 };
 
@@ -64,6 +65,7 @@ export async function readApcScopeMembership(
   });
 
   const liveNodeIdsByFrame = new Map<string, ReadonlySet<number>>();
+  const scrollingElementByFrame = new Map<string, number>();
   const matchesByScope: { frameId: string; rootNodeId?: number; nodeIds: ReadonlySet<number> }[] =
     [];
   for (const [frameId, group] of scopesByFrame) {
@@ -75,9 +77,11 @@ export async function readApcScopeMembership(
       () => frames.assertUnchanged(),
     );
     liveNodeIdsByFrame.set(frameId, membership.liveNodeIds);
+    if (membership.scrollingElementId !== undefined)
+      scrollingElementByFrame.set(frameId, membership.scrollingElementId);
     group.forEach(({ originalIndex, scope }, groupIndex) => {
       matchesByScope[originalIndex] = { ...scope, nodeIds: membership.nodeIdsByScope[groupIndex]! };
     });
   }
-  return { liveNodeIdsByFrame, scopes: matchesByScope };
+  return { liveNodeIdsByFrame, scrollingElementByFrame, scopes: matchesByScope };
 }
