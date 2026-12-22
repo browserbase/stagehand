@@ -139,14 +139,16 @@ async def test_request_rejects_invalid_base64_and_retries_after_failures() -> No
 async def test_request_retries_after_a_cancelled_read_fails() -> None:
     release = asyncio.Event()
     calls = 0
+    failed_call: asyncio.Task[object] | None = None
 
     class BlockingClient:
         async def send(
             self, method: str, params: object, result_model: type[BaseModel]
         ) -> BaseModel:
-            nonlocal calls
+            nonlocal calls, failed_call
             calls += 1
             if calls == 1:
+                failed_call = asyncio.current_task()
                 await release.wait()
                 raise RuntimeError("transport closed")
             return result_model.model_validate({"post_data": "YT0x"})
@@ -157,14 +159,10 @@ async def test_request_retries_after_a_cancelled_read_fails() -> None:
     waiter.cancel()
     with pytest.raises(asyncio.CancelledError):
         await waiter
+    assert failed_call is not None
     release.set()
+    # asyncio.wait neither raises nor awaits the call, so it fails with no awaiter.
+    await asyncio.wait([failed_call])
 
-    body: bytes | None = None
-    for _ in range(100):
-        try:
-            body = await request.post_data_buffer()
-            break
-        except RuntimeError:
-            await asyncio.sleep(0)
-    assert body == b"a=1"
+    assert await request.post_data_buffer() == b"a=1"
     assert calls == 2
