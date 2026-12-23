@@ -1,5 +1,12 @@
 # @browserbasehq/stagehand-evals
 
+## 2.1.5
+
+### Patch Changes
+
+- Updated dependencies [[`8663a28`](https://github.com/browserbase/stagehand/commit/8663a280990992bcd6215e932130e7e34ecedfb5)]:
+  - @browserbasehq/stagehand@3.7.6
+
 ## 2.1.4
 
 ### Patch Changes

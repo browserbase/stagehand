@@ -1,5 +1,11 @@
 # @browserbasehq/stagehand
 
+## 3.7.6
+
+### Patch Changes
+
+- [#3760](https://github.com/browserbase/stagehand/pull/3760) [`8663a28`](https://github.com/browserbase/stagehand/commit/8663a280990992bcd6215e932130e7e34ecedfb5) Thanks [@filip-michalsky](https://github.com/filip-michalsky)! - Warn once per process that Stagehand v3 is deprecated, with a link to the v4 migration guide. Run Node with `--no-deprecation` to silence it.
+
 ## 3.7.5
 
 ### Patch Changes
