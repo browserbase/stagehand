@@ -113,6 +113,8 @@ import {
   ResponseAllHeadersResultSchema,
   ResponseBodyResultSchema,
   ResponseFinishedResultSchema,
+  RequestIdParamsSchema,
+  RequestPostDataResultSchema,
   ResponseHeadersArrayResultSchema,
   ResponseIdParamsSchema,
   ResponseSecurityDetailsResultSchema,
@@ -545,6 +547,11 @@ export const StagehandMethods = {
     name: "response.finished",
     params: ResponseIdParamsSchema,
     result: ResponseFinishedResultSchema,
+  },
+  requestPostData: {
+    name: "request.post_data",
+    params: RequestIdParamsSchema,
+    result: RequestPostDataResultSchema,
   },
 } as const satisfies Record<string, RPCMethod>;
 

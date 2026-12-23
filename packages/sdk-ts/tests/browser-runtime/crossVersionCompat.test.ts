@@ -81,6 +81,14 @@ describe("cross-version compatibility against the last published extension", () 
       await page.goto(fixtureServer.url);
       expect(await page.url()).toBe(fixtureServer.url);
       expect(await page.title()).toBe("Cross-version fixture");
+      const subscription = await page.onRequest(() => {}).catch((error: unknown) => error);
+      if (subscription instanceof Error) {
+        expect(subscription.message).toBe(
+          "page.onRequest() is unavailable because the connected Stagehand extension is older than this SDK",
+        );
+      } else {
+        await (subscription as Awaited<ReturnType<typeof page.onRequest>>).unsubscribe();
+      }
     } else {
       expect(outcome.browser, "connect should have been rejected").toBeUndefined();
       expect(outcome.error).toBeInstanceOf(StagehandRuntimeIncompatibleError);

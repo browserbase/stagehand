@@ -555,7 +555,7 @@ Each of these is a direct substitution:
 | `mouse.wheel(dx, dy)` | `page.scroll(x, y, dx, dy)` |
 | `request.fetch(url)` | `page.evaluate(async (u) => (await fetch(u)).text(), url)` |
 
-What doesn't rebuild this way is anything that needs the network layer rather than the DOM: `page.route()`, request mocking, `waitForResponse()`, `waitForRequest()`, and the `request`, `response`, and `download` page events. The SDK exposes no CDP escape hatch and `page.onConsole()` carries console events only, so those stay unported.
+What doesn't rebuild this way is anything that changes or waits on the network layer rather than the DOM: `page.route()`, request mocking, `waitForResponse()`, `waitForRequest()`, and the `download` page event. The SDK exposes no CDP escape hatch and doesn't provide those features. To observe HTTP traffic, use `page.onRequest()` and `page.onResponse()`; they report requests and responses but can't modify or block them, and they don't observe WebSocket connections.
 
 ## What to convert after the port
 
@@ -649,7 +649,7 @@ Reach for `page.locator()` everywhere a selector is stable. A model call per ste
 | `page.setDefaultTimeout()`, `setDefaultNavigationTimeout()` | No equivalent. Pass `timeout` per call |
 | `page.waitForFunction()` | Same name, arguments, and defaults; returns a detached JSON value, not a `JSHandle`, and `arg` must be JSON, not a handle |
 | `page.waitForResponse()`, `waitForRequest()`, `waitForEvent()` | No equivalent |
-| `page.on("request")`, `on("response")`, `on("dialog")` | `page.onConsole(handler)` for console events (`page.on("console", handler)` is deprecated) |
+| `page.on("request")`, `on("response")`, `on("dialog")` | `page.onRequest(handler)` for requests, `page.onResponse(handler)` for responses, and `page.onConsole(handler)` for console events (`page.on("console", handler)` is deprecated). No dialog equivalent |
 | `expect(locator).toBeVisible()` | `waitForSelector()`, then your runner's assertion |
 | `expect(locator).toHaveText()` | `innerText()`, or `extract()` with a schema |
 
@@ -921,9 +921,11 @@ NAVIGATION AND WAITING
   (url) => location.href === url, url, { timeout }). For a RegExp, pass
   [re.source, re.flags] and test with new RegExp(source, flags); convert
   globs to a RegExp first. Both keep waiting across the load.
-- No waitForResponse, waitForRequest, or waitForEvent. page.on() supports
-  "console" only: no request, response, requestfailed, download, dialog,
-  popup, or pageerror events, and no CDP escape hatch.
+- No waitForResponse, waitForRequest, or waitForEvent. Observe HTTP traffic
+  with page.onRequest() and page.onResponse() (read-only; they don't observe
+  WebSockets). page.on() supports
+  "console" only: no requestfailed, download, dialog, popup, or pageerror
+  events, and no CDP escape hatch.
 - No setDefaultTimeout or setDefaultNavigationTimeout. Pass timeout per call.
   waitForLoadState takes it positionally: waitForLoadState(state, timeout).
   domSettleTimeoutMs on Stagehand.create() covers DOM settling.

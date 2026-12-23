@@ -4,6 +4,7 @@ import { TimeoutError } from "../errors.js";
 import { SessionNetworkCapture } from "./sessionNetworkCapture.js";
 import type { Page } from "./page.js";
 import { Response } from "./response.js";
+import { Request } from "./request.js";
 import {
   DEFAULT_IDLE_WAIT,
   IGNORED_RESOURCE_TYPES,
@@ -71,6 +72,7 @@ export class NetworkManager {
         this.documentRequestsByFrame.set(info.frameId, info.requestKey);
       }
 
+      this.emitRequest(evt, session);
       this.emitStart(info);
       const completion = info.documentRequest ? this.findDocumentCompletion(info) : undefined;
       if (completion) {
@@ -310,6 +312,23 @@ export class NetworkManager {
 
   public subscribeResponse(listener: (response: Response) => void): () => void {
     return this.addObserver({ onResponse: listener });
+  }
+
+  public subscribeRequest(listener: (request: Request) => void): () => void {
+    return this.addObserver({ onRequest: listener });
+  }
+
+  private emitRequest(event: Protocol.Network.RequestWillBeSentEvent, session: CDPSessionLike) {
+    const observers = [...this.observers].filter(
+      (observer) => typeof observer.onRequest === "function",
+    );
+    if (!observers.length) return;
+    const request = new Request({ page: this.page, session, event });
+    for (const observer of observers) {
+      try {
+        observer.onRequest?.(request);
+      } catch {}
+    }
   }
 
   private emitResponse(

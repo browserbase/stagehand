@@ -49,6 +49,7 @@ import { NetworkManager } from "./networkManager.js";
 import type { SessionNetworkCapture } from "./sessionNetworkCapture.js";
 import { LifecycleWatcher } from "./lifecycleWatcher.js";
 import { NavigationResponseTracker } from "./navigationResponseTracker.js";
+import type { Request } from "./request.js";
 import { Response } from "./response.js";
 import { normalizeInitScriptSource } from "./initScripts.js";
 import { buildLocatorInvocation } from "./locatorInvocation.js";
@@ -617,6 +618,17 @@ export class Page {
     return this.subscribeWhenReady(
       undefined,
       () => this.networkManager.subscribeResponse(listener),
+      signal,
+    );
+  }
+
+  public async subscribeRequest(
+    listener: (request: Request) => void,
+    signal?: AbortSignal,
+  ): Promise<() => void> {
+    return this.subscribeWhenReady(
+      undefined,
+      () => this.networkManager.subscribeRequest(listener),
       signal,
     );
   }

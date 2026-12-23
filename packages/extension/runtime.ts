@@ -141,6 +141,9 @@ import type {
   ResponseFinishedResult,
   ResponseHeadersArrayResult,
   ResponseIdParams,
+  RequestDescriptor,
+  RequestIdParams,
+  RequestPostDataResult,
   ResponseSecurityDetailsResult,
   ResponseServerAddrResult,
   StagehandInitParams,
@@ -164,8 +167,10 @@ import { createStagehandTracing, type StagehandTracing } from "./tracing.js";
 import type { HybridSnapshot, SnapshotOptions } from "./types/private/snapshot.js";
 import type { SetInputFilesArgument } from "./types/private/fileUpload.js";
 import { Page, type WebMCPToolsEvent } from "./understudy/page.js";
+import type { Request } from "./understudy/request.js";
 import { Response } from "./understudy/response.js";
 import { StagehandMetricsAccumulator } from "./metrics.js";
+import { RequestHandleTable } from "./requestHandleTable.js";
 import { ResponseHandleTable } from "./responseHandleTable.js";
 import { DuplicatePageEventSubscriptionError } from "./errors.js";
 
@@ -245,6 +250,7 @@ export type UnderstudyRuntimePage = {
     listener: (response: Response) => void,
     signal?: AbortSignal,
   ): Promise<() => void>;
+  subscribeRequest(listener: (request: Request) => void, signal?: AbortSignal): Promise<() => void>;
   subscribeWebMCPToolsChanged(
     listener: (event: WebMCPToolsEvent) => void,
     signal?: AbortSignal,
@@ -390,6 +396,7 @@ export class StagehandRuntime {
   readonly logger: StagehandLogger;
   readonly metrics = new StagehandMetricsAccumulator();
   readonly responseHandles = new ResponseHandleTable();
+  readonly requestHandles = new RequestHandleTable();
   readonly state = createStore<StagehandRuntimeState>()(() =>
     StagehandRuntimeStateSchema.parse({ status: "idle" }),
   );
@@ -440,6 +447,7 @@ export class StagehandRuntime {
     this.disposeAllPageEventSubscriptions();
     this.pagesById.clear();
     this.responseHandles.clear();
+    this.requestHandles.clear();
     await this.runPendingSessionCleanup();
     if (generation !== this.browserConnectionGeneration) {
       throw new Error("Stagehand browser connection was dropped while connecting");
@@ -811,6 +819,11 @@ export class StagehandRuntime {
     return this.pageNavigationResult(params.pageId, page, response);
   }
 
+  async requestPostData(params: RequestIdParams): Promise<RequestPostDataResult> {
+    const postData = await this.requestHandles.resolve(params.requestId).postData();
+    return { postData: postData === null ? null : bytesToBase64(postData) };
+  }
+
   async responseBody(params: ResponseIdParams): Promise<ResponseBodyResult> {
     const body = await this.responseHandles.resolve(params.responseId).body();
     return { body: bytesToBase64(body), base64Encoded: true };
@@ -1022,6 +1035,7 @@ export class StagehandRuntime {
     this.disposePageEventSubscriptions(params.pageId);
     this.pagesById.delete(params.pageId);
     this.responseHandles.deleteForPage(params.pageId);
+    this.requestHandles.deleteForPage(params.pageId);
     return { closed: true };
   }
 
@@ -1060,6 +1074,19 @@ export class StagehandRuntime {
               sessionId: response.session.id ?? params.pageId,
               targetId: response.page.conn.targetIdForSession(response.session.id) ?? params.pageId,
               response: this.responseDescriptor(params.pageId, response),
+            });
+          }, subscription.controller.signal);
+          break;
+        case "request":
+          subscription.dispose = await page.subscribeRequest((request) => {
+            if (!isActive()) return;
+            this.adapters.emitPageEvent({
+              subscriptionId: params.subscriptionId,
+              event: "request",
+              pageId: params.pageId,
+              sessionId: request.session.id ?? params.pageId,
+              targetId: request.page.conn.targetIdForSession(request.session.id) ?? params.pageId,
+              request: this.requestDescriptor(params.pageId, request),
             });
           }, subscription.controller.signal);
           break;
@@ -1317,6 +1344,7 @@ export class StagehandRuntime {
     this.disposeAllPageEventSubscriptions();
     this.pagesById.clear();
     this.responseHandles.clear();
+    this.requestHandles.clear();
     this.metrics.reset();
     this.state.setState(StagehandRuntimeStateSchema.parse({ status: "idle" }), true);
   }
@@ -1390,6 +1418,7 @@ export class StagehandRuntime {
         this.disposePageEventSubscriptions(pageId);
         this.pagesById.delete(pageId);
         this.responseHandles.deleteForPage(pageId);
+        this.requestHandles.deleteForPage(pageId);
       }
     }
   }
@@ -1411,6 +1440,10 @@ export class StagehandRuntime {
     const pageId = page.targetId();
     this.pagesById.set(pageId, page);
     return pageId;
+  }
+
+  private requestDescriptor(pageId: string, request: Request): RequestDescriptor {
+    return { requestId: this.requestHandles.register(pageId, request), ...request.metadata() };
   }
 
   private responseDescriptor(pageId: string, response: Response) {
