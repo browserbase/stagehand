@@ -97,7 +97,7 @@ export const clickTool = (v3: V3, provider?: string) =>
         };
       }
     },
-    toModelOutput: (result) => {
+    toModelOutput: ({ output: result }) => {
       if (result.success === false || result.error !== undefined) {
         return {
           type: "content",
@@ -117,9 +117,9 @@ export const clickTool = (v3: V3, provider?: string) =>
       ];
       if (result.screenshotBase64) {
         content.push({
-          type: "media",
+          type: "file",
           mediaType: "image/png",
-          data: result.screenshotBase64,
+          data: { type: "data", data: result.screenshotBase64 },
         });
       }
       return { type: "content", value: content };

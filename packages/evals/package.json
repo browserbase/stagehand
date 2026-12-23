@@ -22,10 +22,10 @@
     "format": "prettier --write ."
   },
   "dependencies": {
-    "@ai-sdk/provider": "^2.0.0",
+    "@ai-sdk/provider": "^4.0.40",
     "@anthropic-ai/claude-agent-sdk": "^0.2.141",
     "@browserbasehq/stagehand": "workspace:*",
-    "ai": "^5.0.133",
+    "ai": "^7.1.1",
     "dotenv": "^17.3.1",
     "openai": "^4.104.0",
     "playwright": ">=1.55.1 <1.57.0",

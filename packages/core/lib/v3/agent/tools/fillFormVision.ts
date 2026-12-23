@@ -167,7 +167,7 @@ MANDATORY USE CASES (always use fillFormVision for these):
         };
       }
     },
-    toModelOutput: (result) => {
+    toModelOutput: ({ output: result }) => {
       if (result.success === false || result.error !== undefined) {
         return {
           type: "content",
@@ -194,9 +194,9 @@ MANDATORY USE CASES (always use fillFormVision for these):
       ];
       if (result.screenshotBase64) {
         content.push({
-          type: "media",
+          type: "file",
           mediaType: "image/png",
-          data: result.screenshotBase64,
+          data: { type: "data", data: result.screenshotBase64 },
         });
       }
       return { type: "content", value: content };

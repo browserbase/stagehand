@@ -725,6 +725,7 @@ export class AnthropicCUAClient extends AgentClient {
               const result = await tool.execute(item.input, {
                 toolCallId: item.id,
                 messages: [],
+                context: {},
               });
               toolResult = JSON.stringify(result);
 

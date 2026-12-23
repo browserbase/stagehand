@@ -68,7 +68,7 @@
   },
   "homepage": "https://stagehand.dev",
   "engines": {
-    "node": "^20.19.0 || >=22.12.0"
+    "node": ">=22.12.0"
   },
   "pnpm": {
     "overrides": {
@@ -76,7 +76,7 @@
       "follow-redirects": "^1.16.0",
       "jws": "^4.0.1",
       "lodash": "^4.18.0",
-      "@ai-sdk/provider-utils": "3.0.35",
+      "@ai-sdk/provider-utils": "^5.0.88",
       "hono": "^4.12.25",
       "uuid": "^11.1.1",
       "ws": "^8.20.1",

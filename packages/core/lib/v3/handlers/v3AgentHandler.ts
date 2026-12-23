@@ -11,7 +11,6 @@ import {
   type LanguageModelUsage,
   type StepResult,
   type GenerateTextOnStepFinishCallback,
-  type StreamTextOnStepFinishCallback,
   type PrepareStepFunction,
 } from "ai";
 import { StagehandZodObject } from "../zodCompat.js";
@@ -71,7 +70,7 @@ type FinalAnswerDraft = {
 interface StepHandlerOptions {
   userCallback?:
     | GenerateTextOnStepFinishCallback<ToolSet>
-    | StreamTextOnStepFinishCallback<ToolSet>;
+    | GenerateTextOnStepFinishCallback<ToolSet>;
   evidenceCallback?: AgentEvidenceCallback;
   onFinalAnswer?: (answer: FinalAnswerDraft) => void;
 }
@@ -770,8 +769,8 @@ export class V3AgentHandler {
         V3FunctionName.AGENT,
         result.totalUsage.inputTokens || 0,
         result.totalUsage.outputTokens || 0,
-        result.totalUsage.reasoningTokens || 0,
-        result.totalUsage.cachedInputTokens || 0,
+        result.totalUsage.outputTokenDetails.reasoningTokens || 0,
+        result.totalUsage.inputTokenDetails.cacheReadTokens || 0,
         inferenceTimeMs,
       );
     }
@@ -786,8 +785,10 @@ export class V3AgentHandler {
         ? {
             input_tokens: result.totalUsage.inputTokens || 0,
             output_tokens: result.totalUsage.outputTokens || 0,
-            reasoning_tokens: result.totalUsage.reasoningTokens || 0,
-            cached_input_tokens: result.totalUsage.cachedInputTokens || 0,
+            reasoning_tokens:
+              result.totalUsage.outputTokenDetails.reasoningTokens || 0,
+            cached_input_tokens:
+              result.totalUsage.inputTokenDetails.cacheReadTokens || 0,
             inference_time_ms: inferenceTimeMs,
           }
         : undefined,

@@ -696,8 +696,8 @@ export class FlowLogger {
           requestId: llmRequestId,
           model: modelId,
           output: FlowLogger.buildMiddlewareOutputSummary(res),
-          inputTokens: result.usage?.inputTokens,
-          outputTokens: result.usage?.outputTokens,
+          inputTokens: result.usage?.inputTokens.total,
+          outputTokens: result.usage?.outputTokens.total,
         });
 
         return result;

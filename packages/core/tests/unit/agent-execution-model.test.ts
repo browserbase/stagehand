@@ -67,6 +67,7 @@ describe("agent tools pass full executionModel config to v3 methods", () => {
       {
         toolCallId: "t1",
         messages: [],
+        context: {},
         abortSignal: new AbortController().signal,
       },
     );
@@ -84,6 +85,7 @@ describe("agent tools pass full executionModel config to v3 methods", () => {
       {
         toolCallId: "t2",
         messages: [],
+        context: {},
         abortSignal: new AbortController().signal,
       },
     );
@@ -101,6 +103,7 @@ describe("agent tools pass full executionModel config to v3 methods", () => {
       {
         toolCallId: "t3",
         messages: [],
+        context: {},
         abortSignal: new AbortController().signal,
       },
     );
@@ -124,6 +127,7 @@ describe("agent tools pass full executionModel config to v3 methods", () => {
       {
         toolCallId: "t3-variables",
         messages: [],
+        context: {},
         abortSignal: new AbortController().signal,
       },
     );
@@ -141,6 +145,7 @@ describe("agent tools pass full executionModel config to v3 methods", () => {
       {
         toolCallId: "t4",
         messages: [],
+        context: {},
         abortSignal: new AbortController().signal,
       },
     );
@@ -157,6 +162,7 @@ describe("agent tools pass full executionModel config to v3 methods", () => {
       {
         toolCallId: "t5",
         messages: [],
+        context: {},
         abortSignal: new AbortController().signal,
       },
     );

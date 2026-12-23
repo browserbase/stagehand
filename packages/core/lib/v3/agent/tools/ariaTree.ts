@@ -47,7 +47,7 @@ export const ariaTreeTool = (v3: V3, toolTimeout?: number) =>
         };
       }
     },
-    toModelOutput: (result) => {
+    toModelOutput: ({ output: result }) => {
       if (result.success === false || result.error !== undefined) {
         return {
           type: "content",

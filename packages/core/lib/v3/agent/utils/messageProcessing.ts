@@ -110,7 +110,7 @@ export function processMessages(messages: ModelMessage[]): number {
 /**
  * Tool result part structure from AI SDK.
  * The output field uses a discriminated union - type determines value format:
- * - type: "content" -> value: Array<{type: "text", ...} | {type: "media", ...}>
+ * - type: "content" -> value: Array<{type: "text", ...} | {type: "file", ...}>
  * - type: "text" -> value: string
  * - type: "json" -> value: JSONValue
  * - type: "error-text" -> value: string
@@ -177,11 +177,11 @@ function compressVisionActionMessage(message: {
         isContentTypeOutput(typedPart.output) &&
         Array.isArray(typedPart.output.value)
       ) {
-        // Filter out media content but keep text results
+        // Keep only text results; drop screenshot file parts
         const filteredValue = (
           typedPart.output.value as Array<{ type?: string }>
         ).filter(
-          (item) => item && typeof item === "object" && item.type !== "media",
+          (item) => item && typeof item === "object" && item.type === "text",
         );
         // Replace entire output to ensure type/value consistency
         typedPart.output = {
