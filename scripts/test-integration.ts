@@ -52,6 +52,7 @@ export const integrationTestGroups = {
   ],
   "local/locators-write": [
     "fileUpload",
+    "locatorClickHitTarget",
     "locatorFill",
     "locatorInputMethods",
     "locatorSelectOption",
@@ -61,6 +62,7 @@ export const integrationTestGroups = {
     "pageExtraHttpHeaders",
     "pageGotoResponse",
     "pageOnConsole",
+    "pageOnRequest",
     "pageOnResponse",
   ],
   "local/page-interactions": [

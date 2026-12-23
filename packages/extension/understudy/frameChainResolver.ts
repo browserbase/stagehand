@@ -139,12 +139,14 @@ class FrameChainOperation {
         world,
         entries.map(({ match }) => match.id),
       );
-      entries.forEach(({ index }, i) => {
-        targets[index] = resolved[i];
+      entries.forEach(({ index, match }, i) => {
+        targets[index] = match.isFrame ? { ...resolved[i], isFrame: true } : resolved[i];
       });
     }
     this.assertWorlds();
-    return { mode: resolution.mode, targets };
+    return resolution.mode === "all"
+      ? { mode: "all", targets, enteredFrameIds: [...this.worlds.keys()] }
+      : { mode: resolution.mode, targets };
   }
 
   private async childWorld(match: Match, backendNodeId: number): Promise<ChainWorld> {
@@ -401,6 +403,7 @@ class FrameChainOperation {
                 session: world.session,
                 frameId: world.frameId,
                 backendNodeId: node.backendNodeId,
+                ...(node.frameId ? { contentFrameId: node.frameId } : {}),
               };
             } catch (error) {
               stopped = true;

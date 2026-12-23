@@ -6,7 +6,7 @@ import { buildHardBenchmarkTestcases } from "../suites/hardbenchmark.js";
 import { buildWebTailBenchTestcases } from "../suites/webtailbench.js";
 import { buildWebVoyagerTestcases } from "../suites/webvoyager.js";
 import { buildOdysseysBenchTestcases } from "../suites/odysseysbench.js";
-import { getModelList, type AgentModelEntry } from "../taskConfig.js";
+import { getDecisionModelList, getModelList, type AgentModelEntry } from "../taskConfig.js";
 import type { Testcase } from "../types/evals.js";
 import type { StartupProfile, ToolSurface } from "../core/contracts/tool.js";
 import type { DiscoveredTask } from "./types.js";
@@ -140,7 +140,13 @@ export function inferBenchTaskKind(task: DiscoveredTask): BenchTaskKind {
 }
 
 function isBenchTaskKind(value: string): value is BenchTaskKind {
-  return value === "act" || value === "extract" || value === "observe" || value === "suite";
+  return (
+    value === "act" ||
+    value === "extract" ||
+    value === "observe" ||
+    value === "get_by_prompt" ||
+    value === "suite"
+  );
 }
 
 export function buildBenchMatrixRow(
@@ -237,7 +243,7 @@ export function generateBenchTestcases(
   if (
     harnessImpl.supportedTaskKinds.includes("suite") &&
     !harnessImpl.supportedTaskKinds.some((taskKind) =>
-      (["act", "extract", "observe"] as BenchTaskKind[]).includes(taskKind),
+      (["act", "extract", "observe", "get_by_prompt"] as BenchTaskKind[]).includes(taskKind),
     )
   ) {
     if (suiteTestcases.remainingTasks.length > 0) {
@@ -252,39 +258,49 @@ export function generateBenchTestcases(
     return allTestcases;
   }
 
-  for (const entry of modelEntries) {
-    for (const task of suiteTestcases.remainingTasks) {
-      const model = entry.modelName as AvailableModel;
-      const row = buildBenchMatrixRow(task, model, options);
-      allTestcases.push({
-        input: {
+  const isPromptTask = (task: DiscoveredTask) => inferBenchTaskKind(task) === "get_by_prompt";
+  // A mixed run, such as `regression`, has language models for its other tasks.
+  const decisionModelEntries: AgentModelEntry[] = options.modelOverride
+    ? modelEntries
+    : getDecisionModelList().map((modelName) => ({ modelName, mode: "hybrid", cua: false }));
+  for (const [entries, tasks] of [
+    [modelEntries, suiteTestcases.remainingTasks.filter((task) => !isPromptTask(task))],
+    [decisionModelEntries, suiteTestcases.remainingTasks.filter(isPromptTask)],
+  ] as const) {
+    for (const entry of entries) {
+      for (const task of tasks) {
+        const model = entry.modelName as AvailableModel;
+        const row = buildBenchMatrixRow(task, model, options);
+        allTestcases.push({
+          input: {
+            name: task.name,
+            modelName: model,
+          },
           name: task.name,
-          modelName: model,
-        },
-        name: task.name,
-        tags: [
-          entry.modelName,
-          task.name,
-          ...task.categories.map((x) => `category/${x}`),
-          `harness/${row.harness}`,
-        ],
-        metadata: {
-          model,
-          test: task.name,
-          tier: "bench",
-          task: task.name,
-          categories: task.categories,
-          task_category: task.primaryCategory,
-          harness: row.harness,
-          environment: row.environment,
-          api: row.useApi,
-          provider: row.provider,
-          toolSurface: row.toolSurface,
-          startupProfile: row.startupProfile,
-          ...buildToolMetadata(row),
-        },
-        expected: true,
-      });
+          tags: [
+            entry.modelName,
+            task.name,
+            ...task.categories.map((x) => `category/${x}`),
+            `harness/${row.harness}`,
+          ],
+          metadata: {
+            model,
+            test: task.name,
+            tier: "bench",
+            task: task.name,
+            categories: task.categories,
+            task_category: task.primaryCategory,
+            harness: row.harness,
+            environment: row.environment,
+            api: row.useApi,
+            provider: row.provider,
+            toolSurface: row.toolSurface,
+            startupProfile: row.startupProfile,
+            ...buildToolMetadata(row),
+          },
+          expected: true,
+        });
+      }
     }
   }
 

@@ -21,7 +21,8 @@ Use [`page.onToolsAdded()`](/v4/reference/page#ontoolsadded) to subscribe to fut
 | `name` | `string` | Tool name. |
 | `description` | `string` | Human-readable tool description. |
 | `inputSchema` | `Record<string, unknown> \| undefined` | Optional JSON input schema. |
-| `annotations` | `WebMCPAnnotation \| undefined` | Optional `readOnly`, `untrustedContent`, and `autosubmit` flags. |
+| `outputSchema` | `Record<string, unknown> \| undefined` | Optional JSON output schema. |
+| `annotations` | `WebMCPAnnotation \| undefined` | Optional `readOnly`, `untrustedContent`, `consequential`, `debugging`, and `autosubmit` flags. |
 | `frameId` | `string` | Frame that published the tool. |
 | `backendNodeId` | `number \| undefined` | Optional non-negative backend node identifier. |
 
@@ -87,7 +88,8 @@ Requests cancellation from Chrome. It does not synthesize or overwrite a termina
 | `name` | `str` | Tool name. |
 | `description` | `str` | Human-readable tool description. |
 | `input_schema` | `dict[str, JsonValue] \| None` | Optional JSON input schema. |
-| `annotations` | `WebMCPAnnotation \| None` | Optional `read_only`, `untrusted_content`, and `autosubmit` flags. |
+| `output_schema` | `dict[str, JsonValue] \| None` | Optional JSON output schema. |
+| `annotations` | `WebMCPAnnotation \| None` | Optional `read_only`, `untrusted_content`, `consequential`, `debugging`, and `autosubmit` flags. |
 | `frame_id` | `str` | Frame that published the tool. |
 | `backend_node_id` | `int \| None` | Optional non-negative backend node identifier. |
 

@@ -95,6 +95,58 @@ const EXTRA_CATEGORIES: Record<string, string[]> = {
   extract_aigrant_targeted_2: ["targeted_extract"],
   extract_geniusee: ["targeted_extract"],
   extract_geniusee_2: ["targeted_extract"],
+  get_by_prompt_checkboxes: ["regression"],
+  get_by_prompt_checkboxes_click: ["regression"],
+  get_by_prompt_custom_dropdown: ["regression"],
+  get_by_prompt_dropdown: ["regression"],
+  get_by_prompt_hidden_input_dropdown: ["regression"],
+  get_by_prompt_login: ["regression"],
+  get_by_prompt_login_fill: ["regression"],
+  get_by_prompt_namespace_xpath: ["regression"],
+  get_by_prompt_no_js_click: ["regression"],
+  get_by_prompt_no_match: ["regression"],
+  get_by_prompt_os_dropdown: ["regression"],
+  get_by_prompt_radio_btn: ["regression"],
+  get_by_prompt_shadow_dom: ["regression"],
+  get_by_prompt_csr_in_oopif: ["regression"],
+  get_by_prompt_csr_in_spif: ["regression"],
+  get_by_prompt_osr_in_oopif: ["regression"],
+  get_by_prompt_osr_in_spif: ["regression"],
+  get_by_prompt_spif_in_csr: ["regression"],
+  get_by_prompt_spif_in_osr: ["regression"],
+  get_by_prompt_oopif_in_csr: ["regression"],
+  get_by_prompt_oopif_in_osr: ["regression"],
+  get_by_prompt_iframe_same_proc: ["regression"],
+  get_by_prompt_iframes_nested: ["regression"],
+  get_by_prompt_nested_iframes_2: ["regression"],
+  get_by_prompt_iframe_form_filling: ["regression"],
+  get_by_prompt_tab_handling: ["regression"],
+  get_by_prompt_large_table_edit_first: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_large_table_edit_middle: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_large_table_edit_last: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_large_table_delete: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_large_table_hover_row: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_large_table_fill_search: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_large_table_type_search: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_large_table_select_plan: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_large_table_send_click_event: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_large_table_no_match: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_oversized_page_add_to_cart: ["get_by_prompt_stress"],
+  get_by_prompt_oversized_page_scoped_add_to_cart: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_oversized_page_icon_button: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_oversized_page_fill_email: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_oversized_page_fill_quantity: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_oversized_page_select_delivery: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_multi_scroll_files: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_multi_scroll_server_logs: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_multi_scroll_deploy_logs: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_multi_scroll_usage: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_multi_scroll_refresh: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_multi_scroll_open_file: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_multi_scroll_no_match: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_multi_scroll_page: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_file_upload: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_wikipedia_baseball: ["get_by_prompt_stress"],
 };
 
 const CATEGORY_OVERRIDES: Record<string, string[]> = {
@@ -246,6 +298,15 @@ function getDefaultAgentModels(): string[] {
   return [...new Set(buildAgentModelEntries().map((entry) => entry.modelName))];
 }
 
+/** `get_by_prompt` tasks run against decision models, which `act` & the rest cannot use. */
+const getDecisionModelList = (): string[] => {
+  const models = (process.env.EVAL_DECISION_MODELS ?? "")
+    .split(",")
+    .map((model) => model.trim())
+    .filter(Boolean);
+  return models.length ? models : ["openai/gpt-6-luna"];
+};
+
 const getModelList = (category?: string): string[] => {
   if (category === "agent" || category === "external_agent_benchmarks") {
     return getDefaultAgentModels();
@@ -260,5 +321,12 @@ const MODELS: AvailableModel[] = getModelList().map((model) => {
 
 const getAgentModelEntries = (): AgentModelEntry[] => buildAgentModelEntries();
 
-export { tasksByName, MODELS, tasksConfig, getModelList, getAgentModelEntries };
+export {
+  tasksByName,
+  MODELS,
+  tasksConfig,
+  getModelList,
+  getDecisionModelList,
+  getAgentModelEntries,
+};
 export type { AgentModelEntry };

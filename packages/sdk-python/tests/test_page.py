@@ -10,7 +10,14 @@ import pytest
 from pydantic import BaseModel, RootModel, ValidationError
 from typing_extensions import override
 
-from stagehand import PagePDFMargin, Response, WebMCPInvocation, WebMCPTool, WebMCPToolResponse
+from stagehand import (
+    PagePDFMargin,
+    Request,
+    Response,
+    WebMCPInvocation,
+    WebMCPTool,
+    WebMCPToolResponse,
+)
 from stagehand._generated.models import (
     NavigationResponseDescriptor,
     PageCDPEventNotification,
@@ -35,6 +42,8 @@ from stagehand._generated.models import (
     PageWebMCPInvokeToolParams,
     PageWebMCPToolsParams,
     PageWebMCPToolsResult,
+    RequestIdParams,
+    ResponseIdParams,
     SnapshotResult,
     WebMCPInvocationDescriptor,
     WebMCPResultOptions,
@@ -48,7 +57,7 @@ from stagehand._generated.models import (
     WebMCPToolResponse as WireWebMCPToolResponse,
 )
 from stagehand.page import Page, PageEventName
-from stagehand.rpc_client import RPCClient
+from stagehand.rpc_client import RPCClient, RPCError, _JSONRPCError
 
 from ._support import RecordingRPCClient
 
@@ -76,6 +85,18 @@ async def test_page_navigation_uses_generated_wire_models_and_updates_the_page_r
             ),
         ),
         "page.title": "Example Domain",
+        "response.request": {
+            "request": {
+                "request_id": "request-1",
+                "url": "https://example.com",
+                "method": "GET",
+                "headers": {"accept": "text/html"},
+                "has_post_data": False,
+                "resource_type": "document",
+                "is_navigation_request": True,
+                "frame_id": "frame-1",
+            }
+        },
     })
     page = Page(cast(RPCClient, recording), PageRef(page_id="page-1"))
 
@@ -98,6 +119,15 @@ async def test_page_navigation_uses_generated_wire_models_and_updates_the_page_r
         "options": {"wait_until": "domcontentloaded", "timeout": 5_000},
     })
     assert result_model is PageNavigationResult
+
+    request = await returned.request()
+    assert request is not None
+    assert request.url == returned.url
+    assert request.is_navigation_request is True
+    assert request.resource_type == "document"
+    assert await returned.request() is request
+    method, params, _ = recording.calls[-1]
+    assert (method, params) == ("response.request", ResponseIdParams(response_id="response-1"))
 
 
 @pytest.mark.parametrize(
@@ -412,7 +442,9 @@ async def test_tools_removed_delivers_identities_without_wrappers(tool_id: str |
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("method", ["on_tools_added", "on_tools_removed", "on_response"])
+@pytest.mark.parametrize(
+    "method", ["on_tools_added", "on_tools_removed", "on_response", "on_request"]
+)
 async def test_tool_hook_registration_failure_cleans_up(method: str) -> None:
     recording = RecordingRPCClient({
         "page.on": RuntimeError("registration failed"),
@@ -426,7 +458,8 @@ async def test_tool_hook_registration_failure_cleans_up(method: str) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "method", ["on", "on_console", "on_tools_added", "on_tools_removed", "on_response"]
+    "method",
+    ["on", "on_console", "on_tools_added", "on_tools_removed", "on_response", "on_request"],
 )
 @pytest.mark.parametrize("cleanup_fails", [False, True])
 @pytest.mark.parametrize("failure_kind", ["cancellation", "timeout", "remote_error"])
@@ -859,6 +892,10 @@ async def test_page_wraps_callable_webmcp_tools_and_invocations_with_owned_ident
                         "type": "object",
                         "properties": {"searchQuery": {"type": "string"}},
                     },
+                    "output_schema": {
+                        "type": "object",
+                        "properties": {"resultCount": {"type": "number"}},
+                    },
                     "annotations": {"read_only": True},
                     "frame_id": "frame-1",
                     "backend_node_id": 42,
@@ -887,6 +924,10 @@ async def test_page_wraps_callable_webmcp_tools_and_invocations_with_owned_ident
     assert tool.input_schema == {
         "type": "object",
         "properties": {"searchQuery": {"type": "string"}},
+    }
+    assert tool.output_schema == {
+        "type": "object",
+        "properties": {"resultCount": {"type": "number"}},
     }
     assert tool.annotations is not None
     assert tool.annotations.read_only is True
@@ -1020,6 +1061,19 @@ async def test_on_response_delivers_response_objects_and_filters_subscription_id
         "page.on": {"ok": True},
         "page.off": {"ok": True},
         "response.body": {"body": "eyJvayI6dHJ1ZX0=", "base64_encoded": True},
+        "request.post_data": {"post_data": "eyJxdWVyeSI6IngifQ=="},
+        "response.request": {
+            "request": {
+                "request_id": "request-2",
+                "url": "https://example.test/api",
+                "method": "POST",
+                "headers": {"content-type": "application/json"},
+                "has_post_data": True,
+                "resource_type": "fetch",
+                "is_navigation_request": False,
+                "frame_id": "child-frame",
+            }
+        },
     })
     page = Page(cast(RPCClient, recording), PageRef(page_id="page-1"))
     received: list[Response] = []
@@ -1051,5 +1105,111 @@ async def test_on_response_delivers_response_objects_and_filters_subscription_id
     assert isinstance(received[0], Response)
     assert received[0].status == 200
     assert await received[0].json() == {"ok": True}
+    request = await received[0].request()
+    assert request is not None
+    assert request.url == received[0].url
+    assert request.method == "POST"
+    assert await request.post_data_json() == {"query": "x"}
+    assert request.frame_id == "child-frame"
     await subscription.unsubscribe()
     assert "page.event" not in recording.notifications
+
+
+@pytest.mark.asyncio
+async def test_on_request_delivers_request_objects_and_filters_subscription_ids() -> None:
+    recording = RecordingRPCClient({
+        "page.on": {"ok": True},
+        "page.off": {"ok": True},
+        "request.post_data": {"post_data": "eyJxdWVyeSI6IngifQ=="},
+    })
+    page = Page(cast(RPCClient, recording), PageRef(page_id="page-1"))
+    received: list[Request] = []
+    subscription = await page.on_request(received.append)
+    params = recording.calls[0][1]
+    assert isinstance(params, PageOnParams)
+    assert params.event.value == "request"
+    _, raw_listener = recording.notifications["page.event"]
+    listener = cast(Callable[[PageEventNotification], Awaitable[None]], raw_listener)
+    payload = {
+        "event": "request",
+        "subscription_id": params.subscription_id,
+        "page_id": "page-1",
+        "session_id": "child",
+        "target_id": "child",
+        "request": {
+            "request_id": "request-1",
+            "url": "https://example.test/api",
+            "method": "POST",
+            "headers": {"content-type": "application/json"},
+            "has_post_data": True,
+            "resource_type": "fetch",
+            "is_navigation_request": False,
+            "frame_id": "child-frame",
+        },
+    }
+    await listener(PageEventNotification.model_validate({**payload, "subscription_id": "other"}))
+    assert received == []
+    await listener(PageEventNotification.model_validate(payload))
+    assert len(received) == 1
+    request = received[0]
+    assert isinstance(request, Request)
+    assert request.url == "https://example.test/api"
+    assert request.method == "POST"
+    assert request.resource_type == "fetch"
+    assert request.is_navigation_request is False
+    assert request.frame_id == "child-frame"
+    assert len(recording.calls) == 1
+    assert await request.post_data_json() == {"query": "x"}
+    method, post_data_params, _ = recording.calls[1]
+    assert (method, post_data_params) == (
+        "request.post_data",
+        RequestIdParams(request_id="request-1"),
+    )
+    await subscription.unsubscribe()
+    assert "page.event" not in recording.notifications
+
+
+@pytest.mark.asyncio
+async def test_on_request_explains_older_runtimes_and_keeps_other_failures() -> None:
+    older_runtime = RPCError(
+        _JSONRPCError(
+            code=-32602,
+            message="x" * 80_000,
+            data={
+                "name": "ZodError",
+                "issues": [
+                    {
+                        "code": "invalid_union",
+                        "errors": [
+                            [{"code": "invalid_value", "path": ["method"]}],
+                            [{"code": "invalid_value", "path": ["params", "event"]}],
+                        ],
+                    }
+                ],
+            },
+        )
+    )
+    recording = RecordingRPCClient({"page.on": older_runtime, "page.off": {"ok": True}})
+    page = Page(cast(RPCClient, recording), PageRef(page_id="page-1"))
+    with pytest.raises(RuntimeError) as raised:
+        await page.on_request(lambda _: None)
+    assert str(raised.value) == (
+        "page.on_request() is unavailable because the connected Stagehand extension "
+        "is older than this SDK"
+    )
+    assert raised.value.__cause__ is None
+    assert raised.value.__suppress_context__ is True
+    assert [method for method, _, _ in recording.calls] == ["page.on", "page.off"]
+
+    for unrelated in (
+        RPCError(
+            _JSONRPCError(
+                code=-32602, message="bad page", data={"issues": [{"path": ["params", "page_id"]}]}
+            )
+        ),
+        RPCError(_JSONRPCError(code=-32603, message="internal")),
+    ):
+        other = RecordingRPCClient({"page.on": unrelated, "page.off": {"ok": True}})
+        with pytest.raises(RPCError) as kept:
+            await Page(cast(RPCClient, other), PageRef(page_id="page-1")).on_request(lambda _: None)
+        assert kept.value is unrelated

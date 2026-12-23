@@ -4,6 +4,7 @@ import { TimeoutError } from "../errors.js";
 import { SessionNetworkCapture } from "./sessionNetworkCapture.js";
 import type { Page } from "./page.js";
 import { Response } from "./response.js";
+import { Request } from "./request.js";
 import {
   DEFAULT_IDLE_WAIT,
   IGNORED_RESOURCE_TYPES,
@@ -16,10 +17,18 @@ import {
   WaitForIdleOptions,
 } from "../types/private/network.js";
 
+// Bounds request metadata kept for requests that never receive headers.
+const MAX_TRACKED_REQUESTS = 5_000;
+
 export class NetworkManager {
   private readonly pendingResponses = new Map<Response, Protocol.Network.ResourceType>();
 
   private readonly pendingDocumentCompletions = new Map<string, PendingDocumentCompletion>();
+
+  // In-flight requests, kept until headers arrive so the response can report
+  // the same Request that onRequest observers saw. Redirect hops replace the
+  // earlier hop.
+  private readonly inFlightRequests = new Map<string, Request>();
 
   constructor(private readonly page: Page) {}
 
@@ -71,6 +80,9 @@ export class NetworkManager {
         this.documentRequestsByFrame.set(info.frameId, info.requestKey);
       }
 
+      const request = new Request({ page: this.page, session, event: evt });
+      this.trackRequest(info.requestKey, request);
+      this.emitRequest(request);
       this.emitStart(info);
       const completion = info.documentRequest ? this.findDocumentCompletion(info) : undefined;
       if (completion) {
@@ -86,6 +98,8 @@ export class NetworkManager {
       unfinishedRequests.delete(requestId);
       const info = this.takeIdleRequest(session, requestId, receivedAt);
       this.sessions.get(info.sessionId)?.unfinishedRequests.delete(requestId);
+      this.inFlightRequests.delete(this.requestKey(sid, requestId));
+      this.inFlightRequests.delete(info.requestKey);
       if (error) this.emitFailure(info);
       else this.emitFinish(info);
     };
@@ -93,6 +107,7 @@ export class NetworkManager {
     const onResponse = (evt: Protocol.Network.ResponseReceivedEvent, receivedAt: number) => {
       if (!evt?.requestId) return;
       this.emitResponse(evt, session);
+      this.inFlightRequests.delete(this.requestKey(sid, evt.requestId));
       const url = evt.response?.url ?? "";
       if (url.startsWith("data:")) {
         unfinishedRequests.delete(evt.requestId);
@@ -117,6 +132,11 @@ export class NetworkManager {
       if (!evt?.frame) return;
       const { id, loaderId } = evt.frame;
       // Chrome sends no loadingFinished/loadingFailed for requests of the replaced document.
+      for (const [key, request] of this.inFlightRequests) {
+        if (request.frameId === id && request.loaderId && request.loaderId !== loaderId) {
+          this.inFlightRequests.delete(key);
+        }
+      }
       for (const info of this.requests.values()) {
         if (info.frameId !== id || !info.loaderId || info.loaderId === loaderId) continue;
         const owner = this.sessions.get(info.sessionId);
@@ -175,6 +195,9 @@ export class NetworkManager {
     this.sessions.delete(sid);
     for (const [key, completion] of this.pendingDocumentCompletions) {
       if (completion.session === entry.session) this.pendingDocumentCompletions.delete(key);
+    }
+    for (const [key, request] of this.inFlightRequests) {
+      if (this.sessionKey(request.session) === sid) this.inFlightRequests.delete(key);
     }
 
     for (const info of this.requests.values()) {
@@ -302,6 +325,7 @@ export class NetworkManager {
     for (const response of this.pendingResponses.keys()) response.dispose();
     this.pendingResponses.clear();
     this.pendingDocumentCompletions.clear();
+    this.inFlightRequests.clear();
     this.sessions.clear();
     this.observers.clear();
     this.requests.clear();
@@ -310,6 +334,47 @@ export class NetworkManager {
 
   public subscribeResponse(listener: (response: Response) => void): () => void {
     return this.addObserver({ onResponse: listener });
+  }
+
+  public subscribeRequest(listener: (request: Request) => void): () => void {
+    return this.addObserver({ onRequest: listener });
+  }
+
+  private trackRequest(key: string, request: Request): void {
+    this.inFlightRequests.delete(key);
+    this.inFlightRequests.set(key, request);
+    if (this.inFlightRequests.size <= MAX_TRACKED_REQUESTS) return;
+    const oldest = this.inFlightRequests.keys().next().value;
+    if (oldest !== undefined) this.inFlightRequests.delete(oldest);
+  }
+
+  private emitRequest(request: Request): void {
+    for (const observer of this.observers) {
+      try {
+        observer.onRequest?.(request);
+      } catch {}
+    }
+  }
+
+  private responseRequest(
+    event: Protocol.Network.ResponseReceivedEvent,
+    session: CDPSessionLike,
+  ): Request | null {
+    const sid = this.sessionKey(session);
+    let tracked = this.inFlightRequests.get(this.requestKey(sid, event.requestId));
+    const childMainFrameId = this.sessions.get(sid)?.childMainFrameId;
+    if (!tracked && childMainFrameId && event.type === "Document") {
+      // An OOPIF document can be issued on the parent session.
+      const candidates = [...this.inFlightRequests.values()].filter(
+        (request) =>
+          request.event.type === "Document" &&
+          request.requestId === event.requestId &&
+          request.loaderId === event.requestId &&
+          request.frameId === childMainFrameId,
+      );
+      if (candidates.length === 1) tracked = candidates[0];
+    }
+    return tracked ?? null;
   }
 
   private emitResponse(
@@ -331,6 +396,7 @@ export class NetworkManager {
       loaderId: event.loaderId,
       response: event.response,
       fromServiceWorker: Boolean(event.response.fromServiceWorker),
+      request: this.responseRequest(event, session),
     });
     this.pendingResponses.set(response, event.type);
     void response.finished().then(() => this.pendingResponses.delete(response));

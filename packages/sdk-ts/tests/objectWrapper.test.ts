@@ -14,6 +14,8 @@ import {
   type ExperimentalBatchContext,
   Locator,
   Page,
+  Request,
+  type RequestListener,
   Response,
   Stagehand,
   type StagehandMetrics,
@@ -675,6 +677,201 @@ describe("Stagehand TS object wrapper", () => {
     await subscription.unsubscribe();
     client.emitNotification({ jsonrpc: "2.0", method: "page.event", params });
     expect(received).toHaveLength(1);
+  });
+
+  it("delivers request wrappers and filters unrelated subscriptions", async () => {
+    expectTypeOf<Page["onRequest"]>().parameter(0).toEqualTypeOf<RequestListener>();
+    expectTypeOf<RequestListener>().parameter(0).toEqualTypeOf<Request>();
+    const client = new FakeProtocolClient();
+    client.queueResponse(StagehandMethods.pageOn, { ok: true });
+    client.queueResponse(StagehandMethods.pageOff, { ok: true });
+    client.queueResponse(StagehandMethods.requestPostData, { postData: btoa('{"query":"x"}') });
+    const page = new Page(client, { pageId: "page-1" });
+    const received: Request[] = [];
+    const subscription = await page.onRequest((request) => received.push(request));
+    const { subscriptionId } = client.calls[0]!.params as { subscriptionId: string };
+    expect(client.calls[0]).toStrictEqual(
+      requestCall(StagehandMethods.pageOn, { pageId: "page-1", subscriptionId, event: "request" }),
+    );
+    const request = {
+      requestId: "request-1",
+      url: "https://example.test/api",
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      hasPostData: true,
+      resourceType: "fetch",
+      isNavigationRequest: false,
+      frameId: "child-frame",
+    };
+    const params = {
+      subscriptionId,
+      event: "request" as const,
+      pageId: "page-1",
+      sessionId: "child",
+      targetId: "child",
+      request,
+    };
+    client.emitNotification({
+      jsonrpc: "2.0",
+      method: "page.event",
+      params: { ...params, subscriptionId: "other" },
+    });
+    expect(received).toHaveLength(0);
+    client.emitNotification({ jsonrpc: "2.0", method: "page.event", params });
+
+    const [delivered] = received;
+    expect(delivered).toBeInstanceOf(Request);
+    expect(delivered!.url()).toBe(request.url);
+    expect(delivered!.method()).toBe("POST");
+    expect(client.calls).toHaveLength(1);
+    await expect(delivered!.postData()).resolves.toBe('{"query":"x"}');
+    await expect(delivered!.postDataJSON()).resolves.toEqual({ query: "x" });
+    expect(client.calls[1]).toStrictEqual(
+      requestCall(StagehandMethods.requestPostData, { requestId: "request-1" }),
+    );
+    expect(delivered!.resourceType()).toBe("fetch");
+    expect(delivered!.isNavigationRequest()).toBe(false);
+    expect(delivered!.frameId()).toBe("child-frame");
+    const headers = delivered!.headers();
+    headers["content-type"] = "mutated";
+    expect(delivered!.headers()).toStrictEqual(request.headers);
+    expect(client.calls).toHaveLength(2);
+
+    await subscription.unsubscribe();
+    client.emitNotification({ jsonrpc: "2.0", method: "page.event", params });
+    expect(received).toHaveLength(1);
+  });
+
+  it("explains when the runtime is too old for onRequest and keeps other failures", async () => {
+    const olderRuntime = new Error("x".repeat(80_000), {
+      cause: {
+        code: -32602,
+        message: "x".repeat(80_000),
+        data: {
+          name: "ZodError",
+          issues: [
+            {
+              code: "invalid_union",
+              errors: [
+                [{ code: "invalid_value", path: ["method"] }],
+                [{ code: "invalid_value", path: ["params", "event"] }],
+              ],
+            },
+          ],
+        },
+      },
+    });
+    const client = new FakeProtocolClient();
+    client.queueResponse(StagehandMethods.pageOn, olderRuntime);
+    client.queueResponse(StagehandMethods.pageOff, { ok: true });
+    const page = new Page(client, { pageId: "page-1" });
+    const error = (await page.onRequest(() => {}).catch((caught: unknown) => caught)) as Error;
+    expect(error.message).toBe(
+      "page.onRequest() is unavailable because the connected Stagehand extension is older than this SDK",
+    );
+    expect(error.cause).toStrictEqual({ code: -32602 });
+    expect(client.calls.map((call) => call.method)).toStrictEqual(["page.on", "page.off"]);
+    expect(client.listeners).toHaveLength(0);
+
+    for (const unrelated of [
+      new Error("bad page", {
+        cause: { code: -32602, data: { issues: [{ path: ["params", "pageId"] }] } },
+      }),
+      new Error("internal", { cause: { code: -32603 } }),
+      new Error("transport closed"),
+    ]) {
+      const other = new FakeProtocolClient();
+      other.queueResponse(StagehandMethods.pageOn, unrelated);
+      other.queueResponse(StagehandMethods.pageOff, { ok: true });
+      await expect(new Page(other, { pageId: "page-1" }).onRequest(() => {})).rejects.toBe(
+        unrelated,
+      );
+    }
+  });
+
+  it("exposes request metadata with defensive header copies", () => {
+    const descriptor = {
+      requestId: "request-1",
+      url: "https://example.test/api",
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      hasPostData: true,
+      resourceType: "fetch",
+      isNavigationRequest: false,
+      frameId: "child-frame",
+    };
+    const request = new Request(new FakeProtocolClient(), descriptor);
+    descriptor.headers["content-type"] = "mutated";
+
+    expect(request.url()).toBe("https://example.test/api");
+    expect(request.method()).toBe("POST");
+    expect(request.resourceType()).toBe("fetch");
+    expect(request.isNavigationRequest()).toBe(false);
+    expect(request.frameId()).toBe("child-frame");
+    const headers = request.headers();
+    headers["content-type"] = "mutated";
+    expect(request.headers()).toStrictEqual({ "content-type": "application/json" });
+  });
+
+  it("reads request bodies lazily and parses them like Playwright", async () => {
+    const request = (postData: string | null, headers: Record<string, string> = {}) => {
+      const client = new FakeProtocolClient();
+      if (postData !== null) {
+        client.queueResponse(StagehandMethods.requestPostData, {
+          postData: btoa(postData),
+        });
+      }
+      return {
+        client,
+        request: new Request(client, {
+          requestId: "request-1",
+          url: "https://example.test/",
+          method: "POST",
+          headers,
+          hasPostData: postData !== null,
+          resourceType: "fetch",
+          isNavigationRequest: false,
+          frameId: null,
+        }),
+      };
+    };
+    const empty = request(null);
+    await expect(empty.request.postDataBuffer()).resolves.toBeNull();
+    await expect(empty.request.postDataJSON()).resolves.toBeNull();
+    expect(empty.client.calls).toHaveLength(0);
+
+    const form = request("a=1&b=two+words", {
+      "content-type": " Application/X-WWW-Form-Urlencoded ; charset=UTF-8",
+    });
+    await expect(form.request.postDataJSON()).resolves.toStrictEqual({ a: "1", b: "two words" });
+    await expect(form.request.postData()).resolves.toBe("a=1&b=two+words");
+    expect(form.client.calls).toHaveLength(1);
+
+    const mixedCaseHeader = request("a=1", { "Content-Type": "application/x-www-form-urlencoded" });
+    await expect(mixedCaseHeader.request.postDataJSON()).resolves.toStrictEqual({ a: "1" });
+    await expect(request("[1,2]").request.postDataJSON()).resolves.toStrictEqual([1, 2]);
+    await expect(request("not json").request.postDataJSON()).rejects.toThrow(SyntaxError);
+    await expect(
+      request("a=1", {
+        "content-type": "application/x-www-form-urlencoded-lookalike",
+      }).request.postDataJSON(),
+    ).rejects.toThrow(SyntaxError);
+
+    const binary = new FakeProtocolClient();
+    binary.queueResponse(StagehandMethods.requestPostData, { postData: "AP8=" });
+    const binaryRequest = new Request(binary, {
+      requestId: "binary",
+      url: "https://example.test/",
+      method: "PUT",
+      headers: {},
+      hasPostData: true,
+      resourceType: "fetch",
+      isNavigationRequest: false,
+      frameId: null,
+    });
+    await expect(binaryRequest.postDataBuffer()).resolves.toStrictEqual(
+      new Uint8Array([0x00, 0xff]),
+    );
   });
 
   it("delivers added tools as callable wrappers and filters unrelated events", async () => {
@@ -1486,6 +1683,10 @@ describe("Stagehand TS object wrapper", () => {
             type: "object",
             properties: { searchQuery: { type: "string" } },
           },
+          outputSchema: {
+            type: "object",
+            properties: { resultCount: { type: "number" } },
+          },
           annotations: { readOnly: true },
           frameId: "frame-1",
           backendNodeId: 42,
@@ -1524,6 +1725,10 @@ describe("Stagehand TS object wrapper", () => {
       inputSchema: {
         type: "object",
         properties: { searchQuery: { type: "string" } },
+      },
+      outputSchema: {
+        type: "object",
+        properties: { resultCount: { type: "number" } },
       },
       annotations: { readOnly: true },
       frameId: "frame-1",

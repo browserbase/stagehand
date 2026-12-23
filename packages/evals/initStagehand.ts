@@ -15,6 +15,8 @@ import { resolveKey } from "./tui/welcomeStatus.js";
 export type InitStagehandArgs = {
   logger: EvalLogger;
   modelName: string;
+  /** A decision model answers prompt locators, & cannot run `act`, `extract` or `observe`. */
+  modelRole?: "language" | "decision";
   environment: "LOCAL" | "BROWSERBASE";
 };
 
@@ -32,6 +34,7 @@ const PROVIDER_API_KEY_ENV: Record<string, string[]> = {
   google: ["GOOGLE_GENERATIVE_AI_API_KEY", "GEMINI_API_KEY"],
   groq: ["GROQ_API_KEY"],
   cerebras: ["CEREBRAS_API_KEY"],
+  "typesafe-ai": ["TYPESAFE_AI_API_KEY"],
 };
 
 type StagehandLogEvent = Parameters<NonNullable<StagehandClientLoggingConfig["onLog"]>>[0];
@@ -62,6 +65,7 @@ function createStagehandOnLog(logger: EvalLogger): (event: StagehandLogEvent) =>
 export async function initStagehand({
   logger,
   modelName,
+  modelRole = "language",
   environment,
 }: InitStagehandArgs): Promise<StagehandInitResult> {
   const provider = modelName.includes("/") ? modelName.split("/")[0].toLowerCase() : undefined;
@@ -119,9 +123,17 @@ export async function initStagehand({
   try {
     stagehand = await Stagehand.create({
       browser,
-      systemPrompt: EVAL_SYSTEM_PROMPT,
-      selfHeal: true,
-      model: { modelName, apiKey } as NonNullable<StagehandCreateOptions["model"]>,
+      ...(modelRole === "decision"
+        ? {
+            decisionModel: { modelName, apiKey } as NonNullable<
+              StagehandCreateOptions["decisionModel"]
+            >,
+          }
+        : {
+            systemPrompt: EVAL_SYSTEM_PROMPT,
+            selfHeal: true,
+            model: { modelName, apiKey } as NonNullable<StagehandCreateOptions["model"]>,
+          }),
       logging: { onLog: createStagehandOnLog(logger) },
     });
   } catch (error) {

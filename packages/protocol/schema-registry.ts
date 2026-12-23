@@ -13,6 +13,9 @@ import {
   BrowserbaseRequestResultSchema,
   CallbackBatchParamsSchema,
   CallbackBatchResultSchema,
+  DecisionCancelParamsSchema,
+  DecisionRequestParamsSchema,
+  DecisionRequestResultSchema,
   ContextActivePageResultSchema,
   ContextAddCookiesParamsSchema,
   ContextAddInitScriptParamsSchema,
@@ -40,6 +43,7 @@ import {
   LocatorCentroidResultSchema,
   LocatorCountResultSchema,
   LocatorParamsSchema,
+  LocatorHoverParamsSchema,
   LocatorFillParamsSchema,
   LocatorFillResultSchema,
   LocatorHighlightParamsSchema,
@@ -109,6 +113,9 @@ import {
   ResponseAllHeadersResultSchema,
   ResponseBodyResultSchema,
   ResponseFinishedResultSchema,
+  RequestIdParamsSchema,
+  RequestPostDataResultSchema,
+  ResponseRequestResultSchema,
   ResponseHeadersArrayResultSchema,
   ResponseIdParamsSchema,
   ResponseSecurityDetailsResultSchema,
@@ -186,6 +193,13 @@ export const StagehandMethods = {
       opaqueKeys: ["inputSchema", "outputSchema", "input", "structuredContent", "schema"],
     },
     resultWire: { opaqueKeys: ["structuredContent"] },
+  },
+  decisionRequest: {
+    name: "decision.request",
+    params: DecisionRequestParamsSchema,
+    result: DecisionRequestResultSchema,
+    paramsWire: { preserveMapKeys: ["questions"], opaqueKeys: ["criteria"] },
+    resultWire: { preserveMapKeys: ["answers"], opaqueKeys: ["probabilities", "diagnostics"] },
   },
   contextPages: {
     name: "context.pages",
@@ -399,7 +413,7 @@ export const StagehandMethods = {
     name: "page.webmcp_tools",
     params: PageWebMCPToolsParamsSchema,
     result: PageWebMCPToolsResultSchema,
-    resultWire: { opaqueKeys: ["inputSchema"] },
+    resultWire: { opaqueKeys: ["inputSchema", "outputSchema"] },
   },
   pageWebMCPInvokeTool: {
     name: "page.webmcp_invoke_tool",
@@ -431,7 +445,7 @@ export const StagehandMethods = {
   },
   locatorHover: {
     name: "locator.hover",
-    params: LocatorParamsSchema,
+    params: LocatorHoverParamsSchema,
     result: LocatorHoverResultSchema,
   },
   locatorCount: {
@@ -535,6 +549,17 @@ export const StagehandMethods = {
     params: ResponseIdParamsSchema,
     result: ResponseFinishedResultSchema,
   },
+  requestPostData: {
+    name: "request.post_data",
+    params: RequestIdParamsSchema,
+    result: RequestPostDataResultSchema,
+  },
+  responseRequest: {
+    name: "response.request",
+    params: ResponseIdParamsSchema,
+    result: ResponseRequestResultSchema,
+    resultWire: { opaqueKeys: ["headers"] },
+  },
 } as const satisfies Record<string, RPCMethod>;
 
 export const StagehandMethodSchema = z
@@ -558,6 +583,11 @@ export const StagehandRpcRequestSchema = z
   .meta({ id: "StagehandRpcRuntimeRequest" });
 
 export const StagehandNotifications = {
+  decisionCancel: {
+    name: "decision.cancel",
+    params: DecisionCancelParamsSchema,
+    paramsWire: undefined,
+  },
   browserbaseCancel: {
     name: "browserbase.cancel",
     params: BrowserbaseCancelParamsSchema,
@@ -572,7 +602,7 @@ export const StagehandNotifications = {
   pageEvent: {
     name: "page.event",
     params: PageEventNotificationSchema,
-    paramsWire: { opaqueKeys: ["inputSchema"] },
+    paramsWire: { opaqueKeys: ["inputSchema", "outputSchema"] },
   },
 } as const satisfies Record<string, RPCNotification>;
 

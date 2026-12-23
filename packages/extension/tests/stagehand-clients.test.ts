@@ -1,4 +1,5 @@
 import { trace } from "@opentelemetry/api";
+import { inProcessCallbackExecutor } from "./helpers/inProcessCallbackExecutor.js";
 import { describe, expect, it, vi } from "vitest";
 import {
   JSONRPCRequestSchema,
@@ -13,6 +14,7 @@ import {
 } from "@browserbasehq/stagehand-protocol/schema-registry";
 import { startStagehandServiceWorker } from "../service-worker.ts";
 import type { WebMCPToolsEvent } from "../understudy/page.js";
+import type { Request } from "../understudy/request.js";
 import type { Response } from "../understudy/response.js";
 import { STAGEHAND_RUNTIME_VERSION } from "../version.ts";
 import type {
@@ -486,6 +488,15 @@ class FakeUnderstudyRuntimePage implements UnderstudyRuntimePage {
     };
   }
 
+  readonly requestListeners = new Set<(request: Request) => void>();
+
+  async subscribeRequest(listener: (request: Request) => void): Promise<() => void> {
+    this.requestListeners.add(listener);
+    return () => {
+      this.requestListeners.delete(listener);
+    };
+  }
+
   readonly toolEventListeners = new Set<(event: WebMCPToolsEvent) => void>();
 
   async subscribeWebMCPToolsChanged(
@@ -650,7 +661,7 @@ function createHandle(adapters: StagehandRuntimeAdapters = {}) {
       resolveResponse = undefined;
     },
   };
-  startStagehandServiceWorker(scope, runtime);
+  startStagehandServiceWorker(scope, runtime, inProcessCallbackExecutor);
 
   return async (
     input: unknown,

@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 from typing import cast
 
 import pytest
+from pydantic import BaseModel
 
-from stagehand import Response
-from stagehand._generated.models import NavigationResponseDescriptor, ResponseIdParams
-from stagehand.rpc_client import RPCClient
+from stagehand import Request, Response
+from stagehand._generated.models import (
+    NavigationResponseDescriptor,
+    RequestIdParams,
+    ResponseIdParams,
+)
+from stagehand.rpc_client import RPCClient, RPCError, _JSONRPCError
 
 from ._support import RecordingRPCClient
 
@@ -149,3 +155,93 @@ async def test_response_finished_returns_none_after_success() -> None:
     response = Response(cast(RPCClient, recording), descriptor())
 
     assert await response.finished() is None
+
+
+REQUEST = {
+    "request_id": "request-1",
+    "url": "https://example.test/final",
+    "method": "POST",
+    "headers": {"content-type": "application/json"},
+    "has_post_data": True,
+    "resource_type": "fetch",
+    "is_navigation_request": False,
+    "frame_id": "frame-1",
+}
+
+
+@pytest.mark.asyncio
+async def test_response_loads_its_request_lazily_and_caches_it() -> None:
+    recording = RecordingRPCClient({
+        "response.request": {"request": REQUEST},
+        "request.post_data": {"post_data": "eyJvayI6dHJ1ZX0="},
+    })
+    response = Response(cast(RPCClient, recording), descriptor())
+    assert recording.calls == []
+
+    first, second = await asyncio.gather(response.request(), response.request())
+    assert isinstance(first, Request)
+    assert second is first
+    assert await response.request() is first
+    assert first.method == "POST"
+    assert await first.post_data_json() == {"ok": True}
+    assert [(method, params) for method, params, _ in recording.calls] == [
+        ("response.request", ResponseIdParams(response_id="response-1")),
+        ("request.post_data", RequestIdParams(request_id="request-1")),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_response_request_is_none_when_the_browser_never_reported_it() -> None:
+    recording = RecordingRPCClient({"response.request": {"request": None}})
+    assert await Response(cast(RPCClient, recording), descriptor()).request() is None
+
+
+@pytest.mark.asyncio
+async def test_response_request_explains_older_runtimes_and_retries_other_failures() -> None:
+    recording = RecordingRPCClient({
+        "response.request": RPCError(_JSONRPCError(code=-32601, message="Method not found"))
+    })
+    response = Response(cast(RPCClient, recording), descriptor())
+    with pytest.raises(RuntimeError, match="older than this SDK"):
+        await response.request()
+
+    recording.responses["response.request"] = RuntimeError("transport closed")
+    with pytest.raises(RuntimeError, match="transport closed"):
+        await response.request()
+
+    recording.responses["response.request"] = {"request": None}
+    assert await response.request() is None
+    assert len(recording.calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_response_request_retries_after_a_cancelled_call_fails() -> None:
+    release = asyncio.Event()
+    calls = 0
+    failed_call: asyncio.Task[object] | None = None
+
+    class BlockingClient:
+        async def send(
+            self, method: str, params: object, result_model: type[BaseModel]
+        ) -> BaseModel:
+            nonlocal calls, failed_call
+            calls += 1
+            if calls == 1:
+                failed_call = asyncio.current_task()
+                await release.wait()
+                raise RuntimeError("transport closed")
+            return result_model.model_validate({"request": None})
+
+    response = Response(cast(RPCClient, BlockingClient()), descriptor())
+    waiter = asyncio.ensure_future(response.request())
+    await asyncio.sleep(0)
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    assert failed_call is not None
+    release.set()
+    # asyncio.wait neither raises nor awaits the call, so it fails with no awaiter.
+    await asyncio.wait([failed_call])
+
+    assert await response.request() is None
+    assert calls == 2

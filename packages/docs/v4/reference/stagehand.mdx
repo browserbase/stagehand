@@ -49,6 +49,18 @@ const stagehand = await Stagehand.create({ browser });
   Stagehand API origin override for managed services. Use the service origin without `/v1`.
 </ParamField>
 
+<ParamField path="decisionModel" type="DecisionModelConfig | ClientDecisionModel" optional>
+  The model that answers [prompt locator](/v4/reference/prompt-locator) questions. Pass
+  `{ modelName, apiKey?, headers? }` to have Stagehand call a
+  [decision model](/v4/configuration/models#decision-models) for you, or
+  a client-side `{ decide, supports?, limits? }` configuration. The callback receives `DecisionRequest`
+  and `DecisionContext` and returns `DecisionResult`, with one answer per question.
+  `supports` defaults to `["choice", "boolean"]`; optional `limits` contains `maxChoices` and `maxQuestions`.
+  Provider clients and credentials stay in your process.
+  See [decision model callbacks](/v4/configuration/models#decision-model-callbacks) for
+  examples, capabilities, result metadata, deadlines, and cancellation.
+</ParamField>
+
 <ParamField path="model" type="ModelConfig | ClientLLM" optional>
   Default model configuration or client-provided generation callback. Browserbase selects a model automatically for Gateway sessions when omitted.
 </ParamField>
@@ -898,6 +910,18 @@ stagehand = await Stagehand.create(browser=browser)
   Stagehand API origin override for managed services. Use the service origin without `/v1`.
 </ParamField>
 
+<ParamField path="decision_model" type="str | ClientDecisionModel" optional>
+  The model that answers [prompt locator](/v4/reference/prompt-locator) questions. Pass a
+  [decision model](/v4/configuration/models#decision-models) name such as `"openai/gpt-6-luna"`
+  to have Stagehand call it for you, or
+  a client-side `{"decide": callback}` with optional `supports` and `limits` configuration. The callback receives `DecisionRequest`
+  and `DecisionContext` and returns `DecisionResult`, with one answer per question.
+  `supports` defaults to `["choice", "boolean"]`; optional `limits` contains `max_choices` and `max_questions`.
+  Provider clients and credentials stay in your process.
+  See [decision model callbacks](/v4/configuration/models#decision-model-callbacks) for
+  examples, capabilities, result metadata, deadlines, and cancellation.
+</ParamField>
+
 <ParamField path="model" type="str | LLMGenerateCallback" optional>
   Default provider-prefixed model name or client-provided generation callback. Browserbase selects a model automatically for Gateway sessions when omitted.
 </ParamField>
@@ -908,6 +932,14 @@ stagehand = await Stagehand.create(browser=browser)
 
 <ParamField path="model_headers" type="Mapping[str, str]" optional>
   Custom provider headers for the model named by `model`. They cannot be used with a generation callback.
+</ParamField>
+
+<ParamField path="decision_model_api_key" type="str" optional>
+  Provider API key for the model named by `decision_model`. It cannot be used with a decision callback.
+</ParamField>
+
+<ParamField path="decision_model_headers" type="Mapping[str, str]" optional>
+  Custom provider headers for the model named by `decision_model`. They cannot be used with a decision callback.
 </ParamField>
 
 <ParamField path="telemetry" type="TelemetryConfig" optional>

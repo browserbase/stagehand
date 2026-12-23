@@ -11,11 +11,13 @@
     "./clientLocatorOptions": "./src/clientLocatorOptions.ts",
     "./commandClient": "./src/commandClient.ts",
     "./fileUpload": "./src/fileUpload.ts",
+    "./promptLocator": "./src/promptLocator.ts",
     "./locator": "./src/locator.ts",
     "./platform": "./src/platform.ts",
     "./schemas": "./src/schemas.ts",
     "./page": "./src/page.ts",
     "./pageScripts": "./src/pageScripts.ts",
+    "./request": "./src/request.ts",
     "./response": "./src/response.ts",
     "./webmcp": "./src/webmcp.ts"
   },

@@ -5,6 +5,10 @@ import python from "@ast-grep/lang-python";
 import { Lang, parse, registerDynamicLanguage, type SgNode } from "@ast-grep/napi";
 import { createProcessor } from "@mdx-js/mdx";
 import { describe, expect, it } from "vitest";
+import {
+  createDecisionRequestResultSchema,
+  DecisionRequestParamsSchema,
+} from "../../protocol/schemas.js";
 
 registerDynamicLanguage({ python });
 
@@ -192,6 +196,12 @@ const SDK_OBJECTS = [
     typescriptFile: "../../shared/browser-api/src/locator.ts",
     pythonFile: "locator.py",
   },
+  {
+    className: "PromptLocator",
+    classSlug: "prompt-locator",
+    typescriptFile: "../../shared/browser-api/src/promptLocator.ts",
+    pythonFile: "prompt_locator.py",
+  },
 ] as const satisfies readonly SdkObject[];
 
 const TYPESCRIPT_FIELD_SPELLINGS = uniqueSpellingsByWireName(
@@ -199,6 +209,34 @@ const TYPESCRIPT_FIELD_SPELLINGS = uniqueSpellingsByWireName(
 );
 
 describe("SDK reference surface", () => {
+  it("keeps the decision request and result examples valid together", async () => {
+    const source = await readFile(resolve(V4_DOCS_ROOT, "configuration/models.mdx"), "utf8");
+    const section = source.split("## Decision model callbacks\n")[1]?.split("\n## ")[0];
+    expect(section).toBeDefined();
+    const tree = createProcessor({ format: "mdx" }).parse(section!) as MdxNode;
+    const examples = findNodeValues(tree, "code")
+      .filter((code) => code.trimStart().startsWith("{"))
+      .map((code) => JSON.parse(code));
+    expect(examples).toHaveLength(2);
+    const request = DecisionRequestParamsSchema.parse(examples[0]);
+    expect(Object.values(request.questions).map(({ type }) => type)).toEqual(["choice", "boolean"]);
+    expect(createDecisionRequestResultSchema(request).parse(examples[1])).toEqual(examples[1]);
+  });
+
+  it.each(["configuration/models.mdx", "reference/prompt-locator.mdx", "reference/stagehand.mdx"])(
+    "removes the retired decision contract from %s",
+    async (path) => {
+      const source = await readFile(resolve(V4_DOCS_ROOT, path), "utf8");
+      expect(source).not.toMatch(
+        /DecisionChoose\w*|DecisionAnsweredResult|DecisionRefusedResult|decision\.choose/u,
+      );
+      expect(source).not.toMatch(/(?:async\s+)?choose\(request|["']choose["']\s*:/u);
+      expect(source).not.toMatch(
+        /none of these|does not\s+split requests|one callback call per action/iu,
+      );
+    },
+  );
+
   it("keeps every public callable in sync across TypeScript, Python, and reference pages", async () => {
     const [typescriptMethods, pythonMethods, referencePages] = await Promise.all([
       readTypescriptMethods(),
@@ -287,31 +325,45 @@ This tab does not describe the active SDK API.
     );
   });
 
-  it("keeps the supplemental Response reference in sync with its public SDK surfaces", async () => {
-    const pagePath = resolve(REFERENCE_ROOT, "response.mdx");
-    const tree = createProcessor({ format: "mdx" }).parse(
-      await readFile(pagePath, "utf8"),
-    ) as MdxNode;
-    const views = new Map(
-      findLanguageTabs(tree).map((view) => [stringAttribute(view, "title"), view]),
-    );
-    const [typescriptMembers, pythonMembers] = await Promise.all([
-      readTypescriptResponseMembers(),
-      readPythonResponseMembers(),
-    ]);
+  it.each([
+    ["Response", "response"],
+    ["Request", "request"],
+  ] as const)(
+    "keeps the supplemental %s reference in sync with its public SDK surfaces",
+    async (className, receiver) => {
+      const pagePath = resolve(REFERENCE_ROOT, "response.mdx");
+      const tree = createProcessor({ format: "mdx" }).parse(
+        await readFile(pagePath, "utf8"),
+      ) as MdxNode;
+      const views = new Map(
+        findLanguageTabs(tree).map((view) => [stringAttribute(view, "title"), view]),
+      );
+      const pythonPath = resolve(PYTHON_ROOT, `${receiver}.py`);
+      const [typescriptMembers, pythonMembers] = await Promise.all([
+        readTypescriptClassMembers(`${receiver}.ts`, className),
+        readFile(pythonPath, "utf8").then(
+          (source) => readPythonClassMembers(source, className, pythonPath),
+          // An SDK without the class must not document any of its members.
+          (error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return [];
+            throw error;
+          },
+        ),
+      ]);
 
-    for (const [language, expected] of [
-      ["TypeScript", typescriptMembers],
-      ["Python", pythonMembers],
-    ] as const satisfies ReadonlyArray<readonly [Language, ResponseReferenceMember[]]>) {
-      const view = views.get(language);
-      expect(view, `response.mdx must contain one ${language} tab`).toBeDefined();
-      expect(
-        responseMemberSignatures(readDocumentedResponseMembers(view as MdxNode, language)),
-        `response.mdx ${language} signatures must match the public Response surface`,
-      ).toStrictEqual(responseMemberSignatures(expected));
-    }
-  });
+      for (const [language, expected] of [
+        ["TypeScript", typescriptMembers],
+        ["Python", pythonMembers],
+      ] as const satisfies ReadonlyArray<readonly [Language, ResponseReferenceMember[]]>) {
+        const view = views.get(language);
+        expect(view, `response.mdx must contain one ${language} tab`).toBeDefined();
+        expect(
+          responseMemberSignatures(readDocumentedClassMembers(view as MdxNode, language, receiver)),
+          `response.mdx ${language} signatures must match the public ${className} surface`,
+        ).toStrictEqual(responseMemberSignatures(expected));
+      }
+    },
+  );
 
   it("explicitly classifies every supplemental reference page", async () => {
     const referenceSlugs = (await listFiles(REFERENCE_ROOT, () => false))
@@ -1643,12 +1695,15 @@ function pythonTypeReferences(
   return [...new Set(expanded)];
 }
 
-async function readTypescriptResponseMembers(): Promise<ResponseReferenceMember[]> {
-  const filePath = resolve(BROWSER_API_ROOT, "response.ts");
+async function readTypescriptClassMembers(
+  fileName: string,
+  className: string,
+): Promise<ResponseReferenceMember[]> {
+  const filePath = resolve(BROWSER_API_ROOT, fileName);
   const root = parse(Lang.TypeScript, await readFile(filePath, "utf8")).root();
-  const classNode = findClass(root, "class_declaration", "Response", filePath);
+  const classNode = findClass(root, "class_declaration", className, filePath);
   const classBody = classNode.field("body");
-  if (!classBody) throw new Error(`Response has no class body in ${filePath}`);
+  if (!classBody) throw new Error(`${className} has no class body in ${filePath}`);
 
   return namedChildren(classBody).flatMap((method): ResponseReferenceMember[] => {
     if (method.kind() !== "method_definition") return [];
@@ -1665,7 +1720,7 @@ async function readTypescriptResponseMembers(): Promise<ResponseReferenceMember[
       return [];
     }
     const returnType = method.field("return_type")?.text().replace(/^:\s*/u, "");
-    if (!returnType) throw new Error(`Response.${name} has no return type in ${filePath}`);
+    if (!returnType) throw new Error(`${className}.${name} has no return type in ${filePath}`);
     return [
       {
         isProperty: false,
@@ -1702,11 +1757,6 @@ function readTypescriptHelperMembers(source: string, className: string): Respons
       returnType: (match[3] as string).trim(),
     }));
   return [...properties, ...methods];
-}
-
-async function readPythonResponseMembers(): Promise<ResponseReferenceMember[]> {
-  const filePath = resolve(PYTHON_ROOT, "response.py");
-  return readPythonClassMembers(await readFile(filePath, "utf8"), "Response", filePath);
 }
 
 function readPythonClassMembers(
@@ -1759,16 +1809,20 @@ function matchingBrace(source: string, openIndex: number): number {
   throw new Error(`Unbalanced TypeScript class: ${source.slice(openIndex, openIndex + 80)}`);
 }
 
-function readDocumentedResponseMembers(
+function readDocumentedClassMembers(
   view: MdxNode,
   language: Language,
+  receiver: string,
 ): ResponseReferenceMember[] {
   const members: ResponseReferenceMember[] = [];
   for (const line of findNodeValues(view, "code").flatMap((value) => value.split("\n"))) {
     const trimmed = line.trim();
     if (language === "TypeScript") {
       const match = trimmed.match(
-        /^response\.([A-Za-z_$][A-Za-z\d_$]*)(?:<[^>]+>)?\(([^)]*)\):\s*(.+)$/u,
+        new RegExp(
+          `^${receiver}\\.([A-Za-z_$][A-Za-z\\d_$]*)(?:<[^>]+>)?\\(([^)]*)\\):\\s*(.+)$`,
+          "u",
+        ),
       );
       if (!match) continue;
       members.push({
@@ -1780,7 +1834,9 @@ function readDocumentedResponseMembers(
       continue;
     }
 
-    const property = trimmed.match(/^response\.([A-Za-z_][A-Za-z\d_]*):\s*(.+)$/u);
+    const property = trimmed.match(
+      new RegExp(`^${receiver}\\.([A-Za-z_][A-Za-z\\d_]*):\\s*(.+)$`, "u"),
+    );
     if (property) {
       members.push({
         isProperty: true,
@@ -1791,7 +1847,7 @@ function readDocumentedResponseMembers(
       continue;
     }
     const method = trimmed.match(
-      /^await response\.([A-Za-z_][A-Za-z\d_]*)\(([^)]*)\)\s*->\s*(.+)$/u,
+      new RegExp(`^await ${receiver}\\.([A-Za-z_][A-Za-z\\d_]*)\\(([^)]*)\\)\\s*->\\s*(.+)$`, "u"),
     );
     if (method) {
       members.push({

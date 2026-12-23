@@ -7,6 +7,28 @@ import type {
 } from "./schema-registry.js";
 import type {
   ActionSchema,
+  ClientDecisionModelReferenceSchema,
+  DecisionModelConfigSchema,
+  DecisionModelNameSchema,
+  DecisionModelProviderSchema,
+  TypeSafeAiModelIdSchema,
+  TypeSafeAiModelNameSchema,
+  DecisionQuestionTypeSchema,
+  DecisionModelLimitsSchema,
+  DecisionTextStatePartSchema,
+  DecisionStatePartSchema,
+  DecisionChoiceQuestionSchema,
+  DecisionBooleanQuestionSchema,
+  DecisionQuestionSchema,
+  DecisionRequestMetadataSchema,
+  DecisionRequestParamsSchema,
+  DecisionChoiceAnswerSchema,
+  DecisionBooleanAnswerSchema,
+  DecisionRefusalAnswerSchema,
+  DecisionAnswerSchema,
+  DecisionRequestResultSchema,
+  DecisionCancelParamsSchema,
+  DecisionUsageSchema,
   BrowserbaseCancelParamsSchema,
   BrowserbaseHttpResponseSchema,
   BrowserbaseRequestParamsSchema,
@@ -95,6 +117,9 @@ import type {
   AriaRoleSchema,
   RoleSelectorQuerySchema,
   LocatorParamsSchema,
+  LocatorHoverParamsSchema,
+  PromptLocatorDescriptorSchema,
+  PromptLocatorQuerySchema,
   LocatorFillParamsSchema,
   LocatorFillResultSchema,
   LocatorHighlightParamsSchema,
@@ -188,6 +213,10 @@ import type {
   PageToolsAddedNotificationSchema,
   PageToolsRemovedNotificationSchema,
   PageResponseNotificationSchema,
+  PageRequestNotificationSchema,
+  RequestDescriptorSchema,
+  RequestIdParamsSchema,
+  RequestPostDataResultSchema,
   WebMCPToolIdentitySchema,
   PageLocatorSchema,
   PageNavigationResultSchema,
@@ -228,6 +257,7 @@ import type {
   ResponseAllHeadersResultSchema,
   ResponseBodyResultSchema,
   ResponseFinishedResultSchema,
+  ResponseRequestResultSchema,
   ResponseHeadersArrayResultSchema,
   ResponseIdParamsSchema,
   ResponseSecurityDetailsResultSchema,
@@ -338,6 +368,28 @@ export type LLMUsage = z.infer<typeof LLMUsageSchema>;
 export type LLMGenerateParams = z.infer<typeof LLMGenerateParamsSchema>;
 export type LLMGenerateResult = z.infer<typeof LLMGenerateResultSchema>;
 export type ClientModelReference = z.infer<typeof ClientModelReferenceSchema>;
+export type DecisionQuestionType = z.infer<typeof DecisionQuestionTypeSchema>;
+export type DecisionModelLimits = z.infer<typeof DecisionModelLimitsSchema>;
+export type ClientDecisionModelReference = z.infer<typeof ClientDecisionModelReferenceSchema>;
+export type TypeSafeAiModelId = z.infer<typeof TypeSafeAiModelIdSchema>;
+export type TypeSafeAiModelName = z.infer<typeof TypeSafeAiModelNameSchema>;
+export type DecisionModelProvider = z.infer<typeof DecisionModelProviderSchema>;
+export type DecisionModelName = z.infer<typeof DecisionModelNameSchema>;
+export type DecisionModelConfig = z.infer<typeof DecisionModelConfigSchema>;
+export type DecisionTextStatePart = z.infer<typeof DecisionTextStatePartSchema>;
+export type DecisionStatePart = z.infer<typeof DecisionStatePartSchema>;
+export type DecisionChoiceQuestion = z.infer<typeof DecisionChoiceQuestionSchema>;
+export type DecisionBooleanQuestion = z.infer<typeof DecisionBooleanQuestionSchema>;
+export type DecisionQuestion = z.infer<typeof DecisionQuestionSchema>;
+export type DecisionRequestMetadata = z.infer<typeof DecisionRequestMetadataSchema>;
+export type DecisionRequestParams = z.infer<typeof DecisionRequestParamsSchema>;
+export type DecisionChoiceAnswer = z.infer<typeof DecisionChoiceAnswerSchema>;
+export type DecisionBooleanAnswer = z.infer<typeof DecisionBooleanAnswerSchema>;
+export type DecisionRefusalAnswer = z.infer<typeof DecisionRefusalAnswerSchema>;
+export type DecisionAnswer = z.infer<typeof DecisionAnswerSchema>;
+export type DecisionRequestResult = z.infer<typeof DecisionRequestResultSchema>;
+export type DecisionCancelParams = z.infer<typeof DecisionCancelParamsSchema>;
+export type DecisionUsage = z.infer<typeof DecisionUsageSchema>;
 export type Action = z.infer<typeof ActionSchema>;
 export type ActOptions = z.infer<typeof ActOptionsSchema>;
 export type ActResultData = z.infer<typeof ActResultDataSchema>;
@@ -355,6 +407,10 @@ export type PageSubscriptionEventName = z.infer<typeof PageSubscriptionEventName
 export type PageEventNotification = z.infer<typeof PageEventNotificationSchema>;
 export type PageToolsAddedNotification = z.infer<typeof PageToolsAddedNotificationSchema>;
 export type PageResponseNotification = z.infer<typeof PageResponseNotificationSchema>;
+export type PageRequestNotification = z.infer<typeof PageRequestNotificationSchema>;
+export type RequestDescriptor = z.infer<typeof RequestDescriptorSchema>;
+export type RequestIdParams = z.infer<typeof RequestIdParamsSchema>;
+export type RequestPostDataResult = z.infer<typeof RequestPostDataResultSchema>;
 export type PageToolsRemovedNotification = z.infer<typeof PageToolsRemovedNotificationSchema>;
 export type WebMCPToolIdentity = z.infer<typeof WebMCPToolIdentitySchema>;
 export type PageCDPEventParams = z.infer<typeof PageCDPEventParamsSchema>;
@@ -374,6 +430,7 @@ export type ResponseHeadersArrayResult = z.infer<typeof ResponseHeadersArrayResu
 export type ResponseSecurityDetailsResult = z.infer<typeof ResponseSecurityDetailsResultSchema>;
 export type ResponseServerAddrResult = z.infer<typeof ResponseServerAddrResultSchema>;
 export type ResponseFinishedResult = z.infer<typeof ResponseFinishedResultSchema>;
+export type ResponseRequestResult = z.infer<typeof ResponseRequestResultSchema>;
 export type PageVoidResult = z.infer<typeof PageVoidResultSchema>;
 export type PageScreenshotClip = z.infer<typeof PageScreenshotClipSchema>;
 export type PageSnapshotOptions = z.infer<typeof PageSnapshotOptionsSchema>;
@@ -454,6 +511,9 @@ export type PageWebMCPCancelInvocationParams = z.infer<
   typeof PageWebMCPCancelInvocationParamsSchema
 >;
 export type LocatorOptions = z.infer<typeof LocatorOptionsSchema>;
+export type LocatorHoverParams = z.infer<typeof LocatorHoverParamsSchema>;
+export type PromptLocatorDescriptor = z.infer<typeof PromptLocatorDescriptorSchema>;
+export type PromptLocatorQuery = z.infer<typeof PromptLocatorQuerySchema>;
 export type LocatorParams = z.infer<typeof LocatorParamsSchema>;
 export type LocatorClickParams = z.infer<typeof LocatorClickParamsSchema>;
 export type LocatorFillParams = z.infer<typeof LocatorFillParamsSchema>;
