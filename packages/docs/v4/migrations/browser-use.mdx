@@ -46,7 +46,7 @@ load_dotenv()
 async def main():
     agent = Agent(
         task="Go to news.ycombinator.com and return the title of the top story",
-        llm=ChatOpenAI(model="gpt-4.1-mini"),
+        llm=ChatOpenAI(model="gpt-6-luna"),
     )
     history = await agent.run()
     print(history.final_result())
