@@ -30,6 +30,8 @@ jobs:
   release:
     name: Release orca
     if: github.ref == 'refs/heads/orca'
+    # npm trusts only runs in this environment, and the environment admits only the orca branch.
+    environment: npm-orca
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ inputs.version }}
@@ -88,10 +90,11 @@ jobs:
             exit 1
           fi
 
+      # The build already ran. The prepack hook would rebuild by the old package name and fail.
       - name: Pack
         working-directory: packages/core
         run: |
-          npm pack --dry-run --json > pack.json
+          npm pack --dry-run --ignore-scripts --json > pack.json
           node -e '
             const [p] = require("./pack.json");
             if (p.name !== "@browserbasehq/orca" || p.version !== process.env.VERSION) {
@@ -105,7 +108,7 @@ jobs:
       - name: Publish
         if: env.DRY_RUN != 'true'
         working-directory: packages/core
-        run: npm publish --access public --provenance --tag "$DIST_TAG"
+        run: npm publish --ignore-scripts --access public --provenance --tag "$DIST_TAG"
 
       - name: Summary
         run: |

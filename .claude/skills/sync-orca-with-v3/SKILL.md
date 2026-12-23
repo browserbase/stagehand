@@ -10,7 +10,7 @@ description: Keep the orca branch of browserbase/stagehand in sync with v3, and 
 ## Rules
 
 - Changes flow from `v3` into `orca` only. Never merge `orca` into `v3`. That would ship ai@7 and Node 22 to public 3.x users.
-- A fix that applies to both branches lands on `v3` first, then reaches `orca` through a sync. Do not cherry-pick it to `orca` by hand. A cherry-pick makes the next sync conflict on the same lines.
+- A fix that applies to both branches lands on `v3` first, then reaches `orca` through a sync. Do not cherry-pick it to `orca` by hand. A sync records the `v3` commit in `orca` history, so `git log origin/orca..origin/v3` stays a true list of what is missing. A cherry-pick makes a second commit, and that fix still shows as missing.
 - A fix that only `orca` needs (ai@7 behavior) goes straight to `orca` in its own PR.
 - Merge sync PRs with **Create a merge commit**. A squash loses the merge base, and then every later sync conflicts again on the same files.
 - Do not add `.changeset/*.md` files on `orca`. Changesets runs only on `v3`, so they would never be used. Versions come from the `release-orca.yml` input.
@@ -57,4 +57,4 @@ Push the branch and open a PR into `orca` titled `sync: merge v3 into orca`. Lis
 3. Read the dry run summary. Then run it again with `dry_run` off.
 4. Update the `stagehand-v3` alias in `browserbase/core` `apps/stagehand-api-v3/package.json` to the new version.
 
-The workflow refuses a stable version, the `latest` tag, a version that is already on npm, and any package name other than `@browserbasehq/orca`. It publishes through npm Trusted Publishing, so `@browserbasehq/orca` on npmjs.com must list this repo and `release-orca.yml` as a trusted publisher.
+The workflow refuses a stable version, the `latest` tag, a version that is already on npm, and any package name other than `@browserbasehq/orca`. It runs in the `npm-orca` GitHub environment, which only the `orca` branch can use. It publishes through npm Trusted Publishing, so `@browserbasehq/orca` on npmjs.com must list this repo, `release-orca.yml` and the `npm-orca` environment as a trusted publisher.
