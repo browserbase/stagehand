@@ -55,9 +55,13 @@ export abstract class HandleTable<T extends object> {
   }
 
   resolve(handle: string): T {
+    return this.resolveEntry(handle).value;
+  }
+
+  resolveEntry(handle: string): { pageId: string; value: T } {
     const entry = this.entries.get(handle);
     if (!entry) throw this.notFound(handle);
-    return entry.value;
+    return { pageId: entry.pageId, value: entry.value };
   }
 
   deleteForPage(pageId: string): void {

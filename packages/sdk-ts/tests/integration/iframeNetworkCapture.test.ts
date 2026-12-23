@@ -218,6 +218,8 @@ describe("iframe network capture in Chrome", () => {
       await expect.poll(() => documentResponse.finishedSettled, { timeout: 10_000 }).toBe(true);
       await expect(documentResponse.finished()).resolves.toBeNull();
       await expect(documentResponse.text()).resolves.toContain("fetchAndReport('immediate')");
+      expect(documentResponse.request?.url()).toBe(resourceUrl.href);
+      expect(documentResponse.request?.isNavigationRequest()).toBe(true);
       expect(documentResponse.session.id).toBe(immediate.sessionId);
 
       await page.evaluate(() =>
