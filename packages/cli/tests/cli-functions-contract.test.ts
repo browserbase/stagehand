@@ -1268,6 +1268,44 @@ describe("functions scaffolding and local dev", () => {
       },
     );
   }, 30_000);
+
+  it("keeps runtime log lines intact when output arrives in pieces", async () => {
+    const cwd = await createTempDir("functions-dev-split-logs-");
+    const port = await getFreePort();
+    await writeSplitLogRuntimeEntrypoint(cwd);
+
+    const child = spawn(
+      process.execPath,
+      [
+        join(repoRoot, "bin/run.js"),
+        "functions",
+        "dev",
+        "runtime-entry.mjs",
+        "--port",
+        String(port),
+        "--api-key",
+        "test-key",
+      ],
+      {
+        cwd,
+        env: { ...process.env, NODE_ENV: "test" },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    cleanupProcesses.push(child);
+
+    let stderr = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+
+    await expect.poll(() => stderr, { timeout: 15_000 }).toContain("stderr done");
+    await expect.poll(() => stderr, { timeout: 15_000 }).toContain("stdout done");
+    expect(stderr.split("\n")).toEqual(
+      expect.arrayContaining(["stdout: 日本語 ✓", "stderr: 日本語 ✓"]),
+    );
+  }, 30_000);
 });
 
 async function createFunctionFixture(prefix: string): Promise<string> {
@@ -1428,6 +1466,27 @@ async function writeIdleRuntimeEntrypoint(cwd: string): Promise<void> {
   await writeFile(
     join(cwd, "runtime-entry.mjs"),
     `
+setInterval(() => {}, 1_000);
+`,
+  );
+}
+
+// Splits a line inside a multi-byte character, as a full pipe buffer does.
+async function writeSplitLogRuntimeEntrypoint(cwd: string): Promise<void> {
+  await writeFile(
+    join(cwd, "runtime-entry.mjs"),
+    `
+import { setTimeout as sleep } from "node:timers/promises";
+
+for (const name of ["stdout", "stderr"]) {
+  const line = Buffer.from(name + ": 日本語 ✓\\n");
+  const splitAt = line.indexOf(Buffer.from("日")) + 1;
+  process[name].write(line.subarray(0, splitAt));
+  await sleep(200);
+  process[name].write(line.subarray(splitAt));
+  process[name].write(name + " done\\n");
+}
+
 setInterval(() => {}, 1_000);
 `,
   );

@@ -5,6 +5,8 @@ import { mkdir, readdir, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
+import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
 
 import { fail } from "../errors.js";
 import { terminateChild } from "../child-process.js";
@@ -266,19 +268,9 @@ class RuntimeProcess {
     );
     this.process = child;
 
-    child.stdout?.on("data", (chunk) => {
-      const text = chunk.toString().trim();
-      if (text) {
-        process.stderr.write(`${this.verbose ? "[runtime] " : ""}${text}\n`);
-      }
-    });
+    forwardLines(child.stdout, this.verbose ? "[runtime] " : "");
 
-    child.stderr?.on("data", (chunk) => {
-      const text = chunk.toString().trim();
-      if (text) {
-        process.stderr.write(`${this.verbose ? "[runtime:error] " : ""}${text}\n`);
-      }
-    });
+    forwardLines(child.stderr, this.verbose ? "[runtime:error] " : "");
 
     child.once("exit", () => {
       if (this.process === child) {
@@ -636,6 +628,15 @@ async function routeRequest(
 
 function formatErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+// Chunks can end mid-line or mid-character, so forward whole decoded lines.
+function forwardLines(input: Readable, prefix: string): void {
+  createInterface({ input }).on("line", (line) => {
+    if (line.trim()) {
+      process.stderr.write(`${prefix}${line}\n`);
+    }
+  });
 }
 
 async function waitForChildSpawn(child: ReturnType<typeof spawn>): Promise<void> {
