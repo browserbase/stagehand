@@ -779,17 +779,20 @@ describe("RPCClient", () => {
     expect(rpcResponseTimeoutMs(method, {})).toBe(timeout);
   });
 
-  it.each(["page.pdf", "page.snapshot", "page.wait_for_selector", "page.wait_for_function"])(
-    "honors explicit %s deadlines and allows disabling them",
-    (method) => {
-      expect(rpcResponseTimeoutMs(method, { options: { timeout: 250 } })).toBe(10_250);
-      expect(rpcResponseTimeoutMs(method, { options: { timeout: 45_000 } })).toBe(55_000);
-      expect(rpcResponseTimeoutMs(method, { options: { timeout: 2_147_473_647 } })).toBe(
-        2_147_483_647,
-      );
-      expect(rpcResponseTimeoutMs(method, { options: { timeout: 0 } })).toBeUndefined();
-    },
-  );
+  it.each([
+    "page.pdf",
+    "page.snapshot",
+    "page.screenshot",
+    "page.wait_for_selector",
+    "page.wait_for_function",
+  ])("honors explicit %s deadlines and allows disabling them", (method) => {
+    expect(rpcResponseTimeoutMs(method, { options: { timeout: 250 } })).toBe(10_250);
+    expect(rpcResponseTimeoutMs(method, { options: { timeout: 45_000 } })).toBe(55_000);
+    expect(rpcResponseTimeoutMs(method, { options: { timeout: 2_147_473_647 } })).toBe(
+      2_147_483_647,
+    );
+    expect(rpcResponseTimeoutMs(method, { options: { timeout: 0 } })).toBeUndefined();
+  });
 
   it("leaves function waits without a response deadline by default", () => {
     expect(rpcResponseTimeoutMs(StagehandMethods.pageWaitForFunction.name, {})).toBeUndefined();
@@ -865,6 +868,28 @@ describe("RPCClient", () => {
       }
     },
   );
+
+  it("waits for a screenshot response with timeout 0", async () => {
+    vi.useFakeTimers();
+    const cdp = new ManualCDPTransport();
+    const client = new RPCClient(cdp);
+    try {
+      const pending = client.send(StagehandMethods.pageScreenshot, {
+        pageId: "page-1",
+        options: { timeout: 0 },
+      });
+      void pending.catch(() => {});
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(client.pending.size).toBe(1);
+      await cdp.receive({ jsonrpc: "2.0", id: 1, result: { data: "AQ==" } });
+      await expect(pending).resolves.toEqual({ data: "AQ==" });
+      expect(client.pending.size).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      client.close();
+      vi.useRealTimers();
+    }
+  });
 
   it.each([undefined, 50, 0, 2_147_483_648])(
     "waits for a selector response with timeout %s",

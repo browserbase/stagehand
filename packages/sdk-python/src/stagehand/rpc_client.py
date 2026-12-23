@@ -617,6 +617,7 @@ def _rpc_response_timeout_seconds(method: str, params: BaseModel) -> float | Non
         if operation_timeout_ms == 0 and method in {
             "page.pdf",
             "page.snapshot",
+            "page.screenshot",
             "page.wait_for_function",
             "page.wait_for_selector",
         }:

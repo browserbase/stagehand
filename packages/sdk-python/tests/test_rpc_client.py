@@ -685,18 +685,23 @@ def test_response_deadline_uses_operation_defaults() -> None:
         assert rpc_client._rpc_response_timeout_seconds(method, params) == timeout
 
 
-@pytest.mark.parametrize("method", ["page.pdf", "page.snapshot"])
+@pytest.mark.parametrize("method", ["page.pdf", "page.snapshot", "page.screenshot"])
 @pytest.mark.parametrize("timeout,expected", [(250, 10.25), (45_000, 55), (0, None)])
 def test_capture_response_deadline_honors_explicit_timeout(
     method: str, timeout: float, expected: float | None
 ) -> None:
-    params = (
-        models.PagePDFParams(page_id="page-1", options=models.PagePDFOptions(timeout=timeout))
-        if method == "page.pdf"
-        else models.PageSnapshotParams(
+    if method == "page.pdf":
+        params: models.PagePDFParams | models.PageSnapshotParams | models.PageScreenshotParams = (
+            models.PagePDFParams(page_id="page-1", options=models.PagePDFOptions(timeout=timeout))
+        )
+    elif method == "page.snapshot":
+        params = models.PageSnapshotParams(
             page_id="page-1", options=models.PageSnapshotOptions(timeout=timeout)
         )
-    )
+    else:
+        params = models.PageScreenshotParams(
+            page_id="page-1", options=models.PageScreenshotOptions(timeout=timeout)
+        )
     assert rpc_client._rpc_response_timeout_seconds(method, params) == expected
 
 
@@ -920,6 +925,34 @@ async def test_locator_response_wait_uses_default_override_and_zero(
         assert client._pending == {}
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_screenshot_response_wait_honors_zero_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(rpc_client, "_RPC_RESPONSE_GRACE_MS", 10)
+    transport = QueueTransport()
+    client = RPCClient(transport)
+    params = models.PageScreenshotParams.model_validate({
+        "page_id": "page-1",
+        "options": {"timeout": 0},
+    })
+    call = asyncio.create_task(client.send("page.screenshot", params, models.PageScreenshotResult))
+    try:
+        request = await asyncio.wait_for(transport.outgoing.get(), timeout=1)
+        await asyncio.sleep(0.06)
+        assert not call.done()
+        await transport.incoming.put({
+            "jsonrpc": "2.0",
+            "id": request["id"],
+            "result": {"data": "AQ=="},
+        })
+        assert (await asyncio.wait_for(call, timeout=1)).data == "AQ=="
+        assert client._pending == {}
+    finally:
+        await client.close()
+        await asyncio.gather(call, return_exceptions=True)
 
 
 @pytest.mark.asyncio
