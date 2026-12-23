@@ -17,6 +17,7 @@ import {
 } from "../utils.js";
 import { extractModelName } from "../modelUtils.js";
 import { StagehandLogger, LoggerOptions } from "../logger.js";
+import { warnV3Deprecated } from "./deprecation.js";
 import { ActCache } from "./cache/ActCache.js";
 import { AgentCache } from "./cache/AgentCache.js";
 import { CacheStorage } from "./cache/CacheStorage.js";
@@ -341,6 +342,7 @@ export class V3 {
   };
 
   constructor(opts: V3Options) {
+    warnV3Deprecated();
     this.externalLogger = opts.logger;
     this.verbose = opts.verbose ?? 1;
     this.instanceId = uuidv7();
