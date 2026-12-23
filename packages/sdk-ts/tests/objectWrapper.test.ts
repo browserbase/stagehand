@@ -14,6 +14,7 @@ import {
   type ExperimentalBatchContext,
   Locator,
   Page,
+  Request,
   Response,
   Stagehand,
   type StagehandMetrics,
@@ -675,6 +676,30 @@ describe("Stagehand TS object wrapper", () => {
     await subscription.unsubscribe();
     client.emitNotification({ jsonrpc: "2.0", method: "page.event", params });
     expect(received).toHaveLength(1);
+  });
+
+  it("exposes request metadata with defensive header copies", () => {
+    const descriptor = {
+      requestId: "request-1",
+      url: "https://example.test/api",
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      hasPostData: true,
+      resourceType: "fetch",
+      isNavigationRequest: false,
+      frameId: "child-frame",
+    };
+    const request = new Request(descriptor);
+    descriptor.headers["content-type"] = "mutated";
+
+    expect(request.url()).toBe("https://example.test/api");
+    expect(request.method()).toBe("POST");
+    expect(request.resourceType()).toBe("fetch");
+    expect(request.isNavigationRequest()).toBe(false);
+    expect(request.frameId()).toBe("child-frame");
+    const headers = request.headers();
+    headers["content-type"] = "mutated";
+    expect(request.headers()).toStrictEqual({ "content-type": "application/json" });
   });
 
   it("delivers added tools as callable wrappers and filters unrelated events", async () => {
