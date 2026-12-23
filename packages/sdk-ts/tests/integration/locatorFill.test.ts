@@ -57,6 +57,59 @@ describe("Locator.fill()", () => {
     expect(value).toBe("2026-01-01");
   });
 
+  it.each([
+    ["disabled", '<input id="target" value="old" disabled>'],
+    ["in a disabled fieldset", '<fieldset disabled><input id="target" value="old"></fieldset>'],
+    ["hidden", '<input id="target" value="old" style="display:none">'],
+  ])("rejects without editing the focused field when the target is %s", async (_, target) => {
+    const page = await firstPage(stagehand);
+    await page.goto(
+      "data:text/html," + encodeURIComponent(`<!doctype html><input id="other">${target}`),
+    );
+    const other = page.locator("#other");
+    const locator = page.locator("#target");
+    await other.fill("keep");
+
+    await expect(locator.fill("new")).rejects.toThrow(/could not be focused/);
+    await expect(locator.fill("")).rejects.toThrow(/could not be focused/);
+    await expect(locator.type("new")).rejects.toThrow(/could not be focused/);
+
+    expect(await other.inputValue()).toBe("keep");
+    expect(await locator.inputValue()).toBe("old");
+  });
+
+  it.each([
+    [
+      "a field that hands focus to another input",
+      '<input id="target" onfocus="inner.focus()"><input id="inner">',
+      "#inner",
+    ],
+    [
+      "a paragraph inside an editor",
+      '<div id="editor" contenteditable><p id="target">old</p></div>',
+      "#editor",
+    ],
+  ])("fills %s", async (_, html, result) => {
+    const page = await firstPage(stagehand);
+    await page.goto("data:text/html," + encodeURIComponent(`<!doctype html>${html}`));
+    await page.locator("#target").fill("new");
+    expect(await page.locator(result).inputValue()).toBe("new");
+  });
+
+  it("fills and types into an input in a shadow root", async () => {
+    const page = await firstPage(stagehand);
+    await page.goto(
+      "data:text/html," +
+        encodeURIComponent(`<!doctype html><input id="other"><div id="host"></div><script>
+          host.attachShadow({ mode: "open" }).innerHTML = '<input id="target">';
+        </script>`),
+    );
+    const target = page.locator("#target");
+    await target.fill("new");
+    await target.type("er");
+    expect(await target.inputValue()).toBe("newer");
+  });
+
   it("xpath case: throws an error when fill encounters an exception", async () => {
     const page = await firstPage(stagehand);
     await page.goto(
