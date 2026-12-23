@@ -45,7 +45,9 @@ describe("decodeBase64", () => {
   });
 
   it("rejects an invalid character at the end of a large payload", () => {
-    const value = `${randomBytes(5 * 1024 * 1024).toString("base64")}QU*D`;
+    const prefix = randomBytes(5 * 1024 * 1024 + 1).toString("base64");
+    expect(prefix).not.toContain("=");
+    const value = `${prefix}QU*D`;
     expect(() => decodeBase64(value, "test")).toThrow("test returned invalid base64");
   });
 });
