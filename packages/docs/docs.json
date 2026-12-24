@@ -27,6 +27,7 @@
             "group": "First steps",
             "pages": [
               "v4/first-steps/introduction",
+              "v4/first-steps/choosing-your-path",
               "v4/first-steps/quickstart",
               "v4/first-steps/installation",
               "v4/first-steps/ai-rules"
@@ -58,9 +59,9 @@
                 "pages": [
                   "v4/integrations/agent-frameworks/overview",
                   "v4/integrations/agent-frameworks/claude-cua-toolset-quickstart",
+                  "v4/integrations/agent-frameworks/openai-cua-toolset-quickstart",
                   "v4/integrations/agent-frameworks/eve",
                   "v4/integrations/agent-frameworks/deep-agents",
-                  "v4/integrations/agent-frameworks/crewai",
                   "v4/integrations/agent-frameworks/mastra",
                   "v4/integrations/agent-frameworks/vercel-ai-sdk"
                 ]
@@ -119,7 +120,8 @@
               "v4/reference/page",
               "v4/reference/webmcp",
               "v4/reference/response",
-              "v4/reference/locator"
+              "v4/reference/locator",
+              "v4/reference/prompt-locator"
             ]
           }
         ]
@@ -187,13 +189,6 @@
                       "v3/integrations/mcp/setup",
                       "v3/integrations/mcp/tools",
                       "v3/integrations/mcp/configuration"
-                    ]
-                  },
-                  {
-                    "group": "CrewAI",
-                    "pages": [
-                      "v3/integrations/crew-ai/introduction",
-                      "v3/integrations/crew-ai/configuration"
                     ]
                   },
                   {
@@ -357,97 +352,6 @@
             ]
           }
         ]
-      },
-      {
-        "version": "v2",
-        "groups": [
-          {
-            "group": "First Steps",
-            "pages": [
-              "v2/first-steps/introduction",
-              "v2/first-steps/quickstart",
-              "v2/first-steps/installation",
-              "v2/first-steps/ai-rules"
-            ]
-          },
-          {
-            "group": "The Basics",
-            "pages": ["v2/basics/agent", "v2/basics/act", "v2/basics/extract", "v2/basics/observe"]
-          },
-          {
-            "group": "Configuration",
-            "pages": [
-              "v2/configuration/browser",
-              "v2/configuration/observability",
-              "v2/configuration/logging",
-              "v2/configuration/models",
-              "v2/configuration/evals"
-            ]
-          },
-          {
-            "group": "Best Practices",
-            "pages": [
-              "v2/best-practices/caching",
-              "v2/best-practices/cost-optimization",
-              "v2/best-practices/using-multiple-tabs",
-              "v2/best-practices/working-with-iframes",
-              "v2/best-practices/deployments",
-              "v2/best-practices/computer-use",
-              "v2/best-practices/contributing",
-              "v2/best-practices/playwright-interop",
-              "v2/best-practices/build-agent",
-              "v2/best-practices/agent-fallbacks",
-              "v2/best-practices/prompting-best-practices",
-              "v2/best-practices/mcp-integrations",
-              "v2/best-practices/speed-optimization"
-            ]
-          },
-          {
-            "group": "Integrations",
-            "pages": [
-              {
-                "group": "MCP Server",
-                "pages": [
-                  "v2/integrations/mcp/introduction",
-                  "v2/integrations/mcp/setup",
-                  "v2/integrations/mcp/tools",
-                  "v2/integrations/mcp/configuration"
-                ]
-              },
-              {
-                "group": "CrewAI",
-                "pages": [
-                  "v2/integrations/crew-ai/introduction",
-                  "v2/integrations/crew-ai/configuration"
-                ]
-              },
-              {
-                "group": "Langchain",
-                "pages": [
-                  "v2/integrations/langchain/introduction",
-                  "v2/integrations/langchain/configuration"
-                ]
-              },
-              {
-                "group": "Next.js + Vercel",
-                "pages": [
-                  "v2/integrations/vercel/introduction",
-                  "v2/integrations/vercel/configuration"
-                ]
-              }
-            ]
-          },
-          {
-            "group": "Reference",
-            "pages": [
-              "v2/references/stagehand",
-              "v2/references/act",
-              "v2/references/extract",
-              "v2/references/observe",
-              "v2/references/agent"
-            ]
-          }
-        ]
       }
     ],
     "global": {
@@ -505,6 +409,178 @@
     "options": ["copy", "chatgpt", "claude", "view"]
   },
   "redirects": [
+    {
+      "source": "/introduction",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/get_started/introduction",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/get_started/quickstart",
+      "destination": "/v4/first-steps/quickstart"
+    },
+    {
+      "source": "/get_started/walkthrough",
+      "destination": "/v4/first-steps/quickstart"
+    },
+    {
+      "source": "/get_started/integrate_stagehand",
+      "destination": "/v4/first-steps/quickstart"
+    },
+    {
+      "source": "/get_started/best_practices",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/get_started/guides",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/concepts/act",
+      "destination": "/v4/basics/act"
+    },
+    {
+      "source": "/reference/act",
+      "destination": "/v4/basics/act"
+    },
+    {
+      "source": "/concepts/agent",
+      "destination": "/v4/integrations/agent-frameworks/overview"
+    },
+    {
+      "source": "/reference/agent",
+      "destination": "/v4/integrations/agent-frameworks/overview"
+    },
+    {
+      "source": "/reference/extract",
+      "destination": "/v4/basics/extract"
+    },
+    {
+      "source": "/reference/observe",
+      "destination": "/v4/basics/observe"
+    },
+    {
+      "source": "/reference/introduction",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/reference/initialization_config",
+      "destination": "/v4/configuration/browser"
+    },
+    {
+      "source": "/reference/logging",
+      "destination": "/v4/configuration/logging"
+    },
+    {
+      "source": "/reference/model_support",
+      "destination": "/v4/configuration/models"
+    },
+    {
+      "source": "/best-practices/playwright-interop",
+      "destination": "/v4/migrations/playwright"
+    },
+    {
+      "source": "/reference/playwright_interop",
+      "destination": "/v4/migrations/playwright"
+    },
+    {
+      "source": "/integrations/claude-code",
+      "destination": "/v4/integrations/cli-agents/claude-code"
+    },
+    {
+      "source": "/integrations/cursor",
+      "destination": "/v4/integrations/cli-agents/cursor"
+    },
+    {
+      "source": "/integrations/cline",
+      "destination": "/v4/integrations/cli-agents/overview"
+    },
+    {
+      "source": "/integrations/windsurf",
+      "destination": "/v4/integrations/cli-agents/overview"
+    },
+    {
+      "source": "/integrations/mcp-server",
+      "destination": "/v4/integrations/overview"
+    },
+    {
+      "source": "/integrations/guides",
+      "destination": "/v4/integrations/overview"
+    },
+    {
+      "source": "/v4/best-practices/mcp-integrations",
+      "destination": "/v4/integrations/overview"
+    },
+    {
+      "source": "/examples/caching",
+      "destination": "/v4/best-practices/caching"
+    },
+    {
+      "source": "/examples/computer_use",
+      "destination": "/v4/integrations/agent-frameworks/overview"
+    },
+    {
+      "source": "/examples/custom_llms",
+      "destination": "/v4/configuration/models"
+    },
+    {
+      "source": "/examples/customize_browser",
+      "destination": "/v4/configuration/browser"
+    },
+    {
+      "source": "/examples/nextjs",
+      "destination": "/v4/cookbooks/overview"
+    },
+    {
+      "source": "/examples/running_evals",
+      "destination": "/v4/cookbooks/overview"
+    },
+    {
+      "source": "/examples/best_practices",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/examples/contributing",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/best-practices/best-practices",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/best-practices/build-agent",
+      "destination": "/v4/integrations/agent-frameworks/overview"
+    },
+    {
+      "source": "/best-practices/contributing",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/contributions/contributing",
+      "destination": "/v4/first-steps/introduction"
+    },
+    {
+      "source": "/best-practices/debugging-workflows",
+      "destination": "/v4/configuration/observability"
+    },
+    {
+      "source": "/best-practices/working-with-iframes",
+      "destination": "/v4/basics/act"
+    },
+    {
+      "source": "/v3/best-practices/working-with-iframes",
+      "destination": "/v4/basics/act"
+    },
+    {
+      "source": "/configuration/evals",
+      "destination": "/v4/configuration/observability"
+    },
+    {
+      "source": "/v2/:slug*",
+      "destination": "/v2-retired"
+    },
     {
       "source": "/first-steps/:slug*",
       "destination": "/v4/first-steps/:slug*"
@@ -587,7 +663,15 @@
     },
     {
       "source": "/v4/integrations/crewai",
-      "destination": "/v4/integrations/agent-frameworks/crewai"
+      "destination": "/v4/integrations/overview"
+    },
+    {
+      "source": "/v4/integrations/agent-frameworks/crewai",
+      "destination": "/v4/integrations/overview"
+    },
+    {
+      "source": "/v3/integrations/crew-ai/:slug*",
+      "destination": "/v4/integrations/overview"
     },
     {
       "source": "/v4/integrations/mastra",
@@ -627,7 +711,7 @@
     },
     {
       "source": "/integrations/crew-ai/:slug*",
-      "destination": "/v3/integrations/crew-ai/:slug*"
+      "destination": "/v4/integrations/overview"
     },
     {
       "source": "/integrations/langchain/:slug*",

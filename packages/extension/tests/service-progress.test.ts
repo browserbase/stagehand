@@ -388,6 +388,7 @@ describe("act downstream work", () => {
         "mouseMoved",
         "mousePressed",
         "mouseMoved",
+        ...(phase === "release" ? ["mouseMoved"] : []),
         "mouseReleased",
       ]);
       expect(send).toHaveBeenLastCalledWith(

@@ -19,10 +19,12 @@ import { z } from "zod/v4";
 import { createContextController } from "./controllers/contextController.js";
 import {
   createCallbackBatchController,
+  type CallbackBatchExecutor,
   type CallbackBatchRuntimeAttachments,
 } from "./callbackBatch.js";
 import { createLocatorController } from "./controllers/locatorController.js";
 import { createPageController } from "./controllers/pageController.js";
+import { createRequestController } from "./controllers/requestController.js";
 import { createResponseController } from "./controllers/responseController.js";
 import { createStagehandController } from "./controllers/stagehandController.js";
 import type { StagehandLogger } from "./logger.js";
@@ -43,6 +45,8 @@ export type HandlerContext = {
 export type RPCRouterOptions = {
   initializeStagehand?: (params: StagehandInitParams) => Promise<StagehandInitResult>;
   closeStagehand?: () => Promise<void>;
+  /** Runs callback batches in an isolated realm. Without one, callback batches are rejected. */
+  callbackBatchExecutor?: CallbackBatchExecutor;
 };
 
 export class RPCRouter {
@@ -51,6 +55,7 @@ export class RPCRouter {
   readonly pageController;
   readonly locatorController;
   readonly responseController;
+  readonly requestController;
   readonly callbackBatchController;
 
   constructor(
@@ -65,15 +70,17 @@ export class RPCRouter {
     this.pageController = createPageController(runtime);
     this.locatorController = createLocatorController(runtime);
     this.responseController = createResponseController(runtime);
-    this.callbackBatchController = createCallbackBatchController(this);
+    this.requestController = createRequestController(runtime);
+    this.callbackBatchController = createCallbackBatchController(
+      this,
+      options.callbackBatchExecutor,
+    );
   }
 
   async handle(
     request: StagehandRpcRequest,
     runtimeAttachments?: CallbackBatchRuntimeAttachments,
   ): Promise<unknown> {
-    // The RPC client validates the complete request before routing; the generated
-    // request union does not currently narrow params from the method name.
     const initParams: StagehandInitParams | undefined =
       request.method === StagehandMethods.stagehandInit.name
         ? (request.params as StagehandInitParams)
@@ -358,6 +365,11 @@ export class RPCRouter {
           parseParams(StagehandMethods.pageWaitForSelector, request.params),
           context,
         );
+      case "page.wait_for_function":
+        return this.pageController.waitForFunction(
+          parseParams(StagehandMethods.pageWaitForFunction, request.params),
+          context,
+        );
       case "page.screenshot":
         return this.pageController.screenshot(
           parseParams(StagehandMethods.pageScreenshot, request.params),
@@ -408,6 +420,11 @@ export class RPCRouter {
           parseParams(StagehandMethods.pageClose, request.params),
           context,
         );
+      case "request.post_data":
+        return this.requestController.postData(
+          parseParams(StagehandMethods.requestPostData, request.params),
+          context,
+        );
       case "response.body":
         return this.responseController.body(
           parseParams(StagehandMethods.responseBody, request.params),
@@ -436,6 +453,11 @@ export class RPCRouter {
       case "response.finished":
         return this.responseController.finished(
           parseParams(StagehandMethods.responseFinished, request.params),
+          context,
+        );
+      case "response.request":
+        return this.responseController.request(
+          parseParams(StagehandMethods.responseRequest, request.params),
           context,
         );
       case "locator.click":

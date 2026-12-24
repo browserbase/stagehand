@@ -4,6 +4,7 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createGroq } from "@ai-sdk/groq";
 import { createOpenAI } from "@ai-sdk/openai";
 import { generateText, jsonSchema, Output } from "ai";
+import { boundFetch } from "./boundFetch.js";
 import type { LanguageModel, ModelMessage, ToolSet } from "ai";
 import { z } from "zod/v4";
 import {
@@ -127,7 +128,6 @@ const AiSdkGenerationSchema = z
   })
   .strip();
 
-/** Creates a direct AI SDK model from a validated Stagehand model configuration. */
 export function createAiSdkLanguageModel(
   config: ModelConfig,
   params?: Pick<LLMGenerateParams, "stopSequences">,
@@ -138,6 +138,7 @@ export function createAiSdkLanguageModel(
   const connection = {
     apiKey: config.apiKey,
     headers: config.headers,
+    fetch: boundFetch,
   };
 
   switch (provider) {
@@ -170,7 +171,6 @@ export function createAiSdkLanguageModel(
   }
 }
 
-/** Generates a Stagehand LLM response through a configured AI SDK language model. */
 export async function generateWithAiSdk(
   model: LanguageModel,
   input: LLMGenerateParams,

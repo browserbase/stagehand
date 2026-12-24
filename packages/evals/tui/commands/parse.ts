@@ -1,21 +1,7 @@
-/**
- * Shared argument parsing + option resolution for the evals CLI.
- *
- * Both the argv dispatch in cli.ts and the REPL tokenizer in repl.ts feed
- * tokens through parseRunArgs() here, and both resolve their final option
- * bundle through resolveRunOptions() — so flag semantics stay identical
- * regardless of entry point.
- *
- * Precedence (enforced by resolveRunOptions):
- *   1. CLI flags (highest)
- *   2. Benchmark shorthand derived overrides (b:/benchmark:<name>)
- *   3. STAGEHAND_BROWSER_TARGET (env-only fallback for --env)
- *   4. Config defaults (evals.config.json)
- *   5. Ambient EVAL_* env vars consumed downstream by runner/suites
- */
 import { DEFAULT_BENCH_HARNESS, type Harness } from "../../framework/benchTypes.js";
 import { TRACING_ENV_VARS } from "./config.js";
-import { parseBenchHarness } from "../../framework/benchHarness.js";
+import { getBenchHarness, parseBenchHarness } from "../../framework/benchHarness.js";
+import { isBenchSuite, listBenchSuites } from "../../framework/benchSuites.js";
 
 export interface RunFlags {
   target?: string;
@@ -32,13 +18,9 @@ export interface RunFlags {
   filter?: Array<[string, string]>;
   dryRun?: boolean;
   preview?: boolean;
-  /**
-   * Rubric success mode for the verifier — outcome | process | both.
-   *   outcome (default): binary EvaluationResult.outcomeSuccess.
-   *   process: EvaluationResult.processScore ≥ threshold.
-   *   both: outcome AND process.
-   * Plumbed to bench tasks via the EVAL_SUCCESS_MODE env override.
-   */
+  json?: boolean;
+  verbose?: boolean;
+  follow?: string;
   success?: SuccessMode;
 }
 
@@ -56,7 +38,19 @@ export interface ConfigDefaults {
   model?: string | null;
   api?: boolean;
   verbose?: boolean | null;
+  harness?: string | null;
+  successMode?: string | null;
 }
+
+export interface RunConfigSections {
+  benchmarks?: Record<string, { limit?: number | null }>;
+  harnesses?: Record<string, { models?: string[] | null; tool?: string | null }>;
+  providers?: Record<string, { concurrency?: number | null }>;
+  verifier?: { model?: string | null; maxUnverifiableCriteria?: number | null };
+  campaign?: { tag?: string | null };
+}
+
+export const CAMPAIGN_TAG_ENV = "EVAL_CAMPAIGN_TAG";
 
 export interface ResolvedRunOptions {
   target?: string;
@@ -70,24 +64,17 @@ export interface ResolvedRunOptions {
   coreStartupProfile?: string;
   harness: Harness;
   datasetFilter?: string;
-  /** Rubric success mode forwarded to bench tasks via EVAL_SUCCESS_MODE. */
   successMode: SuccessMode;
   envOverrides: Record<string, string>;
   dryRun: boolean;
   preview: boolean;
+  json?: boolean;
+  providerConcurrency?: Record<string, number>;
   verbose: boolean;
+  follow?: string;
 }
 
-/** Suites wired into the unified runner. */
-const SUPPORTED_BENCHMARKS = new Set([
-  "webvoyager",
-  "onlineMind2Web",
-  "webtailbench",
-  "hardbenchmark",
-  "odysseysbench",
-]);
-
-const BOOLEAN_FLAGS = new Set(["api", "dry-run", "preview"]);
+const BOOLEAN_FLAGS = new Set(["api", "dry-run", "preview", "json", "verbose"]);
 const VALUE_FLAGS = new Set([
   "trials",
   "concurrency",
@@ -100,9 +87,11 @@ const VALUE_FLAGS = new Set([
   "harness",
   "filter",
   "success",
+  "follow",
 ]);
 
 const FLAG_ALIASES: Record<string, string> = {
+  v: "verbose",
   t: "trials",
   c: "concurrency",
   e: "env",
@@ -157,10 +146,6 @@ function readPositiveInteger(value: number | undefined | null, source: string): 
   return value;
 }
 
-/**
- * Parse an argv or REPL-token stream into a RunFlags structure. The first
- * non-flag token becomes `target`; later positional args are rejected.
- */
 export function parseRunArgs(tokens: string[]): RunFlags {
   const flags: RunFlags = {};
   const filters: Array<[string, string]> = [];
@@ -177,6 +162,8 @@ export function parseRunArgs(tokens: string[]): RunFlags {
         if (name === "api") flags.api = true;
         else if (name === "dry-run") flags.dryRun = true;
         else if (name === "preview") flags.preview = true;
+        else if (name === "json") flags.json = true;
+        else if (name === "verbose") flags.verbose = true;
         i++;
         continue;
       }
@@ -218,6 +205,9 @@ export function parseRunArgs(tokens: string[]): RunFlags {
         case "harness":
           flags.harness = value;
           break;
+        case "follow":
+          flags.follow = value;
+          break;
         case "filter": {
           filters.push(parseFilter(value));
           break;
@@ -256,18 +246,11 @@ export function parseRunArgs(tokens: string[]): RunFlags {
   return flags;
 }
 
-/**
- * Normalize a run target. Returns the target to hand to resolveTarget()
- * along with any env var overrides + datasetFilter needed for the
- * downstream runner / suites.
- *
- *   "all" → undefined (resolveTarget treats undefined as all bench tasks)
- *   "b:webvoyager" / "benchmark:webvoyager" → "agent/webvoyager" + EVAL_DATASET + EVAL_WEBVOYAGER_*
- *   other → passed through unchanged
- */
 export function applyBenchmarkShorthand(
   target: string | undefined,
   flags: RunFlags,
+  benchmarks: RunConfigSections["benchmarks"] = {},
+  env: NodeJS.ProcessEnv = process.env,
 ): {
   target: string | undefined;
   datasetFilter?: string;
@@ -286,17 +269,26 @@ export function applyBenchmarkShorthand(
 
   const benchmarkName = match[2];
 
-  if (!SUPPORTED_BENCHMARKS.has(benchmarkName)) {
+  if (!isBenchSuite(benchmarkName)) {
     throw new Error(
-      `Unknown benchmark "${benchmarkName}". Supported: ${[...SUPPORTED_BENCHMARKS].join(", ")}.`,
+      `Unknown benchmark "${benchmarkName}". Supported: ${listBenchSuites().join(", ")}.`,
     );
   }
 
   const upper = benchmarkName.toUpperCase();
   envOverrides.EVAL_DATASET = benchmarkName;
+  const limitEnv = `EVAL_${upper}_LIMIT`;
+  const configLimit = benchmarks[benchmarkName]?.limit;
   if (flags.limit !== undefined) {
     envOverrides.EVAL_MAX_K = String(flags.limit);
-    envOverrides[`EVAL_${upper}_LIMIT`] = String(flags.limit);
+    envOverrides[limitEnv] = String(flags.limit);
+  } else if (
+    typeof configLimit === "number" &&
+    configLimit > 0 &&
+    !env[limitEnv]?.trim() &&
+    !env.EVAL_MAX_K?.trim()
+  ) {
+    envOverrides[limitEnv] = String(configLimit);
   }
   if (flags.sample !== undefined) {
     envOverrides[`EVAL_${upper}_SAMPLE`] = String(flags.sample);
@@ -312,17 +304,11 @@ export function applyBenchmarkShorthand(
   };
 }
 
-/**
- * Resolve RunFlags + config defaults + process.env into the final
- * ResolvedRunOptions bundle passed to runCommand. Applies precedence in a
- * single place so the order is greppable and testable.
- */
 export interface CoreConfig {
   tool?: string;
   startup?: string;
 }
 
-/** Persisted trace-sink defaults (evals.config.json `tracing`). Env wins. */
 export interface TracingConfig {
   transport?: string;
   braintrustProject?: string;
@@ -335,6 +321,7 @@ export function resolveRunOptions(
   env: NodeJS.ProcessEnv,
   core: CoreConfig = {},
   tracing: TracingConfig = {},
+  sections: RunConfigSections = {},
 ): ResolvedRunOptions {
   const parseIntEnv = (value: string | undefined): number | undefined => {
     if (!value) return undefined;
@@ -350,7 +337,7 @@ export function resolveRunOptions(
     target,
     datasetFilter: shorthandDatasetFilter,
     envOverrides,
-  } = applyBenchmarkShorthand(flags.target, flags);
+  } = applyBenchmarkShorthand(flags.target, flags, sections.benchmarks, env);
 
   const model = flags.model ?? defaults.model ?? env.EVAL_MODEL_OVERRIDE ?? undefined;
   const useApi = flags.api ?? defaults.api ?? (env.USE_API ?? "").toLowerCase() === "true";
@@ -366,10 +353,48 @@ export function resolveRunOptions(
     3;
 
   const datasetFilter = shorthandDatasetFilter ?? env.EVAL_DATASET ?? undefined;
-  const harness = parseBenchHarness(flags.harness ?? DEFAULT_BENCH_HARNESS);
+  const harness = parseBenchHarness(
+    flags.harness ?? defaults.harness?.trim() ?? DEFAULT_BENCH_HARNESS,
+  );
+  const harnessConfig = sections.harnesses?.[harness];
 
-  // Trace-sink defaults from config are applied as env overrides only when the
-  // corresponding env var is unset, so a shell export or CI secret always wins.
+  const harnessModels = harnessConfig?.models?.map((model) => model.trim()).filter(Boolean);
+  const modelsEnv = `EVAL_${harness.toUpperCase()}_MODELS`;
+  if (
+    getBenchHarness(harness).defaultModels &&
+    harnessModels &&
+    harnessModels.length > 0 &&
+    !env[modelsEnv]?.trim()
+  ) {
+    envOverrides[modelsEnv] = harnessModels.join(",");
+  }
+
+  const verifierModel = sections.verifier?.model?.trim();
+  if (verifierModel && !env.EVAL_VERIFIER_MODEL?.trim()) {
+    envOverrides.EVAL_VERIFIER_MODEL = verifierModel;
+  }
+  const maxUnverifiable = sections.verifier?.maxUnverifiableCriteria;
+  if (
+    typeof maxUnverifiable === "number" &&
+    maxUnverifiable >= 0 &&
+    !env.EVAL_MAX_UNVERIFIABLE_CRITERIA?.trim()
+  ) {
+    envOverrides.EVAL_MAX_UNVERIFIABLE_CRITERIA = String(maxUnverifiable);
+  }
+  const campaignTag = sections.campaign?.tag?.trim();
+  if (campaignTag && !env[CAMPAIGN_TAG_ENV]?.trim()) {
+    envOverrides[CAMPAIGN_TAG_ENV] = campaignTag;
+  }
+
+  const providerConcurrency = Object.fromEntries(
+    Object.entries(sections.providers ?? {}).flatMap(([provider, section]) => {
+      const width = section?.concurrency;
+      return typeof width === "number" && Number.isInteger(width) && width > 0
+        ? [[provider.toLowerCase(), width]]
+        : [];
+    }),
+  );
+
   for (const key of Object.keys(TRACING_ENV_VARS) as Array<keyof TracingConfig>) {
     const value = tracing[key]?.trim();
     const envName = TRACING_ENV_VARS[key];
@@ -384,12 +409,15 @@ export function resolveRunOptions(
     envOverrides.EVAL_MODEL_OVERRIDE = model;
   }
 
-  // Success mode resolves from --success first, then EVAL_SUCCESS_MODE env,
-  // then "outcome".
   const envSuccess = (env.EVAL_SUCCESS_MODE ?? "").toLowerCase();
+  const configSuccess = (defaults.successMode ?? "").toLowerCase();
   const successMode: SuccessMode =
     flags.success ??
-    (SUCCESS_MODES.has(envSuccess as SuccessMode) ? (envSuccess as SuccessMode) : "outcome");
+    (SUCCESS_MODES.has(envSuccess as SuccessMode)
+      ? (envSuccess as SuccessMode)
+      : SUCCESS_MODES.has(configSuccess as SuccessMode)
+        ? (configSuccess as SuccessMode)
+        : "outcome");
   envOverrides.EVAL_SUCCESS_MODE = successMode;
 
   return {
@@ -400,7 +428,7 @@ export function resolveRunOptions(
     environment,
     model: model ?? undefined,
     useApi: Boolean(useApi),
-    coreToolSurface: flags.tool ?? core.tool,
+    coreToolSurface: flags.tool ?? harnessConfig?.tool?.trim() ?? core.tool,
     coreStartupProfile: flags.startup ?? core.startup,
     harness,
     datasetFilter,
@@ -408,34 +436,23 @@ export function resolveRunOptions(
     envOverrides,
     dryRun: flags.dryRun ?? false,
     preview: flags.preview ?? false,
-    verbose: defaults.verbose ?? false,
+    json: flags.json ?? false,
+    ...(Object.keys(providerConcurrency).length > 0 && { providerConcurrency }),
+    verbose: flags.verbose ?? defaults.verbose ?? false,
+    ...(flags.follow && { follow: flags.follow }),
   };
 }
 
-/**
- * Env vars a run stamps onto `process.env` from the inside (see
- * `framework/trajectoryGroup.ts`). Their values are only known once the run has
- * generated its testcases, so they can't be passed as `overrides` — but the REPL
- * still must not leak them, so they are restored even though we never set them.
- */
 const RUN_STAMPED_ENV_KEYS = [
   "EVAL_TRAJECTORY_GROUP",
   "EVAL_EXPERIMENT_NAME",
   "EVAL_TRAJECTORY_MODEL",
 ];
 
-/**
- * Set env overrides for the duration of `fn` and restore prior values in
- * a `finally` block. Needed because the REPL is a long-lived process and
- * suites/*.ts read env vars directly — unscoped mutations would leak
- * between REPL commands.
- */
 export async function withEnvOverrides<T>(
   overrides: Record<string, string>,
   fn: () => Promise<T>,
 ): Promise<T> {
-  // Restore the run-stamped keys too, not just the ones we set: otherwise a run's
-  // trajectory group survives the command that created it.
   const keys = [...new Set([...Object.keys(overrides), ...RUN_STAMPED_ENV_KEYS])];
   const previous: Record<string, string | undefined> = {};
   for (const key of keys) {

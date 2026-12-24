@@ -11,21 +11,30 @@ const CLI_PATH = path.join(repoRoot, "packages", "evals", "cli.ts");
 const SOURCE_CONFIG = path.join(repoRoot, "packages", "evals", "evals.config.json");
 const CLI_CHILD_TIMEOUT_MS = 15_000;
 const CLI_TEST_TIMEOUT_MS = CLI_CHILD_TIMEOUT_MS + 2_000;
+const LOCAL_CONFIG = path.join(repoRoot, "packages", "evals", "evals.config.local.json");
 
-// File-level snapshot/restore: any `evals run …` invocation through the
-// real CLI writes `_meta.firstRunCompletedAt` into the source config
-// (because the test runs in source mode). Restore at the end so the
-// repo file stays pristine.
 let __fileLevelConfigSnapshot: string;
+let __fileLevelLocalSnapshot: string | undefined;
 beforeAll(async () => {
   __fileLevelConfigSnapshot = fs.readFileSync(SOURCE_CONFIG, "utf-8");
-  // Warm tsx's compile cache once so the first test doesn't pay the whole
-  // cold start against the 10s per-test budget (it sat at ~10.0s on CI).
+  __fileLevelLocalSnapshot = fs.existsSync(LOCAL_CONFIG)
+    ? fs.readFileSync(LOCAL_CONFIG, "utf-8")
+    : undefined;
   await runCli(["--help"]);
 }, 40_000);
 afterAll(() => {
   fs.writeFileSync(SOURCE_CONFIG, __fileLevelConfigSnapshot);
+  restoreLocalConfig(__fileLevelLocalSnapshot);
 });
+
+function restoreLocalConfig(snapshot: string | undefined): void {
+  if (snapshot === undefined) fs.rmSync(LOCAL_CONFIG, { force: true });
+  else fs.writeFileSync(LOCAL_CONFIG, snapshot);
+}
+
+function readLocalConfig(): Record<string, any> {
+  return fs.existsSync(LOCAL_CONFIG) ? JSON.parse(fs.readFileSync(LOCAL_CONFIG, "utf-8")) : {};
+}
 
 async function runCli(args: string[]): Promise<{ stdout: string; stderr: string; code: number }> {
   try {
@@ -35,8 +44,6 @@ async function runCli(args: string[]): Promise<{ stdout: string; stderr: string;
       killSignal: "SIGKILL",
       env: { ...process.env, NODE_NO_WARNINGS: "1" },
     });
-    // A test timeout must also stop its own CLI child. SIGTERM enters the
-    // CLI's async cleanup path, which is not a bounded subprocess deadline.
     onTestFinished(() => {
       if (execution.child.exitCode === null && execution.child.signalCode === null) {
         execution.child.kill("SIGKILL");
@@ -54,14 +61,13 @@ async function runCli(args: string[]): Promise<{ stdout: string; stderr: string;
 }
 
 function resetSourceWelcomeMeta(): void {
-  const config = JSON.parse(fs.readFileSync(SOURCE_CONFIG, "utf-8"));
+  const config = readLocalConfig();
   delete config._meta;
-  fs.writeFileSync(SOURCE_CONFIG, JSON.stringify(config, null, 2) + "\n");
+  fs.writeFileSync(LOCAL_CONFIG, JSON.stringify(config, null, 2) + "\n");
 }
 
 function readSourceWelcomeCompletedAt(): string | undefined {
-  const config = JSON.parse(fs.readFileSync(SOURCE_CONFIG, "utf-8"));
-  return config._meta?.firstRunCompletedAt;
+  return readLocalConfig()._meta?.firstRunCompletedAt;
 }
 
 describe("CLI entrypoint", { timeout: CLI_TEST_TIMEOUT_MS }, () => {
@@ -100,13 +106,12 @@ describe("CLI entrypoint", { timeout: CLI_TEST_TIMEOUT_MS }, () => {
     expect(code).toBe(0);
     expect(stdout).toContain("evals doctor");
     expect(stdout).toContain("--json");
-    // Hidden --probe flag must not appear
-    expect(stdout).not.toContain("--probe");
+    expect(stdout).toContain("--probe");
+    expect(stdout).toContain("--harness");
   });
 
   it("doctor --json emits a parseable report", async () => {
     const { stdout, code } = await runCli(["doctor", "--json"]);
-    // --json always exits 0 regardless of verdict
     expect(code).toBe(0);
     const payload = JSON.parse(stdout);
     expect(payload).toHaveProperty("verdict");
@@ -130,9 +135,6 @@ describe("CLI entrypoint", { timeout: CLI_TEST_TIMEOUT_MS }, () => {
     expect(stdout).toContain("--out");
   });
 
-  // Help is reachable three ways at every level: `--help`, `-h`, and the
-  // bare word `help` as the first positional after the verb. Each row pairs
-  // an argv with a substring that must appear in the resulting help output.
   const helpCases: Array<{ args: string[]; contains: string }> = [
     { args: ["help"], contains: "Commands:" },
     { args: ["--help"], contains: "Commands:" },
@@ -219,9 +221,6 @@ describe("CLI entrypoint", { timeout: CLI_TEST_TIMEOUT_MS }, () => {
     2 * CLI_CHILD_TIMEOUT_MS + 2_000,
   );
 
-  // Regression: help interception must not reach into value positions.
-  // `config set <key> <value>` must surface a parse/value error, not silently
-  // print help — otherwise `--help` would be a magical sentinel anywhere.
   it("does not swallow `--help` as a value in `config set`", async () => {
     const { stdout, stderr, code } = await runCli(["config", "set", "trials", "--help"]);
     expect(code).toBe(1);
@@ -254,14 +253,12 @@ describe("CLI entrypoint", { timeout: CLI_TEST_TIMEOUT_MS }, () => {
     const { stdout, code } = await runCli(["run", "act", "--preview"]);
     expect(code).toBe(0);
 
-    // Header + sections — strip ANSI before substring checks.
     // eslint-disable-next-line no-control-regex
     const plain = stdout.replace(/\[[0-9;]*m/g, "");
     expect(plain).toMatch(/Target:\s+act/);
     expect(plain).toMatch(/Combinations \(/);
     expect(plain).toMatch(/Tasks \(/);
     expect(plain).toMatch(/Total:\s+\d+ run/);
-    // Should NOT be JSON.
     expect(() => JSON.parse(stdout)).toThrow();
   });
 
@@ -320,8 +317,6 @@ describe("CLI entrypoint", { timeout: CLI_TEST_TIMEOUT_MS }, () => {
   );
 
   it("strips a leading `evals` sigil token (no-op at root)", async () => {
-    // From a shell, `evals evals run act --dry-run` should resolve like
-    // `evals run act --dry-run` — the leading `evals` arg is the sigil.
     const { stdout, code } = await runCli(["evals", "run", "act", "--dry-run"]);
     expect(code).toBe(0);
     const payload = JSON.parse(stdout);
@@ -330,20 +325,8 @@ describe("CLI entrypoint", { timeout: CLI_TEST_TIMEOUT_MS }, () => {
 });
 
 describe.sequential("core config", { timeout: CLI_TEST_TIMEOUT_MS }, () => {
-  // Tests mutate packages/evals/evals.config.json. Snapshot beforeAll,
-  // reset to snapshot before each test, restore afterAll.
-  let snapshot: string;
-
-  beforeAll(() => {
-    snapshot = fs.readFileSync(SOURCE_CONFIG, "utf-8");
-  });
-
-  afterAll(() => {
-    fs.writeFileSync(SOURCE_CONFIG, snapshot);
-  });
-
   function resetConfig(): void {
-    fs.writeFileSync(SOURCE_CONFIG, snapshot);
+    fs.rmSync(LOCAL_CONFIG, { force: true });
   }
 
   it("prints placeholder when no core section exists", async () => {
@@ -360,8 +343,9 @@ describe.sequential("core config", { timeout: CLI_TEST_TIMEOUT_MS }, () => {
     expect(setResult.code).toBe(0);
     expect(setResult.stdout).toContain("Set core.tool to understudy_code");
 
-    const saved = JSON.parse(fs.readFileSync(SOURCE_CONFIG, "utf-8"));
+    const saved = readLocalConfig();
     expect(saved.core?.tool).toBe("understudy_code");
+    expect(JSON.parse(fs.readFileSync(SOURCE_CONFIG, "utf-8")).core).toBeUndefined();
   });
 
   it(
@@ -408,7 +392,6 @@ describe.sequential("core config", { timeout: CLI_TEST_TIMEOUT_MS }, () => {
     "rejects startup unsupported by the chosen tool",
     async () => {
       resetConfig();
-      // cdp_code does not support tool_create_browserbase.
       await runCli(["config", "core", "set", "tool", "cdp_code"]);
       const { stdout, stderr, code } = await runCli([
         "config",
@@ -427,14 +410,13 @@ describe.sequential("core config", { timeout: CLI_TEST_TIMEOUT_MS }, () => {
     "auto-resets startup when a tool change invalidates it",
     async () => {
       resetConfig();
-      // cdp_code supports tool_attach_local_cdp; browse_cli does not.
       await runCli(["config", "core", "set", "tool", "cdp_code"]);
       await runCli(["config", "core", "set", "startup", "tool_attach_local_cdp"]);
       const { stdout, code } = await runCli(["config", "core", "set", "tool", "browse_cli"]);
       expect(code).toBe(0);
       expect(stdout).toContain("Resetting startup");
 
-      const saved = JSON.parse(fs.readFileSync(SOURCE_CONFIG, "utf-8"));
+      const saved = readLocalConfig();
       expect(saved.core?.tool).toBe("browse_cli");
       expect(saved.core?.startup).toBeUndefined();
     },
@@ -449,7 +431,7 @@ describe.sequential("core config", { timeout: CLI_TEST_TIMEOUT_MS }, () => {
       const { code } = await runCli(["config", "core", "reset"]);
       expect(code).toBe(0);
 
-      const saved = JSON.parse(fs.readFileSync(SOURCE_CONFIG, "utf-8"));
+      const saved = readLocalConfig();
       expect(saved.core).toBeUndefined();
     },
     2 * CLI_CHILD_TIMEOUT_MS + 2_000,

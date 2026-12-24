@@ -15,6 +15,9 @@ import {
   buildExternalHarnessPrompt,
   metricValue,
   runExternalHarnessTask,
+  type EvalResultContract,
+  readResultContract,
+  requestedResult,
 } from "./harnesses/externalRunner.js";
 import { resolveStepBudget } from "./stepBudget.js";
 import type { TaskResult } from "./types.js";
@@ -42,8 +45,9 @@ export const CLAUDE_CUA_CAPABLE_MODELS = [
   "claude-fable-5-1",
 ] as const;
 
-export const CLAUDE_CUA_SYSTEM_PROMPT =
-  "You are being evaluated on a browser task. Complete it with the browser tools only and finish by printing the requested EVAL_RESULT line.";
+export function claudeCuaSystemPrompt(resultContract: EvalResultContract): string {
+  return `You are being evaluated on a browser task. Complete it with the browser tools only and finish by printing ${requestedResult(resultContract)}.`;
+}
 
 export interface ClaudeCuaRunnerInput {
   plan: ExternalHarnessTaskPlan;
@@ -52,7 +56,6 @@ export interface ClaudeCuaRunnerInput {
   toolAdapter: PreparedClaudeCuaToolAdapter;
   signal?: AbortSignal;
   verifier?: ExternalHarnessVerifierConfig;
-  /** Scripted Messages client for tests. */
   client?: CuaMessagesClient;
 }
 
@@ -60,14 +63,13 @@ export function buildClaudeCuaPrompt(
   plan: ExternalHarnessTaskPlan,
   toolInstructions?: string,
 ): string {
-  return buildExternalHarnessPrompt({ plan, toolInstructions, resultContract: "marker" });
+  return buildExternalHarnessPrompt({
+    plan,
+    toolInstructions,
+    resultContract: readResultContract("marker"),
+  });
 }
 
-/**
- * The Browser Use toolset is an Anthropic tool surface, so a non-Anthropic
- * provider is rejected. Claude models outside the public allowlist only warn:
- * new checkpoints land faster than this list is updated.
- */
 export function assertClaudeCuaModel(model: string, logger?: Pick<EvalLogger, "warn">): void {
   const provider = model.includes("/") ? model.slice(0, model.indexOf("/")) : undefined;
   const bare = provider ? model.slice(provider.length + 1) : model;
@@ -85,11 +87,6 @@ export function assertClaudeCuaModel(model: string, logger?: Pick<EvalLogger, "w
   }
 }
 
-/**
- * Thinking is on (adaptive) unless EVAL_CLAUDE_CUA_THINKING=off.
- * EVAL_CLAUDE_CUA_THINKING_EFFORT sets output_config.effort;
- * EVAL_CLAUDE_CUA_THINKING_BUDGET switches to budget_tokens for pre-4.6 models.
- */
 export function resolveClaudeCuaThinking(env: NodeJS.ProcessEnv = process.env): CuaThinkingConfig {
   if ((env.EVAL_CLAUDE_CUA_THINKING ?? "").trim().toLowerCase() === "off") {
     return { type: "disabled" };
@@ -109,14 +106,13 @@ export function resolveClaudeCuaThinking(env: NodeJS.ProcessEnv = process.env): 
 export async function runClaudeCuaAgent(input: ClaudeCuaRunnerInput): Promise<TaskResult> {
   const { plan, model, logger, toolAdapter, signal, verifier, client } = input;
   assertClaudeCuaModel(model, logger);
-  // One turn is one API round trip and may hold several tool members; the
-  // shared tool-step budget is a mild over-allowance, as for claude_code / pi.
   const maxTurns = resolveStepBudget({
     harnessEnvKey: "EVAL_CLAUDE_CUA_MAX_TURNS",
     dataset: plan.dataset,
     harnessDefault: 50,
   });
   const thinking = resolveClaudeCuaThinking();
+  const resultContract = readResultContract("marker");
   return runExternalHarnessTask({
     harness: "claude_cua",
     plan,
@@ -124,7 +120,7 @@ export async function runClaudeCuaAgent(input: ClaudeCuaRunnerInput): Promise<Ta
     logger,
     toolAdapter,
     verifier,
-    resultContract: "marker",
+    resultContract,
     fallbackErrorMessage: "claude_cua did not report success",
     stepBudget: maxTurns,
     stepBudgetUnit: "turns",
@@ -141,7 +137,7 @@ export async function runClaudeCuaAgent(input: ClaudeCuaRunnerInput): Promise<Ta
         signal,
         maxTurns,
         tools: toolAdapter.executor,
-        systemPrompt: `${systemPrompt}\n\n${CLAUDE_CUA_SYSTEM_PROMPT}`,
+        systemPrompt: `${systemPrompt}\n\n${claudeCuaSystemPrompt(resultContract)}`,
         thinking,
         ...(client && { client }),
       });

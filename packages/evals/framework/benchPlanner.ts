@@ -6,7 +6,7 @@ import { buildHardBenchmarkTestcases } from "../suites/hardbenchmark.js";
 import { buildWebTailBenchTestcases } from "../suites/webtailbench.js";
 import { buildWebVoyagerTestcases } from "../suites/webvoyager.js";
 import { buildOdysseysBenchTestcases } from "../suites/odysseysbench.js";
-import { getModelList, type AgentModelEntry } from "../taskConfig.js";
+import { getDecisionModelList, getModelList, type AgentModelEntry } from "../taskConfig.js";
 import type { Testcase } from "../types/evals.js";
 import type { StartupProfile, ToolSurface } from "../core/contracts/tool.js";
 import type { DiscoveredTask } from "./types.js";
@@ -28,6 +28,15 @@ import {
   resolveOptionalStartupProfile,
   resolveToolSurface,
 } from "./harnesses/toolSurfaceResolution.js";
+import { benchSuiteTaskName, listBenchSuiteTaskNames, type BenchSuiteName } from "./benchSuites.js";
+
+const SUITE_BUILDERS = {
+  webvoyager: (models: AgentModelEntry[]) => buildWebVoyagerTestcases(models),
+  onlineMind2Web: (models: AgentModelEntry[]) => buildOnlineMind2WebTestcases(models),
+  webtailbench: (models: AgentModelEntry[]) => buildWebTailBenchTestcases(models),
+  hardbenchmark: (models: AgentModelEntry[]) => buildHardBenchmarkTestcases(models),
+  odysseysbench: (models: AgentModelEntry[]) => buildOdysseysBenchTestcases(models),
+} satisfies Record<BenchSuiteName, (models: AgentModelEntry[]) => Testcase[]>;
 
 export interface BenchPlanOptions {
   environment?: "LOCAL" | "BROWSERBASE";
@@ -131,7 +140,13 @@ export function inferBenchTaskKind(task: DiscoveredTask): BenchTaskKind {
 }
 
 function isBenchTaskKind(value: string): value is BenchTaskKind {
-  return value === "act" || value === "extract" || value === "observe" || value === "suite";
+  return (
+    value === "act" ||
+    value === "extract" ||
+    value === "observe" ||
+    value === "get_by_prompt" ||
+    value === "suite"
+  );
 }
 
 export function buildBenchMatrixRow(
@@ -149,8 +164,6 @@ export function buildBenchMatrixRow(
     harnessImpl.supportedToolSurfaces.length === 0
       ? options.coreStartupProfile
       : resolveOptionalStartupProfile(toolSurface, environment, options.coreStartupProfile);
-  // Provider is derived from the model id ("provider/model") for metadata;
-  // there is no independent provider selector.
   const provider = modelName.includes("/") ? modelName.slice(0, modelName.indexOf("/")) : undefined;
   const config = buildBenchHarnessConfig({
     harness,
@@ -207,10 +220,6 @@ export function generateBenchTestcases(
   benchTasks: DiscoveredTask[],
   options: BenchPlanOptions,
 ): Testcase[] {
-  // Agent suites run exclusively through the external harnesses — the
-  // stagehand harness has no agent loop. A selection that leaves nothing to
-  // run (suite name, agent category, dataset shorthand) errors with guidance
-  // instead of planning zero cases; broad targets simply omit the suites.
   const harness = options.harness ?? DEFAULT_BENCH_HARNESS;
   const harnessImpl = getBenchHarness(harness);
   let plannedTasks = benchTasks;
@@ -234,7 +243,7 @@ export function generateBenchTestcases(
   if (
     harnessImpl.supportedTaskKinds.includes("suite") &&
     !harnessImpl.supportedTaskKinds.some((taskKind) =>
-      (["act", "extract", "observe"] as BenchTaskKind[]).includes(taskKind),
+      (["act", "extract", "observe", "get_by_prompt"] as BenchTaskKind[]).includes(taskKind),
     )
   ) {
     if (suiteTestcases.remainingTasks.length > 0) {
@@ -243,45 +252,55 @@ export function generateBenchTestcases(
         .sort()
         .join(", ");
       throw new EvalsError(
-        `Harness "${harness}" only supports agent benchmark suites: agent/webvoyager, agent/onlineMind2Web, agent/webtailbench, agent/hardbenchmark, agent/odysseysbench. Unsupported task(s): ${unsupported}.`,
+        `Harness "${harness}" only supports agent benchmark suites: ${listBenchSuiteTaskNames().join(", ")}. Unsupported task(s): ${unsupported}.`,
       );
     }
     return allTestcases;
   }
 
-  for (const entry of modelEntries) {
-    for (const task of suiteTestcases.remainingTasks) {
-      const model = entry.modelName as AvailableModel;
-      const row = buildBenchMatrixRow(task, model, options);
-      allTestcases.push({
-        input: {
+  const isPromptTask = (task: DiscoveredTask) => inferBenchTaskKind(task) === "get_by_prompt";
+  // A mixed run, such as `regression`, has language models for its other tasks.
+  const decisionModelEntries: AgentModelEntry[] = options.modelOverride
+    ? modelEntries
+    : getDecisionModelList().map((modelName) => ({ modelName, mode: "hybrid", cua: false }));
+  for (const [entries, tasks] of [
+    [modelEntries, suiteTestcases.remainingTasks.filter((task) => !isPromptTask(task))],
+    [decisionModelEntries, suiteTestcases.remainingTasks.filter(isPromptTask)],
+  ] as const) {
+    for (const entry of entries) {
+      for (const task of tasks) {
+        const model = entry.modelName as AvailableModel;
+        const row = buildBenchMatrixRow(task, model, options);
+        allTestcases.push({
+          input: {
+            name: task.name,
+            modelName: model,
+          },
           name: task.name,
-          modelName: model,
-        },
-        name: task.name,
-        tags: [
-          entry.modelName,
-          task.name,
-          ...task.categories.map((x) => `category/${x}`),
-          `harness/${row.harness}`,
-        ],
-        metadata: {
-          model,
-          test: task.name,
-          tier: "bench",
-          task: task.name,
-          categories: task.categories,
-          task_category: task.primaryCategory,
-          harness: row.harness,
-          environment: row.environment,
-          api: row.useApi,
-          provider: row.provider,
-          toolSurface: row.toolSurface,
-          startupProfile: row.startupProfile,
-          ...buildToolMetadata(row),
-        },
-        expected: true,
-      });
+          tags: [
+            entry.modelName,
+            task.name,
+            ...task.categories.map((x) => `category/${x}`),
+            `harness/${row.harness}`,
+          ],
+          metadata: {
+            model,
+            test: task.name,
+            tier: "bench",
+            task: task.name,
+            categories: task.categories,
+            task_category: task.primaryCategory,
+            harness: row.harness,
+            environment: row.environment,
+            api: row.useApi,
+            provider: row.provider,
+            toolSurface: row.toolSurface,
+            startupProfile: row.startupProfile,
+            ...buildToolMetadata(row),
+          },
+          expected: true,
+        });
+      }
     }
   }
 
@@ -297,18 +316,12 @@ export function generateSuiteTestcases(
   const remaining = [...benchTasks];
   const datasetFilter = options.datasetFilter;
 
-  const suiteMap: Record<string, (models: AgentModelEntry[]) => Testcase[]> = {
-    "agent/webvoyager": (models) => buildWebVoyagerTestcases(models),
-    "agent/onlineMind2Web": (models) => buildOnlineMind2WebTestcases(models),
-    "agent/webtailbench": (models) => buildWebTailBenchTestcases(models),
-    "agent/hardbenchmark": (models) => buildHardBenchmarkTestcases(models),
-    "agent/odysseysbench": (models) => buildOdysseysBenchTestcases(models),
-  };
-
-  for (const [suiteName, builder] of Object.entries(suiteMap)) {
+  for (const [datasetName, builder] of Object.entries(SUITE_BUILDERS) as Array<
+    [BenchSuiteName, (models: AgentModelEntry[]) => Testcase[]]
+  >) {
+    const suiteName = benchSuiteTaskName(datasetName);
     const idx = remaining.findIndex((t) => t.name === suiteName);
     if (idx === -1) continue;
-    const datasetName = suiteName.split("/").pop();
     if (!datasetFilter || datasetFilter === datasetName) {
       const task = remaining[idx];
       testcases.push(
@@ -334,9 +347,6 @@ function withBenchMetadata(
   return {
     ...testcase,
     input: inputWithoutStagehandMode,
-    // Suite builders still emit Stagehand agent-mode tags (dom/hybrid/cua);
-    // stripping them keeps Braintrust tag filters from pooling external-
-    // harness rows with historical Stagehand agent runs.
     tags: [
       ...testcase.tags.filter((tag) => tag !== "dom" && tag !== "hybrid" && tag !== "cua"),
       `harness/${row.harness}`,
@@ -347,10 +357,6 @@ function withBenchMetadata(
       task: task.name,
       category: task.categories[0] ?? task.primaryCategory,
       categories: task.categories,
-      // Preserve the dataset row's fine-grained category (e.g. webtailbench's
-      // hotels_head / flights / jobs) that the suite builder set on the
-      // testcase. Only fall back to the directory category when the row didn't
-      // carry one — otherwise all three category fields collapse to "agent".
       task_category:
         (testcase.metadata.task_category as string | undefined) ??
         (row.params?.category as string | undefined) ??

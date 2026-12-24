@@ -9,6 +9,7 @@ import {
   resolveBenchModelEntries,
 } from "../../framework/benchPlanner.js";
 import { registerBenchHarness } from "../../framework/benchHarness.js";
+import { getModelList } from "../../taskConfig.js";
 import { withEnvOverrides } from "../../tui/commands/parse.js";
 
 function makeTask(overrides: Partial<DiscoveredTask> = {}): DiscoveredTask {
@@ -153,6 +154,45 @@ describe("benchPlanner", () => {
     expect(testcase.tags).toContain("harness/stagehand");
     expect(testcase.metadata.harness).toBe("stagehand");
     expect(testcase.metadata.environment).toBe("LOCAL");
+  });
+
+  it("runs get_by_prompt tasks against decision models, & the rest against language models", async () => {
+    const tasks = [
+      makeTask(),
+      makeTask({
+        name: "get_by_prompt_login_fill",
+        primaryCategory: "get_by_prompt",
+        categories: ["get_by_prompt", "regression"],
+      }),
+    ];
+    const runs = (testcases: ReturnType<typeof generateBenchTestcases>) =>
+      testcases.map(({ input }) => [input.name, input.modelName]);
+
+    const mixed = await withEnvOverrides(
+      { EVAL_DECISION_MODELS: "openai/gpt-6-luna, google/decider" },
+      async () => generateBenchTestcases(tasks, { harness: "stagehand" }),
+    );
+    expect(runs(mixed).filter(([name]) => name === "get_by_prompt_login_fill")).toEqual([
+      ["get_by_prompt_login_fill", "openai/gpt-6-luna"],
+      ["get_by_prompt_login_fill", "google/decider"],
+    ]);
+    expect(
+      runs(mixed)
+        .filter(([name]) => name === "dropdown")
+        .map(([, model]) => model),
+    ).toEqual(getModelList());
+
+    const fallback = await withEnvOverrides({ EVAL_DECISION_MODELS: "" }, async () =>
+      generateBenchTestcases([tasks[1]!], { harness: "stagehand" }),
+    );
+    expect(runs(fallback)).toEqual([["get_by_prompt_login_fill", "openai/gpt-6-luna"]]);
+
+    expect(
+      runs(generateBenchTestcases(tasks, { harness: "stagehand", modelOverride: "openai/other" })),
+    ).toEqual([
+      ["dropdown", "openai/other"],
+      ["get_by_prompt_login_fill", "openai/other"],
+    ]);
   });
 
   it("rejects agent suites on the stagehand harness", async () => {
@@ -324,8 +364,6 @@ describe("benchPlanner", () => {
     expect(testcases[0].input.name).toBe("agent/webtailbench");
     expect(testcases[0].input.params?.id).toBeTruthy();
     expect(testcases[0].metadata.dataset).toBe("webtailbench");
-    // task_category must carry the dataset row's fine-grained category
-    // (e.g. hotels_head / flights), not collapse to the directory category.
     const rowCategory = testcases[0].input.params?.category as string;
     expect(rowCategory).toBeTruthy();
     expect(testcases[0].metadata.task_category).toBe(rowCategory);

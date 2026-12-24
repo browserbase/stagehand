@@ -1,3 +1,26 @@
+import {
+  decideWithClientDecision,
+  DecisionModelConfigurationError,
+  DecisionModelNotConfiguredError,
+  type ClientDecisionRequest,
+} from "./clients/decisionClient.js";
+import {
+  createAiSdkDecisionModel,
+  decideWithAiSdk,
+  decisionModelProvider,
+  supportedDecisionQuestionTypes,
+  type AiSdkDecisionModel,
+} from "./llm/aiSdkDecisionClient.js";
+import {
+  decisionLimitsForCallback,
+  decisionLimitsForProvider,
+  type DecisionRequestLimits,
+} from "./llm/decisionModelLimits.js";
+import { getStagehandMethod } from "@browserbasehq/stagehand-protocol/schema-registry";
+import { resolvePromptLocator } from "./understudy/promptLocator.js";
+import type { ApcLocatorOperation } from "./understudy/annotatedPageContent/query.js";
+import { ChainLocatorDelegate } from "./understudy/chainLocator.js";
+import type { ClientBrowserbaseRequest } from "./clients/browserbaseClient.js";
 import { DEFAULT_LOCATOR_TIMEOUT_MS } from "@browserbasehq/stagehand-protocol/schemas";
 import { runWithProgress, type Progress } from "./understudy/progress.js";
 import { ShadowRootEvaluationUnavailableError } from "./errors.js";
@@ -27,6 +50,13 @@ import type {
   CookieFilter,
   CookieParam,
   DomainPolicy,
+  DecisionModelConfig,
+  DecisionModelLimits,
+  DecisionModelProvider,
+  DecisionQuestion,
+  DecisionQuestionType,
+  DecisionRequestParams,
+  DecisionRequestResult,
   LLMGenerateParams,
   LLMGenerateResult,
   LoadState,
@@ -34,13 +64,14 @@ import type {
   LocatorClickResult,
   LocatorCentroidResult,
   LocatorCountResult,
-  LocatorDescriptor,
+  LocatorRequestDescriptor,
   LocatorParams,
   LocatorFillParams,
   LocatorFillResult,
   LocatorHighlightParams,
   LocatorHighlightResult,
   LocatorHoverResult,
+  LocatorHoverParams,
   LocatorInnerHtmlResult,
   LocatorInnerTextResult,
   LocatorInputValueResult,
@@ -96,6 +127,8 @@ import type {
   PageVoidResult,
   PageWaitForLoadStateParams,
   PageWaitForSelectorParams,
+  PageWaitForFunctionParams,
+  PageWaitForFunctionResult,
   PageWaitForSelectorResult,
   PageWaitForTimeoutParams,
   PageWebMCPCancelInvocationParams,
@@ -106,8 +139,12 @@ import type {
   ResponseAllHeadersResult,
   ResponseBodyResult,
   ResponseFinishedResult,
+  ResponseRequestResult,
   ResponseHeadersArrayResult,
   ResponseIdParams,
+  RequestDescriptor,
+  RequestIdParams,
+  RequestPostDataResult,
   ResponseSecurityDetailsResult,
   ResponseServerAddrResult,
   StagehandInitParams,
@@ -131,10 +168,23 @@ import { createStagehandTracing, type StagehandTracing } from "./tracing.js";
 import type { HybridSnapshot, SnapshotOptions } from "./types/private/snapshot.js";
 import type { SetInputFilesArgument } from "./types/private/fileUpload.js";
 import { Page, type WebMCPToolsEvent } from "./understudy/page.js";
+import type { Request } from "./understudy/request.js";
 import { Response } from "./understudy/response.js";
 import { StagehandMetricsAccumulator } from "./metrics.js";
+import { RequestHandleTable } from "./requestHandleTable.js";
 import { ResponseHandleTable } from "./responseHandleTable.js";
 import { DuplicatePageEventSubscriptionError } from "./errors.js";
+
+const promptActionOperations = {
+  "locator.click": "click",
+  "locator.hover": "hover",
+  "locator.fill": "fill",
+  "locator.scroll_to": "scrollTo",
+  "locator.send_click_event": "sendClickEvent",
+  "locator.type": "type",
+  "locator.select_option": "selectOption",
+  "locator.set_input_files": "setInputFiles",
+} as const satisfies Record<string, ApcLocatorOperation>;
 
 export type UnderstudyRuntimePage = {
   targetId(): string;
@@ -170,6 +220,10 @@ export type UnderstudyRuntimePage = {
     selector: string,
     options?: PageWaitForSelectorParams["options"],
   ): Promise<boolean>;
+  waitForFunction(
+    expression: string,
+    options?: PageWaitForFunctionParams["options"],
+  ): Promise<unknown>;
   screenshot(options?: UnderstudyRuntimeScreenshotOptions): Promise<Uint8Array>;
   pdf(options?: PagePDFOptions): Promise<PagePDFResult>;
   snapshot(options?: PageSnapshotOptions): Promise<SnapshotResult>;
@@ -177,7 +231,7 @@ export type UnderstudyRuntimePage = {
   invokeWebMCPTool(
     frameId: string,
     toolName: string,
-    options?: Partial<WebMCPInvokeOptions>,
+    options?: Partial<WebMCPInvokeOptions> & Pick<WebMCPToolDescriptor, "toolId">,
   ): Promise<WebMCPInvocationDescriptor>;
   waitForWebMCPInvocationResult(
     invocationId: string,
@@ -193,6 +247,11 @@ export type UnderstudyRuntimePage = {
     listener: (event: PageCDPEvent) => void,
     signal?: AbortSignal,
   ): Promise<() => void>;
+  subscribeResponse(
+    listener: (response: Response) => void,
+    signal?: AbortSignal,
+  ): Promise<() => void>;
+  subscribeRequest(listener: (request: Request) => void, signal?: AbortSignal): Promise<() => void>;
   subscribeWebMCPToolsChanged(
     listener: (event: WebMCPToolsEvent) => void,
     signal?: AbortSignal,
@@ -286,7 +345,9 @@ export type StagehandBrowserSessionFactory = (
 export type StagehandRuntimeAdapters = {
   browserSessionFactory?: StagehandBrowserSessionFactory;
   emitLog?: StagehandLogEmitter;
+  clientDecisionRequest?: ClientDecisionRequest;
   clientLLMGenerate?: (params: LLMGenerateParams) => Promise<LLMGenerateResult>;
+  clientBrowserbaseRequest?: ClientBrowserbaseRequest;
   emitPageCDPEvent?: (notification: PageCDPEventNotification) => void;
   emitPageEvent?: (notification: PageEventNotification) => void;
 };
@@ -298,6 +359,12 @@ const defaultBrowserSessionFactory: StagehandBrowserSessionFactory = async () =>
 };
 const discardLog: StagehandLogEmitter = () => {};
 const discardPageCDPEvent = (): void => {};
+const unavailableClientBrowserbase = async (): Promise<never> => {
+  throw new Error("The connected SDK did not register a Browserbase transport");
+};
+const unavailableClientDecision = async (): Promise<never> => {
+  throw new DecisionModelNotConfiguredError();
+};
 const unavailableClientLLM = async (): Promise<never> => {
   throw new Error("The connected SDK did not register a client-side LLM");
 };
@@ -310,7 +377,9 @@ export function createStagehandRuntime(
     {
       browserSessionFactory: adapters.browserSessionFactory ?? defaultBrowserSessionFactory,
       emitLog: adapters.emitLog ?? discardLog,
+      clientDecisionRequest: adapters.clientDecisionRequest ?? unavailableClientDecision,
       clientLLMGenerate: adapters.clientLLMGenerate ?? unavailableClientLLM,
+      clientBrowserbaseRequest: adapters.clientBrowserbaseRequest ?? unavailableClientBrowserbase,
       emitPageCDPEvent: adapters.emitPageCDPEvent ?? discardPageCDPEvent,
       emitPageEvent: adapters.emitPageEvent ?? discardPageCDPEvent,
     },
@@ -328,13 +397,26 @@ export class StagehandRuntime {
   readonly logger: StagehandLogger;
   readonly metrics = new StagehandMetricsAccumulator();
   readonly responseHandles = new ResponseHandleTable();
+  readonly requestHandles = new RequestHandleTable();
   readonly state = createStore<StagehandRuntimeState>()(() =>
     StagehandRuntimeStateSchema.parse({ status: "idle" }),
   );
   browserSession?: StagehandBrowserSession;
   pagesById = new Map<string, UnderstudyRuntimePage>();
   private readonly pageEventSubscriptions = new Map<string, RuntimePageEventSubscription>();
+  private browserSessionCdpUrl?: string;
+  private readonly pendingBrowserSessionCleanup = new Map<
+    StagehandBrowserSession,
+    Promise<void> | undefined
+  >();
+  private browserConnectionGeneration = 0;
   private initializationInProgress = false;
+  private decisionController = new AbortController();
+  /** One model per configuration; building it makes no request. */
+  private readonly configuredDecisionModels = new WeakMap<
+    DecisionModelConfig,
+    AiSdkDecisionModel
+  >();
   private lifecycleTail = Promise.resolve();
   private stagehandInstanceClosing = false;
   private activeStagehandInstanceRequests = 0;
@@ -355,24 +437,78 @@ export class StagehandRuntime {
     params: { cdpUrl: string },
     bootstrapLogger?: StagehandLogger,
   ): Promise<void> {
+    this.cancelDecisions("Browser connection replaced");
     const { cdpUrl } = params;
-    const previousSession = this.browserSession;
+    const generation = ++this.browserConnectionGeneration;
+    if (this.browserSession && !this.pendingBrowserSessionCleanup.has(this.browserSession)) {
+      this.pendingBrowserSessionCleanup.set(this.browserSession, undefined);
+    }
     this.browserSession = undefined;
+    this.browserSessionCdpUrl = undefined;
     this.disposeAllPageEventSubscriptions();
     this.pagesById.clear();
     this.responseHandles.clear();
-    await previousSession?.close();
+    this.requestHandles.clear();
+    await this.runPendingSessionCleanup();
+    if (generation !== this.browserConnectionGeneration) {
+      throw new Error("Stagehand browser connection was dropped while connecting");
+    }
 
-    try {
-      this.browserSession = await this.adapters.browserSessionFactory(
-        cdpUrl,
-        this.logger,
-        bootstrapLogger,
+    const session = await this.adapters.browserSessionFactory(cdpUrl, this.logger, bootstrapLogger);
+    if (generation !== this.browserConnectionGeneration) {
+      await this.cleanupSession(session);
+      throw new Error("Stagehand browser connection was dropped while connecting");
+    }
+    this.browserSession = session;
+    this.browserSessionCdpUrl = cdpUrl;
+    this.decisionController = new AbortController();
+  }
+
+  async disconnectBrowser(): Promise<void> {
+    this.cancelDecisions("Browser disconnected");
+    this.browserConnectionGeneration += 1;
+    if (this.browserSession && !this.pendingBrowserSessionCleanup.has(this.browserSession)) {
+      this.pendingBrowserSessionCleanup.set(this.browserSession, undefined);
+    }
+    this.browserSession = undefined;
+    this.browserSessionCdpUrl = undefined;
+    await this.runPendingSessionCleanup();
+  }
+
+  private cleanupSession(session: StagehandBrowserSession): Promise<void> {
+    const pending = this.pendingBrowserSessionCleanup.get(session);
+    if (pending) return pending;
+    const closing = Promise.resolve()
+      .then(() => session.close())
+      .then(
+        () => {
+          this.pendingBrowserSessionCleanup.delete(session);
+        },
+        (error) => {
+          this.pendingBrowserSessionCleanup.set(session, undefined);
+          throw error;
+        },
       );
-    } catch (error) {
-      await this.browserSession?.close();
-      this.browserSession = undefined;
-      throw error;
+    this.pendingBrowserSessionCleanup.set(session, closing);
+    return closing;
+  }
+
+  private async runPendingSessionCleanup(): Promise<void> {
+    const results = await Promise.allSettled(
+      Array.from(this.pendingBrowserSessionCleanup.keys(), (session) =>
+        this.cleanupSession(session),
+      ),
+    );
+    const errors = results.flatMap((result) =>
+      result.status === "rejected" ? [result.reason] : [],
+    );
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1) throw new AggregateError(errors, "Browser session cleanup failed");
+  }
+
+  async ensureBrowserConnection(cdpUrl: string): Promise<void> {
+    if (!this.browserSession?.connected || this.browserSessionCdpUrl !== cdpUrl) {
+      await this.replaceBrowserConnection({ cdpUrl });
     }
   }
 
@@ -392,7 +528,10 @@ export class StagehandRuntime {
           throw new Error("A Stagehand instance is already initialized");
         }
         this.logger.setLevel(params.logLevel);
-        if (!this.browserSession?.connected) {
+        if (
+          !this.browserSession?.connected ||
+          (params.browserCdpUrl !== undefined && params.browserCdpUrl !== this.browserSessionCdpUrl)
+        ) {
           if (!params.browserCdpUrl) {
             throw new Error("stagehand.init requires browserCdpUrl until resident mode is active");
           }
@@ -409,6 +548,7 @@ export class StagehandRuntime {
           },
         );
         await this.tracing.configure(params.telemetry, params.clientInfo);
+        this.decisionController = new AbortController();
         this.state.setState(
           StagehandRuntimeStateSchema.parse({
             status: "initialized",
@@ -437,11 +577,112 @@ export class StagehandRuntime {
     return await browserSession.runWithTelemetryContext(scope, logger, run);
   }
 
+  async decide(
+    input: Omit<DecisionRequestParams, "remainingTimeoutMs">,
+    progress: Progress,
+    signal?: AbortSignal,
+  ): Promise<DecisionRequestResult> {
+    const { rejectAbove, provider, request } = this.requireDecisionCapabilities(input.questions);
+    for (const [id, question] of Object.entries(input.questions)) {
+      if (
+        question.type === "choice" &&
+        rejectAbove?.maxChoices !== undefined &&
+        Object.keys(question.criteria).length > rejectAbove.maxChoices
+      ) {
+        throw new DecisionModelConfigurationError(
+          `Decision question "${id}" has ${Object.keys(question.criteria).length} choices, exceeding ${provider ? `${provider}'s limit` : "the configured decision model maxChoices limit"} of ${rejectAbove.maxChoices}`,
+        );
+      }
+    }
+    return decideWithClientDecision(
+      request,
+      input,
+      progress,
+      signal
+        ? AbortSignal.any([this.decisionController.signal, signal])
+        : this.decisionController.signal,
+    );
+  }
+
+  private decisionModel(): {
+    supports: readonly DecisionQuestionType[];
+    limits: DecisionRequestLimits;
+    /**
+     * The counts a request is rejected for exceeding: a provider's, or those a callback
+     * declared. A callback that declared none is sent whatever the request holds.
+     */
+    rejectAbove?: DecisionModelLimits;
+    /** Set when the limits are a provider's, not ones the user declared. */
+    provider?: DecisionModelProvider;
+    request: ClientDecisionRequest;
+  } {
+    const state = this.state.getState();
+    if (state.status !== "initialized" || !state.initParams.decisionModel) {
+      throw new DecisionModelNotConfiguredError();
+    }
+    const configured = state.initParams.decisionModel;
+    if ("source" in configured)
+      return {
+        supports: configured.supports,
+        limits: decisionLimitsForCallback(configured.limits),
+        rejectAbove: configured.limits,
+        request: this.adapters.clientDecisionRequest,
+      };
+    let model = this.configuredDecisionModels.get(configured);
+    if (!model) {
+      model = createAiSdkDecisionModel(configured);
+      this.configuredDecisionModels.set(configured, model);
+    }
+    const decisionModel = model;
+    const provider = decisionModelProvider(configured);
+    const limits = decisionLimitsForProvider(provider);
+    return {
+      supports: supportedDecisionQuestionTypes(decisionModel),
+      limits,
+      rejectAbove: limits,
+      provider,
+      request: (params, signal) => decideWithAiSdk(decisionModel, params, signal),
+    };
+  }
+
+  private requireDecisionCapabilities(
+    questions: Readonly<Record<string, Pick<DecisionQuestion, "type">>>,
+  ): ReturnType<StagehandRuntime["decisionModel"]> {
+    const decisionModel = this.decisionModel();
+    const { supports, rejectAbove, provider } = decisionModel;
+    if (
+      rejectAbove?.maxQuestions !== undefined &&
+      Object.keys(questions).length > rejectAbove.maxQuestions
+    ) {
+      throw new DecisionModelConfigurationError(
+        `Decision request has ${Object.keys(questions).length} questions, exceeding ${provider ? `${provider}'s limit` : "the configured decision model maxQuestions limit"} of ${rejectAbove.maxQuestions}`,
+      );
+    }
+    for (const [id, question] of Object.entries(questions)) {
+      if (!supports.includes(question.type)) {
+        throw new DecisionModelConfigurationError(
+          `Decision question "${id}" requires type "${question.type}", which is not in the configured decision model supports list: ${supports.join(", ")}`,
+        );
+      }
+    }
+    return decisionModel;
+  }
+
+  /**
+   * Stops pending decisions. The signal stays aborted, so a request still in flight cannot
+   * start one; only initializing or connecting a browser makes decisions valid again.
+   */
+  private cancelDecisions(reason: string): void {
+    this.decisionController.abort(new Error(reason));
+  }
+
   async generateLlm(input: LLMGenerateParams): Promise<LLMGenerateResult> {
     const state = this.state.getState();
     const model = state.status === "initialized" ? state.initParams.model : undefined;
     const gateway =
-      state.status === "initialized" ? buildGatewayContext(state.initParams) : undefined;
+      state.status === "initialized"
+        ? buildGatewayContext(state.initParams, this.adapters.clientBrowserbaseRequest)
+        : undefined;
     if (!model && !gateway) {
       throw new Error("An LLM was not configured during Stagehand initialization");
     }
@@ -579,6 +820,11 @@ export class StagehandRuntime {
     return this.pageNavigationResult(params.pageId, page, response);
   }
 
+  async requestPostData(params: RequestIdParams): Promise<RequestPostDataResult> {
+    const postData = await this.requestHandles.resolve(params.requestId).postData();
+    return { postData: postData === null ? null : bytesToBase64(postData) };
+  }
+
   async responseBody(params: ResponseIdParams): Promise<ResponseBodyResult> {
     const body = await this.responseHandles.resolve(params.responseId).body();
     return { body: bytesToBase64(body), base64Encoded: true };
@@ -610,6 +856,13 @@ export class StagehandRuntime {
 
   async responseServerAddr(params: ResponseIdParams): Promise<ResponseServerAddrResult> {
     return { value: await this.responseHandles.resolve(params.responseId).serverAddr() };
+  }
+
+  responseRequest(params: ResponseIdParams): ResponseRequestResult {
+    const { pageId, value: response } = this.responseHandles.resolveEntry(params.responseId);
+    return {
+      request: response.request ? this.requestDescriptor(pageId, response.request) : null,
+    };
   }
 
   async responseFinished(params: ResponseIdParams): Promise<ResponseFinishedResult> {
@@ -702,6 +955,14 @@ export class StagehandRuntime {
     return { matched };
   }
 
+  async pageWaitForFunction(params: PageWaitForFunctionParams): Promise<PageWaitForFunctionResult> {
+    const value = await this.resolvePage(params.pageId).waitForFunction(
+      params.expression,
+      params.options,
+    );
+    return { value: value as PageWaitForFunctionResult["value"] };
+  }
+
   async pageScreenshot(params: PageScreenshotParams): Promise<PageScreenshotResult> {
     const page = this.resolvePage(params.pageId);
     let options: UnderstudyRuntimeScreenshotOptions | undefined;
@@ -735,8 +996,10 @@ export class StagehandRuntime {
   }
 
   async pageWebMCPTools(params: PageWebMCPToolsParams): Promise<PageWebMCPToolsResult> {
+    const tools = await this.resolvePage(params.pageId).listWebMCPTools(params.options);
     return {
-      tools: await this.resolvePage(params.pageId).listWebMCPTools(params.options),
+      // Older clients validate descriptors against a schema without toolId.
+      tools: params.includeToolIds ? tools : tools.map(({ toolId: _toolId, ...tool }) => tool),
     };
   }
 
@@ -745,6 +1008,7 @@ export class StagehandRuntime {
   ): Promise<WebMCPInvocationDescriptor> {
     return await this.resolvePage(params.pageId).invokeWebMCPTool(params.frameId, params.toolName, {
       input: params.input,
+      ...(params.toolId === undefined ? {} : { toolId: params.toolId }),
     });
   }
 
@@ -779,6 +1043,7 @@ export class StagehandRuntime {
     this.disposePageEventSubscriptions(params.pageId);
     this.pagesById.delete(params.pageId);
     this.responseHandles.deleteForPage(params.pageId);
+    this.requestHandles.deleteForPage(params.pageId);
     return { closed: true };
   }
 
@@ -807,11 +1072,44 @@ export class StagehandRuntime {
             subscription.controller.signal,
           );
           break;
+        case "response":
+          subscription.dispose = await page.subscribeResponse((response) => {
+            if (!isActive()) return;
+            this.adapters.emitPageEvent({
+              subscriptionId: params.subscriptionId,
+              event: "response",
+              pageId: params.pageId,
+              sessionId: response.session.id ?? params.pageId,
+              targetId: response.page.conn.targetIdForSession(response.session.id) ?? params.pageId,
+              response: this.responseDescriptor(params.pageId, response),
+            });
+          }, subscription.controller.signal);
+          break;
+        case "request":
+          subscription.dispose = await page.subscribeRequest((request) => {
+            if (!isActive()) return;
+            this.adapters.emitPageEvent({
+              subscriptionId: params.subscriptionId,
+              event: "request",
+              pageId: params.pageId,
+              sessionId: request.session.id ?? params.pageId,
+              targetId: request.page.conn.targetIdForSession(request.session.id) ?? params.pageId,
+              request: this.requestDescriptor(params.pageId, request),
+            });
+          }, subscription.controller.signal);
+          break;
         case "toolsadded":
         case "toolsremoved":
           subscription.dispose = await page.subscribeWebMCPToolsChanged((event) => {
             if (!isActive() || event.event !== params.event) return;
-            this.adapters.emitPageEvent({ ...event, subscriptionId: params.subscriptionId });
+            const notification = {
+              ...(params.includeToolIds ? event : structuredClone(event)),
+              subscriptionId: params.subscriptionId,
+            };
+            if (!params.includeToolIds) {
+              for (const tool of notification.tools) delete tool.toolId;
+            }
+            this.adapters.emitPageEvent(notification);
           }, subscription.controller.signal);
           break;
         default: {
@@ -847,7 +1145,7 @@ export class StagehandRuntime {
     return { clicked: true };
   }
 
-  async locatorHover(params: LocatorParams): Promise<LocatorHoverResult> {
+  async locatorHover(params: LocatorHoverParams): Promise<LocatorHoverResult> {
     await this.runLocator("locator.hover", params, (locator, progress) => locator.hover(progress));
     return { hovered: true };
   }
@@ -970,21 +1268,45 @@ export class StagehandRuntime {
 
   private runLocator<T>(
     name: string,
-    params: LocatorParams,
+    params: LocatorParams | LocatorHoverParams,
     action: (locator: UnderstudyRuntimeLocator, progress: Progress) => Promise<T> | T,
   ): Promise<T> {
     return runWithProgress(
       { name, timeout: params.options?.timeout ?? DEFAULT_LOCATOR_TIMEOUT_MS },
-      async (progress) => action(this.resolveLocator(params), progress),
+      async (progress) => {
+        if (!("prompt" in params)) return action(this.resolveLocator(params), progress);
+        params = getStagehandMethod(name)!.params.parse(params) as typeof params;
+        const operation = promptActionOperations[name as keyof typeof promptActionOperations];
+        if (!operation) throw new Error("Prompt locators only support terminal actions");
+        // These requirements are known before scope resolution or page capture.
+        // Candidate counts are checked against maxChoices when the request is ready.
+        const { limits } = this.requireDecisionCapabilities({
+          target: { type: "choice" },
+          match: { type: "boolean" },
+        });
+        // Bound to the signal this action started with, so a later reconnect cannot revive it.
+        const started = this.decisionController.signal;
+        const locator = await resolvePromptLocator(
+          this.resolveUnderstudyPage(params.pageId),
+          params,
+          operation,
+          (input, context, signal) =>
+            this.decide(input, context, signal ? AbortSignal.any([started, signal]) : started),
+          progress,
+          limits,
+        );
+        progress.throwIfStopped();
+        return action(locator, progress);
+      },
     );
   }
 
   async close(): Promise<void> {
+    this.cancelDecisions("Stagehand closed");
     await this.enqueueLifecycle(async () => {
-      const session = this.browserSession;
-      this.browserSession = undefined;
       this.clearStagehandInstance();
-      await session?.close();
+      await this.disconnectBrowser();
+      if (!this.stagehandInstanceDisposal) this.stagehandInstanceClosing = false;
     });
   }
 
@@ -992,14 +1314,17 @@ export class StagehandRuntime {
     if (this.stagehandInstanceDisposal) return await this.stagehandInstanceDisposal;
 
     this.stagehandInstanceClosing = true;
+    this.cancelDecisions("Stagehand instance disposed");
     const disposal = this.enqueueLifecycle(async () => {
-      // Pending registrations must release their request leases before disposal can drain them.
       this.disposeAllPageEventSubscriptions();
       await this.waitForStagehandInstanceRequests();
+      const session = this.browserSession;
+      if (session?.getDomainPolicy()) await session.setDomainPolicy(null);
+      await this.runPendingSessionCleanup();
       this.clearStagehandInstance();
+      this.stagehandInstanceClosing = false;
     });
     this.stagehandInstanceDisposal = disposal.finally(() => {
-      this.stagehandInstanceClosing = false;
       this.stagehandInstanceDisposal = undefined;
     });
     return await this.stagehandInstanceDisposal;
@@ -1023,9 +1348,11 @@ export class StagehandRuntime {
   }
 
   private clearStagehandInstance(): void {
+    this.cancelDecisions("Stagehand instance cleared");
     this.disposeAllPageEventSubscriptions();
     this.pagesById.clear();
     this.responseHandles.clear();
+    this.requestHandles.clear();
     this.metrics.reset();
     this.state.setState(StagehandRuntimeStateSchema.parse({ status: "idle" }), true);
   }
@@ -1074,7 +1401,10 @@ export class StagehandRuntime {
     return page;
   }
 
-  resolveLocator(params: LocatorDescriptor): UnderstudyRuntimeLocator {
+  resolveLocator(params: LocatorRequestDescriptor): UnderstudyRuntimeLocator {
+    if ("prompt" in params) throw new Error("Prompt locators only support terminal actions");
+    if ("chain" in params)
+      return new ChainLocatorDelegate(this.resolveUnderstudyPage(params.pageId), params.chain);
     const locator = this.resolvePage(params.pageId).deepLocator(params.selector);
     return params.nth === undefined ? locator : locator.nth(params.nth);
   }
@@ -1096,6 +1426,7 @@ export class StagehandRuntime {
         this.disposePageEventSubscriptions(pageId);
         this.pagesById.delete(pageId);
         this.responseHandles.deleteForPage(pageId);
+        this.requestHandles.deleteForPage(pageId);
       }
     }
   }
@@ -1119,6 +1450,21 @@ export class StagehandRuntime {
     return pageId;
   }
 
+  private requestDescriptor(pageId: string, request: Request): RequestDescriptor {
+    return { requestId: this.requestHandles.register(pageId, request), ...request.metadata() };
+  }
+
+  private responseDescriptor(pageId: string, response: Response) {
+    return {
+      responseId: this.responseHandles.register(pageId, response),
+      url: response.url(),
+      status: response.status(),
+      statusText: response.statusText(),
+      headers: response.headers(),
+      fromServiceWorker: response.fromServiceWorker(),
+    };
+  }
+
   private pageNavigationResult(
     pageId: string,
     page: UnderstudyRuntimePage,
@@ -1127,18 +1473,7 @@ export class StagehandRuntime {
     const pageRef = pageRefFromUnderstudyPage(page);
     if (!(response instanceof Response)) return { page: pageRef, response: null };
 
-    const responseId = this.responseHandles.register(pageId, response);
-    return {
-      page: pageRef,
-      response: {
-        responseId,
-        url: response.url(),
-        status: response.status(),
-        statusText: response.statusText(),
-        headers: response.headers(),
-        fromServiceWorker: response.fromServiceWorker(),
-      },
-    };
+    return { page: pageRef, response: this.responseDescriptor(pageId, response) };
   }
 
   requireBrowserSession(): StagehandBrowserSession {

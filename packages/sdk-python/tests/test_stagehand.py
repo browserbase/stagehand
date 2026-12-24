@@ -5,13 +5,18 @@ import importlib
 import inspect
 import json
 from collections.abc import Awaitable, Callable
-from typing import TypeVar, assert_type, cast, overload
+from typing import Any, Literal, TypeVar, assert_type, cast, overload
 
 import pytest
-from pydantic import BaseModel, RootModel, StrictInt
+from pydantic import BaseModel, RootModel, StrictInt, ValidationError
 from typing_extensions import override
 
 from stagehand import (
+    DecisionChoiceAnswer,
+    DecisionChoiceQuestion,
+    DecisionContext,
+    DecisionRequest,
+    DecisionResult,
     DefaultExtract,
     ExtractResult,
     LLMGenerateInput,
@@ -33,6 +38,8 @@ from stagehand._generated.models import (
     CacheStatus,
     CallbackBatchParams,
     ClientModelReference,
+    DecisionRequestParams,
+    DecisionRequestResult,
     LLMGenerateParams,
     LLMGenerateResult,
     LLMRole,
@@ -59,9 +66,10 @@ from stagehand.browser import (
     _browser_session_metadata,
     _ClaimedBrowser,
     _WorkerInitMetadata,
+    local_browser,
 )
 from stagehand.cdp_client import CDPClient, CDPConnectionClosedError
-from stagehand.rpc_client import RPCClient, RPCError, _JSONRPCError
+from stagehand.rpc_client import RPCClient, RPCError, RPCRequestContext, _JSONRPCError
 
 from ._support import RecordingRPCClient
 
@@ -79,6 +87,7 @@ class _Transport:
     def __init__(self, web_socket_debugger_url: str | None = "ws://browser") -> None:
         self.web_socket_debugger_url = web_socket_debugger_url
         self.close_calls = 0
+        self.closed = False
 
     async def close(self) -> None:
         self.close_calls += 1
@@ -89,6 +98,7 @@ def _browser_handle(
     api_key: str | None = None,
     browser_metadata: BrowserSessionMetadata | None = None,
     web_socket_debugger_url: str | None = "ws://browser",
+    extension_cdp_url: str | None = None,
 ) -> tuple[StagehandBrowser, _Transport]:
     transport = _Transport(web_socket_debugger_url)
     return (
@@ -100,6 +110,7 @@ def _browser_handle(
                 worker_init_metadata=_WorkerInitMetadata(
                     api_key=api_key,
                     browser=browser_metadata,
+                    browser_cdp_url=extension_cdp_url,
                 ),
             ),
             transport.close,
@@ -311,7 +322,7 @@ async def test_create_requires_a_factory_browser_before_validating_config() -> N
 
 
 @pytest.mark.asyncio
-async def test_create_builds_wire_params_and_worker_metadata_wins(
+async def test_create_builds_client_browserbase_wire_params(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     recording = _recording()
@@ -338,6 +349,11 @@ async def test_create_builds_wire_params_and_worker_metadata_wins(
         api_key="caller-key",
         api_url="https://api.stagehand.dev.browserbase.com",
         model=generate,
+        decision_model={
+            "decide": lambda *_: DecisionResult.model_validate({
+                "answers": {"target": {"type": "refusal"}}
+            })
+        },
         logging={"level": "debug"},
     )
 
@@ -349,10 +365,97 @@ async def test_create_builds_wire_params_and_worker_metadata_wins(
     assert params.browser_cdp_url == "ws://browser"
     assert params.log_level == "debug"
     assert params.model == ClientModelReference(source="client")
-    assert params.api_key == "worker-key"
-    assert str(params.api_url) == "https://api.stagehand.dev.browserbase.com"
+    assert params.browserbase == "client"
+    assert "api_key" not in params.model_fields_set
+    assert "api_url" not in params.model_fields_set
     assert params.browser == metadata
+    assert "decision.request" in recording.requests
+    assert params.model_dump(mode="json", exclude_unset=True)["decision_model"] == {
+        "source": "client",
+        "supports": ["choice", "boolean"],
+    }
     assert "llm.generate" in recording.requests
+    assert "browserbase.request" in recording.requests
+    assert "browserbase.cancel" in recording.notifications
+    await stagehand.close()
+    assert recording.requests == {}
+    assert recording.notifications == {}
+
+
+@pytest.mark.asyncio
+async def test_create_sends_the_extension_its_own_cdp_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recording = _recording()
+    _install_rpc_client(monkeypatch, recording)
+    browser, _ = _browser_handle(
+        web_socket_debugger_url="wss://gateway/cdp?api_key=secret",
+        extension_cdp_url="ws://127.0.0.1:9300/devtools/browser/abc",
+    )
+
+    await Stagehand.create(browser=browser)
+
+    params = cast(StagehandInitParams, recording.calls[0][1])
+    assert params.browser_cdp_url == "ws://127.0.0.1:9300/devtools/browser/abc"
+
+
+@pytest.mark.parametrize(
+    "headers", [None, {}, {"Authorization": "Bearer dummy-secret", "X-Api-Key": "dummy-key"}]
+)
+@pytest.mark.parametrize("extension_cdp_url", [None, "ws://127.0.0.1:9300/devtools/browser/abc"])
+@pytest.mark.asyncio
+async def test_local_connect_keeps_headers_out_of_extension_initialization(
+    monkeypatch: pytest.MonkeyPatch,
+    headers: dict[str, str] | None,
+    extension_cdp_url: str | None,
+) -> None:
+    recording = _recording()
+    _install_rpc_client(monkeypatch, recording)
+    client_url = "https://gateway.example/cdp"
+    resolved_url = "wss://gateway.example/devtools/browser/abc"
+    connect_arguments: list[dict[str, object]] = []
+
+    class Transport(_Transport):
+        async def send_command(self, method: str) -> dict[str, object]:
+            assert method == "Browser.close"
+            return {}
+
+    transport = Transport(resolved_url)
+
+    async def connect(**kwargs: object) -> CDPClient:
+        connect_arguments.append(kwargs)
+        return cast(CDPClient, transport)
+
+    monkeypatch.setattr(CDPClient, "connect", connect)
+    browser = await local_browser.connect(
+        cdp_url=client_url,
+        **({"headers": headers} if headers is not None else {}),
+        **({"extension_cdp_url": extension_cdp_url} if extension_cdp_url is not None else {}),
+    )
+    try:
+        stagehand = await Stagehand.create(browser=browser)
+        try:
+            assert len(connect_arguments) == 1
+            options = connect_arguments[0]
+            assert options["cdp_url"] == client_url
+            if headers:
+                assert options["headers"] == headers
+            else:
+                assert "headers" not in options
+            assert options["extension_cdp_url"] == extension_cdp_url
+
+            method, params, *_ = recording.calls[0]
+            assert method == "stagehand.init"
+            assert isinstance(params, StagehandInitParams)
+            assert params.browser_cdp_url == (extension_cdp_url or resolved_url)
+            wire_params = params.model_dump_json(by_alias=True, exclude_unset=True)
+            for sensitive in ("Authorization", "X-Api-Key", "dummy-secret", "dummy-key"):
+                assert sensitive not in wire_params
+            assert "headers" not in params.model_dump(exclude_unset=True)
+        finally:
+            await stagehand.close()
+    finally:
+        await browser.close()
 
 
 @pytest.mark.asyncio
@@ -401,7 +504,11 @@ async def test_local_browser_omits_metadata_and_forwards_caller_options(
     )
 
     params = cast(StagehandInitParams, recording.calls[0][1])
-    assert params.api_key == "caller-key"
+    assert "api_key" not in params.model_fields_set
+    assert "api_url" not in params.model_fields_set
+    assert "browserbase" not in params.model_fields_set
+    assert params.model is not None
+    assert params.model.model_dump()["api_key"] == "model-key"
     assert "browser" not in params.model_fields_set
     assert params.telemetry is not None
     assert params.telemetry.model_dump(mode="json") == telemetry
@@ -772,9 +879,40 @@ async def test_close_failure_retains_browser_claim(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("format_", ["pretty", "json"])
+@pytest.mark.parametrize(
+    ("message", "rendered"),
+    [
+        pytest.param("Page opened", "Page opened", id="single-line"),
+        pytest.param(
+            "First line\nSecond line\rThird line",
+            r"First line\nSecond line\rThird line",
+            id="newlines",
+        ),
+        pytest.param(
+            "Left\tMiddle\bRight\fEnd",
+            r"Left\tMiddle\bRight\fEnd",
+            id="spacing",
+        ),
+        pytest.param(
+            "First\x00\x1b\x7f\x85\x9bLast",
+            r"First\u0000\u001b\u007f\u0085\u009bLast",
+            id="controls",
+        ),
+        pytest.param(
+            "First\u2028Second\u2029Last",
+            r"First\u2028Second\u2029Last",
+            id="line-separators",
+        ),
+        pytest.param('Café "quoted" \\ path 😀', 'Café "quoted" \\ path 😀', id="unicode"),
+    ],
+)
 async def test_stagehand_prints_logs_and_calls_structured_callback(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    format_: Literal["pretty", "json"],
+    message: str,
+    rendered: str,
 ) -> None:
     recording = _recording()
     _install_rpc_client(monkeypatch, recording)
@@ -786,7 +924,7 @@ async def test_stagehand_prints_logs_and_calls_structured_callback(
 
     await Stagehand.create(
         browser=browser,
-        logging={"level": "info", "on_log": on_log},
+        logging={"level": "info", "format": format_, "on_log": on_log},
     )
     _, listener = recording.notifications["stagehand.log"]
     notification_listener = cast(Callable[[StagehandLog], Awaitable[None]], listener)
@@ -797,15 +935,222 @@ async def test_stagehand_prints_logs_and_calls_structured_callback(
     })
     info = StagehandLog.model_validate({
         "level": "info",
-        "message": "Page opened",
+        "message": message,
         "data": {"pageId": "page-1"},
     })
 
     await notification_listener(debug)
     await notification_listener(info)
 
-    assert capsys.readouterr().err == '[stagehand] INFO Page opened {"pageId":"page-1"}\n'
+    output = capsys.readouterr().err
+    if format_ == "pretty":
+        assert output == f'[stagehand] INFO {rendered} {{"pageId":"page-1"}}\n'
+    else:
+        assert json.loads(output) == {
+            "level": "info",
+            "message": message,
+            "data": {"pageId": "page-1"},
+        }
+    assert len(output.splitlines()) == 1
     assert received == [info]
+    assert received[0].message == message
+
+
+async def test_decision_model_config_is_sent_to_the_runtime_without_a_callback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recording = _recording()
+    _install_rpc_client(monkeypatch, recording)
+    browser, _ = _browser_handle()
+
+    stagehand = await Stagehand.create(
+        browser=browser,
+        decision_model="openai/gpt-6-luna",
+        decision_model_api_key="test-key",
+        decision_model_headers={"X-Trace": "abc"},
+    )
+    params = cast(StagehandInitParams, recording.calls[0][1])
+    assert params.model_dump(mode="json", exclude_unset=True)["decision_model"] == {
+        "model_name": "openai/gpt-6-luna",
+        "api_key": "test-key",
+        "headers": {"X-Trace": "abc"},
+    }
+    assert "decision.request" not in recording.requests
+    await stagehand.close()
+
+
+async def test_decision_model_connection_options_need_a_model_name() -> None:
+    browser, _ = _browser_handle()
+
+    def decide(_: DecisionRequest, __: DecisionContext) -> DecisionResult:
+        return DecisionResult.model_validate({"answers": {}})
+
+    with pytest.raises(TypeError, match="require a model name"):
+        await Stagehand.create(browser=browser, decision_model_api_key="test-key")
+    with pytest.raises(TypeError, match="cannot be used with a decision callback"):
+        await Stagehand.create(
+            browser=browser,
+            decision_model={"decide": decide},
+            decision_model_headers={"X-Trace": "abc"},
+        )
+
+
+@pytest.mark.parametrize(
+    ("config", "named"),
+    [
+        ({"model_name": "openai/gpt-6-luna", "api_key": "secret-key"}, "api_key, model_name"),
+        ({"model_name": "groq/some-model", "api_key": "secret-key"}, "api_key, model_name"),
+        ({"api_key": "secret-key"}, "api_key"),
+        ({"headers": {"X-Auth": "secret-header"}}, "headers"),
+        ({"decide": lambda *_: None, "api_key": "secret-key"}, "api_key"),
+        ({"decide": lambda *_: None, "suports": ["secret-value"]}, "suports"),
+    ],
+)
+async def test_unexpected_decision_model_keys_are_named_without_their_values(
+    config: dict[str, object], named: str
+) -> None:
+    browser, _ = _browser_handle()
+    with pytest.raises(TypeError, match=f"does not accept {named};") as raised:
+        await Stagehand.create(browser=browser, decision_model=cast(Any, config))
+    assert "secret" not in str(raised.value)
+
+
+@pytest.mark.parametrize("model_name", ["groq/some-model", "gpt-6-luna", ""])
+async def test_invalid_decision_model_name_does_not_reveal_connection_options(
+    model_name: str,
+) -> None:
+    browser, _ = _browser_handle()
+    with pytest.raises(ValidationError, match="model_name") as raised:
+        await Stagehand.create(
+            browser=browser,
+            decision_model=model_name,
+            decision_model_api_key="secret-key",
+            decision_model_headers={"X-Auth": "secret-header"},
+        )
+    assert "secret" not in str(raised.value)
+    assert "secret" not in repr(raised.value.errors())
+
+
+@pytest.mark.parametrize("outcome", ["answered", "refused", "unknown", "error"])
+async def test_client_decision_configuration_and_answers(
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: str,
+) -> None:
+    recording = _recording()
+    _install_rpc_client(monkeypatch, recording)
+    browser, _ = _browser_handle()
+
+    def decide(request: DecisionRequest, context: DecisionContext) -> DecisionResult:
+        assert request.state[0].text == "save billing settings"
+        question = request.questions["target"]
+        assert isinstance(question, DecisionChoiceQuestion)
+        assert question.instructions == "Choose the matching option"
+        assert question.criteria == {"none": "None of these"}
+        assert not hasattr(request, "remaining_timeout_ms")
+        assert context.request_id == 42
+        assert 0 < context.remaining_ms() <= 1500
+        if outcome == "error":
+            raise RuntimeError("provider unavailable")
+        if outcome == "refused":
+            return DecisionResult.model_validate({"answers": {"target": {"type": "refusal"}}})
+        return DecisionResult.model_validate({
+            "answers": {
+                "target": {
+                    "type": "choice",
+                    "choice": "unknown" if outcome == "unknown" else "none",
+                }
+            },
+            "diagnostics": {"providerRequestID": "preserved"},
+        })
+
+    stagehand = await Stagehand.create(browser=browser, decision_model={"decide": decide})
+    params = cast(StagehandInitParams, recording.calls[0][1])
+    assert params.model_dump(mode="json", exclude_unset=True)["decision_model"] == {
+        "source": "client",
+        "supports": ["choice", "boolean"],
+    }
+    assert "model" not in params.model_fields_set
+    handler = cast(
+        Callable[[DecisionRequestParams, RPCRequestContext], Awaitable[DecisionRequestResult]],
+        recording.requests["decision.request"][2],
+    )
+    request = DecisionRequestParams.model_validate({
+        "state": [{"type": "text", "text": "save billing settings"}],
+        "questions": {
+            "target": {
+                "type": "choice",
+                "instructions": "Choose the matching option",
+                "criteria": {"none": "None of these"},
+            }
+        },
+        "remaining_timeout_ms": 1500,
+    })
+    try:
+        if outcome in {"error", "unknown"}:
+            with pytest.raises(
+                (RuntimeError, ValueError), match="provider unavailable|Answered choice must belong"
+            ):
+                await handler(request, RPCRequestContext(request_id=42))
+        else:
+            result = await handler(request, RPCRequestContext(request_id=42))
+            answer = result.answers["target"].root
+            assert answer.type == ("choice" if outcome == "answered" else "refusal")
+            if isinstance(answer, DecisionChoiceAnswer):
+                assert answer.choice == "none"
+                assert result.model_dump(mode="json")["diagnostics"] == {
+                    "providerRequestID": "preserved"
+                }
+    finally:
+        await stagehand.close()
+    assert recording.requests == {}
+
+
+async def test_decision_capabilities_and_limits_reach_initialization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recording = _recording()
+    _install_rpc_client(monkeypatch, recording)
+    browser, _ = _browser_handle()
+
+    def decide(_: DecisionRequest, __: DecisionContext) -> DecisionResult:
+        raise AssertionError("Initialization should only register the callback")
+
+    stagehand = await Stagehand.create(
+        browser=browser,
+        decision_model={
+            "decide": decide,
+            "supports": ["boolean", "choice"],
+            "limits": {"max_choices": 255, "max_questions": 400},
+        },
+    )
+    try:
+        params = cast(StagehandInitParams, recording.calls[0][1])
+        assert params.model_dump(mode="json", exclude_unset=True)["decision_model"] == {
+            "source": "client",
+            "supports": ["boolean", "choice"],
+            "limits": {"max_choices": 255, "max_questions": 400},
+        }
+        assert "decision.request" in recording.requests
+        assert "decision.choose" not in recording.requests
+    finally:
+        await stagehand.close()
+
+
+async def test_failed_initialization_removes_decision_handler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recording = _recording({
+        "stagehand.init": RPCError(_JSONRPCError(code=-32603, message="init failed"))
+    })
+    _install_rpc_client(monkeypatch, recording)
+    browser, _ = _browser_handle()
+
+    async def decide(_: DecisionRequest, __: DecisionContext) -> DecisionResult:
+        return DecisionResult.model_validate({"answers": {"target": {"type": "refusal"}}})
+
+    with pytest.raises(RPCError, match="init failed"):
+        await Stagehand.create(browser=browser, decision_model={"decide": decide})
+    assert recording.requests == {}
 
 
 @pytest.mark.asyncio
@@ -943,10 +1288,12 @@ async def test_stagehand_routes_metrics_and_ai_methods(
     )
     assert act_params.options is not None
     assert act_params.options.locator is not None
-    assert act_params.options.locator.selector == "main"
-    assert act_params.options.locator.nth == 2
+    assert act_params.options.locator.model_dump()["selector"] == "main"
+    assert act_params.options.locator.model_dump()["nth"] == 2
     assert act_params.options.ignore_locators is not None
-    assert [locator.selector for locator in act_params.options.ignore_locators] == [".promo"]
+    assert [locator.model_dump()["selector"] for locator in act_params.options.ignore_locators] == [
+        ".promo"
+    ]
     assert act_params.options.cache is not None
     observe_params = next(
         cast(StagehandObserveParams, params)
@@ -956,10 +1303,12 @@ async def test_stagehand_routes_metrics_and_ai_methods(
     assert observe_params.page_id == "explicit-page"
     assert observe_params.options is not None
     assert observe_params.options.locator is not None
-    assert observe_params.options.locator.selector == "main"
-    assert observe_params.options.locator.nth == 1
+    assert observe_params.options.locator.model_dump()["selector"] == "main"
+    assert observe_params.options.locator.model_dump()["nth"] == 1
     assert observe_params.options.ignore_locators is not None
-    assert [locator.selector for locator in observe_params.options.ignore_locators] == ["nav"]
+    assert [
+        locator.model_dump()["selector"] for locator in observe_params.options.ignore_locators
+    ] == ["nav"]
     extract_params = next(
         cast(StagehandExtractParams, params)
         for method, params, _ in recording.calls
@@ -968,10 +1317,12 @@ async def test_stagehand_routes_metrics_and_ai_methods(
     assert extract_params.page_id == "explicit-page"
     assert extract_params.options is not None
     assert extract_params.options.locator is not None
-    assert extract_params.options.locator.selector == "main"
-    assert extract_params.options.locator.nth == 1
+    assert extract_params.options.locator.model_dump()["selector"] == "main"
+    assert extract_params.options.locator.model_dump()["nth"] == 1
     assert extract_params.options.ignore_locators is not None
-    assert [locator.selector for locator in extract_params.options.ignore_locators] == ["nav"]
+    assert [
+        locator.model_dump()["selector"] for locator in extract_params.options.ignore_locators
+    ] == ["nav"]
 
 
 @pytest.mark.asyncio
@@ -1020,11 +1371,12 @@ async def test_stagehand_observe_and_extract_serialize_active_page_locators(
     assert observe_params.page_id == "active-page"
     assert observe_params.options is not None
     assert observe_params.options.locator is not None
-    assert observe_params.options.locator.selector == "main"
-    assert observe_params.options.locator.nth == 2
+    assert observe_params.options.locator.model_dump()["selector"] == "main"
+    assert observe_params.options.locator.model_dump()["nth"] == 2
     assert observe_params.options.ignore_locators is not None
     assert [
-        (locator.selector, locator.nth) for locator in observe_params.options.ignore_locators
+        (locator.model_dump()["selector"], locator.model_dump()["nth"])
+        for locator in observe_params.options.ignore_locators
     ] == [("nav", 1)]
 
     extract_params = next(
@@ -1035,12 +1387,51 @@ async def test_stagehand_observe_and_extract_serialize_active_page_locators(
     assert extract_params.page_id == "active-page"
     assert extract_params.options is not None
     assert extract_params.options.locator is not None
-    assert extract_params.options.locator.selector == "section.content"
-    assert extract_params.options.locator.nth == 3
+    assert extract_params.options.locator.model_dump()["selector"] == "section.content"
+    assert extract_params.options.locator.model_dump()["nth"] == 3
     assert extract_params.options.ignore_locators is not None
     assert [
-        (locator.selector, locator.nth) for locator in extract_params.options.ignore_locators
+        (locator.model_dump()["selector"], locator.model_dump()["nth"])
+        for locator in extract_params.options.ignore_locators
     ] == [("aside.ads", 0)]
+
+
+@pytest.mark.asyncio
+async def test_observe_omits_unset_instruction_from_the_wire(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    action = Action(selector="a", description="More information")
+    usage = StagehandResultUsage(input_tokens=1, output_tokens=1, reasoning_tokens=0)
+    recording = _recording({
+        "context.active_page": PageRef(page_id="active-page"),
+        "stagehand.observe": ObserveResult.model_validate({
+            "data": [action],
+            "metadata": {"cache": {"status": "DISABLED"}, "usage": usage},
+        }),
+    })
+    _install_rpc_client(monkeypatch, recording)
+    browser, _ = _browser_handle()
+    stagehand = await Stagehand.create(browser=browser)
+
+    await stagehand.observe()
+    await stagehand.observe("Find the link")
+
+    # RPCClient.send serializes with exclude_unset, so an explicit None becomes null on the wire.
+    observe_payloads = [
+        json.loads(
+            cast(StagehandObserveParams, params).model_dump_json(
+                by_alias=True,
+                exclude_unset=True,
+                warnings="none",
+            )
+        )
+        for method, params, _ in recording.calls
+        if method == "stagehand.observe"
+    ]
+    assert observe_payloads == [
+        {"page_id": "active-page"},
+        {"page_id": "active-page", "instruction": "Find the link"},
+    ]
 
 
 @pytest.mark.asyncio
@@ -1135,7 +1526,6 @@ async def test_stagehand_ai_methods_require_an_active_page(
     ],
 )
 def test_semantic_arguments_stay_positional(method: str, positional: list[str]) -> None:
-    """TS and Go take these positionally; Python must match, with options keyword-only."""
     parameters = list(inspect.signature(getattr(Stagehand, method)).parameters.values())
     assert [
         parameter.name
@@ -1146,3 +1536,27 @@ def test_semantic_arguments_stay_positional(method: str, positional: list[str]) 
         parameter.kind is inspect.Parameter.KEYWORD_ONLY
         for parameter in parameters[1 + len(positional) :]
     )
+
+
+@pytest.mark.parametrize(
+    "api_url",
+    [
+        "",
+        "not a URL",
+        "https://example.com?",
+        "https://example.com#",
+        "https://example.com/path?query=value",
+        "https://example.com/services/v1///",
+    ],
+)
+async def test_create_validates_api_url_before_claiming_browser(
+    monkeypatch: pytest.MonkeyPatch, api_url: str
+) -> None:
+    recording = _recording()
+    _install_rpc_client(monkeypatch, recording)
+    browser, _ = _browser_handle()
+    with pytest.raises(ValidationError):
+        await Stagehand.create(browser=browser, api_url=api_url)
+    assert recording.calls == []
+    stagehand = await Stagehand.create(browser=browser)
+    await stagehand.close()

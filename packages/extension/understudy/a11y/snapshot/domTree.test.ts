@@ -2,7 +2,51 @@ import type { Protocol } from "devtools-protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CDPSessionLike } from "../../cdp.js";
 import { Progress } from "../../progress.js";
-import { buildSessionDomIndex, getDomTreeWithFallback, hydrateDomTree } from "./domTree.js";
+import {
+  buildSessionDomIndex,
+  collectDomTraversalTargets,
+  getDomTreeWithFallback,
+  hydrateDomTree,
+} from "./domTree.js";
+
+describe("DOM traversal targets", () => {
+  const node = (id: number): Protocol.DOM.Node => ({
+    nodeId: id,
+    backendNodeId: id,
+    nodeType: 1,
+    nodeName: "DIV",
+    localName: "div",
+    nodeValue: "",
+  });
+
+  it.each([false, true])("returns no targets for a leaf with empty collections=%s", (empty) => {
+    const root = node(1);
+    if (empty) {
+      root.children = [];
+      root.shadowRoots = [];
+    }
+
+    expect(collectDomTraversalTargets(root)).toEqual([]);
+  });
+
+  it("keeps child, shadow, and document references in traversal order", () => {
+    const children = [node(2), node(3)];
+    const shadowRoots = [node(4), node(5)];
+    const contentDocument = node(6);
+    const root = { ...node(1), children, shadowRoots, contentDocument };
+    Object.freeze(children);
+    Object.freeze(shadowRoots);
+    Object.freeze(root);
+
+    const targets = collectDomTraversalTargets(root);
+    const expected = [children[0], children[1], shadowRoots[0], shadowRoots[1], contentDocument];
+
+    expect(targets).toHaveLength(expected.length);
+    for (const [index, target] of targets.entries()) {
+      expect(target).toBe(expected[index]);
+    }
+  });
+});
 
 describe("DOM tree adaptive retries", () => {
   afterEach(() => {

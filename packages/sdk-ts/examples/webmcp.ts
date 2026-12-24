@@ -1,13 +1,12 @@
 import { localBrowser, Stagehand } from "../src/index.js";
 
-const webMCPTestSite = "https://browserbase.github.io/stagehand-eval-sites/sites/webmcp-test/";
+const webMCPTestSite = "https://stagehand-eval-sites.vercel.app/sites/webmcp-test/";
 
 const browser = await localBrowser.launch({ headless: false });
 const stagehand = await Stagehand.create({ browser });
 
 try {
   const [page] = await browser.context.pages();
-  // Subscribe before navigation: hooks report future changes, not existing tools.
   const added = await page.onToolsAdded((tools) => {
     for (const tool of tools) console.log("Tool added:", tool.name, tool.frameId);
   });

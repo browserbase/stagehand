@@ -1,11 +1,12 @@
-"""Public dictionary inputs owned by the Python SDK rather than the wire protocol."""
-
 from collections.abc import Awaitable, Callable
 from typing import Literal, NotRequired, TypedDict
 
 import httpx
 
 from ._generated.input_types import (
+    DecisionModelConfig,
+    DecisionModelLimits,
+    DecisionQuestionType,
     ModelConfig,
     TelemetryConfig,
 )
@@ -16,6 +17,7 @@ from ._generated.models import (
     LLMStructuredGenerateResult,
     StagehandLog,
 )
+from .decision import DecisionCallback
 
 LLMGenerateInput = LLMStructuredGenerateParams | LLMMessageGenerateParams
 LLMGenerateOutput = LLMStructuredGenerateResult | LLMMessageGenerateResult
@@ -66,6 +68,11 @@ class LocalBrowserLaunchOptions(TypedDict, total=False):
 class LocalBrowserConnectOptions(TypedDict):
     cdp_url: str
     extension_id: NotRequired[str]
+    """Deprecated and ignored. Omit this field; Stagehand discovers the extension automatically."""
+    extension_cdp_url: NotRequired[str]
+    """Browser-level CDP WebSocket the extension dials, when it differs from `cdp_url`."""
+    headers: NotRequired[dict[str, str]]
+    """HTTP headers sent with the CDP connection, e.g. a gateway's credentials."""
 
 
 class BrowserbaseClientOptions(TypedDict, total=False):
@@ -85,6 +92,13 @@ class BrowserbaseConnectOptions(TypedDict):
     client_options: NotRequired[BrowserbaseClientOptions]
     session_id: str
     extension_id: NotRequired[str]
+    """Deprecated and ignored. Omit this field; Stagehand discovers the extension automatically."""
+
+
+class ClientDecisionModel(TypedDict):
+    decide: DecisionCallback
+    supports: NotRequired[list[DecisionQuestionType]]
+    limits: NotRequired[DecisionModelLimits]
 
 
 class ClientLLM(TypedDict):
@@ -101,6 +115,7 @@ class StagehandClientCreateConfig(TypedDict, total=False):
     api_key: str
     api_url: str
     model: ModelConfig | ClientLLM
+    decision_model: DecisionModelConfig | ClientDecisionModel
     telemetry: TelemetryConfig
     system_prompt: str
     self_heal: bool
@@ -115,6 +130,7 @@ __all__ = [
     "Cache",
     "CacheOptions",
     "ClientLLM",
+    "ClientDecisionModel",
     "LLMGenerateCallback",
     "LLMGenerateInput",
     "LLMGenerateOutput",

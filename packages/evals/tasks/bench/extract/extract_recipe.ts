@@ -5,14 +5,10 @@ export default defineBenchTask(
   { name: "extract_recipe" },
   async ({ debugUrl, sessionUrl, stagehand, page, logger }) => {
     try {
-      await page.goto(
-        "https://browserbase.github.io/stagehand-eval-sites/sites/allrecipes-extract/",
-        {
-          waitUntil: "domcontentloaded",
-        },
-      );
+      await page.goto("https://stagehand-eval-sites.vercel.app/sites/allrecipes-extract/", {
+        waitUntil: "domcontentloaded",
+      });
 
-      // The locator engine prefix is required for XPath selectors.
       const locator = page.locator("xpath=/html/body/main/article/div[3]/div[3]/div[4]");
       const { data: recipeDetails } = await stagehand.extract(
         "Extract the title of the number of tablespoons of olive oil needed for the steak, and the number of teaspoons of lemon juice needed for the mushroom pan sauce.",

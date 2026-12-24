@@ -8,11 +8,14 @@ import { StagehandMethods } from "@browserbasehq/stagehand-protocol/schema-regis
 import { MAX_CALLBACK_BATCH_TIMEOUT_MS } from "@browserbasehq/stagehand-protocol/schemas";
 import type { StagehandRpcNotification } from "@browserbasehq/stagehand-protocol/types";
 import {
+  type ConsoleListener,
   BrowserClipboard,
   BrowserContext,
   type ExperimentalBatchContext,
   Locator,
   Page,
+  Request,
+  type RequestListener,
   Response,
   Stagehand,
   type StagehandMetrics,
@@ -22,6 +25,11 @@ import {
   type ToolsAddedListener,
   type ToolsRemovedListener,
 } from "../src/index.js";
+import {
+  browserPlatform,
+  type BrowserApiPlatform,
+} from "@browserbasehq/stagehand-browser-api/platform";
+import { nodeBrowserApiPlatform } from "../src/nodeBrowserApiPlatform.js";
 import { RPCClient } from "../src/rpcClient.js";
 import {
   attachStagehandBrowserContext,
@@ -46,7 +54,7 @@ class FakeProtocolClient extends RPCClient {
   responses = new Map<string, unknown[]>();
   readonly listeners = new Set<(notification: StagehandRpcNotification) => void>();
 
-  constructor() {
+  constructor(readonly platform: BrowserApiPlatform = nodeBrowserApiPlatform) {
     super({
       webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/browser/test",
       serviceWorker: {
@@ -214,7 +222,6 @@ describe("Stagehand TS object wrapper", () => {
     const stagehand = createStagehandWithClientForTest(client);
 
     await stagehand.experimentalBatch(async () => {
-      // Regression probe: this text does not make the callback a native function.
       return "[native code]";
     });
 
@@ -534,53 +541,64 @@ describe("Stagehand TS object wrapper", () => {
     });
   });
 
-  it("subscribes with page.on, canonicalizes console events, and unsubscribes", async () => {
-    const client = new FakeProtocolClient();
-    client.queueResponse(StagehandMethods.pageOn, { ok: true });
-    client.queueResponse(StagehandMethods.pageOff, { ok: true });
-    const page = new Page(client, { pageId: "page-1" });
-    const events: unknown[] = [];
+  it("preserves the console callback and subscription types", () => {
+    expectTypeOf<Page["onConsole"]>().parameter(0).toEqualTypeOf<ConsoleListener>();
+    expectTypeOf<ConsoleListener>().toEqualTypeOf<Parameters<Page["on"]>[1]>();
+    expectTypeOf<Page["onConsole"]>().returns.toEqualTypeOf<ReturnType<Page["on"]>>();
+  });
 
-    const subscription = await page.on("console", (event) => events.push(event));
-    const subscriptionId = (client.calls[0]!.params as { subscriptionId: string }).subscriptionId;
-    client.emitNotification({
-      jsonrpc: "2.0",
-      method: "page.cdp_event",
-      params: {
-        subscriptionId,
-        event: {
+  it.each(["on", "onConsole"] as const)(
+    "subscribes with page.on, canonicalizes console events, and unsubscribes (%s)",
+    async (method) => {
+      const subscribe = (page: Page, listener: Parameters<Page["onConsole"]>[0]) =>
+        method === "on" ? page.on("console", listener) : page.onConsole(listener);
+      const client = new FakeProtocolClient();
+      client.queueResponse(StagehandMethods.pageOn, { ok: true });
+      client.queueResponse(StagehandMethods.pageOff, { ok: true });
+      const page = new Page(client, { pageId: "page-1" });
+      const events: unknown[] = [];
+
+      const subscription = await subscribe(page, (event) => events.push(event));
+      const subscriptionId = (client.calls[0]!.params as { subscriptionId: string }).subscriptionId;
+      client.emitNotification({
+        jsonrpc: "2.0",
+        method: "page.cdp_event",
+        params: {
+          subscriptionId,
+          event: {
+            pageId: "page-1",
+            method: "Runtime.consoleAPICalled",
+            params: { type: "log", executionContextId: 1 },
+            sessionId: "session-1",
+            targetId: "target-1",
+          },
+        },
+      });
+
+      expect(events).toStrictEqual([
+        {
           pageId: "page-1",
           method: "Runtime.consoleAPICalled",
           params: { type: "log", executionContextId: 1 },
           sessionId: "session-1",
           targetId: "target-1",
         },
-      },
-    });
+      ]);
+      expect(client.calls[0]).toStrictEqual(
+        requestCall(StagehandMethods.pageOn, {
+          pageId: "page-1",
+          subscriptionId,
+          event: "console",
+        }),
+      );
 
-    expect(events).toStrictEqual([
-      {
-        pageId: "page-1",
-        method: "Runtime.consoleAPICalled",
-        params: { type: "log", executionContextId: 1 },
-        sessionId: "session-1",
-        targetId: "target-1",
-      },
-    ]);
-    expect(client.calls[0]).toStrictEqual(
-      requestCall(StagehandMethods.pageOn, {
-        pageId: "page-1",
-        subscriptionId,
-        event: "console",
-      }),
-    );
-
-    await subscription.unsubscribe();
-    expect(client.calls[1]).toStrictEqual(
-      requestCall(StagehandMethods.pageOff, { subscriptionId }),
-    );
-    expect(client.listeners).toHaveLength(0);
-  });
+      await subscription.unsubscribe();
+      expect(client.calls[1]).toStrictEqual(
+        requestCall(StagehandMethods.pageOff, { subscriptionId }),
+      );
+      expect(client.listeners).toHaveLength(0);
+    },
+  );
 
   it.each(["toolsadded", "toolsremoved", "unknown", ""])(
     "rejects unsupported generic page.on event %j before subscribing",
@@ -595,22 +613,265 @@ describe("Stagehand TS object wrapper", () => {
     },
   );
 
-  it("cleans up page.on state when remote registration fails", async () => {
-    const client = new FakeProtocolClient();
-    client.queueResponse(StagehandMethods.pageOn, new Error("registration failed"));
-    client.queueResponse(StagehandMethods.pageOff, { ok: true });
-    client.queueResponse(StagehandMethods.pageClose, { closed: true });
-    const page = new Page(client, { pageId: "page-1" });
+  it.each(["on", "onConsole"] as const)(
+    "cleans up page.on state when remote registration fails (%s)",
+    async (method) => {
+      const subscribe = (page: Page, listener: Parameters<Page["onConsole"]>[0]) =>
+        method === "on" ? page.on("console", listener) : page.onConsole(listener);
+      const client = new FakeProtocolClient();
+      client.queueResponse(StagehandMethods.pageOn, new Error("registration failed"));
+      client.queueResponse(StagehandMethods.pageOff, { ok: true });
+      client.queueResponse(StagehandMethods.pageClose, { closed: true });
+      const page = new Page(client, { pageId: "page-1" });
 
-    await expect(page.on("console", () => {})).rejects.toThrow("registration failed");
+      await expect(subscribe(page, () => {})).rejects.toThrow("registration failed");
+      expect(client.listeners).toHaveLength(0);
+
+      await page.close();
+      expect(client.calls.map((call) => call.method)).toStrictEqual([
+        "page.on",
+        "page.off",
+        "page.close",
+      ]);
+    },
+  );
+
+  it("delivers response wrappers with lazy body methods and filters subscription IDs", async () => {
+    const client = new FakeProtocolClient();
+    client.queueResponse(StagehandMethods.pageOn, { ok: true });
+    client.queueResponse(StagehandMethods.pageOff, { ok: true });
+    client.queueResponse(StagehandMethods.responseBody, {
+      body: "eyJvayI6dHJ1ZX0=",
+      base64Encoded: true,
+    });
+    const page = new Page(client, { pageId: "page-1" });
+    const received: Response[] = [];
+    const subscription = await page.onResponse((response) => received.push(response));
+    const { subscriptionId } = client.calls[0]!.params as { subscriptionId: string };
+    const params = {
+      subscriptionId,
+      event: "response" as const,
+      pageId: "page-1",
+      sessionId: "child",
+      targetId: "child",
+      response: {
+        responseId: "response-1",
+        url: "https://example.test/api",
+        status: 200,
+        statusText: "OK",
+        headers: {},
+        fromServiceWorker: false,
+      },
+    };
+    client.emitNotification({
+      jsonrpc: "2.0",
+      method: "page.event",
+      params: { ...params, subscriptionId: "other" },
+    });
+    expect(received).toHaveLength(0);
+    client.emitNotification({ jsonrpc: "2.0", method: "page.event", params });
+    expect(received[0]).toBeInstanceOf(Response);
+    expect(client.calls).toHaveLength(1);
+    await expect(received[0]!.json()).resolves.toEqual({ ok: true });
+    expect(client.calls[1]!.params).toEqual({ responseId: "response-1" });
+    await subscription.unsubscribe();
+    client.emitNotification({ jsonrpc: "2.0", method: "page.event", params });
+    expect(received).toHaveLength(1);
+  });
+
+  it("delivers request wrappers and filters unrelated subscriptions", async () => {
+    expectTypeOf<Page["onRequest"]>().parameter(0).toEqualTypeOf<RequestListener>();
+    expectTypeOf<RequestListener>().parameter(0).toEqualTypeOf<Request>();
+    const client = new FakeProtocolClient();
+    client.queueResponse(StagehandMethods.pageOn, { ok: true });
+    client.queueResponse(StagehandMethods.pageOff, { ok: true });
+    client.queueResponse(StagehandMethods.requestPostData, { postData: btoa('{"query":"x"}') });
+    const page = new Page(client, { pageId: "page-1" });
+    const received: Request[] = [];
+    const subscription = await page.onRequest((request) => received.push(request));
+    const { subscriptionId } = client.calls[0]!.params as { subscriptionId: string };
+    expect(client.calls[0]).toStrictEqual(
+      requestCall(StagehandMethods.pageOn, { pageId: "page-1", subscriptionId, event: "request" }),
+    );
+    const request = {
+      requestId: "request-1",
+      url: "https://example.test/api",
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      hasPostData: true,
+      resourceType: "fetch",
+      isNavigationRequest: false,
+      frameId: "child-frame",
+    };
+    const params = {
+      subscriptionId,
+      event: "request" as const,
+      pageId: "page-1",
+      sessionId: "child",
+      targetId: "child",
+      request,
+    };
+    client.emitNotification({
+      jsonrpc: "2.0",
+      method: "page.event",
+      params: { ...params, subscriptionId: "other" },
+    });
+    expect(received).toHaveLength(0);
+    client.emitNotification({ jsonrpc: "2.0", method: "page.event", params });
+
+    const [delivered] = received;
+    expect(delivered).toBeInstanceOf(Request);
+    expect(delivered!.url()).toBe(request.url);
+    expect(delivered!.method()).toBe("POST");
+    expect(client.calls).toHaveLength(1);
+    await expect(delivered!.postData()).resolves.toBe('{"query":"x"}');
+    await expect(delivered!.postDataJSON()).resolves.toEqual({ query: "x" });
+    expect(client.calls[1]).toStrictEqual(
+      requestCall(StagehandMethods.requestPostData, { requestId: "request-1" }),
+    );
+    expect(delivered!.resourceType()).toBe("fetch");
+    expect(delivered!.isNavigationRequest()).toBe(false);
+    expect(delivered!.frameId()).toBe("child-frame");
+    const headers = delivered!.headers();
+    headers["content-type"] = "mutated";
+    expect(delivered!.headers()).toStrictEqual(request.headers);
+    expect(client.calls).toHaveLength(2);
+
+    await subscription.unsubscribe();
+    client.emitNotification({ jsonrpc: "2.0", method: "page.event", params });
+    expect(received).toHaveLength(1);
+  });
+
+  it("explains when the runtime is too old for onRequest and keeps other failures", async () => {
+    const olderRuntime = new Error("x".repeat(80_000), {
+      cause: {
+        code: -32602,
+        message: "x".repeat(80_000),
+        data: {
+          name: "ZodError",
+          issues: [
+            {
+              code: "invalid_union",
+              errors: [
+                [{ code: "invalid_value", path: ["method"] }],
+                [{ code: "invalid_value", path: ["params", "event"] }],
+              ],
+            },
+          ],
+        },
+      },
+    });
+    const client = new FakeProtocolClient();
+    client.queueResponse(StagehandMethods.pageOn, olderRuntime);
+    client.queueResponse(StagehandMethods.pageOff, { ok: true });
+    const page = new Page(client, { pageId: "page-1" });
+    const error = (await page.onRequest(() => {}).catch((caught: unknown) => caught)) as Error;
+    expect(error.message).toBe(
+      "page.onRequest() is unavailable because the connected Stagehand extension is older than this SDK",
+    );
+    expect(error.cause).toStrictEqual({ code: -32602 });
+    expect(client.calls.map((call) => call.method)).toStrictEqual(["page.on", "page.off"]);
     expect(client.listeners).toHaveLength(0);
 
-    await page.close();
-    expect(client.calls.map((call) => call.method)).toStrictEqual([
-      "page.on",
-      "page.off",
-      "page.close",
-    ]);
+    for (const unrelated of [
+      new Error("bad page", {
+        cause: { code: -32602, data: { issues: [{ path: ["params", "pageId"] }] } },
+      }),
+      new Error("internal", { cause: { code: -32603 } }),
+      new Error("transport closed"),
+    ]) {
+      const other = new FakeProtocolClient();
+      other.queueResponse(StagehandMethods.pageOn, unrelated);
+      other.queueResponse(StagehandMethods.pageOff, { ok: true });
+      await expect(new Page(other, { pageId: "page-1" }).onRequest(() => {})).rejects.toBe(
+        unrelated,
+      );
+    }
+  });
+
+  it("exposes request metadata with defensive header copies", () => {
+    const descriptor = {
+      requestId: "request-1",
+      url: "https://example.test/api",
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      hasPostData: true,
+      resourceType: "fetch",
+      isNavigationRequest: false,
+      frameId: "child-frame",
+    };
+    const request = new Request(new FakeProtocolClient(), descriptor);
+    descriptor.headers["content-type"] = "mutated";
+
+    expect(request.url()).toBe("https://example.test/api");
+    expect(request.method()).toBe("POST");
+    expect(request.resourceType()).toBe("fetch");
+    expect(request.isNavigationRequest()).toBe(false);
+    expect(request.frameId()).toBe("child-frame");
+    const headers = request.headers();
+    headers["content-type"] = "mutated";
+    expect(request.headers()).toStrictEqual({ "content-type": "application/json" });
+  });
+
+  it("reads request bodies lazily and parses them like Playwright", async () => {
+    const request = (postData: string | null, headers: Record<string, string> = {}) => {
+      const client = new FakeProtocolClient();
+      if (postData !== null) {
+        client.queueResponse(StagehandMethods.requestPostData, {
+          postData: btoa(postData),
+        });
+      }
+      return {
+        client,
+        request: new Request(client, {
+          requestId: "request-1",
+          url: "https://example.test/",
+          method: "POST",
+          headers,
+          hasPostData: postData !== null,
+          resourceType: "fetch",
+          isNavigationRequest: false,
+          frameId: null,
+        }),
+      };
+    };
+    const empty = request(null);
+    await expect(empty.request.postDataBuffer()).resolves.toBeNull();
+    await expect(empty.request.postDataJSON()).resolves.toBeNull();
+    expect(empty.client.calls).toHaveLength(0);
+
+    const form = request("a=1&b=two+words", {
+      "content-type": " Application/X-WWW-Form-Urlencoded ; charset=UTF-8",
+    });
+    await expect(form.request.postDataJSON()).resolves.toStrictEqual({ a: "1", b: "two words" });
+    await expect(form.request.postData()).resolves.toBe("a=1&b=two+words");
+    expect(form.client.calls).toHaveLength(1);
+
+    const mixedCaseHeader = request("a=1", { "Content-Type": "application/x-www-form-urlencoded" });
+    await expect(mixedCaseHeader.request.postDataJSON()).resolves.toStrictEqual({ a: "1" });
+    await expect(request("[1,2]").request.postDataJSON()).resolves.toStrictEqual([1, 2]);
+    await expect(request("not json").request.postDataJSON()).rejects.toThrow(SyntaxError);
+    await expect(
+      request("a=1", {
+        "content-type": "application/x-www-form-urlencoded-lookalike",
+      }).request.postDataJSON(),
+    ).rejects.toThrow(SyntaxError);
+
+    const binary = new FakeProtocolClient();
+    binary.queueResponse(StagehandMethods.requestPostData, { postData: "AP8=" });
+    const binaryRequest = new Request(binary, {
+      requestId: "binary",
+      url: "https://example.test/",
+      method: "PUT",
+      headers: {},
+      hasPostData: true,
+      resourceType: "fetch",
+      isNavigationRequest: false,
+      frameId: null,
+    });
+    await expect(binaryRequest.postDataBuffer()).resolves.toStrictEqual(
+      new Uint8Array([0x00, 0xff]),
+    );
   });
 
   it("delivers added tools as callable wrappers and filters unrelated events", async () => {
@@ -645,6 +906,7 @@ describe("Stagehand TS object wrapper", () => {
       event: "toolsadded" as const,
       tools: [
         {
+          toolId: "search-id",
           name: "search",
           description: "Search",
           frameId: "child",
@@ -671,6 +933,7 @@ describe("Stagehand TS object wrapper", () => {
         pageId: "page-1",
         frameId: "child",
         toolName: "search",
+        toolId: "search-id",
         input: { searchQuery: "hello" },
       }),
     );
@@ -693,7 +956,7 @@ describe("Stagehand TS object wrapper", () => {
       sessionId: "child",
       targetId: "child",
       event: "toolsremoved" as const,
-      tools: [{ name: "search", frameId: "child" }],
+      tools: [{ name: "search", frameId: "child", toolId: "search-id" }],
     };
     client.emitNotification({
       jsonrpc: "2.0",
@@ -723,7 +986,7 @@ describe("Stagehand TS object wrapper", () => {
     },
   );
 
-  it.each(["on", "onToolsAdded", "onToolsRemoved"] as const)(
+  it.each(["on", "onConsole", "onToolsAdded", "onToolsRemoved"] as const)(
     "cleans up timed-out %s registration and retains failed cleanup for page close",
     async (method) => {
       for (const cleanupFails of [false, true]) {
@@ -765,76 +1028,169 @@ describe("Stagehand TS object wrapper", () => {
     },
   );
 
-  it("retries the remote unsubscribe after a transient failure", async () => {
-    const client = new FakeProtocolClient();
-    client.queueResponse(StagehandMethods.pageOn, { ok: true });
-    client.queueResponse(StagehandMethods.pageOff, new Error("temporary failure"));
-    client.queueResponse(StagehandMethods.pageOff, { ok: true });
-    const page = new Page(client, { pageId: "page-1" });
-    const subscription = await page.on("console", () => {});
+  it.each(["on", "onConsole"] as const)(
+    "retries the remote unsubscribe after a transient failure (%s)",
+    async (method) => {
+      const subscribe = (page: Page, listener: Parameters<Page["onConsole"]>[0]) =>
+        method === "on" ? page.on("console", listener) : page.onConsole(listener);
+      const client = new FakeProtocolClient();
+      client.queueResponse(StagehandMethods.pageOn, { ok: true });
+      client.queueResponse(StagehandMethods.pageOff, new Error("temporary failure"));
+      client.queueResponse(StagehandMethods.pageOff, { ok: true });
+      const page = new Page(client, { pageId: "page-1" });
+      const subscription = await subscribe(page, () => {});
 
-    await expect(subscription.unsubscribe()).rejects.toThrow("temporary failure");
-    await expect(subscription.unsubscribe()).resolves.toBeUndefined();
+      await expect(subscription.unsubscribe()).rejects.toThrow("temporary failure");
+      await expect(subscription.unsubscribe()).resolves.toBeUndefined();
 
-    expect(client.calls.map((call) => call.method)).toStrictEqual([
-      "page.on",
-      "page.off",
-      "page.off",
-    ]);
-  });
+      expect(client.calls.map((call) => call.method)).toStrictEqual([
+        "page.on",
+        "page.off",
+        "page.off",
+      ]);
+    },
+  );
 
-  it("delivers page events in notification order across page-owned CDP sessions", async () => {
-    const client = new FakeProtocolClient();
-    client.queueResponse(StagehandMethods.pageOn, { ok: true });
-    client.queueResponse(StagehandMethods.pageOff, { ok: true });
-    const page = new Page(client, { pageId: "page-1" });
-    const sessions: string[] = [];
-    const subscription = await page.on("console", (event) => {
-      sessions.push(event.sessionId);
-    });
-    const subscriptionId = (client.calls[0]!.params as { subscriptionId: string }).subscriptionId;
-
-    for (const [sessionId, targetId] of [
-      ["main-session", "main-target"],
-      ["oopif-session", "oopif-target"],
-    ] as const) {
-      client.emitNotification({
-        jsonrpc: "2.0",
-        method: "page.cdp_event",
-        params: {
-          subscriptionId,
-          event: {
-            pageId: "page-1",
-            method: "Runtime.consoleAPICalled",
-            params: { type: "log", executionContextId: 1 },
-            sessionId,
-            targetId,
-          },
-        },
+  it.each(["on", "onConsole"] as const)(
+    "delivers page events in notification order across page-owned CDP sessions (%s)",
+    async (method) => {
+      const subscribe = (page: Page, listener: Parameters<Page["onConsole"]>[0]) =>
+        method === "on" ? page.on("console", listener) : page.onConsole(listener);
+      const client = new FakeProtocolClient();
+      client.queueResponse(StagehandMethods.pageOn, { ok: true });
+      client.queueResponse(StagehandMethods.pageOff, { ok: true });
+      const page = new Page(client, { pageId: "page-1" });
+      const sessions: string[] = [];
+      const subscription = await subscribe(page, (event) => {
+        sessions.push(event.sessionId);
       });
-    }
+      const subscriptionId = (client.calls[0]!.params as { subscriptionId: string }).subscriptionId;
 
-    expect(sessions).toStrictEqual(["main-session", "oopif-session"]);
-    await subscription.unsubscribe();
-  });
+      for (const [sessionId, targetId] of [
+        ["main-session", "main-target"],
+        ["oopif-session", "oopif-target"],
+      ] as const) {
+        client.emitNotification({
+          jsonrpc: "2.0",
+          method: "page.cdp_event",
+          params: {
+            subscriptionId,
+            event: {
+              pageId: "page-1",
+              method: "Runtime.consoleAPICalled",
+              params: { type: "log", executionContextId: 1 },
+              sessionId,
+              targetId,
+            },
+          },
+        });
+      }
 
-  it("unsubscribes page event listeners before closing the page", async () => {
-    const client = new FakeProtocolClient();
-    client.queueResponse(StagehandMethods.pageOn, { ok: true });
-    client.queueResponse(StagehandMethods.pageOff, { ok: true });
-    client.queueResponse(StagehandMethods.pageClose, { closed: true });
-    const page = new Page(client, { pageId: "page-1" });
-    await page.on("console", () => {});
+      expect(sessions).toStrictEqual(["main-session", "oopif-session"]);
+      await subscription.unsubscribe();
+    },
+  );
 
-    await page.close();
+  it.each(["on", "onConsole"] as const)(
+    "unsubscribes page event listeners before closing the page (%s)",
+    async (method) => {
+      const subscribe = (page: Page, listener: Parameters<Page["onConsole"]>[0]) =>
+        method === "on" ? page.on("console", listener) : page.onConsole(listener);
+      const client = new FakeProtocolClient();
+      client.queueResponse(StagehandMethods.pageOn, { ok: true });
+      client.queueResponse(StagehandMethods.pageOff, { ok: true });
+      client.queueResponse(StagehandMethods.pageClose, { closed: true });
+      const page = new Page(client, { pageId: "page-1" });
+      await subscribe(page, () => {});
 
-    expect(client.calls.map((call) => call.method)).toStrictEqual([
-      "page.on",
-      "page.off",
-      "page.close",
-    ]);
-    expect(client.listeners).toHaveLength(0);
-  });
+      await page.close();
+
+      expect(client.calls.map((call) => call.method)).toStrictEqual([
+        "page.on",
+        "page.off",
+        "page.close",
+      ]);
+      expect(client.listeners).toHaveLength(0);
+    },
+  );
+
+  it.each(["page", "context"] as const)(
+    "reads %s init-script paths through the SDK adapter",
+    async (target) => {
+      const directory = await mkdtemp(path.join(tmpdir(), "stagehand-platform-script-"));
+      const filePath = path.join(directory, "init.js");
+      try {
+        await writeFile(filePath, "globalThis.ready = true");
+        const client = new FakeProtocolClient();
+        const context = new BrowserContext(client);
+        client.queueResponse(StagehandMethods.contextNewPage, {
+          pageId: "page-1",
+          url: "about:blank",
+        });
+        const page = await context.newPage();
+        client.queueResponse(
+          target === "page"
+            ? StagehandMethods.pageAddInitScript
+            : StagehandMethods.contextAddInitScript,
+          { ok: true },
+        );
+        await (target === "page" ? page : context).addInitScript({ path: filePath });
+        expect(client.calls.at(-1)?.params).toMatchObject({
+          source: `globalThis.ready = true\n//# sourceURL=${filePath}`,
+        });
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each([
+    ["on", false],
+    ["on", true],
+    ["onConsole", false],
+    ["onConsole", true],
+  ] as const)(
+    "reports %s browser listener failures (async: %s) through console warnings",
+    async (method, asyncListener) => {
+      const client = new FakeProtocolClient(browserPlatform);
+      client.queueResponse(StagehandMethods.pageOn, { ok: true });
+      client.queueResponse(StagehandMethods.pageOff, { ok: true });
+      const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const page = new Page(client, { pageId: "page-1" });
+        const listener = () => {
+          if (asyncListener) return Promise.reject(new Error("listener failed"));
+          throw new Error("listener failed");
+        };
+        const subscription = await (method === "on"
+          ? page.on("console", listener)
+          : page.onConsole(listener));
+        const subscriptionId = (client.calls[0]!.params as { subscriptionId: string })
+          .subscriptionId;
+        client.emitNotification({
+          jsonrpc: "2.0",
+          method: "page.cdp_event",
+          params: {
+            subscriptionId,
+            event: {
+              pageId: "page-1",
+              method: "Runtime.consoleAPICalled",
+              params: { type: "log", executionContextId: 1 },
+              sessionId: "session-1",
+              targetId: "target-1",
+            },
+          },
+        });
+        await Promise.resolve();
+        expect(warning).toHaveBeenCalledWith(
+          "[STAGEHAND_PAGE_EVENT_LISTENER_ERROR] listener failed",
+        );
+        await subscription.unsubscribe();
+      } finally {
+        warning.mockRestore();
+      }
+    },
+  );
 
   it("reports page event listener failures with a stable warning code", async () => {
     const client = new FakeProtocolClient();
@@ -1094,6 +1450,47 @@ describe("Stagehand TS object wrapper", () => {
     ]);
   });
 
+  it("normalizes function waits and preserves JSON result keys", async () => {
+    const client = new FakeProtocolClient();
+    const value = { snake_key: { camelKey: true } };
+    client.queueResponse(StagehandMethods.pageWaitForFunction, { value });
+    client.queueResponse(StagehandMethods.pageWaitForFunction, { value: "ready" });
+    client.queueResponse(StagehandMethods.pageWaitForFunction, { value: true });
+    const page = new Page(client, { pageId: "page-1" });
+    const predicate = (arg: { value: number }) => arg.value;
+    await expect(
+      page.waitForFunction(predicate, { value: 3 }, { polling: 25, timeout: 5_000 }),
+    ).resolves.toEqual(value);
+    await expect(page.waitForFunction("window.ready")).resolves.toBe("ready");
+    await expect(
+      page.waitForFunction("(selector) => !!document.querySelector(selector)", ".foo"),
+    ).resolves.toBe(true);
+    expect(client.calls).toEqual([
+      requestCall(StagehandMethods.pageWaitForFunction, {
+        pageId: "page-1",
+        expression: `() => (${predicate.toString()})(JSON.parse("{\\"value\\":3}"))`,
+        options: { polling: 25, timeout: 5_000 },
+      }),
+      requestCall(StagehandMethods.pageWaitForFunction, {
+        pageId: "page-1",
+        expression: "window.ready",
+      }),
+      requestCall(StagehandMethods.pageWaitForFunction, {
+        pageId: "page-1",
+        expression:
+          '((value) => typeof value === "function" ? () => value(JSON.parse("\\".foo\\"")) : value)' +
+          "(((selector) => !!document.querySelector(selector)))",
+      }),
+    ]);
+    await expect(page.waitForFunction((arg) => arg, 1n)).rejects.toThrow(
+      "page.waitForFunction: 'arg' must be JSON-serializable",
+    );
+    await expect(page.waitForFunction("(arg) => arg", 1n)).rejects.toThrow(
+      "page.waitForFunction: 'arg' must be JSON-serializable",
+    );
+    expect(client.calls).toHaveLength(3);
+  });
+
   it("returns screenshot bytes, writes paths locally, and serializes masks", async () => {
     const client = new FakeProtocolClient();
     client.queueResponse(StagehandMethods.pageScreenshot, {
@@ -1169,25 +1566,18 @@ describe("Stagehand TS object wrapper", () => {
   it.each(["screenshot", "pdf"] as const)(
     "reports when %s paths are unavailable outside Node.js",
     async (method) => {
-      vi.doMock("node:fs/promises", () => {
-        throw new Error("module resolution failed");
-      });
-      try {
-        const client = new FakeProtocolClient();
-        client.queueResponse(
-          method === "pdf" ? StagehandMethods.pagePDF : StagehandMethods.pageScreenshot,
-          {
-            data: "iVBORw0KGgo=",
-          },
-        );
-        const page = new Page(client, { pageId: "page-1" });
+      const client = new FakeProtocolClient(browserPlatform);
+      client.queueResponse(
+        method === "pdf" ? StagehandMethods.pagePDF : StagehandMethods.pageScreenshot,
+        {
+          data: "iVBORw0KGgo=",
+        },
+      );
+      const page = new Page(client, { pageId: "page-1" });
 
-        await expect(page[method]({ path: `capture.${method}` })).rejects.toThrow(
-          `page.${method}(): path is only supported in Node.js; omit path to receive ${method === "pdf" ? "PDF" : "screenshot"} bytes`,
-        );
-      } finally {
-        vi.doUnmock("node:fs/promises");
-      }
+      await expect(page[method]({ path: `capture.${method}` })).rejects.toThrow(
+        `page.${method}(): path is only supported in Node.js; omit path to receive ${method === "pdf" ? "PDF" : "screenshot"} bytes`,
+      );
     },
   );
 
@@ -1293,6 +1683,10 @@ describe("Stagehand TS object wrapper", () => {
             type: "object",
             properties: { searchQuery: { type: "string" } },
           },
+          outputSchema: {
+            type: "object",
+            properties: { resultCount: { type: "number" } },
+          },
           annotations: { readOnly: true },
           frameId: "frame-1",
           backendNodeId: 42,
@@ -1332,6 +1726,10 @@ describe("Stagehand TS object wrapper", () => {
         type: "object",
         properties: { searchQuery: { type: "string" } },
       },
+      outputSchema: {
+        type: "object",
+        properties: { resultCount: { type: "number" } },
+      },
       annotations: { readOnly: true },
       frameId: "frame-1",
       backendNodeId: 42,
@@ -1362,6 +1760,7 @@ describe("Stagehand TS object wrapper", () => {
     expect(client.calls).toStrictEqual([
       requestCall(StagehandMethods.pageWebMCPTools, {
         pageId: "page-1",
+        includeToolIds: true,
         options: { timeout: 250 },
       }),
       requestCall(StagehandMethods.pageWebMCPInvokeTool, {
@@ -2069,20 +2468,13 @@ describe("Stagehand TS object wrapper", () => {
   });
 
   it("reports when file paths are unavailable outside Node.js", async () => {
-    vi.doMock("node:fs/promises", () => {
-      throw new Error("module resolution failed");
-    });
-    try {
-      const client = new FakeProtocolClient();
-      const locator = new Page(client, { pageId: "page-1" }).locator("#upload");
+    const client = new FakeProtocolClient(browserPlatform);
+    const locator = new Page(client, { pageId: "page-1" }).locator("#upload");
 
-      await expect(locator.setInputFiles("example.txt")).rejects.toThrow(
-        "setInputFiles(): file paths are only supported in Node.js; use a file payload instead",
-      );
-      expect(client.calls).toHaveLength(0);
-    } finally {
-      vi.doUnmock("node:fs/promises");
-    }
+    await expect(locator.setInputFiles("example.txt")).rejects.toThrow(
+      "setInputFiles(): file paths are only supported in Node.js; use a file payload instead",
+    );
+    expect(client.calls).toHaveLength(0);
   });
 
   it("encodes string file payloads only once", async () => {
@@ -2124,7 +2516,7 @@ describe("Stagehand TS object wrapper", () => {
   });
 
   it("rejects oversized string file payloads before encoding in a worker", async () => {
-    const client = new FakeProtocolClient();
+    const client = new FakeProtocolClient(browserPlatform);
     const locator = new Page(client, { pageId: "page-1" }).locator("#upload");
     const encode = vi.spyOn(TextEncoder.prototype, "encode");
     vi.stubGlobal("Buffer", undefined);

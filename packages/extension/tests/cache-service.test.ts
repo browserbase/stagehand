@@ -7,14 +7,16 @@ import * as cacheService from "../services/cacheService.js";
 import type { Frame } from "../understudy/frame.js";
 
 describe("cache service", () => {
-  it("uses an explicit Stagehand API URL for the cache client", () => {
-    const context = cacheService.buildCacheContext({
-      apiKey: "bb-key",
-      apiUrl: "https://api.stagehand.dev.browserbase.com/",
-      browser: { sessionId: "session-id", region: "eu-central-1" },
-    } as StagehandInitParams);
-
-    expect(context?.client.apiUrl).toBe("https://api.stagehand.dev.browserbase.com/v1");
+  it("uses the connected SDK for cache requests", () => {
+    const request = vi.fn();
+    const context = cacheService.buildCacheContext(
+      {
+        browserbase: "client",
+        browser: { sessionId: "session-id", region: "eu-central-1" },
+      } as StagehandInitParams,
+      request,
+    );
+    expect(context?.client.transport).toEqual({ request });
   });
 
   it("marks a cache hit without executing the live request", async () => {
@@ -30,8 +32,6 @@ describe("cache service", () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
-  // ageMs is in the fixture because the API sends it, and deliberately absent
-  // from the assertion: it is logged, not surfaced on the result.
   it("reports hit count, threshold, and token savings on a hit", async () => {
     const get = vi.fn().mockResolvedValue({
       hit: true,
@@ -70,8 +70,6 @@ describe("cache service", () => {
     expect(set).toHaveBeenCalledWith(expect.objectContaining({ value: { answer: 42 } }));
   });
 
-  // A threshold miss is the one miss that carries progress information: the
-  // caller can see how many more identical requests are needed.
   it("reports progress toward the threshold on a threshold miss", async () => {
     const result = await runWithCache({
       get: vi.fn().mockResolvedValue({
@@ -101,6 +99,35 @@ describe("cache service", () => {
     expect(result.metadata).toStrictEqual({
       cache: { status: "MISS", missReason: "read_failed" },
     });
+  });
+
+  it("preserves a read timeout when the later write also fails", async () => {
+    const logger = testLogger();
+    const warn = vi.spyOn(logger, "warn");
+    const execute = executesTo({ answer: 42 });
+    const result = await cacheService.withCache({
+      ...baseArgs(),
+      logger,
+      context: cacheContext(
+        vi.fn().mockRejectedValue(new DOMException("Cache request timed out", "TimeoutError")),
+        vi.fn().mockRejectedValue(new TypeError("fetch failed")),
+      ),
+      onHit: (): TestResult => {
+        throw new Error("Unexpected cache hit");
+      },
+      execute,
+    });
+    expect(result).toStrictEqual({
+      data: { answer: 42 },
+      metadata: { cache: { status: "MISS", missReason: "timeout" } },
+    });
+    expect(execute).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledWith(
+      "Cache write failed",
+      expect.objectContaining({
+        error: "fetch failed",
+      }),
+    );
   });
 
   it("distinguishes an unusable cached value from a cold cache", async () => {
@@ -137,12 +164,9 @@ describe("cache service", () => {
     expect(result.metadata).toStrictEqual({ cache: { status: "DISABLED" } });
   });
 
-  // v3 cached every eligible call unless the caller opted out; v4 shipped with
-  // the inverted default, silently disabling caching for anyone who upgraded
-  // without passing `cache`. These pin the default so it can't drift back.
   it("enables caching by default when init params omit `cache`", () => {
     const context = cacheService.buildCacheContext({
-      apiKey: "bb-key",
+      browserbase: "client",
       browser: { sessionId: "session-id" },
     } as StagehandInitParams);
 
@@ -151,7 +175,7 @@ describe("cache service", () => {
 
   it("honours an explicit opt-out in init params", () => {
     const context = cacheService.buildCacheContext({
-      apiKey: "bb-key",
+      browserbase: "client",
       browser: { sessionId: "session-id" },
       cache: false,
     } as StagehandInitParams);

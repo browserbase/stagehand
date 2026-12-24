@@ -32,7 +32,6 @@ Emitter = Callable[[Event], None]
 
 
 def _env_float(name: str, default: float) -> float:
-    """Read a non-negative float from the environment; 0 disables the guard."""
     raw = os.environ.get(name)
     if raw is None or raw.strip() == "":
         return default
@@ -43,12 +42,6 @@ def _env_float(name: str, default: float) -> float:
     return value if math.isfinite(value) and value >= 0 else default
 
 
-# Watchdogs so a wedged model/MCP call can never hang the process forever. A
-# stalled `astream` never yields another chunk, so the tool-step/recursion caps
-# (which only fire on chunk arrival) cannot stop it; without these the Node side
-# waits on the child's exit indefinitely and the eval harness freezes. All are
-# overridable via env (0 disables); defaults are generous enough not to cut off
-# a slow-but-progressing run.
 INACTIVITY_TIMEOUT_S = _env_float("DEEPAGENTS_INACTIVITY_TIMEOUT_S", 240.0)
 WALL_TIMEOUT_S = _env_float("DEEPAGENTS_WALL_TIMEOUT_S", 2400.0)
 MCP_SETUP_TIMEOUT_S = _env_float("DEEPAGENTS_MCP_SETUP_TIMEOUT_S", 120.0)
@@ -60,7 +53,6 @@ class _WatchdogExpired(TimeoutError):
 
 
 async def _with_optional_timeout(coro: Any, timeout: float) -> Any:
-    """Apply a deadline without moving MCP or stream contexts to another task."""
     # AnyIO cancel scopes (including MCP ClientSession) must be entered and
     # exited by the same task. wait_for(coro) creates a new task on every call.
     deadline = asyncio.timeout(timeout if timeout > 0 else None)
@@ -107,6 +99,7 @@ class RunnerConfig:
     recursion_limit: int
     max_tool_steps: int
     reasoning_summary: str | None = None
+    result_schema: dict[str, Any] | None = None
 
 
 _REASONING_SUMMARY_MODES = frozenset({"auto", "concise", "detailed"})
@@ -168,6 +161,9 @@ def parse_config(raw: dict[str, Any]) -> RunnerConfig:
     )
     if reasoning_summary is not None and reasoning_summary not in _REASONING_SUMMARY_MODES:
         raise ValueError("reasoning_summary must be one of auto, concise, detailed or null")
+    result_schema = raw.get("result_schema")
+    if result_schema is not None and not isinstance(result_schema, dict):
+        raise ValueError("result_schema must be an object or null")
     return RunnerConfig(
         prompt=str(_require_string(raw.get("prompt"), "prompt")),
         system_prompt=_require_string(raw.get("system_prompt"), "system_prompt", nullable=True),
@@ -176,6 +172,7 @@ def parse_config(raw: dict[str, Any]) -> RunnerConfig:
         recursion_limit=_require_positive_int(raw.get("recursion_limit"), "recursion_limit"),
         max_tool_steps=_require_positive_int(raw.get("max_tool_steps"), "max_tool_steps"),
         reasoning_summary=reasoning_summary,
+        result_schema=result_schema,
     )
 
 
@@ -201,7 +198,6 @@ def _reasoning_text(block: Mapping[str, object]) -> str:
 
 
 def reasoning_text(content: object) -> str:
-    """The model's reasoning summaries, kept apart from its visible text."""
     if not isinstance(content, list):
         return ""
     parts = [
@@ -215,7 +211,6 @@ def reasoning_text(content: object) -> str:
 
 
 def flatten_text(content: object) -> str:
-    """The model's visible text; reasoning blocks are reported separately."""
     if isinstance(content, str):
         return content
     if not isinstance(content, list):
@@ -506,7 +501,32 @@ def _default_build_agent(
         model=resolved_model,
         tools=tools,
         system_prompt=config.system_prompt,
+        response_format=_response_format(config.result_schema),
     )
+
+
+RESULT_TOOL_NAME = "EvalResult"
+
+
+def _response_format(schema: dict[str, Any] | None) -> dict[str, Any] | None:
+    if schema is None:
+        return None
+    return {**schema, "title": RESULT_TOOL_NAME}
+
+
+def _is_answer_event(
+    event: Event, config: RunnerConfig, tool_servers: Mapping[str, str]
+) -> bool:
+    return (
+        config.result_schema is not None
+        and event.get("type") in ("tool_call", "tool_result")
+        and event.get("name") == RESULT_TOOL_NAME
+        and RESULT_TOOL_NAME not in tool_servers
+    )
+
+
+def _final_text(last_text: str, structured: object) -> str:
+    return json.dumps(structured) if structured is not None else last_text
 
 
 async def run(
@@ -516,6 +536,7 @@ async def run(
     emit: Emitter = print_line,
 ) -> int:
     last_text = ""
+    structured: object = None
     usages: list[Mapping[str, object] | None] = []
     tool_result_count = 0
     emitted_message_ids: set[tuple[str, str]] = set()
@@ -603,8 +624,6 @@ async def run(
                     )
                     if value is not None and value > 0
                 ]
-                # Keep the selected guard: cancellation cleanup may finish after
-                # another deadline, but that does not change which timer fired.
                 next_timeout, watchdog_kind = (
                     min(limits, key=lambda item: item[0]) if limits else (0, None)
                 )
@@ -630,7 +649,11 @@ async def run(
                 continue
             budget_reached = False
             for update in chunk.values():
-                if not isinstance(update, dict) or not isinstance(update.get("messages"), list):
+                if not isinstance(update, dict):
+                    continue
+                if update.get("structured_response") is not None:
+                    structured = update["structured_response"]
+                if not isinstance(update.get("messages"), list):
                     continue
                 for message in update["messages"]:
                     message_key: tuple[str, str] | None = None
@@ -648,6 +671,8 @@ async def run(
                         last_text = flatten_text(message.content)
                         usages.append(message.usage_metadata)
                     for event in message_events(message, tool_servers):
+                        if _is_answer_event(event, config, tool_servers):
+                            continue
                         emit_event(event)
                         if event["type"] == "tool_result":
                             tool_result_count += 1
@@ -685,16 +710,12 @@ async def run(
         emit_event({"type": "usage", **aggregate_usage(usages)})
         return 1
     finally:
-        # Best-effort teardown: a flaky MCP session close after the stream
-        # finished must not convert a completed run into an exit-1 failure
-        # (the Node side maps any nonzero exit to sdk_error) or emit an
-        # error event that overwrites the real stop classification.
         try:
             await _with_optional_timeout(stack.aclose(), CLEANUP_TIMEOUT_S)
         except Exception:  # noqa: BLE001
             pass
 
-    emit_event({"type": "final", "text": last_text})
+    emit_event({"type": "final", "text": _final_text(last_text, structured)})
     emit_event({"type": "usage", **aggregate_usage(usages)})
     return 0
 

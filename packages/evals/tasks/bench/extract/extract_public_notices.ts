@@ -6,7 +6,7 @@ export default defineBenchTask(
   { name: "extract_public_notices" },
   async ({ debugUrl, sessionUrl, stagehand, page, logger }) => {
     try {
-      await page.goto("https://browserbase.github.io/stagehand-eval-sites/sites/sars/", {
+      await page.goto("https://stagehand-eval-sites.vercel.app/sites/sars/", {
         waitUntil: "load",
       });
 
@@ -67,8 +67,6 @@ export default defineBenchTask(
           sessionUrl,
         };
       }
-      // NOTE (preserved v3 quirk): compareStrings returns an object, which is
-      // always truthy — these `&&` chains never actually gate on similarity.
       const firstItemMatches =
         compareStrings(
           publicNotices[0].notice_description,
