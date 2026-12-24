@@ -14,7 +14,7 @@ import {
   ATTR_SERVICE_VERSION,
 } from "@opentelemetry/semantic-conventions";
 import { z } from "zod/v4";
-import type { ImplementationInfo, TelemetryConfig } from "../protocol/types.js";
+import type { ImplementationInfo, TelemetryConfig } from "@browserbasehq/stagehand-protocol/types";
 import extensionPackageJson from "./package.json" with { type: "json" };
 
 const STAGEHAND_TRACER_NAME = "@browserbasehq/stagehand";
@@ -36,7 +36,7 @@ type StagehandTracingRuntime = {
 };
 
 export type StagehandTracing = StagehandTracingRuntime & {
-  configure(telemetry: TelemetryConfig, clientInfo: ImplementationInfo): Promise<void>;
+  configure(telemetry: TelemetryConfig | undefined, clientInfo: ImplementationInfo): Promise<void>;
 };
 
 type StagehandTracingRuntimeDependencies = {
@@ -78,7 +78,6 @@ export function createStagehandTracingRuntime(
     tracer,
     forceFlush: () => (shutdownPromise ? Promise.resolve() : provider.forceFlush()),
     shutdown: () => {
-      // Telemetry delivery is best effort and must not fail Stagehand shutdown.
       shutdownPromise ??= provider.shutdown().catch(() => undefined);
       return shutdownPromise;
     },
@@ -117,6 +116,9 @@ export function createStagehandTracing(
         const previousRuntime = runtime;
         runtime = undefined;
         await previousRuntime?.shutdown();
+        activeTelemetry = undefined;
+        activeClientInfo = undefined;
+        if (!telemetry) return;
 
         const registerGlobals = options.registerGlobals !== false && !globalsRegistered;
         runtime = createStagehandTracingRuntime(

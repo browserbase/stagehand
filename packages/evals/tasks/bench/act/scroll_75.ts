@@ -4,12 +4,11 @@ export default defineBenchTask(
   { name: "scroll_75" },
   async ({ logger, debugUrl, sessionUrl, stagehand, page }) => {
     try {
-      await page.goto("https://browserbase.github.io/stagehand-eval-sites/sites/aigrant/");
+      await page.goto("https://stagehand-eval-sites.vercel.app/sites/aigrant/");
       await stagehand.act("Scroll 75% down the page");
 
       await new Promise((resolve) => setTimeout(resolve, 5000));
 
-      // Get the current scroll position and total scroll height
       const scrollInfo = await page.evaluate(() => {
         return {
           scrollTop: window.scrollY + window.innerHeight * 0.75,

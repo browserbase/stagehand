@@ -417,19 +417,13 @@ async function captureStagehandEvidence(stagehand: Stagehand): Promise<ProbeEvid
   const evidence: ProbeEvidence = {};
   try {
     evidence.screenshot = Buffer.from(await page.screenshot());
-  } catch {
-    // Best effort: preserve other evidence modalities.
-  }
+  } catch {}
   try {
     evidence.url = await page.url();
-  } catch {
-    // Best effort: preserve other evidence modalities.
-  }
+  } catch {}
   try {
     evidence.ariaTree = (await page.snapshot({ includeIframes: true })).formattedTree;
-  } catch {
-    // Best effort: preserve other evidence modalities.
-  }
+  } catch {}
   return evidence;
 }
 
@@ -465,7 +459,7 @@ export class StagehandCodeTool implements CoreTool {
     input.logger.log({
       category: "stagehand_code",
       message: "Initialized stagehand_code Stagehand SDK runtime.",
-      level: 1,
+      level: 2,
       auxiliary: {
         startupProfile: { value: input.startupProfile, type: "string" },
         environment: { value: input.environment, type: "string" },
@@ -496,6 +490,8 @@ export class StagehandCodeTool implements CoreTool {
         browserOwnership: "tool",
         connectionMode: connectionModeFromProfile(input.startupProfile),
         startupProfile: input.startupProfile,
+        ...(sdk.sessionUrl && { browserbaseSessionUrl: sdk.sessionUrl }),
+        ...(sdk.debugUrl && { browserbaseDebugUrl: sdk.debugUrl }),
       },
     };
   }

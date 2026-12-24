@@ -5,7 +5,10 @@ import { fileURLToPath } from "node:url";
 
 type BrowserbaseConstructor = new (options: { apiKey: string }) => {
   extensions: {
-    create: (payload: { file: ReadStream }) => Promise<{ id: string }>;
+    create: (
+      payload: { file: ReadStream },
+      options?: { maxRetries?: number },
+    ) => Promise<{ id: string }>;
     delete: (
       extensionId: string,
       options?: { headers?: Record<string, string | null> },
@@ -32,8 +35,6 @@ type WsModule = {
   OPEN?: number;
 };
 
-// Resolve from this package's own dependency tree. Lazy requires keep these
-// CommonJS dependencies out of surfaces that never touch Browserbase or raw CDP.
 const evalsRequire = createRequire(import.meta.url);
 
 export function resolveStagehandExtensionArchivePath(): string {

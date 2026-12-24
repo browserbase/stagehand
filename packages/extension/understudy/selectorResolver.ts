@@ -1,276 +1,212 @@
 import type { Protocol } from "devtools-protocol";
+import { isCdpClosedError } from "./cdp.js";
 import type { Frame } from "./frame.js";
-import { executionContexts } from "./executionContextRegistry.js";
+import { Progress, runLocatorStep } from "./progress.js";
+import { executionContexts, type ReadinessOptions } from "./executionContextRegistry.js";
 import { buildLocatorInvocation } from "./locatorInvocation.js";
+import { parseLegacySelector, type SelectorQuery } from "./selectorQuery.js";
+import type { SelectorResolution } from "../dom/locatorScripts/resolveQuery.js";
 
-export type SelectorQuery =
-  | { kind: "css"; value: string }
-  | { kind: "text"; value: string }
-  | { kind: "xpath"; value: string };
+export type { SelectorQuery } from "./selectorQuery.js";
 
 export interface ResolvedNode {
   objectId: Protocol.Runtime.RemoteObjectId;
   nodeId: Protocol.DOM.NodeId | null;
 }
 
+export interface ResolvedNodeBatch {
+  nodes: ResolvedNode[];
+  release(): Promise<void>;
+}
+
 export interface ResolveManyOptions {
   limit?: number;
+  start?: number;
 }
 
 export class FrameSelectorResolver {
-  constructor(readonly frame: Frame) {}
+  constructor(
+    readonly frame: Frame,
+    private readonly readinessOptions: ReadinessOptions = {},
+  ) {}
 
   public static parseSelector(raw: string): SelectorQuery {
-    const trimmed = raw.trim();
-
-    const isText = /^text=/i.test(trimmed);
-    const looksLikeXPath =
-      /^xpath=/i.test(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("(");
-    const isCssPrefixed = /^css=/i.test(trimmed);
-
-    if (isText) {
-      let value = trimmed.replace(/^text=/i, "").trim();
-      if (
-        (value.startsWith('"') && value.endsWith('"')) ||
-        (value.startsWith("'") && value.endsWith("'"))
-      ) {
-        value = value.slice(1, -1);
-      }
-      return { kind: "text", value };
-    }
-
-    if (looksLikeXPath) {
-      const value = trimmed.replace(/^xpath=/i, "");
-      return { kind: "xpath", value };
-    }
-
-    let selector = isCssPrefixed ? trimmed.replace(/^css=/i, "") : trimmed;
-    if (selector.includes(">>")) {
-      selector = selector
-        .split(">>")
-        .map((piece) => piece.trim())
-        .filter(Boolean)
-        .join(" ");
-    }
-
-    return { kind: "css", value: selector };
+    return parseLegacySelector(raw);
   }
 
-  public async resolveFirst(query: SelectorQuery): Promise<ResolvedNode | null> {
-    return this.resolveAtIndex(query, 0);
+  public async resolveFirst(
+    query: SelectorQuery,
+    progress?: Progress,
+  ): Promise<ResolvedNode | null> {
+    return this.resolveAtIndex(query, 0, progress);
   }
 
   public async resolveAll(
     query: SelectorQuery,
-    { limit = Infinity }: ResolveManyOptions = {},
-  ): Promise<ResolvedNode[]> {
-    if (limit <= 0) return [];
-    switch (query.kind) {
-      case "css":
-        return this.resolveCss(query.value, limit);
-      case "text":
-        return this.resolveText(query.value, limit);
-      case "xpath":
-        return this.resolveXPath(query.value, limit);
-      default:
-        return [];
-    }
-  }
-
-  public async count(query: SelectorQuery): Promise<number> {
-    switch (query.kind) {
-      case "css":
-        return this.countCss(query.value);
-      case "text":
-        return this.countText(query.value);
-      case "xpath":
-        return this.countXPath(query.value);
-      default:
-        return 0;
-    }
-  }
-
-  public async resolveAtIndex(query: SelectorQuery, index: number): Promise<ResolvedNode | null> {
-    if (index < 0 || !Number.isFinite(index)) return null;
-    const results = await this.resolveAll(query, { limit: index + 1 });
-    return results[index] ?? null;
-  }
-
-  async resolveCss(selector: string, limit: number): Promise<ResolvedNode[]> {
-    if (limit <= 0) return [];
-
-    const session = this.frame.session;
-    const { contextId: ctxId } = await executionContexts.waitForLocatorWorld(
-      session,
-      this.frame.frameId,
-      1000,
-    );
-
-    const results: ResolvedNode[] = [];
-
-    for (let index = 0; index < limit; index += 1) {
-      const expression = buildLocatorInvocation("resolveCssSelector", [
-        JSON.stringify(selector),
-        String(index),
-      ]);
-      const resolved = await this.evaluateElement(expression, ctxId);
-      if (!resolved) break;
-      results.push(resolved);
-    }
-
-    return results;
-  }
-
-  async resolveText(value: string, limit: number): Promise<ResolvedNode[]> {
-    if (limit <= 0) return [];
-
-    const session = this.frame.session;
-    const { contextId: ctxId } = await executionContexts.waitForLocatorWorld(
-      session,
-      this.frame.frameId,
-      1000,
-    );
-
-    const results: ResolvedNode[] = [];
-    for (let index = 0; index < limit; index += 1) {
-      const expr = buildLocatorInvocation("resolveTextSelector", [
-        JSON.stringify(value),
-        String(index),
-      ]);
-      const resolved = await this.evaluateElement(expr, ctxId);
-      if (!resolved) break;
-      results.push(resolved);
-    }
-
-    return results;
-  }
-
-  async resolveXPath(value: string, limit: number): Promise<ResolvedNode[]> {
-    if (limit <= 0) return [];
-
-    const session = this.frame.session;
-    const { contextId: ctxId } = await executionContexts.waitForLocatorWorld(
-      session,
-      this.frame.frameId,
-      1000,
-    );
-
-    const results: ResolvedNode[] = [];
-    for (let index = 0; index < limit; index += 1) {
-      const expr = buildLocatorInvocation("resolveXPathMainWorld", [
-        JSON.stringify(value),
-        String(index),
-      ]);
-      const resolved = await this.evaluateElement(expr, ctxId);
-      if (!resolved) break;
-      results.push(resolved);
-    }
-
-    return results;
-  }
-
-  async countCss(selector: string): Promise<number> {
+    { limit = Infinity, start = 0 }: ResolveManyOptions = {},
+    progress?: Progress,
+  ): Promise<ResolvedNodeBatch> {
+    progress?.throwIfStopped();
+    const empty = (): ResolvedNodeBatch => ({ nodes: [], release: async () => {} });
+    if (limit <= 0 || Number.isNaN(limit) || start < 0 || !Number.isInteger(start)) return empty();
     const session = this.frame.session;
     const { contextId } = await executionContexts.waitForLocatorWorld(
       session,
       this.frame.frameId,
       1000,
+      progress,
+      this.readinessOptions,
     );
+    const objectGroup = `stagehand-selector-${contextId}-${crypto.randomUUID()}`;
+    const cleanup = progress ?? new Progress("selector cleanup", 0);
+    const releaseGroup = () =>
+      cleanup.cleanup(() => session.send("Runtime.releaseObjectGroup", { objectGroup }));
+    let released: Promise<void> | undefined;
+    const release = () => (released ??= releaseGroup());
+    const step = <T>(phase: string, work: () => Promise<T>) =>
+      runLocatorStep(
+        progress,
+        phase,
+        async () => {
+          try {
+            return await work();
+          } catch (error) {
+            if (released) void releaseGroup();
+            throw error;
+          }
+        },
+        releaseGroup,
+      );
+    let handedOff = false;
+    try {
+      const resolution: SelectorResolution =
+        limit === Infinity && start === 0
+          ? { mode: "all" }
+          : {
+              mode: "range",
+              start,
+              end: limit === Infinity ? Number.MAX_SAFE_INTEGER : start + Math.ceil(limit),
+            };
+      const expression = buildLocatorInvocation("resolveQuery", [
+        JSON.stringify(query),
+        JSON.stringify(resolution),
+      ]);
+      const evaluated = await step("collecting selector matches", () =>
+        session.send<Protocol.Runtime.EvaluateResponse>("Runtime.evaluate", {
+          expression,
+          contextId,
+          objectGroup,
+          returnByValue: false,
+          awaitPromise: true,
+        }),
+      );
+      if (evaluated.exceptionDetails || !evaluated.result.objectId) return empty();
+      const properties = await step("exporting selector matches", () =>
+        session.send<Protocol.Runtime.GetPropertiesResponse>("Runtime.getProperties", {
+          objectId: evaluated.result.objectId!,
+          ownProperties: true,
+        }),
+      );
+      if (properties.exceptionDetails) return empty();
+      const nodes = properties.result
+        .filter((property) => /^(0|[1-9]\d*)$/.test(property.name) && property.value?.objectId)
+        .sort((a, b) => Number(a.name) - Number(b.name))
+        .map((property) => ({ objectId: property.value!.objectId!, nodeId: null }));
+      progress?.throwIfStopped();
+      if (!nodes.length) return empty();
+      handedOff = true;
+      return { nodes, release };
+    } catch (error) {
+      progress?.throwIfStopped();
+      if (progress && isCdpClosedError(error)) throw error;
+      return empty();
+    } finally {
+      if (!handedOff) {
+        await release();
+        progress?.throwIfStopped();
+      }
+    }
+  }
 
-    const primaryExpr = buildLocatorInvocation("countCssMatchesPrimary", [
-      JSON.stringify(selector),
+  public async resolveAtIndex(
+    query: SelectorQuery,
+    index: number,
+    progress?: Progress,
+  ): Promise<ResolvedNode | null> {
+    progress?.throwIfStopped();
+    if (index < 0 || !Number.isInteger(index)) return null;
+    const { contextId } = await executionContexts.waitForLocatorWorld(
+      this.frame.session,
+      this.frame.frameId,
+      1000,
+      progress,
+      this.readinessOptions,
+    );
+    const expression = buildLocatorInvocation("resolveQuery", [
+      JSON.stringify(query),
+      JSON.stringify({ mode: "range", start: index, end: index + 1 }),
     ]);
-    return this.evaluateCount(primaryExpr, contextId);
+    return this.evaluateElement(`(${expression})[0] ?? null`, contextId, progress);
   }
 
-  async countText(value: string): Promise<number> {
-    const session = this.frame.session;
-    const { contextId: ctxId } = await executionContexts.waitForLocatorWorld(
-      session,
-      this.frame.frameId,
-      1000,
-    );
-
-    const expr = buildLocatorInvocation("countTextMatches", [JSON.stringify(value)]);
-
-    try {
-      const evalRes = await session.send<Protocol.Runtime.EvaluateResponse>("Runtime.evaluate", {
-        expression: expr,
-        contextId: ctxId,
-        returnByValue: true,
-        awaitPromise: true,
-      });
-
-      if (evalRes.exceptionDetails) {
-        const details = evalRes.exceptionDetails;
-        this.frame.logger.error("Count text evaluation failed", {
-          category: "locator",
-          frameId: String(this.frame.frameId),
-          selector: value,
-          exception:
-            details.text ??
-            String(details.exception?.description ?? details.exception?.value ?? ""),
-        });
-        return 0;
-      }
-
-      const data = (evalRes.result.value ?? {}) as {
-        count?: unknown;
-      };
-
-      const num = typeof data.count === "number" ? data.count : Number(data.count);
-      if (!Number.isFinite(num)) return 0;
-      return Math.max(0, Math.floor(num));
-    } catch {
-      return 0;
+  public async count(query: SelectorQuery, progress?: Progress): Promise<number> {
+    progress?.throwIfStopped();
+    switch (query.kind) {
+      case "css":
+        return this.countCss(query.value, progress);
+      case "text":
+        return this.countText(query.value, progress);
+      case "textMatch":
+        return this.countQuery(query, progress);
+      case "xpath":
+        return this.countXPath(query.value, progress);
     }
   }
 
-  async countXPath(value: string): Promise<number> {
-    const session = this.frame.session;
+  async countCss(value: string, progress?: Progress): Promise<number> {
+    return this.countQuery({ kind: "css", value }, progress);
+  }
 
-    const { contextId: ctxId } = await executionContexts.waitForLocatorWorld(
-      session,
+  async countText(value: string, progress?: Progress): Promise<number> {
+    return this.countQuery({ kind: "text", value }, progress);
+  }
+
+  async countXPath(value: string, progress?: Progress): Promise<number> {
+    return this.countQuery({ kind: "xpath", value }, progress);
+  }
+
+  private async countQuery(query: SelectorQuery, progress?: Progress): Promise<number> {
+    const { contextId } = await executionContexts.waitForLocatorWorld(
+      this.frame.session,
       this.frame.frameId,
       1000,
+      progress,
+      this.readinessOptions,
     );
-
-    const expr = buildLocatorInvocation("countXPathMatchesMainWorld", [JSON.stringify(value)]);
-
-    try {
-      const evalRes = await session.send<Protocol.Runtime.EvaluateResponse>("Runtime.evaluate", {
-        expression: expr,
-        contextId: ctxId,
-        returnByValue: true,
-        awaitPromise: true,
-      });
-
-      if (evalRes.exceptionDetails) {
-        return 0;
-      }
-
-      const num =
-        typeof evalRes.result.value === "number"
-          ? evalRes.result.value
-          : Number(evalRes.result.value);
-      if (!Number.isFinite(num)) return 0;
-      return Math.max(0, Math.floor(num));
-    } catch {
-      return 0;
-    }
+    return this.evaluateCount(
+      buildLocatorInvocation("resolveQuery", [
+        JSON.stringify(query),
+        JSON.stringify({ mode: "count" }),
+      ]),
+      contextId,
+      progress,
+    );
   }
 
   async resolveFromObjectId(
     objectId: Protocol.Runtime.RemoteObjectId,
+    progress?: Progress,
   ): Promise<ResolvedNode | null> {
     const session = this.frame.session;
     let nodeId: Protocol.DOM.NodeId | null;
     try {
-      const rn = await session.send<{ nodeId: Protocol.DOM.NodeId }>("DOM.requestNode", {
-        objectId,
-      });
+      const rn = await runLocatorStep(progress, "resolving DOM node", () =>
+        session.send<{ nodeId: Protocol.DOM.NodeId }>("DOM.requestNode", { objectId }),
+      );
       nodeId = rn.nodeId ?? null;
-    } catch {
+    } catch (error) {
+      progress?.throwIfStopped();
+      if (progress && isCdpClosedError(error)) throw error;
       nodeId = null;
     }
 
@@ -280,16 +216,19 @@ export class FrameSelectorResolver {
   async evaluateCount(
     expression: string,
     contextId: Protocol.Runtime.ExecutionContextId,
+    progress?: Progress,
   ): Promise<number> {
     const session = this.frame.session;
 
     try {
-      const evalRes = await session.send<Protocol.Runtime.EvaluateResponse>("Runtime.evaluate", {
-        expression,
-        contextId,
-        returnByValue: true,
-        awaitPromise: true,
-      });
+      const evalRes = await runLocatorStep(progress, "counting elements", () =>
+        session.send<Protocol.Runtime.EvaluateResponse>("Runtime.evaluate", {
+          expression,
+          contextId,
+          returnByValue: true,
+          awaitPromise: true,
+        }),
+      );
 
       if (evalRes.exceptionDetails) {
         return 0;
@@ -299,7 +238,9 @@ export class FrameSelectorResolver {
       const num = typeof value === "number" ? value : Number(value);
       if (!Number.isFinite(num)) return 0;
       return Math.max(0, Math.floor(num));
-    } catch {
+    } catch (error) {
+      progress?.throwIfStopped();
+      if (progress && isCdpClosedError(error)) throw error;
       return 0;
     }
   }
@@ -307,23 +248,42 @@ export class FrameSelectorResolver {
   async evaluateElement(
     expression: string,
     contextId: Protocol.Runtime.ExecutionContextId,
+    progress?: Progress,
   ): Promise<ResolvedNode | null> {
     const session = this.frame.session;
-
+    let objectId: Protocol.Runtime.RemoteObjectId | undefined;
+    const cleanup = progress ?? new Progress("selector cleanup", 0);
+    const release = (id: string) => session.send("Runtime.releaseObject", { objectId: id });
     try {
-      const evalRes = await session.send<Protocol.Runtime.EvaluateResponse>("Runtime.evaluate", {
-        expression,
-        contextId,
-        returnByValue: false,
-        awaitPromise: true,
-      });
-
-      if (evalRes.exceptionDetails || !evalRes.result.objectId) {
+      const evalRes = await runLocatorStep(
+        progress,
+        "evaluating selector",
+        () =>
+          session.send<Protocol.Runtime.EvaluateResponse>("Runtime.evaluate", {
+            expression,
+            contextId,
+            returnByValue: false,
+            awaitPromise: true,
+          }),
+        (late) => (late.result.objectId ? release(late.result.objectId) : undefined),
+      );
+      objectId = evalRes.result.objectId;
+      if (evalRes.exceptionDetails || !objectId) {
+        if (objectId) {
+          const discardedId = objectId;
+          objectId = undefined;
+          await cleanup.cleanup(() => release(discardedId));
+        }
+        progress?.throwIfStopped();
         return null;
       }
-
-      return this.resolveFromObjectId(evalRes.result.objectId);
-    } catch {
+      const resolved = await this.resolveFromObjectId(objectId, progress);
+      progress?.throwIfStopped();
+      return resolved;
+    } catch (error) {
+      if (objectId) await cleanup.cleanup(() => release(objectId!));
+      progress?.throwIfStopped();
+      if (progress && isCdpClosedError(error)) throw error;
       return null;
     }
   }

@@ -28,6 +28,77 @@ const zeroWireUsage = {
 };
 
 describe("JSON-RPC wire casing", () => {
+  it("preserves map IDs while casing fields inside values in both directions", () => {
+    const options = {
+      preserveMapKeys: ["questions", "answers"],
+      opaqueKeys: ["criteria", "probabilities", "diagnostics"],
+    };
+    const ids = [
+      "firstName",
+      "first_name",
+      "Billing_Save",
+      "base_url",
+      "criteria",
+      "questions",
+      "toString",
+      "constructor",
+      "a.b",
+    ];
+    const api = {
+      questions: Object.fromEntries(
+        ids.map((id) => [
+          id,
+          {
+            nestedFields: { maxChoices: 2, baseURL: "https://example.com" },
+            criteria: Object.fromEntries(ids.map((id) => [id, null])),
+          },
+        ]),
+      ),
+      answers: Object.fromEntries(
+        ids.map((id) => [
+          id,
+          {
+            nestedFields: { remainingMs: 10 },
+            probabilities: Object.fromEntries(ids.map((id) => [id, 0.1])),
+          },
+        ]),
+      ),
+      diagnostics: { providerRequestID: "keep" },
+    };
+    const wire = {
+      questions: Object.fromEntries(
+        ids.map((id) => [
+          id,
+          {
+            nested_fields: { max_choices: 2, base_url: "https://example.com" },
+            criteria: Object.fromEntries(ids.map((id) => [id, null])),
+          },
+        ]),
+      ),
+      answers: Object.fromEntries(
+        ids.map((id) => [
+          id,
+          {
+            nested_fields: { remaining_ms: 10 },
+            probabilities: Object.fromEntries(ids.map((id) => [id, 0.1])),
+          },
+        ]),
+      ),
+      diagnostics: { providerRequestID: "keep" },
+    };
+    expect(encodeWireValue(api, options)).toEqual(wire);
+    expect(wireSchema(z.unknown(), options).parse(wire)).toEqual(api);
+    expect(api.questions.firstName!.nestedFields.maxChoices).toBe(2);
+  });
+
+  it("honors transformed default containers inside preserved maps", () => {
+    const options = { preserveMapKeys: ["questions"], transformKeys: ["data"] };
+    const api = { questions: { firstName: { data: { maxChoices: 2 } } } };
+    const wire = { questions: { firstName: { data: { max_choices: 2 } } } };
+    expect(encodeWireValue(api, options)).toEqual(wire);
+    expect(wireSchema(z.unknown(), options).parse(wire)).toEqual(api);
+  });
+
   it("uses snake_case method and notification names", () => {
     for (const name of [
       ...Object.values(StagehandMethods).map((method) => method.name),
@@ -76,6 +147,43 @@ describe("JSON-RPC wire casing", () => {
     expect(encodeWireValue(apiValue)).toStrictEqual(wireValue);
     expect(wireSchema(schema).parse(wireValue)).toStrictEqual(apiValue);
   });
+
+  it("round-trips PDF dimensions, nested margins, and print flags", () => {
+    const apiValue = {
+      pageId: "page_1",
+      options: {
+        width: 4,
+        height: 6,
+        margin: { top: 0, bottom: 0.5 },
+        preferCSSPageSize: true,
+        tagged: false,
+        outline: true,
+      },
+    };
+    const wireValue = {
+      page_id: "page_1",
+      options: {
+        width: 4,
+        height: 6,
+        margin: { top: 0, bottom: 0.5 },
+        prefer_css_page_size: true,
+        tagged: false,
+        outline: true,
+      },
+    };
+
+    expect(encodeWireValue(apiValue)).toStrictEqual(wireValue);
+    expect(wireSchema(StagehandMethods.pagePDF.params).parse(wireValue)).toStrictEqual(apiValue);
+  });
+
+  it.each(["toString", "constructor", "hasOwnProperty"])(
+    "does not treat inherited %s as an API acronym mapping",
+    (key) => {
+      const value = { [key]: "root", entries: [{ [key]: "nested" }] };
+
+      expect(wireSchema(z.record(z.string(), z.json())).parse(value)).toStrictEqual(value);
+    },
+  );
 
   it("round-trips every declared API property name through its wire name", () => {
     const propertyNames = new Set<string>();
@@ -130,6 +238,10 @@ describe("JSON-RPC wire casing", () => {
             type: "object",
             properties: { searchQuery: { type: "string" } },
           },
+          outputSchema: {
+            type: "object",
+            properties: { resultCount: { type: "number" } },
+          },
           frameId: "frame-1",
         },
       ],
@@ -142,6 +254,10 @@ describe("JSON-RPC wire casing", () => {
           input_schema: {
             type: "object",
             properties: { searchQuery: { type: "string" } },
+          },
+          output_schema: {
+            type: "object",
+            properties: { resultCount: { type: "number" } },
           },
           frame_id: "frame-1",
         },
@@ -386,12 +502,26 @@ describe("JSON-RPC wire casing", () => {
   });
 
   it("preserves opaque page payload keys", () => {
-    const evaluate = StagehandMethods.pageEvaluate;
-    const evaluation = { value: { camelCase: true, nestedValue: { staysCamelCase: true } } };
-    expect(encodeWireValue(evaluation, evaluate.resultWire)).toStrictEqual(evaluation);
-    expect(wireSchema(evaluate.result, evaluate.resultWire).parse(evaluation)).toStrictEqual(
-      evaluation,
-    );
+    const ownKeys = { toString: "payload", constructor: "data", hasOwnProperty: true };
+    const evaluation = {
+      value: {
+        ...ownKeys,
+        camelCase: true,
+        nestedValue: [{ ...ownKeys, staysCamelCase: true }],
+      },
+    };
+    for (const method of [StagehandMethods.pageEvaluate, StagehandMethods.pageWaitForFunction]) {
+      const parsed = method.result.parse(evaluation);
+      const encoded = encodeWireValue(parsed, method.resultWire);
+      const decoded = wireSchema(method.result, method.resultWire).parse(encoded);
+      for (const result of [parsed, encoded, decoded]) {
+        expect(result).toStrictEqual(evaluation);
+        const { value } = result as typeof evaluation;
+        for (const object of [value, ...value.nestedValue]) {
+          for (const key of Object.keys(ownKeys)) expect(Object.hasOwn(object, key)).toBe(true);
+        }
+      }
+    }
 
     const headers = StagehandMethods.pageSetExtraHTTPHeaders;
     const headerParams = {
@@ -430,7 +560,7 @@ describe("JSON-RPC wire casing", () => {
       protocolVersion: STAGEHAND_PROTOCOL_VERSION,
       clientInfo: { name: "stagehand-sdk-ts", version: "4.0.0" },
       logLevel: "info" as const,
-      apiKey: "bb_key",
+      browserbase: "client" as const,
       browser: {
         sessionId: "session_123",
         region: "eu-central-1" as const,
@@ -441,7 +571,7 @@ describe("JSON-RPC wire casing", () => {
       },
       telemetry: {
         traces: {
-          endpoint: "https://example.com/v1/traces",
+          endpoint: "https://collector.example.com/v1/traces",
           headers: { doNotRenameMe: "value" },
         },
       },
@@ -451,7 +581,7 @@ describe("JSON-RPC wire casing", () => {
       protocol_version: STAGEHAND_PROTOCOL_VERSION,
       client_info: { name: "stagehand-sdk-ts", version: "4.0.0" },
       log_level: "info",
-      api_key: "bb_key",
+      browserbase: "client",
       browser: {
         session_id: "session_123",
         region: "eu-central-1",
@@ -462,7 +592,7 @@ describe("JSON-RPC wire casing", () => {
       },
       telemetry: {
         traces: {
-          endpoint: "https://example.com/v1/traces",
+          endpoint: "https://collector.example.com/v1/traces",
           headers: { doNotRenameMe: "value" },
         },
       },

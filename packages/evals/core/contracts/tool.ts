@@ -11,6 +11,10 @@ export type ToolSurface =
   | "cdp_code"
   | "playwright_mcp"
   | "chrome_devtools_mcp"
+  | "google_computer_use"
+  | "anthropic_browser_toolset"
+  | "stagehand_facade"
+  | "stagehand_facade_legacy"
   | "browse_cli";
 
 export type StartupProfile =
@@ -134,21 +138,35 @@ export interface ToolStartInput {
   };
 }
 
+export interface BrowserSessionLoss {
+  cause: string;
+  tool?: string;
+  at?: string;
+  provider?: "local" | "browserbase";
+  sessionId?: string;
+  sessionAgeMs?: number;
+  sessionTimeoutMs?: number;
+}
+
+export interface RunnerToolCallResult {
+  content: Array<
+    | { type: "text"; text: string }
+    | { type: "image"; data: string; mimeType: string }
+    | Record<string, unknown>
+  >;
+  isError?: boolean;
+}
+
 export interface ToolStartResult {
   session: CoreSession;
-  /**
-   * Optional agent-facing binding for this running surface. `via` describes
-   * delivery to the agent and is independent of `CoreTool.surface`; for
-   * example, a code surface may be delivered through MCP or a CLI wrapper.
-   */
   agentMount?: AgentMount;
-  /**
-   * Best-effort evidence captured from the current surface state. Harnesses may
-   * call this after individual actions and once more at the end of a run.
-   * Implementations must swallow per-field failures and must not throw.
-   */
   captureEvidence?: () => Promise<ProbeEvidence>;
-  /** Releases the runtime; `captureEvidence` is invalid after this resolves. */
+  callTool?: (
+    name: string,
+    args: Record<string, unknown>,
+    options?: { timeoutMs?: number },
+  ) => Promise<RunnerToolCallResult>;
+  browserSessionLoss?: () => BrowserSessionLoss | undefined;
   cleanup: () => Promise<void>;
   metadata: {
     environment: EnvironmentName;
@@ -168,40 +186,19 @@ export interface CoreTool {
   start(input: ToolStartInput): Promise<ToolStartResult>;
 }
 
-/**
- * The MCP server / tool name used when an agent harness wraps handles in a
- * code-execution tool.
- */
 export const AGENT_RUN_TOOL_SERVER = "stagehand_browser";
 export const AGENT_RUN_TOOL_NAME = `mcp__${AGENT_RUN_TOOL_SERVER}__run`;
 export const AGENT_RUN_TOOL_RESERVED_HANDLES = ["startUrl", "task", "console"] as const;
 
-/**
- * Surface-specific copy for the harness's code-execution tool. The harness
- * owns mechanics and task bindings; the surface owns what the agent sees.
- */
 export interface AgentRunToolSpec {
-  /** MCP tool description shown to the model. */
   description: string;
-  /** Description of the tool's `code` parameter. */
   codeParamDescription: string;
-  /** Message from the harness-owned tool allowlist when access is denied. */
   denyMessage: string;
 }
 
-/**
- * How an agent harness reaches an already-running surface. This is independent
- * of `CoreTool.surface`; harnesses switch on `via` and need no surface-specific
- * mounting logic.
- */
 export type AgentMount = { promptInstructions: string } & (
   | {
       via: "handles";
-      /**
-       * Named values placed in snippet scope. Names, not order, bind values.
-       * `AGENT_RUN_TOOL_RESERVED_HANDLES` are injected by the harness and may
-       * not appear here.
-       */
       handles: Record<string, unknown>;
       runTool: AgentRunToolSpec;
     }
@@ -212,7 +209,6 @@ export type AgentMount = { promptInstructions: string } & (
         bin: string;
         args?: string[];
         cwd?: string;
-        /** Extra variables merged over the harness environment. */
         env?: Record<string, string>;
       };
     }

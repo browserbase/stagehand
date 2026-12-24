@@ -3,13 +3,12 @@ import type {
   LLMGenerateParams,
   LLMGenerateResult,
   ModelConfig,
-} from "../../protocol/types.js";
-import { LLMGenerateParamsSchema } from "../../protocol/schemas.js";
+} from "@browserbasehq/stagehand-protocol/types";
+import { LLMGenerateParamsSchema } from "@browserbasehq/stagehand-protocol/schemas";
 import { createAiSdkLanguageModel, generateWithAiSdk } from "../llm/aiSdkClient.js";
 import { generateWithClientLlm, type ClientLlmRequest } from "../llm/clientLlmClient.js";
 import { createGatewayLanguageModel, type GatewayContext } from "../llm/gatewayClient.js";
 
-/** Generates a Stagehand LLM result using the configured local or connected client. */
 export async function generate(
   model: ModelConfig | ClientModelReference | undefined,
   input: LLMGenerateParams,

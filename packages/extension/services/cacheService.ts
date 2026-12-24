@@ -6,7 +6,7 @@ import type {
   StagehandExtractParams,
   StagehandInitParams,
   StagehandObserveParams,
-} from "../../protocol/types.js";
+} from "@browserbasehq/stagehand-protocol/types";
 import {
   CacheClient,
   type CacheGetResponse,
@@ -14,26 +14,11 @@ import {
   type CacheMethod,
   type CdpTree,
 } from "../clients/cacheClient.js";
-import { apiUrlForRegion } from "../clients/stagehandApi.js";
+import type { ClientBrowserbaseRequest } from "../clients/browserbaseClient.js";
 import type { StagehandLogger } from "../logger.js";
 import type { Frame } from "../understudy/frame.js";
+import { type Progress, runLocatorStep } from "../understudy/progress.js";
 
-/**
- * Server-side caching for act/observe/extract via the Stagehand API's
- * stateless cache routes.
- *
- * The runtime owns the CDP connection, so it ships the raw accessibility
- * tree(s) plus the request params; the API server owns all cache-key
- * computation (DOM shaping/hashing, URL normalization), project gating, and
- * the Redis read/write. This service owns the caching decisions — when to
- * read, what to write, how to fall back — and talks to the API through
- * clients/cacheClient.ts.
- *
- * Everything here is best-effort: any cache failure falls back to normal
- * execution and must never break the action.
- */
-
-/** The page surface the cache needs to assemble the raw CDP tree payload. */
 interface CachePage {
   url(): string;
   frames(): Frame[];
@@ -43,26 +28,20 @@ interface CachePage {
 export interface CacheContext {
   sessionId: string;
   client: CacheClient;
-  /** Instance-level default; each request can override via options.cache. */
   defaultCaching: Caching;
 }
 
-/**
- * Builds the per-instance cache context from init params. Returns undefined
- * when caching is impossible: the stateless routes authenticate with the
- * Browserbase API key and resolve the project from the session id, so both
- * are required.
- */
-export function buildCacheContext(initParams: StagehandInitParams): CacheContext | undefined {
+export function buildCacheContext(
+  initParams: StagehandInitParams,
+  request?: ClientBrowserbaseRequest,
+): CacheContext | undefined {
   const sessionId = initParams.browser?.sessionId;
-  if (!initParams.apiKey || !sessionId) return undefined;
+  if (!sessionId || initParams.browserbase !== "client") return undefined;
+  const client = new CacheClient({ request });
   return {
     sessionId,
-    client: new CacheClient(
-      apiUrlForRegion(initParams.browser?.region, initParams.apiUrl),
-      initParams.apiKey,
-    ),
-    defaultCaching: initParams.cache ?? false,
+    client,
+    defaultCaching: initParams.cache ?? true,
   };
 }
 
@@ -148,16 +127,10 @@ export function normalizeCachedActions(value: unknown): Action[] {
 
 export interface CacheExecuteOutcome<Result> {
   result: Result;
-  /** What to persist on a miss; undefined/null skips the cache write. */
   cacheValue?: unknown;
   llmUsage?: CacheLlmUsage;
 }
 
-/**
- * Cache observability for a served hit. Deliberately never carries
- * `missReason`, and a miss builder never carries hit-only fields, so a result
- * can't report both stories at once.
- */
 function hitMetadata(response: CacheGetResponse): CacheMetadata {
   const { tokensSaved } = response;
   return {
@@ -174,11 +147,6 @@ function hitMetadata(response: CacheGetResponse): CacheMetadata {
   };
 }
 
-/**
- * Cache observability for a miss. `reason` overrides the server's for failures
- * that happen on this side of the wire, which would otherwise be
- * indistinguishable from a cold cache.
- */
 function missMetadata(response: CacheGetResponse | null, reason?: string): CacheMetadata {
   return {
     status: "MISS",
@@ -188,15 +156,6 @@ function missMetadata(response: CacheGetResponse | null, reason?: string): Cache
   };
 }
 
-/**
- * Shared cache intercept for the act/observe/extract services.
- *
- * Collects the raw CDP accessibility tree(s), asks the API for a cached
- * value, and on a hit maps it back to a service result via `onHit` (observe/
- * extract return it directly; act replays the cached actions). On a miss —
- * or whenever any cache step fails, including `onHit` itself — falls back to
- * `execute` and then persists the outcome's `cacheValue`.
- */
 export async function withCache<Result extends { metadata: { cache: CacheMetadata } }>({
   method,
   page,
@@ -207,26 +166,27 @@ export async function withCache<Result extends { metadata: { cache: CacheMetadat
   logger,
   onHit,
   execute,
+  progress,
 }: {
   method: CacheMethod;
+  progress?: Progress;
   page: unknown;
   data: Record<string, unknown>;
-  /** Per-request override from options.cache. */
   caching?: Caching;
-  /** Client-side bypass for requests the current server cache contract cannot key safely. */
   bypass?: boolean;
   context: CacheContext | undefined;
   logger: StagehandLogger;
   onHit: (value: unknown) => Promise<Result> | Result;
   execute: () => Promise<CacheExecuteOutcome<Result>>;
 }): Promise<Result> {
-  const resolvedCaching = caching ?? context?.defaultCaching ?? false;
+  progress?.throwIfStopped();
+  const resolvedCaching = caching ?? context?.defaultCaching ?? true;
   const cachePage = resolvedCaching !== false ? asCachePage(page) : null;
   if (bypass || !context || !cachePage) {
     return (await execute()).result;
   }
 
-  const cdpTree = await collectCdpTree(cachePage, logger);
+  const cdpTree = await collectCdpTree(cachePage, logger, progress);
   if (!cdpTree) {
     return (await execute()).result;
   }
@@ -240,9 +200,15 @@ export async function withCache<Result extends { metadata: { cache: CacheMetadat
   };
 
   let getResponse: CacheGetResponse | null = null;
+  let readFailureReason = "read_failed";
   try {
-    getResponse = await context.client.get(baseRequest);
+    getResponse = await runLocatorStep(progress, "reading cache", () =>
+      context.client.get(baseRequest),
+    );
   } catch (error) {
+    progress?.throwIfStopped();
+    readFailureReason =
+      error instanceof Error && error.name === "TimeoutError" ? "timeout" : "read_failed";
     logger.warn("Cache read failed; executing without cache", {
       category: "cache",
       method,
@@ -253,7 +219,9 @@ export async function withCache<Result extends { metadata: { cache: CacheMetadat
   let cacheMetadata: CacheMetadata;
   if (getResponse?.hit && getResponse.value !== undefined && getResponse.value !== null) {
     try {
-      const result = await onHit(getResponse.value);
+      const result = await runLocatorStep(progress, "applying cached result", async () =>
+        onHit(getResponse.value),
+      );
       result.metadata.cache = hitMetadata(getResponse);
       logger.debug("Cache hit", {
         category: "cache",
@@ -264,6 +232,7 @@ export async function withCache<Result extends { metadata: { cache: CacheMetadat
       });
       return result;
     } catch (error) {
+      progress?.throwIfStopped();
       logger.warn("Cached value could not be applied; falling back to execution", {
         category: "cache",
         method,
@@ -281,19 +250,27 @@ export async function withCache<Result extends { metadata: { cache: CacheMetadat
       missReason: cacheMetadata.missReason ?? "unknown",
     });
   } else {
-    cacheMetadata = missMetadata(null, "read_failed");
+    cacheMetadata = missMetadata(null, readFailureReason);
   }
 
+  progress?.throwIfStopped();
   const outcome = await execute();
+  progress?.throwIfStopped();
   outcome.result.metadata.cache = cacheMetadata;
 
-  if (outcome.cacheValue !== undefined && outcome.cacheValue !== null) {
+  if (
+    getResponse?.missReason !== "payload_too_large" &&
+    outcome.cacheValue !== undefined &&
+    outcome.cacheValue !== null
+  ) {
     try {
-      const setResponse = await context.client.set({
-        ...baseRequest,
-        value: outcome.cacheValue,
-        llmUsage: outcome.llmUsage,
-      });
+      const setResponse = await runLocatorStep(progress, "writing cache", () =>
+        context.client.set({
+          ...baseRequest,
+          value: outcome.cacheValue,
+          llmUsage: outcome.llmUsage,
+        }),
+      );
       logger.debug(setResponse.written ? "Cache write completed" : "Cache write skipped", {
         category: "cache",
         method,
@@ -301,6 +278,7 @@ export async function withCache<Result extends { metadata: { cache: CacheMetadat
         skippedReason: setResponse.skippedReason ?? "",
       });
     } catch (error) {
+      progress?.throwIfStopped();
       logger.warn("Cache write failed", {
         category: "cache",
         method,
@@ -312,11 +290,6 @@ export async function withCache<Result extends { metadata: { cache: CacheMetadat
   return outcome.result;
 }
 
-/**
- * Threads the caller's threshold into the wire payload as
- * data.options.cacheThreshold — the field the API's stateless routes
- * read to override the project's hit-count threshold on both get and set.
- */
 function withCacheThreshold(
   data: Record<string, unknown>,
   caching: Caching,
@@ -340,18 +313,20 @@ function asCachePage(page: unknown): CachePage | null {
   return null;
 }
 
-/**
- * Collects the verbatim Accessibility.getFullAXTree nodes for every frame.
- * Returns null (skip caching) when the payload can't be assembled.
- */
-async function collectCdpTree(page: CachePage, logger: StagehandLogger): Promise<CdpTree | null> {
+async function collectCdpTree(
+  page: CachePage,
+  logger: StagehandLogger,
+  progress?: Progress,
+): Promise<CdpTree | null> {
   try {
     const mainFrame = page.mainFrame();
     const frames: CdpTree["frames"] = [];
     for (const frame of page.frames()) {
       frames.push({
         frameId: frame.frameId,
-        axNodes: await frame.getAccessibilityTree(false),
+        axNodes: await runLocatorStep(progress, "reading cache accessibility tree", () =>
+          frame.getAccessibilityTree(progress),
+        ),
       });
     }
 
@@ -360,6 +335,7 @@ async function collectCdpTree(page: CachePage, logger: StagehandLogger): Promise
       frames,
     };
   } catch (error) {
+    progress?.throwIfStopped();
     logger.warn("Failed to collect CDP tree for cache; executing without cache", {
       category: "cache",
       error: error instanceof Error ? error.message : String(error),

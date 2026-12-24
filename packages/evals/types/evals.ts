@@ -28,6 +28,7 @@ export const EvalCategorySchema = z.enum([
   "observe",
   "act",
   "extract",
+  "get_by_prompt",
   "targeted_extract",
   "regression",
   "regression_llm_providers",
@@ -41,7 +42,6 @@ export interface EvalInput {
   modelName: AvailableModel;
   agentMode?: AgentToolMode;
   isCUA?: boolean;
-  // Optional per-test parameters, used by data-driven tasks
   params?: Record<string, unknown>;
 }
 
@@ -57,6 +57,18 @@ export interface Testcase extends EvalCase<
     category?: string;
     dataset?: string;
     task_id?: string;
+    source_suite?: string;
+    failure_mode?: string;
+    capability_axis?: string;
+    verdict_review?: string;
+    slug?: string;
+    track?: "A" | "B";
+    kind?: "pilot" | "variant";
+    parent?: string;
+    bench_tier?: string;
+    environment_sensitive?: boolean;
+    rubric_version?: string;
+    clarifications?: string[];
     website?: string;
     difficulty?: string;
     harness?: string;
@@ -64,6 +76,7 @@ export interface Testcase extends EvalCase<
     api?: boolean;
     provider?: string;
     toolSurface?: string;
+    promptVariant?: string;
     startupProfile?: string;
     toolCommand?: string;
     browseCliVersion?: string;
@@ -83,6 +96,18 @@ export interface Testcase extends EvalCase<
     category?: string;
     dataset?: string;
     task_id?: string;
+    source_suite?: string;
+    failure_mode?: string;
+    capability_axis?: string;
+    verdict_review?: string;
+    slug?: string;
+    track?: "A" | "B";
+    kind?: "pilot" | "variant";
+    parent?: string;
+    bench_tier?: string;
+    environment_sensitive?: boolean;
+    rubric_version?: string;
+    clarifications?: string[];
     website?: string;
     difficulty?: string;
     task_category?: string;
@@ -91,6 +116,7 @@ export interface Testcase extends EvalCase<
     api?: boolean;
     provider?: string;
     toolSurface?: string;
+    promptVariant?: string;
     startupProfile?: string;
     toolCommand?: string;
     browseCliVersion?: string;
@@ -102,7 +128,14 @@ export interface Testcase extends EvalCase<
 
 export interface SummaryResult {
   input: EvalInput;
-  output: { _success: boolean };
+  output: {
+    _success: boolean;
+    outcome?: string;
+    promptMs?: number;
+    matchProbability?: number;
+    failedStep?: number;
+    error?: unknown;
+  };
   name: string;
   score: number;
   categories?: string[];

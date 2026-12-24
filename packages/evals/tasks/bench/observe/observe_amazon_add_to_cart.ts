@@ -4,13 +4,12 @@ export default defineBenchTask(
   { name: "observe_amazon_add_to_cart" },
   async ({ debugUrl, sessionUrl, stagehand, page, logger }) => {
     try {
-      await page.goto("https://browserbase.github.io/stagehand-eval-sites/sites/amazon/");
+      await page.goto("https://stagehand-eval-sites.vercel.app/sites/amazon/");
 
       const { data: observations1 } = await stagehand.observe(
         "Find and click the 'Add to Cart' button",
       );
 
-      // Example of using performPlaywrightMethod if you have the xpath
       if (observations1.length > 0) {
         const action1 = observations1[0];
         await stagehand.act(action1);
@@ -20,15 +19,13 @@ export default defineBenchTask(
         "Find and click the 'Proceed to checkout' button",
       );
 
-      // Example of using performPlaywrightMethod if you have the xpath
       if (observations2.length > 0) {
         const action2 = observations2[0];
         await stagehand.act(action2);
       }
 
       const currentUrl = await page.url();
-      const expectedUrlPrefix =
-        "https://browserbase.github.io/stagehand-eval-sites/sites/amazon/sign-in.html";
+      const expectedUrlPrefix = "https://stagehand-eval-sites.vercel.app/sites/amazon/sign-in.html";
 
       return {
         _success: currentUrl.startsWith(expectedUrlPrefix),

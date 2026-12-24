@@ -27,15 +27,43 @@ type QueryStep =
       hasNot?: QueryStep[];
       visible?: boolean;
     }
-  | { kind: "nth"; index: number };
+  | { kind: "nth"; index: number }
+  | {
+      kind: "xpaths";
+      values: string[];
+      checked?: boolean;
+      disabled?: boolean;
+      selected?: boolean;
+      expanded?: boolean;
+      pressed?: boolean;
+      level?: number;
+    };
+
+type RoleStep = Extract<QueryStep, { kind: "role" }>;
+
+type LocatorTimeoutOptions = { timeout?: number };
 
 type RawLocator = {
-  click(options?: { button?: "left" | "right" | "middle"; clickCount?: number }): Promise<void>;
-  hover(): Promise<void>;
-  fill(value: string): Promise<void>;
-  type(text: string, options?: { delay?: number }): Promise<void>;
-  selectOption(values: string | string[]): Promise<string[]>;
-  setInputFiles(files: unknown): Promise<void>;
+  click(options?: {
+    button?: "left" | "right" | "middle";
+    clickCount?: number;
+    timeout?: number;
+  }): Promise<void>;
+  hover(options?: LocatorTimeoutOptions): Promise<void>;
+  fill(value: string, options?: LocatorTimeoutOptions): Promise<void>;
+  type(text: string, options?: { delay?: number; timeout?: number }): Promise<void>;
+  selectOption(values: string | string[], options?: LocatorTimeoutOptions): Promise<string[]>;
+  setInputFiles(files: unknown, options?: LocatorTimeoutOptions): Promise<void>;
+  count(options?: LocatorTimeoutOptions): Promise<number>;
+  nth(index: number): RawLocator;
+  isVisible(options?: LocatorTimeoutOptions): Promise<boolean>;
+  isChecked(options?: LocatorTimeoutOptions): Promise<boolean>;
+  inputValue(options?: LocatorTimeoutOptions): Promise<string>;
+  innerText(options?: LocatorTimeoutOptions): Promise<string>;
+  innerHtml(options?: LocatorTimeoutOptions): Promise<string>;
+  textContent(options?: LocatorTimeoutOptions): Promise<string>;
+  scrollTo(percent: number, options?: LocatorTimeoutOptions): Promise<void>;
+  centroid(options?: LocatorTimeoutOptions): Promise<{ x: number; y: number }>;
 };
 
 type CompatSelectOption =
@@ -58,6 +86,11 @@ type RawPage = {
   waitForLoadState(state: string, timeout?: number): Promise<void>;
   waitForTimeout(ms: number): Promise<void>;
   waitForSelector(selector: string, options?: Record<string, unknown>): Promise<boolean>;
+  waitForFunction?(
+    expression: string,
+    arg?: undefined,
+    options?: { polling?: "raf" | number; timeout?: number },
+  ): Promise<unknown>;
   url(): Promise<string>;
   title(): Promise<string>;
   close(): Promise<void>;
@@ -97,11 +130,21 @@ type RawContext = {
   };
 };
 
-type BatchStagehandRuntime = { page: RawPage; context: RawContext };
+type BatchStagehandRuntime = {
+  page: RawPage;
+  context: RawContext;
+  evaluateWithShadowRoots?<Result>(pageId: string, functionSource: string): Promise<Result>;
+};
 
 export type PlaywrightCompatTelemetry = {
   calls: Record<string, number>;
   misses: Record<string, number>;
+  /**
+   * page.waitForTimeout calls: the time agent code asked for and the time it
+   * waited (capped at the request). They differ only with `quietWait`, where
+   * earlyReturns counts the waits that ended because the page was quiet.
+   */
+  waits: { count: number; requestedMs: number; waitedMs: number; earlyReturns: number };
 };
 
 export type PlaywrightCompatRuntime = {
@@ -113,13 +156,14 @@ export type PlaywrightCompatRuntime = {
   closeRequested: () => boolean;
 };
 
-/**
- * Builds a Playwright-shaped facade entirely inside a Stagehand callback batch.
- * Keep this function self-contained: its source is serialized into the
- * extension service worker with Function#toString.
- */
+export type PlaywrightCompatRuntimeOptions = {
+  hiddenPageIds?: string[];
+  quietWait?: boolean;
+};
+
 export async function createPlaywrightCompatRuntime(
   stagehand: BatchStagehandRuntime,
+  options: PlaywrightCompatRuntimeOptions = {},
 ): Promise<PlaywrightCompatRuntime> {
   type CompatStats = PlaywrightCompatTelemetry;
   type QueryResult = {
@@ -132,7 +176,18 @@ export async function createPlaywrightCompatRuntime(
     error?: { name: string; message: string; stack?: string };
   };
 
-  const stats: CompatStats = { calls: {}, misses: {} };
+  const locatorTimeoutOptions = (deadline: number, method: string): LocatorTimeoutOptions => {
+    if (deadline === Infinity) return { timeout: 0 };
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error(`${method}: timed out`);
+    return { timeout: remaining };
+  };
+
+  const stats: CompatStats = {
+    calls: {},
+    misses: {},
+    waits: { count: 0, requestedMs: 0, waitedMs: 0, earlyReturns: 0 },
+  };
   const record = (bucket: "calls" | "misses", method: string): void => {
     stats[bucket][method] = (stats[bucket][method] ?? 0) + 1;
   };
@@ -141,6 +196,120 @@ export async function createPlaywrightCompatRuntime(
     value instanceof RegExp
       ? { kind: "regexp", source: value.source, flags: value.flags }
       : { kind: "string", value: String(value), exact };
+
+  const ACCESSIBILITY_ROLE_ALIASES: Record<string, string[]> = {
+    img: ["image", "img"],
+    image: ["image", "img"],
+    textbox: ["textbox", "searchbox"],
+    cell: ["cell", "gridcell"],
+    gridcell: ["gridcell", "cell"],
+  };
+
+  const ACCESSIBILITY_FALLBACK_CACHE_TTL_MS = 750;
+
+  type AccessibilityTreeNode = { id: string; role: string; name: string };
+
+  const parseAccessibilityTree = (formattedTree: string): AccessibilityTreeNode[] => {
+    const nodes: AccessibilityTreeNode[] = [];
+    for (const rawLine of formattedTree.split("\n")) {
+      const line = rawLine.match(/^\s*\[([^\]]+)\]\s+(.*)$/u);
+      if (!line) continue;
+      let rest = line[2] ?? "";
+      rest = rest.replace(/(?:\s\[(?:selected|checked)\])+$/u, "");
+      const separator = rest.indexOf(": ");
+      const roleToken = separator === -1 ? rest : rest.slice(0, separator);
+      const name = separator === -1 ? "" : rest.slice(separator + 2);
+      const role = roleToken.split(",")[0]?.trim() ?? "";
+      if (!role) continue;
+      nodes.push({ id: line[1] ?? "", role, name });
+    }
+    return nodes;
+  };
+
+  const matchesAccessibleName = (value: string, expected: JsonMatcher): boolean => {
+    const normalized = value.replace(/\s+/gu, " ").trim();
+    if (expected.kind === "regexp") {
+      return new RegExp(expected.source, expected.flags).test(normalized);
+    }
+    const target = expected.value.replace(/\s+/gu, " ").trim();
+    return expected.exact
+      ? normalized === target
+      : normalized.toLocaleLowerCase().includes(target.toLocaleLowerCase());
+  };
+
+  const planHasRoleStep = (plan: QueryStep[]): boolean =>
+    plan.some(
+      (step) =>
+        step.kind === "role" ||
+        (step.kind === "filter" &&
+          ((step.has && planHasRoleStep(step.has)) ||
+            (step.hasNot && planHasRoleStep(step.hasNot)))),
+    );
+
+  const resolveRoleStepWithTree = (
+    step: RoleStep,
+    nodes: AccessibilityTreeNode[],
+    xpathMap: Record<string, string>,
+  ): QueryStep => {
+    const roles = new Set(ACCESSIBILITY_ROLE_ALIASES[step.role] ?? [step.role]);
+    const values = nodes
+      .filter(
+        (node) =>
+          roles.has(node.role) && (!step.name || matchesAccessibleName(node.name, step.name)),
+      )
+      .map((node) => xpathMap[node.id])
+      .filter((xpath): xpath is string => typeof xpath === "string" && xpath.length > 0);
+    if (values.length === 0) record("misses", "getByRole.accessibilityTree:noCandidates");
+    const { kind: _kind, role: _role, name: _name, includeHidden: _hidden, ...state } = step;
+    return { kind: "xpaths", values, ...state };
+  };
+
+  const resolvePlanWithAccessibilityTree = async (
+    page: RawPage,
+    plan: QueryStep[],
+  ): Promise<QueryStep[] | null> => {
+    if (typeof page.snapshot !== "function") {
+      record("misses", "getByRole.accessibilityTree:snapshotUnavailable");
+      return null;
+    }
+    let snapshot: unknown;
+    try {
+      snapshot = await page.snapshot({ includeIframes: false });
+    } catch {
+      record("misses", "getByRole.accessibilityTree:snapshotError");
+      return null;
+    }
+    const tree = snapshot as { formattedTree?: unknown; xpathMap?: unknown } | null;
+    if (
+      !tree ||
+      typeof tree.formattedTree !== "string" ||
+      !tree.xpathMap ||
+      typeof tree.xpathMap !== "object"
+    ) {
+      record("misses", "getByRole.accessibilityTree:noTree");
+      return null;
+    }
+    const nodes = parseAccessibilityTree(tree.formattedTree);
+    const xpathMap = tree.xpathMap as Record<string, string>;
+    let replaced = false;
+    const resolve = (steps: QueryStep[]): QueryStep[] =>
+      steps.map((step) => {
+        if (step.kind === "role") {
+          replaced = true;
+          return resolveRoleStepWithTree(step, nodes, xpathMap);
+        }
+        if (step.kind === "filter") {
+          return {
+            ...step,
+            ...(step.has ? { has: resolve(step.has) } : {}),
+            ...(step.hasNot ? { hasNot: resolve(step.hasNot) } : {}),
+          };
+        }
+        return step;
+      });
+    const resolved = resolve(plan);
+    return replaced ? resolved : null;
+  };
 
   const unsupported = (surface: string, method: PropertyKey): never => {
     const name = `${surface}.${String(method)}`;
@@ -160,39 +329,44 @@ export async function createPlaywrightCompatRuntime(
   // This function is serialized independently by Stagehand page.evaluate, so
   // every query helper must remain nested inside it rather than closing over
   // the callback-batch scope.
-  async function executeQueryInPage(input: {
-    plan?: QueryStep[];
-    operation:
-      | "inspect"
-      | "tag"
-      | "tagAll"
-      | "untag"
-      | "textContent"
-      | "innerText"
-      | "innerHTML"
-      | "inputValue"
-      | "isChecked"
-      | "isDisabled"
-      | "isEnabled"
-      | "getAttribute"
-      | "boundingBox"
-      | "focus"
-      | "blur"
-      | "selectText"
-      | "domClick"
-      | "scrollIntoView"
-      | "allTextContents"
-      | "allInnerTexts"
-      | "evaluate"
-      | "evaluateAll"
-      | "pageContent"
-      | "pageEvaluateHandle"
-      | "elementEvaluateHandle";
-    token?: string;
-    attribute?: string;
-    functionSource?: string;
-    argument?: unknown;
-  }): Promise<QueryResult> {
+  async function executeQueryInPage(
+    input: {
+      plan?: QueryStep[];
+      operation:
+        | "inspect"
+        | "describe"
+        | "tag"
+        | "tagAll"
+        | "untag"
+        | "textContent"
+        | "innerText"
+        | "innerHTML"
+        | "inputValue"
+        | "isChecked"
+        | "isDisabled"
+        | "isEnabled"
+        | "getAttribute"
+        | "boundingBox"
+        | "focus"
+        | "blur"
+        | "selectText"
+        | "domClick"
+        | "scrollIntoView"
+        | "allTextContents"
+        | "allInnerTexts"
+        | "evaluate"
+        | "evaluateAll"
+        | "pageContent"
+        | "pageEvaluateHandle"
+        | "elementEvaluateHandle";
+      token?: string;
+      attribute?: string;
+      functionSource?: string;
+      argument?: unknown;
+      strict?: boolean;
+    },
+    closedRoots: ShadowRoot[] = [],
+  ): Promise<QueryResult> {
     type QueryRoot = Document | Element | ShadowRoot;
 
     const normalize = (value: string): string => value.replace(/\s+/gu, " ").trim();
@@ -220,13 +394,25 @@ export async function createPlaywrightCompatRuntime(
         return true;
       });
     };
+    const closedRootsByHost = new Map(closedRoots.map((root) => [root.host, root]));
+    const shadowRootFor = (element: Element): ShadowRoot | null =>
+      element.shadowRoot ?? closedRootsByHost.get(element) ?? null;
+    const containsAcrossShadowRoots = (root: QueryRoot, element: Element): boolean => {
+      let node: Node | null = element;
+      while (node) {
+        if (node === root) return true;
+        node = node instanceof ShadowRoot ? node.host : node.parentNode;
+      }
+      return false;
+    };
     const queryCssDeep = (root: QueryRoot, selector: string): Element[] => {
       const direct = [...root.querySelectorAll(selector)];
-      const ownShadow =
-        root instanceof Element && root.shadowRoot ? queryCssDeep(root.shadowRoot, selector) : [];
-      const nested = [...root.querySelectorAll("*")].flatMap((element) =>
-        element.shadowRoot ? queryCssDeep(element.shadowRoot, selector) : [],
-      );
+      const ownRoot = root instanceof Element ? shadowRootFor(root) : null;
+      const ownShadow = ownRoot ? queryCssDeep(ownRoot, selector) : [];
+      const nested = [...root.querySelectorAll("*")].flatMap((element) => {
+        const shadow = shadowRootFor(element);
+        return shadow ? queryCssDeep(shadow, selector) : [];
+      });
       return dedupe([...direct, ...ownShadow, ...nested]);
     };
     const smallestTextMatches = (elements: Element[], expected: JsonMatcher): Element[] =>
@@ -250,6 +436,72 @@ export async function createPlaywrightCompatRuntime(
         if (node instanceof Element) elements.push(node);
       }
       return elements;
+    };
+    /**
+     * Resolve an XPath produced by Stagehand's accessibility snapshot. Those
+     * paths are positional (`/html[1]/body[1]/x-host[1]//div[2]/button[1]`)
+     * and encode a shadow-root boundary as `//`, which native
+     * `document.evaluate` cannot follow. Mirrors the extension's
+     * resolveStagehandShadowHopMatches: child steps walk light-DOM children,
+     * a `//` step after the first walks into the host's shadow root.
+     */
+    const resolveStagehandXPath = (expression: string): Element[] => {
+      const path = expression.trim().replace(/^xpath=/iu, "");
+      if (!path) return [];
+      type Step = { hop: boolean; tag: string; index?: number };
+      const steps: Step[] = [];
+      let cursor = 0;
+      while (cursor < path.length) {
+        let hop = false;
+        if (path.startsWith("//", cursor)) {
+          hop = true;
+          cursor += 2;
+        } else if (path[cursor] === "/") {
+          cursor += 1;
+        }
+        const start = cursor;
+        while (cursor < path.length && path[cursor] !== "/") cursor += 1;
+        const raw = path.slice(start, cursor).trim();
+        if (!raw) continue;
+        const parsed = raw.match(/^([^[]+)(?:\[(\d+)\])?$/u);
+        if (!parsed) return queryXPath(document, path);
+        steps.push({
+          hop,
+          tag: (parsed[1] ?? "*").toLowerCase(),
+          ...(parsed[2] ? { index: Number(parsed[2]) } : {}),
+        });
+      }
+      const hasShadowHop = steps.some((step, position) => step.hop && position > 0);
+      if (!hasShadowHop) {
+        try {
+          return queryXPath(document, path);
+        } catch {
+          return [];
+        }
+      }
+      let current: Array<Document | Element | ShadowRoot> = [document];
+      for (const [position, step] of steps.entries()) {
+        const next: Element[] = [];
+        for (const root of current) {
+          let pool: Element[];
+          if (root instanceof Document) {
+            pool = root.documentElement ? [root.documentElement] : [];
+          } else if (step.hop && position > 0) {
+            pool = root instanceof Element ? [...(shadowRootFor(root)?.children ?? [])] : [];
+          } else {
+            pool = [...root.children];
+          }
+          const tagged = pool.filter(
+            (element) => step.tag === "*" || element.localName.toLowerCase() === step.tag,
+          );
+          const picked =
+            step.index === undefined ? tagged : [tagged[step.index - 1]!].filter(Boolean);
+          for (const element of picked) if (!next.includes(element)) next.push(element);
+        }
+        if (!next.length) return [];
+        current = next;
+      }
+      return current as Element[];
     };
     const splitSelectorList = (selector: string): string[] => {
       const parts: string[] = [];
@@ -377,6 +629,53 @@ export async function createPlaywrightCompatRuntime(
       }
       return "";
     };
+    const labelNodeText = (node: Node): string => {
+      if (
+        ["SCRIPT", "STYLE", "NOSCRIPT"].includes(node.nodeName) ||
+        node.ownerDocument?.head?.contains(node)
+      ) {
+        return "";
+      }
+      if (node instanceof HTMLInputElement && (node.type === "submit" || node.type === "button")) {
+        return node.value;
+      }
+      let text = "";
+      for (const child of node.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) text += child.nodeValue ?? "";
+        else if (child.nodeType === Node.ELEMENT_NODE) text += labelNodeText(child);
+      }
+      if (node instanceof Element) {
+        const shadow = shadowRootFor(node);
+        if (shadow) text += labelNodeText(shadow);
+      }
+      return text;
+    };
+    const elementLabels = (element: Element): string[] => {
+      const root = element.getRootNode();
+      const references = element.getAttribute("aria-labelledby")?.split(/\s+/u) ?? [];
+      const referencedLabels =
+        root instanceof Document || root instanceof ShadowRoot
+          ? dedupe(
+              references.flatMap((id) => {
+                const label = id ? root.getElementById(id) : null;
+                return label ? [label] : [];
+              }),
+            )
+          : [];
+      if (referencedLabels.length) return referencedLabels.map(labelNodeText);
+      const ariaLabel = element.getAttribute("aria-label");
+      if (ariaLabel?.trim()) return [ariaLabel];
+      if (
+        !["BUTTON", "METER", "OUTPUT", "PROGRESS", "SELECT", "TEXTAREA"].includes(
+          element.nodeName,
+        ) &&
+        !(element instanceof HTMLInputElement && element.type !== "hidden")
+      ) {
+        return [];
+      }
+      const labels = (element as HTMLElement & { labels?: NodeListOf<HTMLLabelElement> }).labels;
+      return labels ? [...labels].map(labelNodeText) : [];
+    };
     const accessibleName = (element: Element): string => {
       const ariaLabel = element.getAttribute("aria-label");
       if (ariaLabel) return ariaLabel;
@@ -408,13 +707,57 @@ export async function createPlaywrightCompatRuntime(
           );
         } else if (step.kind === "label") {
           current = descendants(roots).filter((element) =>
-            matches(labelText(element), step.matcher),
+            elementLabels(element).some((label) =>
+              step.matcher.kind === "regexp"
+                ? new RegExp(step.matcher.source, step.matcher.flags).test(label)
+                : matches(label, step.matcher),
+            ),
           );
         } else if (step.kind === "role") {
           current = descendants(roots).filter((element) => {
             if (implicitRole(element) !== step.role) return false;
             if (!step.includeHidden && !visible(element)) return false;
             if (step.name && !matches(accessibleName(element), step.name)) return false;
+            if (
+              step.checked !== undefined &&
+              (element as HTMLInputElement).checked !== step.checked
+            )
+              return false;
+            if (
+              step.disabled !== undefined &&
+              (element as HTMLInputElement).disabled !== step.disabled
+            )
+              return false;
+            if (
+              step.selected !== undefined &&
+              (element as HTMLOptionElement).selected !== step.selected
+            )
+              return false;
+            if (
+              step.expanded !== undefined &&
+              element.getAttribute("aria-expanded") !== String(step.expanded)
+            )
+              return false;
+            if (
+              step.pressed !== undefined &&
+              element.getAttribute("aria-pressed") !== String(step.pressed)
+            )
+              return false;
+            if (step.level !== undefined && Number(element.tagName.slice(1)) !== step.level)
+              return false;
+            return true;
+          });
+        } else if (step.kind === "xpaths") {
+          const scoped = dedupe(
+            step.values.flatMap((expression) => {
+              try {
+                return resolveStagehandXPath(expression);
+              } catch {
+                return [];
+              }
+            }),
+          ).filter((element) => roots.some((root) => containsAcrossShadowRoots(root, element)));
+          current = scoped.filter((element) => {
             if (
               step.checked !== undefined &&
               (element as HTMLInputElement).checked !== step.checked
@@ -478,9 +821,24 @@ export async function createPlaywrightCompatRuntime(
     }
 
     const elements = resolve(input.plan ?? []);
+    if (input.strict && elements.length > 1) return { count: elements.length };
     const first = elements[0];
     if (input.operation === "inspect") {
       return { count: elements.length, visible: first ? visible(first) : false };
+    }
+    if (input.operation === "describe") {
+      const describe = (element: Element): string => {
+        const id = element.id ? `#${element.id}` : "";
+        const classes = element.classList.length
+          ? `.${[...element.classList].slice(0, 2).join(".")}`
+          : "";
+        const text = ((element as HTMLElement).innerText ?? element.textContent ?? "")
+          .replace(/\s+/gu, " ")
+          .trim();
+        const snippet = text.length > 40 ? `${text.slice(0, 40)}…` : text;
+        return `<${element.localName}${id}${classes}>${snippet ? ` "${snippet}"` : ""} (${visible(element) ? "visible" : "hidden"})`;
+      };
+      return { count: elements.length, values: elements.slice(0, 5).map(describe) };
     }
     if (input.operation === "untag") {
       document
@@ -596,6 +954,7 @@ export async function createPlaywrightCompatRuntime(
 
   const buildQueryEvaluationExpression = (
     query: Parameters<typeof executeQueryInPage>[0],
+    shadowRootsExpression?: string,
   ): string => {
     const functionSource = JSON.stringify(Function.prototype.toString.call(executeQueryInPage));
     const querySource = JSON.stringify(query);
@@ -606,7 +965,7 @@ export async function createPlaywrightCompatRuntime(
       }
       try {
         const execute = (0, eval)("(" + ${functionSource} + ")");
-        return await execute(${querySource});
+        return await execute(${querySource}${shadowRootsExpression ? `, ${shadowRootsExpression}` : ""});
       } catch (error) {
         return {
           count: 0,
@@ -623,6 +982,74 @@ export async function createPlaywrightCompatRuntime(
   const rawContext = stagehand.context;
   type PageKey = string | RawPage;
   const pageKey = (page: RawPage): PageKey => page.pageId ?? page;
+  const hiddenPageIds = new Set(options.hiddenPageIds ?? []);
+  const visibleRawPages = async (): Promise<RawPage[]> =>
+    (await rawContext.pages()).filter(
+      (page) => page.pageId === undefined || !hiddenPageIds.has(page.pageId),
+    );
+  const QUIET_WAIT_WINDOW_MS = 400;
+  const QUIET_WAIT_POLL_MS = 100;
+  const quietWaitPredicate = (key: string) => `(() => {
+    const key = ${JSON.stringify(key)};
+    let state = document[key];
+    if (!state) {
+      state = { lastMutation: performance.now() };
+      state.observer = new MutationObserver(() => {
+        state.lastMutation = performance.now();
+      });
+      Object.defineProperty(document, key, { value: state, configurable: true });
+      state.observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    }
+    return document.readyState !== "loading" && performance.now() - state.lastMutation >= ${QUIET_WAIT_WINDOW_MS};
+  })()`;
+  const quietWaitCleanup = (key: string) => `(() => {
+    const key = ${JSON.stringify(key)};
+    const state = document[key];
+    if (state) {
+      state.observer.disconnect();
+      delete document[key];
+    }
+  })()`;
+  const waitForTimeoutOrQuiet = async (page: RawPage, ms: number): Promise<void> => {
+    const requestedMs = Number.isFinite(ms) && ms > 0 ? ms : 0;
+    stats.waits.count += 1;
+    stats.waits.requestedMs += requestedMs;
+    const waitForFunction = page.waitForFunction;
+    if (
+      !options.quietWait ||
+      !(requestedMs > QUIET_WAIT_WINDOW_MS) ||
+      typeof waitForFunction !== "function"
+    ) {
+      await page.waitForTimeout(ms);
+      stats.waits.waitedMs += requestedMs;
+      return;
+    }
+    const key = `_${crypto.randomUUID()}`;
+    const startedAt = Date.now();
+    let timer: Parameters<typeof clearTimeout>[0];
+    const early = await Promise.race([
+      waitForFunction
+        .call(page, quietWaitPredicate(key), undefined, {
+          polling: QUIET_WAIT_POLL_MS,
+          timeout: requestedMs,
+        })
+        .then(
+          () => true,
+          () => false,
+        ),
+      new Promise<false>((resolve) => {
+        timer = setTimeout(() => resolve(false), requestedMs);
+      }),
+    ]);
+    clearTimeout(timer);
+    const left = startedAt + requestedMs - Date.now();
+    if (!early && left > 0) await page.waitForTimeout(left);
+    stats.waits.waitedMs += Math.min(Date.now() - startedAt, requestedMs);
+    if (early) stats.waits.earlyReturns += 1;
+    void Promise.resolve()
+      .then(() => page.evaluate(quietWaitCleanup(key)))
+      .catch(() => undefined);
+  };
   const compatPages = new Map<PageKey, unknown>();
   const closedPages = new Set<PageKey>();
   let closeRequested = false;
@@ -648,6 +1075,36 @@ export async function createPlaywrightCompatRuntime(
     cachedUrl: string;
     viewport: { width: number; height: number };
     closed: boolean;
+  };
+
+  const strictModeMessage = (method: string, count: number, candidates: string[]): string => {
+    const listing = candidates.length
+      ? ` Candidates: ${candidates.map((candidate, index) => `[${index}] ${candidate}`).join("; ")}${count > candidates.length ? "; …" : ""}.`
+      : "";
+    return `${method}: strict mode violation: ${count} elements matched.${listing} Narrow the locator (e.g. .filter({ hasText }), .getByRole(...), a more specific selector) or pick one with .first()/.nth(i).`;
+  };
+
+  const LAYOUT_ERROR_RE = /layout object|box model|not rendered/iu;
+
+  /**
+   * Stagehand's CDP layer reports a matched-but-unrendered element as a bare
+   * "-32000 Node does not have a layout object". After the retry window that
+   * is what the agent saw; say what it means instead.
+   */
+  class StagehandFacadeActionError extends Error {
+    override name = "StagehandFacadeActionError";
+  }
+
+  const describeActionFailure = (method: string, error: unknown, timeout: number): Error => {
+    const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+    if (!LAYOUT_ERROR_RE.test(message)) {
+      return error instanceof Error
+        ? error
+        : new StagehandFacadeActionError(`${method}: action failed after ${timeout}ms`);
+    }
+    return new StagehandFacadeActionError(
+      `${method}: element matched but is not rendered (no layout box: display:none, zero size, or detached) after ${timeout}ms. Wait for it to become visible, or target the visible element instead.`,
+    );
   };
 
   class CompatLocator {
@@ -734,6 +1191,29 @@ export async function createPlaywrightCompatRuntime(
       });
     }
 
+    frameLocator(selector: string): CompatFrameLocator {
+      record("calls", "locator.frameLocator");
+      return this.derived({ kind: "selector", value: selector }).contentFrame();
+    }
+
+    contentFrame(): CompatFrameLocator {
+      record("calls", "locator.contentFrame");
+      if (this.plan.length === 0 || this.plan.some((step) => step.kind !== "selector")) {
+        return frameUnsupported(
+          "contentFrame",
+          "only css-selector locators can be entered as frames; use page.frameLocator(cssSelector)",
+        );
+      }
+      const selectors = this.plan.map((step) =>
+        (step as { kind: "selector"; value: string }).value.trim(),
+      );
+      const hop =
+        selectors.length > 1 && selectors.some((selector) => selector.includes(","))
+          ? selectors.map((selector) => `:is(${selector})`).join(" ")
+          : selectors.join(" ");
+      return frameLocatorProxy(new CompatFrameLocator([hop], this.state));
+    }
+
     first(): CompatLocator {
       record("calls", "locator.first");
       return this.derived({ kind: "nth", index: 0 });
@@ -781,67 +1261,91 @@ export async function createPlaywrightCompatRuntime(
       return (await this.state.execute(this.plan, "allInnerTexts")).values as string[];
     }
 
+    private async singleResult(
+      operation: Parameters<typeof executeQueryInPage>[0]["operation"],
+      extra: Record<string, unknown> = {},
+      options: { timeout?: number } = {},
+    ): Promise<QueryResult> {
+      const timeout = options.timeout ?? 10_000;
+      const deadline = timeout === 0 ? Infinity : Date.now() + timeout;
+      do {
+        const result = await this.state.execute(this.plan, operation, { ...extra, strict: true });
+        if (result.count > 1)
+          throw await this.strictModeViolation(`locator.${operation}`, result.count);
+        if (result.count === 1) return result;
+        if (Date.now() >= deadline) break;
+        await this.state.rawPage.waitForTimeout(Math.max(1, Math.min(50, deadline - Date.now())));
+      } while (Date.now() <= deadline);
+      throw new Error(`locator.${operation}: timed out after ${timeout}ms waiting for an element`);
+    }
+
     private async singleValue(
       operation: Parameters<typeof executeQueryInPage>[0]["operation"],
       extra: Record<string, unknown> = {},
+      options: { timeout?: number } = {},
     ): Promise<unknown> {
-      const result = await this.state.execute(this.plan, operation, extra);
-      if (result.count === 0) throw new Error(`locator.${operation}: no element matched`);
-      return result.value;
+      return (await this.singleResult(operation, extra, options)).value;
     }
 
-    async textContent(): Promise<string | null> {
+    async textContent(options: { timeout?: number } = {}): Promise<string | null> {
       record("calls", "locator.textContent");
-      return (await this.singleValue("textContent")) as string | null;
+      return (await this.singleValue("textContent", {}, options)) as string | null;
     }
 
-    async innerText(): Promise<string> {
+    async innerText(options: { timeout?: number } = {}): Promise<string> {
       record("calls", "locator.innerText");
-      return (await this.singleValue("innerText")) as string;
+      return (await this.singleValue("innerText", {}, options)) as string;
     }
 
-    async innerHTML(): Promise<string> {
+    async innerHTML(options: { timeout?: number } = {}): Promise<string> {
       record("calls", "locator.innerHTML");
-      return (await this.singleValue("innerHTML")) as string;
+      return (await this.singleValue("innerHTML", {}, options)) as string;
     }
 
-    async inputValue(): Promise<string> {
+    async inputValue(options: { timeout?: number } = {}): Promise<string> {
       record("calls", "locator.inputValue");
-      return (await this.singleValue("inputValue")) as string;
+      return (await this.singleValue("inputValue", {}, options)) as string;
     }
 
-    async getAttribute(name: string): Promise<string | null> {
+    async getAttribute(name: string, options: { timeout?: number } = {}): Promise<string | null> {
       record("calls", "locator.getAttribute");
-      return (await this.singleValue("getAttribute", { attribute: name })) as string | null;
+      return (await this.singleValue("getAttribute", { attribute: name }, options)) as
+        | string
+        | null;
     }
 
     async isVisible(): Promise<boolean> {
       record("calls", "locator.isVisible");
       const result = await this.state.execute(this.plan, "inspect");
+      if (result.count > 1) throw await this.strictModeViolation("locator.isVisible", result.count);
       return result.count > 0 && result.visible === true;
     }
 
-    async isChecked(): Promise<boolean> {
+    async isChecked(options: { timeout?: number } = {}): Promise<boolean> {
       record("calls", "locator.isChecked");
-      return (await this.singleValue("isChecked")) as boolean;
+      return (await this.singleValue("isChecked", {}, options)) as boolean;
     }
 
-    async isDisabled(): Promise<boolean> {
+    async isDisabled(options: { timeout?: number } = {}): Promise<boolean> {
       record("calls", "locator.isDisabled");
-      return (await this.singleValue("isDisabled")) as boolean;
+      return (await this.singleValue("isDisabled", {}, options)) as boolean;
     }
 
-    async isEnabled(): Promise<boolean> {
+    async isEnabled(options: { timeout?: number } = {}): Promise<boolean> {
       record("calls", "locator.isEnabled");
-      return (await this.singleValue("isEnabled")) as boolean;
+      return (await this.singleValue("isEnabled", {}, options)) as boolean;
     }
 
-    async boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | null> {
+    async boundingBox(
+      options: { timeout?: number } = {},
+    ): Promise<{ x: number; y: number; width: number; height: number } | null> {
       record("calls", "locator.boundingBox");
-      const result = await this.state.execute(this.plan, "boundingBox");
-      return result.count === 0
-        ? null
-        : (result.value as { x: number; y: number; width: number; height: number });
+      return (await this.singleValue("boundingBox", {}, options)) as {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+      } | null;
     }
 
     getBoundingClientRect(): Promise<{
@@ -857,12 +1361,17 @@ export async function createPlaywrightCompatRuntime(
     async evaluate<Result = unknown>(
       fn: (element: Element, arg: unknown) => Result,
       arg?: unknown,
+      options: { timeout?: number } = {},
     ): Promise<Result> {
       record("calls", "locator.evaluate");
-      return (await this.singleValue("evaluate", {
-        functionSource: Function.prototype.toString.call(fn),
-        ...(arg === undefined ? {} : { argument: arg }),
-      })) as Result;
+      return (await this.singleValue(
+        "evaluate",
+        {
+          functionSource: Function.prototype.toString.call(fn),
+          ...(arg === undefined ? {} : { argument: arg }),
+        },
+        options,
+      )) as Result;
     }
 
     async evaluateAll<Result = unknown>(
@@ -881,25 +1390,30 @@ export async function createPlaywrightCompatRuntime(
     async evaluateHandle(
       fn: (element: Element, arg: unknown) => unknown,
       arg?: unknown,
+      options: { timeout?: number } = {},
     ): Promise<unknown> {
       record("calls", "locator.evaluateHandle");
       const token = crypto.randomUUID();
-      const result = await this.state.execute(this.plan, "elementEvaluateHandle", {
-        functionSource: Function.prototype.toString.call(fn),
-        ...(arg === undefined ? {} : { argument: arg }),
-        token,
-      });
+      const result = await this.singleResult(
+        "elementEvaluateHandle",
+        {
+          functionSource: Function.prototype.toString.call(fn),
+          ...(arg === undefined ? {} : { argument: arg }),
+          token,
+        },
+        options,
+      );
       return jsHandle(result, this.state);
     }
 
-    async focus(): Promise<void> {
+    async focus(options: { timeout?: number } = {}): Promise<void> {
       record("calls", "locator.focus");
-      await this.singleValue("focus");
+      await this.singleValue("focus", {}, options);
     }
 
-    async blur(): Promise<void> {
+    async blur(options: { timeout?: number } = {}): Promise<void> {
       record("calls", "locator.blur");
-      await this.singleValue("blur");
+      await this.singleValue("blur", {}, options);
     }
 
     async selectText(): Promise<void> {
@@ -935,29 +1449,27 @@ export async function createPlaywrightCompatRuntime(
 
     private async withTaggedTarget(
       method: string,
-      action: (locator: RawLocator) => Promise<void>,
+      action: (locator: RawLocator, options: LocatorTimeoutOptions) => Promise<void>,
       options: { timeout?: number } = {},
     ): Promise<void> {
       record("calls", method);
-      const timeout = options.timeout ?? 30_000;
-      const deadline = Date.now() + timeout;
+      const timeout = options.timeout ?? 10_000;
+      const deadline = timeout === 0 ? Infinity : Date.now() + timeout;
       let result: QueryResult = { count: 0 };
       let lastActionError: unknown;
-      while (Date.now() <= deadline) {
+      while (Date.now() < deadline) {
         result = await this.state.execute(this.plan, "inspect");
-        if (result.count > 1) {
-          throw new Error(`${method}: strict mode violation: ${result.count} elements matched`);
-        }
+        if (result.count > 1) throw await this.strictModeViolation(method, result.count);
         if (result.count === 1) {
-          // Playwright actions scroll their target into view. Do this before tagging so
-          // Stagehand receives a unique, attached selector without imposing a viewport-
-          // visibility precondition that its own locator action can already satisfy.
           await this.state.execute(this.plan, "scrollIntoView").catch((): undefined => undefined);
           const token = crypto.randomUUID();
           await this.state.execute(this.plan, "tag", { token });
           let actionSucceeded = false;
           try {
-            await action(this.state.rawPage.locator(`[data-stagehand-pw-compat="${token}"]`));
+            await action(
+              this.state.rawPage.locator(`[data-stagehand-pw-compat="${token}"]`),
+              locatorTimeoutOptions(deadline, method),
+            );
             actionSucceeded = true;
           } catch (error) {
             lastActionError = error;
@@ -966,7 +1478,8 @@ export async function createPlaywrightCompatRuntime(
               /(?:not found|could not find|no (?:element|node)|detached|not visible|(?:box model|layout object)|execution context|session|target closed|timed? out|timeout)/iu.test(
                 message,
               );
-            if (!retryable || Date.now() >= deadline) throw error;
+            if (!retryable || Date.now() >= deadline)
+              throw describeActionFailure(method, error, timeout);
           } finally {
             await this.state.execute([], "untag", { token }).catch((): undefined => undefined);
           }
@@ -975,28 +1488,45 @@ export async function createPlaywrightCompatRuntime(
             return;
           }
         }
-        if (Date.now() < deadline) await this.state.rawPage.waitForTimeout(50);
+        if (Date.now() < deadline)
+          await this.state.rawPage.waitForTimeout(Math.max(1, Math.min(50, deadline - Date.now())));
       }
-      if (lastActionError) throw lastActionError;
+      if (lastActionError) throw describeActionFailure(method, lastActionError, timeout);
       throw new Error(`${method}: no element matched within ${timeout}ms`);
     }
 
+    private async strictModeViolation(method: string, count: number): Promise<Error> {
+      const candidates = await this.state
+        .execute(this.plan, "describe")
+        .then((result) => (result.values as string[] | undefined) ?? [])
+        .catch((): string[] => []);
+      return new Error(strictModeMessage(method, count, candidates));
+    }
+
     async click(options: Record<string, unknown> = {}): Promise<void> {
+      return this.clickAs("locator.click", options);
+    }
+
+    private async clickAs(method: string, options: Record<string, unknown>): Promise<void> {
+      if (options.trial === true) {
+        throw new Error(
+          `${method}: trial clicks are not supported because the Stagehand locator API does not expose actionability checks without dispatching input`,
+        );
+      }
       if (options.force === true) {
         record("calls", "locator.click");
         const result = await this.state.execute(this.plan, "inspect");
-        if (result.count === 0) throw new Error("locator.click: no element matched");
-        if (result.count > 1) {
-          throw new Error(`locator.click: strict mode violation: ${result.count} elements matched`);
-        }
+        if (result.count === 0) throw new Error(`${method}: no element matched`);
+        if (result.count > 1) throw await this.strictModeViolation(method, result.count);
         await this.state.execute(this.plan, "domClick");
         await this.state.refreshUrl();
         return;
       }
       await this.withTaggedTarget(
-        "locator.click",
-        (locator) =>
+        method,
+        (locator, timeoutOptions) =>
           locator.click({
+            ...timeoutOptions,
             ...(typeof options.button === "string"
               ? { button: options.button as "left" | "right" | "middle" }
               : {}),
@@ -1007,17 +1537,21 @@ export async function createPlaywrightCompatRuntime(
     }
 
     async fill(value: string, options: Record<string, unknown> = {}): Promise<void> {
-      await this.withTaggedTarget("locator.fill", (locator) => locator.fill(value), options);
+      await this.withTaggedTarget(
+        "locator.fill",
+        (locator, timeoutOptions) => locator.fill(value, timeoutOptions),
+        options,
+      );
     }
 
     async type(value: string, options: Record<string, unknown> = {}): Promise<void> {
       await this.withTaggedTarget(
         "locator.type",
-        (locator) =>
-          locator.type(
-            value,
-            typeof options.delay === "number" ? { delay: options.delay } : undefined,
-          ),
+        (locator, timeoutOptions) =>
+          locator.type(value, {
+            ...timeoutOptions,
+            ...(typeof options.delay === "number" ? { delay: options.delay } : {}),
+          }),
         options,
       );
     }
@@ -1030,8 +1564,8 @@ export async function createPlaywrightCompatRuntime(
     async press(key: string, options: Record<string, unknown> = {}): Promise<void> {
       await this.withTaggedTarget(
         "locator.press",
-        async (locator) => {
-          await locator.click();
+        async (locator, timeoutOptions) => {
+          await locator.click(timeoutOptions);
           await this.state.rawPage.keyPress(
             key,
             typeof options.delay === "number" ? { delay: options.delay } : undefined,
@@ -1042,7 +1576,11 @@ export async function createPlaywrightCompatRuntime(
     }
 
     async hover(options: Record<string, unknown> = {}): Promise<void> {
-      await this.withTaggedTarget("locator.hover", (locator) => locator.hover(), options);
+      await this.withTaggedTarget(
+        "locator.hover",
+        (locator, timeoutOptions) => locator.hover(timeoutOptions),
+        options,
+      );
     }
 
     async selectOption(
@@ -1078,9 +1616,10 @@ export async function createPlaywrightCompatRuntime(
       let selected: string[] = [];
       await this.withTaggedTarget(
         "locator.selectOption",
-        async (locator) => {
+        async (locator, timeoutOptions) => {
           selected = await locator.selectOption(
             Array.isArray(values) ? normalized : normalized[0]!,
+            timeoutOptions,
           );
         },
         options,
@@ -1091,19 +1630,30 @@ export async function createPlaywrightCompatRuntime(
     async setInputFiles(files: unknown, options: Record<string, unknown> = {}): Promise<void> {
       await this.withTaggedTarget(
         "locator.setInputFiles",
-        (locator) => locator.setInputFiles(files),
+        (locator, timeoutOptions) => locator.setInputFiles(files, timeoutOptions),
         options,
       );
     }
 
+    private async setChecked(checked: boolean, options: Record<string, unknown>): Promise<void> {
+      const method = checked ? "locator.check" : "locator.uncheck";
+      record("calls", method);
+      const timeout = typeof options.timeout === "number" ? options.timeout : 10_000;
+      const deadline = timeout === 0 ? Infinity : Date.now() + timeout;
+      if ((await this.isChecked({ timeout })) === checked) return;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw new StagehandFacadeActionError(`${method}: timed out after ${timeout}ms`);
+      }
+      await this.clickAs(method, { ...options, timeout: timeout === 0 ? 0 : remaining });
+    }
+
     async check(options: Record<string, unknown> = {}): Promise<void> {
-      record("calls", "locator.check");
-      if (!(await this.isChecked())) await this.click(options);
+      await this.setChecked(true, options);
     }
 
     async uncheck(options: Record<string, unknown> = {}): Promise<void> {
-      record("calls", "locator.uncheck");
-      if (await this.isChecked()) await this.click(options);
+      await this.setChecked(false, options);
     }
 
     async clear(options: Record<string, unknown> = {}): Promise<void> {
@@ -1144,6 +1694,734 @@ export async function createPlaywrightCompatRuntime(
   }
 
   const locatorProxy = (locator: CompatLocator): CompatLocator => guard("locator", locator);
+
+  type FrameQuery =
+    | { kind: "selector"; value: string }
+    | { kind: "text"; matcher: JsonMatcher }
+    | { kind: "attribute"; name: string; matcher: JsonMatcher }
+    | { kind: "label"; matcher: JsonMatcher }
+    | { kind: "role"; role: string; name?: JsonMatcher };
+
+  const LABEL_ROLES = new Set([
+    "textbox",
+    "searchbox",
+    "combobox",
+    "checkbox",
+    "radio",
+    "slider",
+    "spinbutton",
+    "switch",
+    "listbox",
+    "button",
+    "menuitem",
+    "option",
+    "link",
+  ]);
+
+  const frameUnsupported = (method: string, reason: string): never => {
+    record("misses", `frameLocator.${method}`);
+    throw new Error(
+      `Playwright compatibility facade: ${method} is not supported inside frameLocator(): ${reason}`,
+    );
+  };
+
+  const cssAttributeSelector = (name: string, value: JsonMatcher): string | null => {
+    if (value.kind === "regexp") return null;
+    const escaped = value.value.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"');
+    return value.exact ? `[${name}="${escaped}"]` : `[${name}*="${escaped}" i]`;
+  };
+
+  const iframeHostXPath = async (state: PageState, hop: string): Promise<string | null> => {
+    const expression = `(() => {
+      const selector = ${JSON.stringify(hop)};
+      let element = null;
+      if (/^xpath=/iu.test(selector) || selector.startsWith("/") || selector.startsWith("(")) {
+        const path = selector.replace(/^xpath=/iu, "");
+        const result = document.evaluate(path, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null);
+        element = result.singleNodeValue;
+      } else {
+        element = document.querySelector(selector);
+      }
+      if (!(element instanceof Element)) return null;
+      const parts = [];
+      let node = element;
+      while (node && node.nodeType === Node.ELEMENT_NODE) {
+        let index = 1;
+        for (let sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+          if (sibling.localName === node.localName) index += 1;
+        }
+        parts.unshift(node.localName + "[" + index + "]");
+        const parent = node.parentNode;
+        if (parent && parent.nodeType === Node.DOCUMENT_FRAGMENT_NODE && parent.host) {
+          parts.unshift("");
+          node = parent.host;
+        } else {
+          node = parent;
+        }
+      }
+      return "/" + parts.join("/");
+    })()`;
+    const value = await state.rawPage.evaluate<string | null>(expression);
+    return typeof value === "string" ? value : null;
+  };
+
+  class CompatFrameLocator {
+    constructor(
+      readonly hops: string[],
+      private readonly state: PageState,
+    ) {}
+
+    private scoped(query: FrameQuery): CompatFrameScopedLocator {
+      return frameScopedProxy(new CompatFrameScopedLocator(this.hops, [query], this.state));
+    }
+
+    frameLocator(selector: string): CompatFrameLocator {
+      record("calls", "frameLocator.frameLocator");
+      return frameLocatorProxy(new CompatFrameLocator([...this.hops, selector], this.state));
+    }
+
+    first(): CompatFrameLocator {
+      record("calls", "frameLocator.first");
+      return frameLocatorProxy(this);
+    }
+
+    nth(index: number): CompatFrameLocator {
+      record("calls", "frameLocator.nth");
+      if (index === 0) return frameLocatorProxy(this);
+      return frameUnsupported(
+        "nth",
+        "only the first matching iframe can be entered; use a more specific iframe selector",
+      );
+    }
+
+    last(): CompatFrameLocator {
+      return frameUnsupported(
+        "last",
+        "only the first matching iframe can be entered; use a more specific iframe selector",
+      );
+    }
+
+    owner(): CompatLocator {
+      record("calls", "frameLocator.owner");
+      if (this.hops.length !== 1) {
+        return frameUnsupported(
+          "owner",
+          "nested frame owners cannot be located from the main document",
+        );
+      }
+      return locatorProxy(
+        new CompatLocator([{ kind: "selector", value: this.hops[0]! }], this.state),
+      );
+    }
+
+    locator(selector: string, options: Record<string, unknown> = {}): CompatFrameScopedLocator {
+      record("calls", "frameLocator.locator");
+      const located = this.scoped({ kind: "selector", value: selector });
+      return Object.keys(options).length > 0 ? located.filter(options) : located;
+    }
+
+    getByText(value: unknown, options: { exact?: boolean } = {}): CompatFrameScopedLocator {
+      record("calls", "frameLocator.getByText");
+      return this.scoped({ kind: "text", matcher: matcher(value, options.exact) });
+    }
+
+    getByRole(role: string, options: Record<string, unknown> = {}): CompatFrameScopedLocator {
+      record("calls", "frameLocator.getByRole");
+      const unsupportedState = [
+        "checked",
+        "disabled",
+        "selected",
+        "expanded",
+        "pressed",
+        "includeHidden",
+        "level",
+      ].find((name) => options[name] !== undefined);
+      if (unsupportedState) {
+        return frameUnsupported(
+          "getByRole",
+          `the ${unsupportedState} filter cannot be resolved from the frame accessibility snapshot`,
+        );
+      }
+      return this.scoped({
+        kind: "role",
+        role,
+        ...(options.name === undefined
+          ? {}
+          : { name: matcher(options.name, options.exact === true) }),
+      });
+    }
+
+    getByLabel(value: unknown, options: { exact?: boolean } = {}): CompatFrameScopedLocator {
+      record("calls", "frameLocator.getByLabel");
+      return this.scoped({ kind: "label", matcher: matcher(value, options.exact) });
+    }
+
+    getByPlaceholder(value: unknown, options: { exact?: boolean } = {}): CompatFrameScopedLocator {
+      record("calls", "frameLocator.getByPlaceholder");
+      return this.scoped({
+        kind: "attribute",
+        name: "placeholder",
+        matcher: matcher(value, options.exact),
+      });
+    }
+
+    getByAltText(value: unknown, options: { exact?: boolean } = {}): CompatFrameScopedLocator {
+      record("calls", "frameLocator.getByAltText");
+      return this.scoped({
+        kind: "attribute",
+        name: "alt",
+        matcher: matcher(value, options.exact),
+      });
+    }
+
+    getByTitle(value: unknown, options: { exact?: boolean } = {}): CompatFrameScopedLocator {
+      record("calls", "frameLocator.getByTitle");
+      return this.scoped({
+        kind: "attribute",
+        name: "title",
+        matcher: matcher(value, options.exact),
+      });
+    }
+
+    getByTestId(value: unknown): CompatFrameScopedLocator {
+      record("calls", "frameLocator.getByTestId");
+      return this.scoped({ kind: "attribute", name: "data-testid", matcher: matcher(value, true) });
+    }
+  }
+
+  type FrameResolution = { raw: RawLocator; count: number; candidates: string[] };
+
+  class CompatFrameScopedLocator {
+    constructor(
+      readonly hops: string[],
+      readonly queries: FrameQuery[],
+      private readonly state: PageState,
+      readonly nthIndex?: number,
+    ) {}
+
+    private derived(queries: FrameQuery[], nthIndex = this.nthIndex): CompatFrameScopedLocator {
+      return frameScopedProxy(
+        new CompatFrameScopedLocator(this.hops, queries, this.state, nthIndex),
+      );
+    }
+
+    private frameOwnerSelector(method: string): string {
+      if (
+        this.nthIndex !== undefined ||
+        this.queries.length === 0 ||
+        this.queries.some(
+          (query) =>
+            query.kind !== "selector" ||
+            /^(?:xpath=|text=|\/|\()/iu.test(query.value.trim()) ||
+            query.value.includes(">>"),
+        )
+      ) {
+        return frameUnsupported(
+          method,
+          "frame owners must use css selectors without an index; use a more specific iframe selector",
+        );
+      }
+      return this.queries
+        .map((query) => `:is(${(query as { kind: "selector"; value: string }).value.trim()})`)
+        .join(" ");
+    }
+
+    contentFrame(): CompatFrameLocator {
+      record("calls", "frameLocator.locator.contentFrame");
+      const owner = this.frameOwnerSelector("locator.contentFrame");
+      return frameLocatorProxy(new CompatFrameLocator([...this.hops, owner], this.state));
+    }
+
+    frameLocator(selector: string): CompatFrameLocator {
+      record("calls", "frameLocator.locator.frameLocator");
+      const owner = this.frameOwnerSelector("locator.frameLocator");
+      if (/^(?:xpath=|text=|\/|\()/iu.test(selector.trim()) || selector.includes(">>")) {
+        return frameUnsupported("locator.frameLocator", "the child iframe must use a css selector");
+      }
+      return frameLocatorProxy(
+        new CompatFrameLocator([...this.hops, `${owner} :is(${selector.trim()})`], this.state),
+      );
+    }
+
+    locator(selector: string, options: Record<string, unknown> = {}): CompatFrameScopedLocator {
+      record("calls", "frameLocator.locator.locator");
+      if (this.nthIndex !== undefined || this.queries.some((query) => query.kind !== "selector")) {
+        return frameUnsupported(
+          "locator.locator",
+          "chaining is only supported under css selectors; combine them into one selector",
+        );
+      }
+      const located = this.derived([...this.queries, { kind: "selector", value: selector }]);
+      return Object.keys(options).length > 0 ? located.filter(options) : located;
+    }
+
+    filter(_options: Record<string, unknown>): CompatFrameScopedLocator {
+      return frameUnsupported(
+        "locator.filter",
+        "use getByRole/getByText or a more specific css selector instead",
+      );
+    }
+
+    first(): CompatFrameScopedLocator {
+      record("calls", "frameLocator.locator.first");
+      return this.derived(this.queries, 0);
+    }
+
+    last(): CompatFrameScopedLocator {
+      record("calls", "frameLocator.locator.last");
+      return this.derived(this.queries, -1);
+    }
+
+    nth(index: number): CompatFrameScopedLocator {
+      record("calls", "frameLocator.locator.nth");
+      return this.derived(this.queries, index);
+    }
+
+    private selectorTail(): string | null {
+      const pieces: string[] = [];
+      for (const query of this.queries) {
+        if (query.kind === "selector") {
+          pieces.push(query.value.trim());
+        } else if (query.kind === "attribute") {
+          const css = cssAttributeSelector(query.name, query.matcher);
+          if (css === null) {
+            return frameUnsupported(
+              "locator attribute query",
+              "regular-expression attribute matching is not supported; use a string or a css selector inside the frame",
+            );
+          }
+          pieces.push(css);
+        } else if (
+          query.kind === "text" &&
+          query.matcher.kind === "string" &&
+          !query.matcher.exact
+        ) {
+          if (pieces.length > 0) return null;
+          pieces.push(`text=${query.matcher.value}`);
+        } else {
+          return null;
+        }
+      }
+      if (pieces.length === 0) return null;
+      if (pieces.length === 1) return pieces[0]!;
+      const nonCss = pieces.some(
+        (piece) => /^(?:xpath=|text=|\/|\()/iu.test(piece) || piece.includes(">>"),
+      );
+      if (nonCss) return null;
+      return pieces.map((piece) => `:is(${piece})`).join(" ");
+    }
+
+    private matchesAccessibilityNode(node: { role: string; name: string }): boolean {
+      for (const query of this.queries) {
+        if (query.kind === "role") {
+          const roles = new Set(ACCESSIBILITY_ROLE_ALIASES[query.role] ?? [query.role]);
+          if (!roles.has(node.role)) return false;
+          if (query.name && !matchesAccessibleName(node.name, query.name)) return false;
+        } else if (query.kind === "label") {
+          if (!LABEL_ROLES.has(node.role) || !matchesAccessibleName(node.name, query.matcher)) {
+            return false;
+          }
+        } else if (query.kind === "text") {
+          if (!matchesAccessibleName(node.name, query.matcher)) return false;
+        } else {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    private async resolveThroughAccessibilityTree(): Promise<{
+      xpaths: string[];
+      names: string[];
+    }> {
+      if (this.hops.length > 1) {
+        return frameUnsupported(
+          "locator semantic query",
+          "nested frame semantic queries are not supported; use a css selector inside the nested frame",
+        );
+      }
+      const prefix = await iframeHostXPath(this.state, this.hops[0]!);
+      if (!prefix) return { xpaths: [], names: [] };
+      const snapshot = (await this.state.rawPage.snapshot({ includeIframes: true })) as {
+        formattedTree?: unknown;
+        xpathMap?: unknown;
+      } | null;
+      if (
+        !snapshot ||
+        typeof snapshot.formattedTree !== "string" ||
+        !snapshot.xpathMap ||
+        typeof snapshot.xpathMap !== "object"
+      ) {
+        return { xpaths: [], names: [] };
+      }
+      const xpathMap = snapshot.xpathMap as Record<string, string>;
+      const xpaths: string[] = [];
+      const names: string[] = [];
+      for (const node of parseAccessibilityTree(snapshot.formattedTree)) {
+        const xpath = xpathMap[node.id];
+        if (!xpath || !xpath.startsWith(`${prefix}/`)) continue;
+        const relative = xpath.slice(prefix.length);
+        if (/\/(?:iframe|frame)(?:\[\d+\])?\//iu.test(relative)) continue;
+        if (!this.matchesAccessibilityNode(node)) continue;
+        xpaths.push(xpath.replace(/\/text\(\)(\[\d+\])?$/iu, ""));
+        names.push(`${node.role}${node.name ? ` "${node.name}"` : ""}`);
+      }
+      return { xpaths, names };
+    }
+
+    private async resolve(options?: LocatorTimeoutOptions): Promise<FrameResolution> {
+      const tail = this.selectorTail();
+      if (tail !== null) {
+        const raw = this.state.rawPage.locator([...this.hops, tail].join(" >> "));
+        const count = await raw.count(options);
+        if (this.nthIndex === undefined) return { raw, count, candidates: [] };
+        const index = this.nthIndex < 0 ? count + this.nthIndex : this.nthIndex;
+        const within = index >= 0 && index < count;
+        return { raw: within ? raw.nth(index) : raw, count: within ? 1 : 0, candidates: [] };
+      }
+      const { xpaths, names } = await this.resolveThroughAccessibilityTree();
+      if (xpaths.length > 0) record("calls", "frameLocator.accessibilityTree");
+      let picked = xpaths;
+      let candidates = names;
+      if (this.nthIndex !== undefined) {
+        const index = this.nthIndex < 0 ? xpaths.length + this.nthIndex : this.nthIndex;
+        picked = index >= 0 && index < xpaths.length ? [xpaths[index]!] : [];
+        candidates = [];
+      }
+      const raw = this.state.rawPage.locator(
+        `xpath=${picked[0] ?? "/html[1]/__stagehand_no_match__"}`,
+      );
+      return { raw, count: picked.length, candidates: candidates.slice(0, 5) };
+    }
+
+    private async single(method: string, timeout = 10_000): Promise<RawLocator> {
+      const deadline = timeout === 0 ? Infinity : Date.now() + timeout;
+      let resolution: FrameResolution = {
+        raw: this.state.rawPage.locator("__none__"),
+        count: 0,
+        candidates: [],
+      };
+      while (Date.now() < deadline) {
+        resolution = await this.resolve(locatorTimeoutOptions(deadline, method));
+        if (resolution.count > 1) {
+          throw new Error(strictModeMessage(method, resolution.count, resolution.candidates));
+        }
+        if (resolution.count === 1) return resolution.raw;
+        if (Date.now() < deadline) await this.state.rawPage.waitForTimeout(100);
+      }
+      throw new Error(
+        `${method}: no element matched inside frame ${this.hops.join(" >> ")} within ${timeout}ms`,
+      );
+    }
+
+    private async act(
+      method: string,
+      action: (raw: RawLocator, options: LocatorTimeoutOptions) => Promise<void>,
+      options: Record<string, unknown> = {},
+    ): Promise<void> {
+      record("calls", method);
+      const timeout = typeof options.timeout === "number" ? options.timeout : 10_000;
+      const deadline = timeout === 0 ? Infinity : Date.now() + timeout;
+      let lastError: unknown;
+      while (Date.now() < deadline) {
+        let raw: RawLocator;
+        let actionOptions: LocatorTimeoutOptions;
+        try {
+          raw = await this.single(method, locatorTimeoutOptions(deadline, method).timeout);
+          actionOptions = locatorTimeoutOptions(deadline, method);
+        } catch (resolveError) {
+          if (lastError) throw describeActionFailure(method, lastError, timeout);
+          throw resolveError;
+        }
+        try {
+          await action(raw, actionOptions);
+          await this.state.refreshUrl();
+          return;
+        } catch (error) {
+          lastError = error;
+          const message = error instanceof Error ? error.message : String(error);
+          const retryable =
+            LAYOUT_ERROR_RE.test(message) ||
+            /(?:not found|could not find|no (?:element|node)|detached|not visible|execution context|content frame)/iu.test(
+              message,
+            );
+          if (!retryable || Date.now() >= deadline)
+            throw describeActionFailure(method, error, timeout);
+          await this.state.rawPage.waitForTimeout(250);
+        }
+      }
+      throw describeActionFailure(method, lastError ?? new Error(`${method}: timed out`), timeout);
+    }
+
+    async click(options: Record<string, unknown> = {}): Promise<void> {
+      if (options.trial === true) {
+        return frameUnsupported(
+          "locator.click",
+          "trial clicks require actionability checks that the facade does not implement",
+        );
+      }
+      await this.act(
+        "frameLocator.locator.click",
+        (raw, timeoutOptions) =>
+          raw.click({
+            ...timeoutOptions,
+            ...(typeof options.button === "string"
+              ? { button: options.button as "left" | "right" | "middle" }
+              : {}),
+            ...(typeof options.clickCount === "number" ? { clickCount: options.clickCount } : {}),
+          }),
+        options,
+      );
+    }
+
+    async dblclick(options: Record<string, unknown> = {}): Promise<void> {
+      await this.click({ ...options, clickCount: 2 });
+    }
+
+    async hover(options: Record<string, unknown> = {}): Promise<void> {
+      await this.act(
+        "frameLocator.locator.hover",
+        (raw, timeoutOptions) => raw.hover(timeoutOptions),
+        options,
+      );
+    }
+
+    async fill(value: string, options: Record<string, unknown> = {}): Promise<void> {
+      await this.act(
+        "frameLocator.locator.fill",
+        (raw, timeoutOptions) => raw.fill(value, timeoutOptions),
+        options,
+      );
+    }
+
+    async clear(options: Record<string, unknown> = {}): Promise<void> {
+      await this.fill("", options);
+    }
+
+    async type(value: string, options: Record<string, unknown> = {}): Promise<void> {
+      await this.act(
+        "frameLocator.locator.type",
+        (raw, timeoutOptions) =>
+          raw.type(value, {
+            ...timeoutOptions,
+            ...(typeof options.delay === "number" ? { delay: options.delay } : {}),
+          }),
+        options,
+      );
+    }
+
+    pressSequentially(value: string, options: Record<string, unknown> = {}): Promise<void> {
+      return this.type(value, options);
+    }
+
+    async press(key: string, options: Record<string, unknown> = {}): Promise<void> {
+      await this.act(
+        "frameLocator.locator.press",
+        async (raw, timeoutOptions) => {
+          await raw.click(timeoutOptions);
+          await this.state.rawPage.keyPress(
+            key,
+            typeof options.delay === "number" ? { delay: options.delay } : undefined,
+          );
+        },
+        options,
+      );
+    }
+
+    async selectOption(
+      values: CompatSelectOption,
+      options: Record<string, unknown> = {},
+    ): Promise<string[]> {
+      const requested = Array.isArray(values) ? values : [values];
+      const normalized = requested.map((value) => {
+        if (typeof value === "string") return value;
+        if (typeof value.value === "string") return value.value;
+        if (typeof value.label === "string") return value.label;
+        return frameUnsupported(
+          "locator.selectOption",
+          "index-based options are not supported inside frames",
+        );
+      });
+      let selected: string[] = [];
+      await this.act(
+        "frameLocator.locator.selectOption",
+        async (raw, timeoutOptions) => {
+          selected = await raw.selectOption(
+            Array.isArray(values) ? normalized : normalized[0]!,
+            timeoutOptions,
+          );
+        },
+        options,
+      );
+      return selected;
+    }
+
+    async setInputFiles(files: unknown, options: Record<string, unknown> = {}): Promise<void> {
+      await this.act(
+        "frameLocator.locator.setInputFiles",
+        (raw, timeoutOptions) => raw.setInputFiles(files, timeoutOptions),
+        options,
+      );
+    }
+
+    async check(options: Record<string, unknown> = {}): Promise<void> {
+      if (!(await this.isChecked()))
+        await this.act(
+          "frameLocator.locator.check",
+          (raw, timeoutOptions) => raw.click(timeoutOptions),
+          options,
+        );
+    }
+
+    async uncheck(options: Record<string, unknown> = {}): Promise<void> {
+      if (await this.isChecked())
+        await this.act(
+          "frameLocator.locator.uncheck",
+          (raw, timeoutOptions) => raw.click(timeoutOptions),
+          options,
+        );
+    }
+
+    async scrollIntoViewIfNeeded(options: Record<string, unknown> = {}): Promise<void> {
+      await this.act(
+        "frameLocator.locator.scrollIntoViewIfNeeded",
+        async (raw, timeoutOptions) => {
+          await raw.centroid(timeoutOptions);
+        },
+        options,
+      );
+    }
+
+    async focus(options: Record<string, unknown> = {}): Promise<void> {
+      await this.act(
+        "frameLocator.locator.focus",
+        (raw, timeoutOptions) => raw.type("", { delay: 1, ...timeoutOptions }),
+        options,
+      );
+    }
+
+    async count(): Promise<number> {
+      record("calls", "frameLocator.locator.count");
+      return (await this.resolve()).count;
+    }
+
+    async all(): Promise<CompatFrameScopedLocator[]> {
+      record("calls", "frameLocator.locator.all");
+      const count = await this.count();
+      if (this.nthIndex !== undefined) return count === 1 ? [this] : [];
+      return Array.from({ length: count }, (_, index) => this.nth(index));
+    }
+
+    async isVisible(): Promise<boolean> {
+      record("calls", "frameLocator.locator.isVisible");
+      const resolution = await this.resolve();
+      if (resolution.count === 0) return false;
+      const raw = resolution.count === 1 ? resolution.raw : resolution.raw.nth(0);
+      return await raw.isVisible();
+    }
+
+    async isHidden(): Promise<boolean> {
+      return !(await this.isVisible());
+    }
+
+    async waitFor(options: Record<string, unknown> = {}): Promise<void> {
+      record("calls", "frameLocator.locator.waitFor");
+      const state = typeof options.state === "string" ? options.state : "visible";
+      const timeout = typeof options.timeout === "number" ? options.timeout : 10_000;
+      const deadline = Date.now() + timeout;
+      while (Date.now() <= deadline) {
+        const resolution = await this.resolve();
+        const attached = resolution.count > 0;
+        const visible =
+          attached &&
+          (await (resolution.count === 1 ? resolution.raw : resolution.raw.nth(0)).isVisible());
+        if (
+          (state === "attached" && attached) ||
+          (state === "detached" && !attached) ||
+          (state === "visible" && visible) ||
+          (state === "hidden" && !visible)
+        ) {
+          return;
+        }
+        await this.state.rawPage.waitForTimeout(100);
+      }
+      throw new Error(
+        `frameLocator.locator.waitFor: element did not become ${state} within ${timeout}ms`,
+      );
+    }
+
+    async textContent(): Promise<string | null> {
+      record("calls", "frameLocator.locator.textContent");
+      return (await this.single("frameLocator.locator.textContent")).textContent();
+    }
+
+    async innerText(): Promise<string> {
+      record("calls", "frameLocator.locator.innerText");
+      return (await this.single("frameLocator.locator.innerText")).innerText();
+    }
+
+    async innerHTML(): Promise<string> {
+      record("calls", "frameLocator.locator.innerHTML");
+      return (await this.single("frameLocator.locator.innerHTML")).innerHtml();
+    }
+
+    async inputValue(): Promise<string> {
+      record("calls", "frameLocator.locator.inputValue");
+      return (await this.single("frameLocator.locator.inputValue")).inputValue();
+    }
+
+    async isChecked(): Promise<boolean> {
+      record("calls", "frameLocator.locator.isChecked");
+      return (await this.single("frameLocator.locator.isChecked")).isChecked();
+    }
+
+    async allTextContents(): Promise<string[]> {
+      record("calls", "frameLocator.locator.allTextContents");
+      const results: string[] = [];
+      for (const locator of await this.all()) results.push((await locator.textContent()) ?? "");
+      return results;
+    }
+
+    async allInnerTexts(): Promise<string[]> {
+      record("calls", "frameLocator.locator.allInnerTexts");
+      const results: string[] = [];
+      for (const locator of await this.all()) results.push(await locator.innerText());
+      return results;
+    }
+
+    evaluate(): never {
+      return frameUnsupported(
+        "locator.evaluate",
+        "the facade SDK bridge does not expose frame-bound evaluation; use textContent/inputValue/isVisible or page.screenshot",
+      );
+    }
+
+    evaluateAll(): never {
+      return frameUnsupported(
+        "locator.evaluateAll",
+        "the facade SDK bridge does not expose frame-bound evaluation",
+      );
+    }
+
+    boundingBox(): never {
+      return frameUnsupported(
+        "locator.boundingBox",
+        "use page.screenshot to inspect the frame visually",
+      );
+    }
+
+    getAttribute(): never {
+      return frameUnsupported(
+        "locator.getAttribute",
+        "the facade SDK bridge does not expose frame-bound attribute reads; use the snapshot tool (it lists the frame's elements with roles and names) or inputValue()/textContent()",
+      );
+    }
+  }
+
+  const frameLocatorProxy = (locator: CompatFrameLocator): CompatFrameLocator =>
+    guard("frameLocator", locator);
+  const frameScopedProxy = (locator: CompatFrameScopedLocator): CompatFrameScopedLocator =>
+    guard("frameLocator.locator", locator);
 
   const handleMetadata = new WeakMap<
     object,
@@ -1208,30 +2486,160 @@ export async function createPlaywrightCompatRuntime(
 
   let waitForNewPage: (options?: { timeout?: number }) => Promise<unknown>;
 
+  // Playwright 1.56 URL globs: * stays within a path segment, ** crosses
+  // segments, {a,b} selects alternatives, and ? is literal. The facade does
+  // not expose a baseURL setting, so relative patterns remain relative.
+  const urlMatcher = (
+    match: string | RegExp | ((url: URL) => boolean),
+  ): ((url: string) => boolean) => {
+    if (match === "") return () => true;
+    if (typeof match === "function") {
+      return (value) => {
+        let url: URL;
+        try {
+          url = new URL(value);
+        } catch {
+          return false;
+        }
+        return match(url);
+      };
+    }
+    if (Object.prototype.toString.call(match) === "[object RegExp]") {
+      return (value) => (match as RegExp).test(value);
+    }
+    if (typeof match !== "string") {
+      throw new Error("page.waitForURL: url parameter should be string, RegExp or function");
+    }
+    let glob = match;
+    if (!glob.startsWith("*")) {
+      const tokens = new Map<string, string>();
+      const token = (value: string, replacement: string): string => {
+        if (!value) return "";
+        tokens.set(replacement, value);
+        return replacement;
+      };
+      glob = glob.replaceAll(/\\\\\?/g, "?");
+      if (!/^(about|data|chrome|edge|file):/u.test(glob)) {
+        const protectedUrl = glob
+          .split("/")
+          .map((part, index) => {
+            if (part === "." || part === ".." || part === "") return part;
+            if (index === 0 && part.endsWith(":")) return token(part, "http:");
+            const question = part.indexOf("?");
+            return question < 0
+              ? token(part, `$_${index}_$`)
+              : token(part.slice(0, question), `$_${index}_$`) +
+                  token(part.slice(question), `?$_${index}_$`);
+          })
+          .join("/");
+        let normalized = protectedUrl;
+        let origin = "";
+        try {
+          const url = new URL(protectedUrl);
+          normalized = url.toString();
+          origin = url.origin;
+        } catch {}
+        for (const [placeholder, original] of tokens) {
+          normalized = normalized.replace(
+            placeholder,
+            origin.includes(placeholder) ? original.toLowerCase() : original,
+          );
+        }
+        glob = normalized;
+      }
+    }
+    const escape = (value: string): string =>
+      /[$^+.*()|\\?{}\[\]]/u.test(value) ? `\\${value}` : value;
+    let pattern = "^";
+    let inGroup = false;
+    for (let index = 0; index < glob.length; index++) {
+      const char = glob[index];
+      if (char === "\\" && index + 1 < glob.length) {
+        pattern += escape(glob[++index]);
+      } else if (char === "*") {
+        const start = index;
+        while (glob[index + 1] === "*") index++;
+        pattern += index > start ? ".*" : "[^/]*";
+      } else if (char === "{") {
+        inGroup = true;
+        pattern += "(";
+      } else if (char === "}") {
+        inGroup = false;
+        pattern += ")";
+      } else if (char === ",") {
+        pattern += inGroup ? "|" : "\\,";
+      } else {
+        pattern += escape(char);
+      }
+    }
+    const regexp = new RegExp(`${pattern}$`);
+    return (value) => regexp.test(value);
+  };
+
   const createPage = async (page: RawPage): Promise<unknown> => {
     const key = pageKey(page);
     const existing = compatPages.get(key);
     if (existing) return existing;
+    const accessibilityFallbacks = new Map<string, { at: number; plan: QueryStep[] | null }>();
     const state: PageState = {
       rawPage: page,
       cachedUrl: await page.url(),
       viewport: await page.evaluate("({ width: innerWidth, height: innerHeight })"),
       closed: false,
       execute: async (plan, operation, extra = {}) => {
-        const result = await page.evaluate<QueryResult>(
-          buildQueryEvaluationExpression({ plan, operation, ...extra }),
+        const run = async (steps: QueryStep[]): Promise<QueryResult> => {
+          const query = { plan: steps, operation, ...extra };
+          const result =
+            stagehand.evaluateWithShadowRoots && page.pageId
+              ? await stagehand.evaluateWithShadowRoots<QueryResult>(
+                  page.pageId,
+                  `function(shadowRoots) { return ${buildQueryEvaluationExpression(query, "shadowRoots")}; }`,
+                )
+              : await page.evaluate<QueryResult>(buildQueryEvaluationExpression(query));
+          if (result.error) {
+            const error = new Error(result.error.message);
+            error.name = result.error.name;
+            if (result.error.stack) error.stack = result.error.stack;
+            throw error;
+          }
+          return result;
+        };
+        const resolveFallback = async (): Promise<QueryStep[] | null> => {
+          const cacheKey = JSON.stringify(plan);
+          const cached = accessibilityFallbacks.get(cacheKey);
+          if (cached && Date.now() - cached.at < ACCESSIBILITY_FALLBACK_CACHE_TTL_MS) {
+            return cached.plan;
+          }
+          const resolved = await resolvePlanWithAccessibilityTree(page, plan);
+          accessibilityFallbacks.set(cacheKey, { at: Date.now(), plan: resolved });
+          return resolved;
+        };
+        const hasRoleFilter = plan.some(
+          (step) =>
+            step.kind === "filter" &&
+            ((step.has && planHasRoleStep(step.has)) ||
+              (step.hasNot && planHasRoleStep(step.hasNot))),
         );
-        if (result.error) {
-          const error = new Error(result.error.message);
-          error.name = result.error.name;
-          if (result.error.stack) error.stack = result.error.stack;
-          throw error;
+        if (hasRoleFilter) {
+          const resolved = await resolveFallback();
+          if (resolved) {
+            record("calls", "locator.getByRole.accessibilityTree");
+            return run(resolved);
+          }
         }
-        return result;
+        const result = await run(plan);
+        if (result.count !== 0 || plan.length === 0 || !planHasRoleStep(plan)) return result;
+
+        const resolved = await resolveFallback();
+        if (!resolved) return result;
+        const fallbackResult = await run(resolved);
+        if (fallbackResult.count > 0) record("calls", "locator.getByRole.accessibilityTree");
+        else record("misses", "getByRole.accessibilityTree:unresolvedXPath");
+        return fallbackResult;
       },
       refreshUrl: async () => {
         state.cachedUrl = await page.url();
-        for (const candidate of await rawContext.pages()) await createPage(candidate);
+        for (const candidate of await visibleRawPages()) await createPage(candidate);
       },
     };
     const root = (): CompatLocator => locatorProxy(new CompatLocator([], state));
@@ -1525,6 +2933,9 @@ export async function createPlaywrightCompatRuntime(
       });
     };
     const pageObject = {
+      get pageId() {
+        return page.pageId;
+      },
       goto: async (url: string, options?: Record<string, unknown>) => {
         record("calls", "page.goto");
         const response = await page.goto(url, options);
@@ -1587,6 +2998,10 @@ export async function createPlaywrightCompatRuntime(
           }),
           state,
         );
+      },
+      frameLocator: (selector: string) => {
+        record("calls", "page.frameLocator");
+        return frameLocatorProxy(new CompatFrameLocator([selector], state));
       },
       locator: (selector: string, options: Record<string, unknown> = {}) => {
         record("calls", "page.locator");
@@ -1679,6 +3094,9 @@ export async function createPlaywrightCompatRuntime(
       screenshot: async (options: Record<string, unknown> = {}) => {
         record("calls", "page.screenshot");
         const { path: requestedPath, ...supported } = options;
+        if (typeof requestedPath === "string" && !/\.(?:png|jpe?g)$/iu.test(requestedPath)) {
+          throw new Error("page.screenshot: path must end in .png, .jpg or .jpeg");
+        }
         const inferredType =
           supported.type === undefined &&
           typeof requestedPath === "string" &&
@@ -1696,12 +3114,75 @@ export async function createPlaywrightCompatRuntime(
       },
       waitForTimeout: async (ms: number) => {
         record("calls", "page.waitForTimeout");
-        await page.waitForTimeout(ms);
-        for (const candidate of await rawContext.pages()) await createPage(candidate);
+        await waitForTimeoutOrQuiet(page, ms);
+        for (const candidate of await visibleRawPages()) await createPage(candidate);
       },
       waitForLoadState: (state = "load", options: { timeout?: number } = {}) => {
         record("calls", "page.waitForLoadState");
         return page.waitForLoadState(state, options.timeout);
+      },
+      waitForURL: async (
+        url: string | RegExp | ((url: URL) => boolean),
+        options: { timeout?: number; waitUntil?: string } = {},
+      ): Promise<void> => {
+        record("calls", "page.waitForURL");
+        const matches = urlMatcher(url);
+        const waitUntil = options.waitUntil ?? "load";
+        if (!["load", "domcontentloaded", "networkidle"].includes(waitUntil)) {
+          throw new Error(`page.waitForURL: unsupported waitUntil ${JSON.stringify(waitUntil)}`);
+        }
+        const timeout = options.timeout ?? 30_000;
+        if (!Number.isFinite(timeout) || timeout < 0) {
+          throw new Error("page.waitForURL: timeout must be a non-negative finite number");
+        }
+        const deadline = timeout === 0 ? Infinity : Date.now() + timeout;
+        const timeoutError = (): Error => {
+          const error = new Error(`page.waitForURL: timed out after ${timeout}ms`);
+          error.name = "TimeoutError";
+          return error;
+        };
+        let stopped = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const wait = async (): Promise<void> => {
+          while (!stopped) {
+            const currentUrl = await page.url();
+            if (stopped || Date.now() >= deadline) throw timeoutError();
+            if (matches(currentUrl)) {
+              state.cachedUrl = currentUrl;
+              while (!stopped) {
+                const remaining = deadline - Date.now();
+                if (remaining <= 0) throw timeoutError();
+                const loadTimeout = timeout === 0 ? 30_000 : Math.max(1, Math.ceil(remaining));
+                try {
+                  await page.waitForLoadState(waitUntil, loadTimeout);
+                  return;
+                } catch (error) {
+                  const isTimeout =
+                    error instanceof Error &&
+                    (error.name === "TimeoutError" ||
+                      /^waitForMainLoadState\([^)]*\) timed out after \d+ms$/u.test(error.message));
+                  if (!isTimeout) throw error;
+                  if (timeout !== 0) throw timeoutError();
+                }
+              }
+            }
+            await new Promise((resolve) =>
+              setTimeout(resolve, Math.min(50, Math.max(1, deadline - Date.now()))),
+            );
+          }
+        };
+        try {
+          if (timeout === 0) return await wait();
+          await Promise.race([
+            wait(),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(timeoutError()), timeout);
+            }),
+          ]);
+        } finally {
+          stopped = true;
+          clearTimeout(timer);
+        }
       },
       waitForSelector: async (selector: string, options?: Record<string, unknown>) => {
         record("calls", "page.waitForSelector");
@@ -1910,7 +3391,7 @@ export async function createPlaywrightCompatRuntime(
 
   const initialPage = await createPage(stagehand.page);
   const contextRequest = (initialPage as { request: unknown }).request;
-  const initialRawPages = await rawContext.pages();
+  const initialRawPages = await visibleRawPages();
   for (const page of initialRawPages) await createPage(page);
 
   waitForNewPage = async (options: { timeout?: number } = {}): Promise<unknown> => {
@@ -1918,7 +3399,7 @@ export async function createPlaywrightCompatRuntime(
     const timeout = options.timeout ?? 30_000;
     const deadline = Date.now() + timeout;
     do {
-      for (const candidate of await rawContext.pages()) {
+      for (const candidate of await visibleRawPages()) {
         const key = pageKey(candidate);
         if (!existing.has(key)) return await createPage(candidate);
       }
@@ -2005,15 +3486,10 @@ export async function createPlaywrightCompatRuntime(
   const browser = guard("browser", {
     contexts: () => [context],
     isConnected: () => !closeRequested,
-    // Do not close Chrome from inside experimentalBatch — the callback is
-    // running in that browser. Host-side run() reads closeRequested() and
-    // tears down Stagehand + the keep-alive session after the batch returns.
     close: async () => {
       record("calls", "browser.close");
       closeRequested = true;
     },
-    // Stagehand v4 exposes one attached context. Returning that context preserves
-    // Playwright-shaped control flow without pretending an isolated context exists.
     newContext: async () => {
       record("calls", "browser.newContext");
       return context;
@@ -2025,7 +3501,11 @@ export async function createPlaywrightCompatRuntime(
     page: initialPage,
     context,
     browser,
-    telemetry: () => ({ calls: { ...stats.calls }, misses: { ...stats.misses } }),
+    telemetry: () => ({
+      calls: { ...stats.calls },
+      misses: { ...stats.misses },
+      waits: { ...stats.waits },
+    }),
     artifacts: () => screenshotArtifacts.map((artifact) => ({ ...artifact })),
     closeRequested: () => closeRequested,
   };

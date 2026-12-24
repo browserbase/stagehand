@@ -3,41 +3,30 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Literal, Self
 
-from ._generated.input_types import RgbaColor
+from ._generated.input_types import AriaRole, LocatorFilterStep, LocatorQueryStep, RgbaColor
+from ._generated.input_types import LocatorStep as LocatorStepInput
 from ._generated.models import (
+    ChainLocatorDescriptor,
     LocatorCentroidResult,
-    LocatorClickOptions,
-    LocatorClickParams,
-    LocatorClickResult,
+    LocatorChain,
     LocatorCountResult,
     LocatorDescriptor,
-    LocatorFillParams,
-    LocatorFillResult,
     LocatorHighlightOptions,
     LocatorHighlightParams,
     LocatorHighlightResult,
-    LocatorHoverResult,
     LocatorInnerHtmlResult,
     LocatorInnerTextResult,
     LocatorInputValueResult,
     LocatorIsCheckedResult,
     LocatorIsVisibleResult,
-    LocatorScrollToParams,
-    LocatorScrollToResult,
-    LocatorSelectOptionParams,
-    LocatorSelectOptionResult,
-    LocatorSendClickEventOptions,
-    LocatorSendClickEventParams,
-    LocatorSendClickEventResult,
-    LocatorSetInputFilesParams,
-    LocatorSetInputFilesResult,
+    LocatorParams,
     LocatorTextContentResult,
-    LocatorTypeOptions,
-    LocatorTypeParams,
-    LocatorTypeResult,
     MouseButton,
 )
-from .file_upload import FileInput, normalize_file_input
+from ._locator_actions import LocatorActions
+from ._locator_selectors import locator_steps, role_query_step, text_query_step
+from .file_upload import FileInput
+from .prompt_locator import PromptLocator
 from .rpc_client import RPCClient
 
 
@@ -51,7 +40,9 @@ class Locator:
         nth: int | None = None,
     ) -> None:
         self._rpc_client = rpc_client
+        self._actions = LocatorActions(rpc_client, lambda: self.descriptor)
         self._descriptor = LocatorDescriptor(page_id=page_id, selector=selector)
+        self._chain: LocatorChain | None = None
         if nth is not None:
             self._descriptor.nth = nth
 
@@ -68,7 +59,11 @@ class Locator:
         return self._descriptor.nth
 
     @property
-    def descriptor(self) -> LocatorDescriptor:
+    def descriptor(self) -> LocatorDescriptor | ChainLocatorDescriptor:
+        if self._chain is not None:
+            return ChainLocatorDescriptor(
+                page_id=self.page_id, chain=self._chain.model_copy(deep=True)
+            )
         return self._descriptor
 
     async def click(
@@ -76,101 +71,72 @@ class Locator:
         *,
         button: MouseButton | Literal["left", "right", "middle"] | None = None,
         click_count: int | None = None,
+        timeout: float | None = None,
     ) -> None:
-        values = self._descriptor.model_dump(exclude_unset=True)
-        options = LocatorClickOptions.model_validate({
-            name: value
-            for name, value in (("button", button), ("click_count", click_count))
-            if value is not None
-        })
-        if options.model_fields_set:
-            values["options"] = options
-        await self._rpc_client.send(
-            "locator.click",
-            LocatorClickParams.model_validate(values),
-            LocatorClickResult,
-        )
+        return await self._actions.click(button=button, click_count=click_count, timeout=timeout)
 
-    async def hover(self) -> None:
-        await self._rpc_client.send(
-            "locator.hover",
-            self._descriptor,
-            LocatorHoverResult,
-        )
+    async def hover(self, *, timeout: float | None = None) -> None:
+        return await self._actions.hover(timeout=timeout)
 
-    async def fill(self, value: str) -> None:
-        await self._rpc_client.send(
-            "locator.fill",
-            LocatorFillParams.model_validate({
-                **self._descriptor.model_dump(exclude_unset=True),
-                "value": value,
-            }),
-            LocatorFillResult,
-        )
+    async def fill(self, value: str, *, timeout: float | None = None) -> None:
+        return await self._actions.fill(value, timeout=timeout)
 
-    async def count(self) -> int:
+    async def count(self, *, timeout: float | None = None) -> int:
         return await self._rpc_client.send(
             "locator.count",
-            self._descriptor,
+            LocatorParams.model_validate(self._params(timeout)),
             LocatorCountResult,
         )
 
-    async def is_checked(self) -> bool:
+    async def is_checked(self, *, timeout: float | None = None) -> bool:
         return await self._rpc_client.send(
             "locator.is_checked",
-            self._descriptor,
+            LocatorParams.model_validate(self._params(timeout)),
             LocatorIsCheckedResult,
         )
 
-    async def input_value(self) -> str:
+    async def input_value(self, *, timeout: float | None = None) -> str:
         return await self._rpc_client.send(
             "locator.input_value",
-            self._descriptor,
+            LocatorParams.model_validate(self._params(timeout)),
             LocatorInputValueResult,
         )
 
-    async def is_visible(self) -> bool:
+    async def is_visible(self, *, timeout: float | None = None) -> bool:
         return await self._rpc_client.send(
             "locator.is_visible",
-            self._descriptor,
+            LocatorParams.model_validate(self._params(timeout)),
             LocatorIsVisibleResult,
         )
 
-    async def inner_text(self) -> str:
+    async def inner_text(self, *, timeout: float | None = None) -> str:
         return await self._rpc_client.send(
             "locator.inner_text",
-            self._descriptor,
+            LocatorParams.model_validate(self._params(timeout)),
             LocatorInnerTextResult,
         )
 
-    async def inner_html(self) -> str:
+    async def inner_html(self, *, timeout: float | None = None) -> str:
         return await self._rpc_client.send(
             "locator.inner_html",
-            self._descriptor,
+            LocatorParams.model_validate(self._params(timeout)),
             LocatorInnerHtmlResult,
         )
 
-    async def text_content(self) -> str:
+    async def text_content(self, *, timeout: float | None = None) -> str:
         return await self._rpc_client.send(
             "locator.text_content",
-            self._descriptor,
+            LocatorParams.model_validate(self._params(timeout)),
             LocatorTextContentResult,
         )
 
-    async def scroll_to(self, percent: float | str) -> None:
-        await self._rpc_client.send(
-            "locator.scroll_to",
-            LocatorScrollToParams.model_validate({
-                **self._descriptor.model_dump(exclude_unset=True),
-                "percent": percent,
-            }),
-            LocatorScrollToResult,
-        )
+    async def scroll_to(self, percent: float | str, *, timeout: float | None = None) -> None:
+        return await self._actions.scroll_to(percent, timeout=timeout)
 
-    async def centroid(self) -> LocatorCentroidResult:
+    async def centroid(self, *, timeout: float | None = None) -> LocatorCentroidResult:
         return await self._rpc_client.send(
             "locator.centroid",
-            self._descriptor,
+            LocatorParams.model_validate(self._params(timeout)),
             LocatorCentroidResult,
         )
 
@@ -180,14 +146,16 @@ class Locator:
         duration_ms: int | None = None,
         border_color: RgbaColor | None = None,
         content_color: RgbaColor | None = None,
+        timeout: float | None = None,
     ) -> None:
-        values = self._descriptor.model_dump(exclude_unset=True)
+        values = self._params(timeout)
         options = LocatorHighlightOptions.model_validate({
             name: value
             for name, value in (
                 ("duration_ms", duration_ms),
                 ("border_color", border_color),
                 ("content_color", content_color),
+                ("timeout", timeout),
             )
             if value is not None
         })
@@ -206,66 +174,126 @@ class Locator:
         cancelable: bool | None = None,
         composed: bool | None = None,
         detail: float | None = None,
+        timeout: float | None = None,
     ) -> None:
-        values = self._descriptor.model_dump(exclude_unset=True)
-        options = LocatorSendClickEventOptions.model_validate({
-            name: value
-            for name, value in (
-                ("bubbles", bubbles),
-                ("cancelable", cancelable),
-                ("composed", composed),
-                ("detail", detail),
-            )
-            if value is not None
-        })
-        if options.model_fields_set:
-            values["options"] = options
-        await self._rpc_client.send(
-            "locator.send_click_event",
-            LocatorSendClickEventParams.model_validate(values),
-            LocatorSendClickEventResult,
+        return await self._actions.send_click_event(
+            bubbles=bubbles,
+            cancelable=cancelable,
+            composed=composed,
+            detail=detail,
+            timeout=timeout,
         )
 
-    async def type(self, text: str, *, delay: float | None = None) -> None:
-        values = {**self._descriptor.model_dump(exclude_unset=True), "text": text}
-        if delay is not None:
-            values["options"] = LocatorTypeOptions(delay=delay)
-        await self._rpc_client.send(
-            "locator.type",
-            LocatorTypeParams.model_validate(values),
-            LocatorTypeResult,
-        )
+    async def type(
+        self, text: str, *, delay: float | None = None, timeout: float | None = None
+    ) -> None:
+        return await self._actions.type(text, delay=delay, timeout=timeout)
 
-    async def select_option(self, values: str | Sequence[str]) -> list[str]:
-        return await self._rpc_client.send(
-            "locator.select_option",
-            LocatorSelectOptionParams.model_validate({
-                **self._descriptor.model_dump(exclude_unset=True),
-                "values": list(values) if not isinstance(values, str) else values,
-            }),
-            LocatorSelectOptionResult,
-        )
+    async def select_option(
+        self, values: str | Sequence[str], *, timeout: float | None = None
+    ) -> list[str]:
+        return await self._actions.select_option(values, timeout=timeout)
 
     async def set_input_files(
         self,
         files: FileInput | Sequence[FileInput],
+        *,
+        timeout: float | None = None,
     ) -> None:
-        await self._rpc_client.send(
-            "locator.set_input_files",
-            LocatorSetInputFilesParams.model_validate({
-                **self._descriptor.model_dump(exclude_unset=True),
-                "files": normalize_file_input(files),
-            }),
-            LocatorSetInputFilesResult,
+        return await self._actions.set_input_files(files, timeout=timeout)
+
+    def _params(self, timeout: float | None) -> dict[str, object]:
+        values: dict[str, object] = self.descriptor.model_dump(
+            exclude_none=True, exclude_unset=True
         )
+        if timeout is not None:
+            values["options"] = {"timeout": timeout}
+        return values
 
     def first(self) -> Self:
         return self.nth(0)
 
     def nth(self, index: int) -> Self:
-        return type(self)(
+        child = type(self)(
             self._rpc_client,
             page_id=self.page_id,
             selector=self.selector,
             nth=index,
         )
+        if self._chain is not None:
+            child._chain = LocatorChain.model_validate({
+                "steps": [
+                    *self._chain.model_dump(exclude_unset=True)["steps"],
+                    {"type": "nth", "index": index},
+                ]
+            })
+        return child
+
+    def locator(self, selector: str) -> Self:
+        return self._append_steps(locator_steps(selector), selector)
+
+    def get_by_text(self, text: str, *, exact: bool = False) -> Self:
+        return self._append_steps([text_query_step(text, exact)], self.selector)
+
+    def get_by_role(
+        self,
+        role: AriaRole,
+        *,
+        name: str | None = None,
+        exact: bool = False,
+        checked: bool | Literal["mixed"] | None = None,
+        pressed: bool | Literal["mixed"] | None = None,
+        selected: bool | None = None,
+        expanded: bool | None = None,
+        disabled: bool | None = None,
+        level: int | None = None,
+    ) -> Self:
+        return self._append_steps(
+            [
+                role_query_step(
+                    role,
+                    name=name,
+                    exact=exact,
+                    checked=checked,
+                    pressed=pressed,
+                    selected=selected,
+                    expanded=expanded,
+                    disabled=disabled,
+                    level=level,
+                )
+            ],
+            self.selector,
+        )
+
+    def get_by_prompt(self, prompt: str) -> PromptLocator:
+        prefix = self._append_steps([], self.selector)._chain
+        return PromptLocator(self._rpc_client, page_id=self.page_id, prompt=prompt, prefix=prefix)
+
+    def filter(self, *, has_text: str | None = None, has_not_text: str | None = None) -> Self:
+        step: LocatorFilterStep = {"type": "filter"}
+        if has_text is not None:
+            step["has_text"] = has_text
+        if has_not_text is not None:
+            step["has_not_text"] = has_not_text
+        return self._append_steps([step], self.selector)
+
+    @classmethod
+    def _from_query(cls, rpc_client: RPCClient, page_id: str, step: LocatorQueryStep) -> Self:
+        child = cls(rpc_client, page_id=page_id, selector="*")
+        child._chain = LocatorChain.model_validate({"steps": [step]})
+        return child
+
+    @classmethod
+    def _from_text(cls, rpc_client: RPCClient, page_id: str, text: str, exact: bool) -> Self:
+        return cls._from_query(rpc_client, page_id, text_query_step(text, exact))
+
+    def _append_steps(self, next_steps: Sequence[LocatorStepInput], selector: str) -> Self:
+        child = type(self)(self._rpc_client, page_id=self.page_id, selector=selector)
+        if self._chain is not None:
+            steps = self._chain.model_dump(exclude_unset=True)["steps"]
+        else:
+            steps = list(locator_steps(self.selector))
+            if self.nth_index is not None:
+                steps.append({"type": "nth", "index": self.nth_index})
+        child._chain = LocatorChain.model_validate({"steps": [*steps, *next_steps]})
+        return child

@@ -1,35 +1,31 @@
-/**
- * `evals verify <trajectory-dir>` — re-score a saved trajectory offline.
- *
- * The verifier is browser-free: it consumes a hydrated Trajectory + TaskSpec
- * and returns an EvaluationResult. This command reads the on-disk layout written by
- * `TrajectoryRecorder.persist()` and feeds it through V3Evaluator.verify().
- *
- * Output: writes a new result file under `scores/result_<label>.json`.
- */
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import {
-  V3,
-  V3Evaluator,
-  loadTrajectoryFromDisk,
-  nextResultFilename,
-  type AvailableModel,
-} from "stagehand-v3";
+import { V3, loadTrajectoryFromDisk, nextResultFilename, type LogLine } from "stagehand-v3";
 
+import {
+  buildPersistedEvaluationResult,
+  buildUngradedVerifierResult,
+  createVerifierEvaluator,
+  DEFAULT_VERIFIER_MODEL,
+  getUngradedVerifierResult,
+  type PersistedEvaluationResult,
+  type UngradedVerifierResult,
+} from "../../framework/verifierAdapter.js";
+import { applyVerdictGates, resolveRequireGrounding } from "../../framework/verifierGates.js";
+import {
+  selectVerifierTraceLines,
+  verifierTraceEnabled,
+  writeVerifierTrace,
+  validateVerifierLabel,
+} from "../../framework/verifierTrace.js";
 import { bold, cyan, dim, gray, green, red, yellow } from "../format.js";
 
 export interface VerifyOptions {
-  /** Absolute or cwd-relative path to a `<group>/<task-id>/<run-id>/` directory. */
   trajectoryDir: string;
-  /** Override the verifier model. Defaults to whatever V3Evaluator picks. */
   model?: string;
-  /** Label appended to the output result filename (default: timestamp). */
   label?: string;
-  /** Emit machine-readable JSON to stdout instead of human summary. */
   jsonOutput?: boolean;
-  /** Don't write to disk — print the result and exit. */
   dryRun?: boolean;
 }
 
@@ -47,8 +43,7 @@ ${bold("evals verify")} ${dim("— re-score a saved trajectory offline")}
                            is <experiment>__<model>__<runToken> or "default").
 
   ${cyan("Options")}
-    --model <name>         Override the verifier LLM (default: V3Evaluator's default,
-                           currently google/gemini-2.5-flash).
+    --model <name>         Override EVAL_VERIFIER_MODEL (default: ${DEFAULT_VERIFIER_MODEL}).
     --label <text>         Label appended to the output filename
                            (default: rescore-<ISO timestamp>).
                            File written to scores/result_<label>.json.
@@ -100,6 +95,7 @@ function parseArgs(args: string[]): ParsedArgs {
 
 export async function handleVerify(args: string[]): Promise<void> {
   const parsed = parseArgs(args);
+  validateVerifierLabel(parsed.label);
   if (parsed.help || !parsed.trajectoryDir) {
     printVerifyHelp();
     if (!parsed.trajectoryDir) {
@@ -121,21 +117,17 @@ export async function handleVerify(args: string[]): Promise<void> {
     );
   }
 
-  // ── Build a verifier without launching a browser ────────────────────────
-  // V3Evaluator.verify() only touches v3.logger (to construct an LLMProvider)
-  // and the verify(trajectory) call is pure. Constructing V3 without
-  // calling init() is safe and avoids any browser/Browserbase setup cost.
+  const traceOn = verifierTraceEnabled();
+  const traceLines: LogLine[] = [];
   const v3 = new V3({
     env: "LOCAL",
-    verbose: 0,
+    verbose: traceOn ? 2 : 0,
     disableAPI: true,
-    ...(parsed.model ? { model: parsed.model as AvailableModel } : {}),
+    disablePino: true,
+    ...(traceOn ? { logger: (line: LogLine) => void traceLines.push(line) } : {}),
   });
 
-  const evaluator = new V3Evaluator(v3, {
-    backend: "verifier",
-    ...(parsed.model ? { modelName: parsed.model as AvailableModel } : {}),
-  });
+  const evaluator = createVerifierEvaluator(v3, parsed.model);
 
   if (!parsed.json) {
     console.log(
@@ -143,21 +135,53 @@ export async function handleVerify(args: string[]): Promise<void> {
     );
   }
   const startMs = Date.now();
-  const result = await evaluator.verify(trajectory);
+  const verification = await evaluator.verify(trajectory).then(
+    (judge) => ({ judge }),
+    (error: unknown) => ({ error }),
+  );
   const elapsedMs = Date.now() - startMs;
+  if (traceOn && !parsed.dryRun) {
+    const kept = selectVerifierTraceLines(traceLines, 0);
+    const file = await writeVerifierTrace(parsed.trajectoryDir, kept, parsed.label);
+    if (file && !parsed.json) console.log(`${cyan("▸")} verifier trace: ${file}`);
+  } else if (traceOn && parsed.dryRun && !parsed.json) {
+    console.log(
+      `${dim("▸")} verifier trace captured (${traceLines.length} lines, not written: --dry-run)`,
+    );
+  }
+  if ("error" in verification) {
+    return finishUngradedVerification(
+      buildUngradedVerifierResult(
+        verification.error instanceof Error
+          ? verification.error.message
+          : String(verification.error),
+      ),
+      parsed,
+      dir,
+    );
+  }
+  const judgeResult = verification.judge;
+  const ungraded = getUngradedVerifierResult(judgeResult);
+  if (ungraded) {
+    return finishUngradedVerification(ungraded, parsed, dir);
+  }
+  const rubricItemCount = trajectory.task.precomputedRubric?.items.length;
+  const gates = applyVerdictGates({
+    evaluation: judgeResult,
+    trajectory,
+    requireGrounding: resolveRequireGrounding("", Boolean(trajectory.task.precomputedRubric)),
+    ...(rubricItemCount !== undefined && { rubricItemCount }),
+  });
+  const result = buildPersistedEvaluationResult(judgeResult, gates);
 
   if (parsed.json) {
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     return;
   }
 
-  // ── Human summary ──────────────────────────────────────────────────────
   console.log(`  ${green("✓")} verified in ${(elapsedMs / 1000).toFixed(1)}s`);
   console.log();
-  const processScore = result.processScore === undefined ? "n/a" : result.processScore.toFixed(3);
-  console.log(
-    `${bold("Result")}  outcomeSuccess=${result.outcomeSuccess}  processScore=${processScore}`,
-  );
+  console.log(formatVerdictLine(result));
   const perCriterion = result.perCriterion ?? [];
   const evidenceInsufficient = result.evidenceInsufficient ?? [];
   console.log(
@@ -196,7 +220,6 @@ export async function handleVerify(args: string[]): Promise<void> {
     }
   }
 
-  // ── Persist ────────────────────────────────────────────────────────────
   if (parsed.dryRun) {
     console.log();
     console.log(dim("dry-run: result not written to disk"));
@@ -208,6 +231,47 @@ export async function handleVerify(args: string[]): Promise<void> {
   await fs.writeFile(outPath, JSON.stringify(result, null, 2));
   console.log();
   console.log(`${green("✓")} wrote ${cyan(path.relative(process.cwd(), outPath))}`);
+}
+
+async function finishUngradedVerification(
+  result: UngradedVerifierResult,
+  parsed: ParsedArgs,
+  dir: string,
+): Promise<void> {
+  process.exitCode = 1;
+  if (parsed.json) {
+    process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+    return;
+  }
+  console.log(`${yellow("Ungraded")} ${result.verifierError}`);
+  if (parsed.dryRun) {
+    console.log(dim("dry-run: result not written to disk"));
+    return;
+  }
+  const outPath = path.join(dir, "scores", nextResultFilename(parsed.label));
+  await fs.mkdir(path.dirname(outPath), { recursive: true });
+  await fs.writeFile(outPath, JSON.stringify(result, null, 2));
+  console.log(
+    `${cyan("▸")} wrote ungraded judge evidence to ${cyan(path.relative(process.cwd(), outPath))}`,
+  );
+}
+
+export function formatVerdictLine(
+  result: Pick<
+    PersistedEvaluationResult,
+    | "outcomeSuccess"
+    | "judgeOutcomeSuccess"
+    | "outcomeGates"
+    | "processScore"
+    | "processScoreLenient"
+  >,
+): string {
+  const score = (value: number | undefined) => (value === undefined ? "n/a" : value.toFixed(3));
+  const gated = result.outcomeGates.length > 0;
+  const judge = gated
+    ? `  ${yellow(`judge=${result.judgeOutcomeSuccess} gated=${result.outcomeGates.join(",")}`)}`
+    : `  ${dim(`judge=${result.judgeOutcomeSuccess}`)}`;
+  return `${bold("Result")}  outcomeSuccess=${result.outcomeSuccess}${judge}  processScore=${score(result.processScore)} ${dim(`(lenient=${score(result.processScoreLenient)})`)}`;
 }
 
 async function assertTrajectoryDir(dir: string): Promise<void> {

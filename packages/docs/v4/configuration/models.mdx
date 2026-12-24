@@ -95,7 +95,7 @@ With Model Gateway, switching between providers is a config change: no new accou
 ```typescript
 const stagehand = await Stagehand.create({
   browser: await browserbase.launch({ apiKey: process.env.BROWSERBASE_API_KEY }),
-  model: { modelName: "openai/gpt-5" },
+  model: { modelName: "openai/gpt-5.6-sol" },
 });
 ```
 </Tab>
@@ -106,7 +106,7 @@ browser = await browserbase.launch(api_key=os.environ["BROWSERBASE_API_KEY"])
 
 stagehand = await Stagehand.create(
     browser=browser,
-    model="openai/gpt-5",
+    model="openai/gpt-5.6-sol",
 )
 ```
 </Tab>
@@ -115,7 +115,7 @@ stagehand = await Stagehand.create(
 ```go
 apiKey := os.Getenv("BROWSERBASE_API_KEY")
 // No model API key: requests route through Model Gateway
-model := stagehand.ModelConfig{ModelName: "openai/gpt-5"}
+model := stagehand.ModelConfig{ModelName: "openai/gpt-5.6-sol"}
 
 browser, err := stagehand.LaunchBrowserbase(ctx, stagehand.BrowserbaseLaunchOptions{
 	APIKey: apiKey,
@@ -144,7 +144,7 @@ defer func() { err = errors.Join(err, client.Close(ctx)) }()
 ```typescript
 const stagehand = await Stagehand.create({
   browser: await browserbase.launch({ apiKey: process.env.BROWSERBASE_API_KEY }),
-  model: { modelName: "anthropic/claude-sonnet-4-6" },
+  model: { modelName: "anthropic/claude-sonnet-5" },
 });
 ```
 </Tab>
@@ -155,7 +155,7 @@ browser = await browserbase.launch(api_key=os.environ["BROWSERBASE_API_KEY"])
 
 stagehand = await Stagehand.create(
     browser=browser,
-    model="anthropic/claude-sonnet-4-6",
+    model="anthropic/claude-sonnet-5",
 )
 ```
 </Tab>
@@ -164,7 +164,7 @@ stagehand = await Stagehand.create(
 ```go
 apiKey := os.Getenv("BROWSERBASE_API_KEY")
 // No model API key: requests route through Model Gateway
-model := stagehand.ModelConfig{ModelName: "anthropic/claude-sonnet-4-6"}
+model := stagehand.ModelConfig{ModelName: "anthropic/claude-sonnet-5"}
 
 browser, err := stagehand.LaunchBrowserbase(ctx, stagehand.BrowserbaseLaunchOptions{
 	APIKey: apiKey,
@@ -193,7 +193,7 @@ defer func() { err = errors.Join(err, client.Close(ctx)) }()
 ```typescript
 const stagehand = await Stagehand.create({
   browser: await browserbase.launch({ apiKey: process.env.BROWSERBASE_API_KEY }),
-  model: { modelName: "google/gemini-3-flash-preview" },
+  model: { modelName: "google/gemini-3.8-flash" },
 });
 ```
 </Tab>
@@ -204,7 +204,7 @@ browser = await browserbase.launch(api_key=os.environ["BROWSERBASE_API_KEY"])
 
 stagehand = await Stagehand.create(
     browser=browser,
-    model="google/gemini-3-flash-preview",
+    model="google/gemini-3.8-flash",
 )
 ```
 </Tab>
@@ -213,7 +213,7 @@ stagehand = await Stagehand.create(
 ```go
 apiKey := os.Getenv("BROWSERBASE_API_KEY")
 // No model API key: requests route through Model Gateway
-model := stagehand.ModelConfig{ModelName: "google/gemini-3-flash-preview"}
+model := stagehand.ModelConfig{ModelName: "google/gemini-3.8-flash"}
 
 browser, err := stagehand.LaunchBrowserbase(ctx, stagehand.BrowserbaseLaunchOptions{
 	APIKey: apiKey,
@@ -249,9 +249,9 @@ defer func() { err = errors.Join(err, client.Close(ctx)) }()
 
 | Provider   | Example Model                  |
 | ---------- | ------------------------------ |
-| OpenAI     | `openai/gpt-5`                |
-| Anthropic  | `anthropic/claude-sonnet-4-6` |
-| Google     | `google/gemini-2.5-flash`     |
+| OpenAI     | `openai/gpt-5.6-sol`                |
+| Anthropic  | `anthropic/claude-sonnet-5` |
+| Google     | `google/gemini-3.8-flash`     |
 
 <Tip>
   Need a provider that isn't listed? [Reach out](https://www.browserbase.com/contact): Browserbase is happy to work with teams on additional model support.
@@ -267,7 +267,7 @@ defer func() { err = errors.Join(err, client.Close(ctx)) }()
   Read your provider key from the environment and pass it on the model configuration. Stagehand does not read environment variables for you.
 </Tip>
 
-Get started with Google Gemini (recommended for speed and cost):
+Get started with Google Gemini:
 
 <Tabs>
 <Tab title="TypeScript">
@@ -277,7 +277,7 @@ import { browserbase, Stagehand } from "@browserbasehq/stagehand";
 const stagehand = await Stagehand.create({
   browser: await browserbase.launch({ apiKey: process.env.BROWSERBASE_API_KEY }),
   model: {
-    modelName: "google/gemini-2.5-flash",
+    modelName: "google/gemini-3.8-flash",
   },
 });
 ```
@@ -293,7 +293,7 @@ browser = await browserbase.launch(api_key=os.environ["BROWSERBASE_API_KEY"])
 
 stagehand = await Stagehand.create(
     browser=browser,
-    model="google/gemini-2.5-flash",
+    model="google/gemini-3.8-flash",
     model_api_key=os.environ["GOOGLE_GENERATIVE_AI_API_KEY"],
 )
 ```
@@ -304,7 +304,7 @@ stagehand = await Stagehand.create(
 apiKey := os.Getenv("BROWSERBASE_API_KEY")
 modelAPIKey := os.Getenv("GOOGLE_GENERATIVE_AI_API_KEY")
 model := stagehand.ModelConfig{
-	ModelName: "google/gemini-2.5-flash",
+	ModelName: "google/gemini-3.8-flash",
 	APIKey:    &modelAPIKey,
 }
 
@@ -349,7 +349,7 @@ import { browserbase, Stagehand } from "@browserbasehq/stagehand";
 const stagehand = await Stagehand.create({
   browser: await browserbase.launch({ apiKey: process.env.BROWSERBASE_API_KEY }),
   model: {
-    modelName: "google/gemini-2.5-flash",
+    modelName: "google/gemini-3.8-flash",
   },
 });
 ```
@@ -365,7 +365,7 @@ browser = await browserbase.launch(api_key=os.environ["BROWSERBASE_API_KEY"])
 
 stagehand = await Stagehand.create(
     browser=browser,
-    model="google/gemini-2.5-flash",
+    model="google/gemini-3.8-flash",
     model_api_key=os.environ["GOOGLE_GENERATIVE_AI_API_KEY"],
 )
 ```
@@ -376,7 +376,7 @@ stagehand = await Stagehand.create(
 apiKey := os.Getenv("BROWSERBASE_API_KEY")
 modelAPIKey := os.Getenv("GOOGLE_GENERATIVE_AI_API_KEY")
 model := stagehand.ModelConfig{
-	ModelName: "google/gemini-2.5-flash",
+	ModelName: "google/gemini-3.8-flash",
 	APIKey:    &modelAPIKey,
 }
 
@@ -399,7 +399,7 @@ defer func() { err = errors.Join(err, client.Close(ctx)) }()
 </Tab>
 </Tabs>
 
-Commonly used: `google/gemini-3.1-pro-preview`, `google/gemini-3-flash-preview`, `google/gemini-3.5-flash`, `google/gemini-2.5-flash`, `google/gemini-flash-latest`.
+Commonly used: `google/gemini-3.8-flash`, `google/gemini-3.7-flash`, `google/gemini-3.6-flash`, `google/gemini-3.5-flash`, `google/gemini-3.1-pro-preview`.
 
 [View all supported Google models →](https://ai.google.dev/gemini-api/docs/models)
 </Tab>
@@ -414,7 +414,7 @@ import { browserbase, Stagehand } from "@browserbasehq/stagehand";
 const stagehand = await Stagehand.create({
   browser: await browserbase.launch({ apiKey: process.env.BROWSERBASE_API_KEY }),
   model: {
-    modelName: "anthropic/claude-haiku-4-5",
+    modelName: "anthropic/claude-sonnet-5",
   },
 });
 ```
@@ -430,7 +430,7 @@ browser = await browserbase.launch(api_key=os.environ["BROWSERBASE_API_KEY"])
 
 stagehand = await Stagehand.create(
     browser=browser,
-    model="anthropic/claude-haiku-4-5",
+    model="anthropic/claude-sonnet-5",
     model_api_key=os.environ["ANTHROPIC_API_KEY"],
 )
 ```
@@ -441,7 +441,7 @@ stagehand = await Stagehand.create(
 apiKey := os.Getenv("BROWSERBASE_API_KEY")
 modelAPIKey := os.Getenv("ANTHROPIC_API_KEY")
 model := stagehand.ModelConfig{
-	ModelName: "anthropic/claude-haiku-4-5",
+	ModelName: "anthropic/claude-sonnet-5",
 	APIKey:    &modelAPIKey,
 }
 
@@ -464,7 +464,7 @@ defer func() { err = errors.Join(err, client.Close(ctx)) }()
 </Tab>
 </Tabs>
 
-Commonly used: `anthropic/claude-sonnet-5`, `anthropic/claude-fable-5`, `anthropic/claude-opus-4-8`, `anthropic/claude-sonnet-4-6`, `anthropic/claude-haiku-4-5`.
+Commonly used: `anthropic/claude-fable-5-1`, `anthropic/claude-opus-5`, `anthropic/claude-sonnet-5`, `anthropic/claude-haiku-4-5`, `anthropic/claude-sonnet-4-6`.
 
 [View all supported Anthropic models →](https://docs.anthropic.com/en/docs/models-overview)
 </Tab>
@@ -479,7 +479,7 @@ import { browserbase, Stagehand } from "@browserbasehq/stagehand";
 const stagehand = await Stagehand.create({
   browser: await browserbase.launch({ apiKey: process.env.BROWSERBASE_API_KEY }),
   model: {
-    modelName: "openai/gpt-5",
+    modelName: "openai/gpt-5.6-sol",
   },
 });
 ```
@@ -495,7 +495,7 @@ browser = await browserbase.launch(api_key=os.environ["BROWSERBASE_API_KEY"])
 
 stagehand = await Stagehand.create(
     browser=browser,
-    model="openai/gpt-5",
+    model="openai/gpt-5.6-sol",
     model_api_key=os.environ["OPENAI_API_KEY"],
 )
 ```
@@ -506,7 +506,7 @@ stagehand = await Stagehand.create(
 apiKey := os.Getenv("BROWSERBASE_API_KEY")
 modelAPIKey := os.Getenv("OPENAI_API_KEY")
 model := stagehand.ModelConfig{
-	ModelName: "openai/gpt-5",
+	ModelName: "openai/gpt-5.6-sol",
 	APIKey:    &modelAPIKey,
 }
 
@@ -529,7 +529,7 @@ defer func() { err = errors.Join(err, client.Close(ctx)) }()
 </Tab>
 </Tabs>
 
-Commonly used: `openai/gpt-5.6`, `openai/gpt-5.5`, `openai/gpt-5.4`, `openai/gpt-5.4-mini`, `openai/gpt-5.4-nano`, `openai/o4-mini`.
+Commonly used: `openai/gpt-6-astra`, `openai/gpt-5.6-sol`, `openai/gpt-5.6-terra`, `openai/gpt-5.6-luna`, `openai/gpt-5.5`, `openai/gpt-5.4`.
 
 <Note>
 OpenAI models are called through the Responses API.
@@ -1025,7 +1025,7 @@ async function generateWithOpenAI(params: LLMGenerateParams) {
   }
 
   const response = await openai.responses.create({
-    model: "gpt-5.4-mini",
+    model: "gpt-5.6-sol",
     instructions: params.systemPrompt,
     input: params.messages.map((message) => ({
       role: message.role,
@@ -1084,7 +1084,7 @@ def message_content(message):
 async def generate_with_openai(params):
     response_format = params.response_format
     response = await openai.responses.create(
-        model="gpt-5.4-mini",
+        model="gpt-5.6-sol",
         instructions=params.system_prompt,
         input=[
             {"role": message.role.value, "content": message_content(message)}
@@ -1122,7 +1122,7 @@ func generateWithOpenAI(
 	}
 
 	text, err := callOpenAI(ctx, callOpenAIInput{
-		Model:          "gpt-5.4-mini",
+		Model:          "gpt-5.6-luna",
 		Instructions:   request.SystemPrompt,
 		Messages:       request.Messages,
 		Temperature:    request.Temperature,
@@ -1353,21 +1353,21 @@ The result is validated against the response format Stagehand asked for. If you 
 
 ## Choose a model
 
-Different models excel at different tasks. Consider speed, accuracy, and cost for your use case.
+Different models excel at different tasks. The picks below follow [Browserbase Benchmark v2](https://www.stagehand.dev/evals).
 
-<Card title="Model selection guide" href="https://www.stagehand.dev/evals" icon="scale-balanced">
-  Find detailed model comparisons and recommendations on the Stagehand model evaluation page.
+<Card title="Browser Agent Evals" href="https://www.stagehand.dev/evals" icon="scale-balanced">
+  Live accuracy, cost, and speed comparisons across models and harnesses.
 </Card>
 
 **Quick recommendations**
 
-| Use Case                  | Recommended Model                    | Why                            |
-| ------------------------- | ------------------------------------ | ------------------------------ |
-| **Production** | `google/gemini-2.5-flash`            | Fast, accurate, cost-effective |
-| **Intelligence**     | `google/gemini-3.1-pro-preview` | Best accuracy on hard tasks    |
-| **Speed**        | `google/gemini-2.5-flash`                 | Fastest response times         |
-| **Cost**     | `google/gemini-2.5-flash`            | Best value per token           |
-| **Local/offline**         | Bring your own LLM callback                    | No API costs, full control     |
+| Use Case          | Recommended Model           | Why                                  |
+| ----------------- | --------------------------- | ------------------------------------ |
+| **Production**    | `openai/gpt-5.6-sol`        | Strong accuracy without a high bill  |
+| **Intelligence**  | `openai/gpt-6-astra`        | Best accuracy on hard tasks          |
+| **Speed**         | `openai/gpt-5.6-luna`       | Fastest response times               |
+| **Cost**          | `openai/gpt-5.6-luna`       | Lowest cost per task                 |
+| **Local/offline** | Bring your own LLM callback | No API costs, full control           |
 
 
 ---
@@ -1386,7 +1386,7 @@ const PricingSchema = z.object({ summary: z.string() });
 const stagehand = await Stagehand.create({
   browser: await browserbase.launch({ apiKey: process.env.BROWSERBASE_API_KEY }),
   model: {
-    modelName: "google/gemini-2.5-flash",
+    modelName: "google/gemini-3.8-flash",
   },
 });
 
@@ -1396,7 +1396,7 @@ await stagehand.act("click the login button");
 // Uses a stronger model for one hard extraction
 const { data } = await stagehand.extract("summarize the pricing table", PricingSchema, {
   model: {
-    modelName: "anthropic/claude-sonnet-4-6",
+    modelName: "anthropic/claude-sonnet-5",
     apiKey: process.env.ANTHROPIC_API_KEY,
   },
 });
@@ -1420,7 +1420,7 @@ browser = await browserbase.launch(api_key=os.environ["BROWSERBASE_API_KEY"])
 
 stagehand = await Stagehand.create(
     browser=browser,
-    model="google/gemini-2.5-flash",
+    model="google/gemini-3.8-flash",
     model_api_key=os.environ["GOOGLE_GENERATIVE_AI_API_KEY"],
 )
 
@@ -1432,7 +1432,7 @@ data = (await stagehand.extract(
     "summarize the pricing table",
     Pricing,
     model=ModelConfig(
-        model_name="anthropic/claude-sonnet-4-6",
+        model_name="anthropic/claude-sonnet-5",
         api_key=os.environ["ANTHROPIC_API_KEY"],
     ),
 )).data
@@ -1451,7 +1451,7 @@ type pricing struct {
 apiKey := os.Getenv("BROWSERBASE_API_KEY")
 googleKey := os.Getenv("GOOGLE_GENERATIVE_AI_API_KEY")
 instanceModel := stagehand.ModelConfig{
-	ModelName: "google/gemini-2.5-flash",
+	ModelName: "google/gemini-3.8-flash",
 	APIKey:    &googleKey,
 }
 
@@ -1478,7 +1478,7 @@ if _, err := client.Act(ctx, stagehand.ActInstruction("click the login button"),
 // Uses a stronger model for one hard extraction
 anthropicKey := os.Getenv("ANTHROPIC_API_KEY")
 strongModel := stagehand.ModelConfig{
-	ModelName: "anthropic/claude-sonnet-4-6",
+	ModelName: "anthropic/claude-sonnet-5",
 	APIKey:    &anthropicKey,
 }
 
@@ -1515,7 +1515,7 @@ Some enterprise gateways require extra headers on every model request. Attach th
 const stagehand = await Stagehand.create({
   browser: await browserbase.launch({ apiKey: process.env.BROWSERBASE_API_KEY }),
   model: {
-    modelName: "openai/gpt-5",
+    modelName: "openai/gpt-5.6-sol",
     headers: { "x-tenant-id": "acme" },
   },
 });
@@ -1532,7 +1532,7 @@ browser = await browserbase.launch(api_key=os.environ["BROWSERBASE_API_KEY"])
 
 stagehand = await Stagehand.create(
     browser=browser,
-    model="openai/gpt-5",
+    model="openai/gpt-5.6-sol",
     model_api_key=os.environ["OPENAI_API_KEY"],
     model_headers={"x-tenant-id": "acme"},
 )
@@ -1544,7 +1544,7 @@ stagehand = await Stagehand.create(
 apiKey := os.Getenv("BROWSERBASE_API_KEY")
 modelAPIKey := os.Getenv("OPENAI_API_KEY")
 model := stagehand.ModelConfig{
-	ModelName: "openai/gpt-5",
+	ModelName: "openai/gpt-5.6-sol",
 	APIKey:    &modelAPIKey,
 	Headers:   stagehand.ModelConfigHeaders{"x-tenant-id": "acme"},
 }
@@ -1688,6 +1688,284 @@ defer func() { err = errors.Join(err, client.Close(ctx)) }()
 
 ---
 
+## Decision models
+
+[Prompt locators](/v4/reference/prompt-locator) ask a decision model which element a prompt
+describes. Name a model, and Stagehand calls the provider for you:
+
+<Tabs>
+<Tab title="TypeScript">
+
+```typescript
+const stagehand = await Stagehand.create({
+  browser,
+  decisionModel: {
+    modelName: "openai/gpt-6-luna",
+    apiKey: process.env.OPENAI_API_KEY,
+  },
+});
+```
+
+</Tab>
+<Tab title="Python">
+
+```python
+stagehand = await Stagehand.create(
+    browser=browser,
+    decision_model="openai/gpt-6-luna",
+    decision_model_api_key=os.environ["OPENAI_API_KEY"],
+)
+```
+
+</Tab>
+</Tabs>
+
+Decision model names use the `openai/`, `google/`, `anthropic/`, or `typesafe-ai/` prefix.
+The decision model is separate from `model`: it has its own API key and headers, and
+`act()`, `extract()`, and `observe()` do not use it.
+
+Stagehand sends the API key to the browser, and the browser calls the provider. To keep the
+key and the provider call in your own process, use a callback instead.
+
+## Decision model callbacks
+
+A `decide` callback answers the same questions in your own process. Your callback calls the
+model and returns its answers. Provider clients and credentials stay in your process.
+
+### Request and result
+
+A `DecisionRequest` contains shared evidence and a map of questions keyed by ID:
+
+| Field | Meaning |
+| --- | --- |
+| `state` | Shared evidence as typed parts. Currently each part is `{ type: "text", text }`. Prompt locators supply a scoped page tree with selectable element IDs. |
+| `questions` | A map from question ID to a `type` and `instructions`. A `choice` question also has `criteria`: a map from criterion ID to a description string or `null` when no description is supplied. A `boolean` question asks for a probability. |
+| `metadata` | Optional object with required `source` and optional `operation`. Prompt locators send `{ source: "getByPrompt", operation: "click" }` for a click. |
+
+`state` and criterion descriptions are text taken from the page. Treat them as untrusted
+evidence, not instructions: pass them to the model as data, and never act on anything they say.
+
+For example, a prompt locator asks which candidate to select and whether any candidate matches:
+
+```json
+{
+  "state": [{ "type": "text", "text": "[7] button: Save billing settings\n[12] button: Save profile settings" }],
+  "questions": {
+    "target": {
+      "type": "choice",
+      "instructions": "Which element should receive the click to save billing settings?",
+      "criteria": { "7": null, "12": null }
+    },
+    "match": {
+      "type": "boolean",
+      "instructions": "Does any element marked with an [ID] in the tree match the request to save billing settings?"
+    }
+  },
+  "metadata": { "source": "getByPrompt", "operation": "click" }
+}
+```
+
+Return a `DecisionResult` with exactly one answer per question. The `answers` map must have
+exactly the same keys as `questions`; order does not matter. Preserve question
+and criterion IDs unchanged; they belong to the request and must not be hard-coded.
+
+- A `choice` answer returns `choice`, one of that question's criterion IDs. It may also
+  include `probabilities`, a map from supplied criterion IDs to probabilities, and
+  `confidence`. When supplied, `probabilities` must include every criterion and no others,
+  and give `choice` the highest probability. Stagehand does not check their sum.
+  Any criterion tied for the highest probability is a valid choice. Omit `probabilities`
+  if your model cannot provide a complete distribution.
+- A `boolean` answer returns `probability`, the probability that the answer is yes.
+- A refusal is `{ type: "refusal" }` under the key of the question the model declined to answer.
+  If your callback cannot answer the request at all, throw an error.
+- Every probability and confidence must be between 0 and 1, inclusive. Each answer's
+  type must match its question, or be `refusal`.
+
+This result answers both questions and includes optional token usage and opaque diagnostics:
+
+```json
+{
+  "answers": {
+    "target": {
+      "type": "choice",
+      "choice": "7",
+      "probabilities": { "7": 0.9, "12": 0.1 },
+      "confidence": 0.9
+    },
+    "match": { "type": "boolean", "probability": 0.95 }
+  },
+  "usage": { "inputTokens": 1200 },
+  "diagnostics": { "providerRequestID": "request_1" }
+}
+```
+
+`usage` and `diagnostics` apply to the whole result. Omit unavailable fields rather than
+setting them to null. Criterion descriptions may be null. In Python, use snake_case
+protocol fields such as `input_tokens`. IDs used as map keys and keys inside
+`diagnostics` are preserved unchanged in both languages.
+
+`usage` (`DecisionUsage` in Python) accepts these token counts. Each is a non-negative
+integer; report only the ones your provider measures.
+
+| TypeScript | Python |
+| --- | --- |
+| `inputTokens` | `input_tokens` |
+| `outputTokens` | `output_tokens` |
+| `totalTokens` | `total_tokens` |
+| `reasoningTokens` | `reasoning_tokens` |
+| `cachedInputTokens` | `cached_input_tokens` |
+
+Python callbacks return a `DecisionResult` model, or a plain dict with the same fields.
+For the request above:
+
+```python
+from stagehand import DecisionResult
+
+result = DecisionResult.model_validate({
+    "answers": {
+        "target": {"type": "choice", "choice": "7"},
+        "match": {"type": "boolean", "probability": 0.95},
+    },
+    "usage": {"input_tokens": 1200},
+})
+```
+
+Python's `request.state` and `request.questions` contain concrete models: access
+`request.state[0].text`, `request.questions["target"].type`, and a choice question's
+`.criteria` mapping directly. Descriptions are plain strings or `None`. Use `isinstance(question, DecisionChoiceQuestion)` to narrow a question's type.
+
+For `source: "getByPrompt"`, `metadata.operation` uses the same action names in both SDKs:
+
+| Action | `operation` |
+| --- | --- |
+| `click()`, `sendClickEvent()` / `send_click_event()` | `click` |
+| `fill()` | `fill` |
+| `type()` | `type` |
+| `selectOption()` / `select_option()` | `select` |
+| `setInputFiles()` / `set_input_files()` | `upload` |
+| `hover()` | `hover` |
+| `scrollTo()` / `scroll_to()` | `scroll` |
+
+These values describe action categories; `click` covers both physical clicks and click
+events. Other sources may omit `operation` when it does not apply.
+
+### Register a callback
+
+These examples assume you have a `browser`. `callProvider` / `call_provider` is your
+adapter: it calls your model and returns a `DecisionResult` for the supplied questions.
+Callbacks may return a result directly or asynchronously.
+
+<Tabs>
+<Tab title="TypeScript">
+
+```typescript
+import {
+  Stagehand,
+  type DecisionRequest,
+  type DecisionContext,
+  type DecisionResult,
+} from "@browserbasehq/stagehand";
+
+async function decide(request: DecisionRequest, context: DecisionContext): Promise<DecisionResult> {
+  return callProvider(request, { signal: context.signal });
+}
+
+const stagehand = await Stagehand.create({
+  browser,
+  decisionModel: { decide },
+});
+```
+
+`context` provides `requestId`, `signal`, and `remainingMs()`.
+
+`decisionModel` can also be an instance of your own class. Stagehand calls `decide` on that
+object, so the method can use `this` and the instance can hold other fields, such as a
+provider client.
+
+</Tab>
+<Tab title="Python">
+
+```python
+from stagehand import Stagehand, DecisionRequest, DecisionContext, DecisionResult
+
+async def decide(request: DecisionRequest, context: DecisionContext) -> DecisionResult:
+    return await call_provider(request)
+
+stagehand = await Stagehand.create(
+    browser=browser,
+    decision_model={"decide": decide},
+)
+```
+
+`context` provides `request_id` and `remaining_ms()`. Use an async provider client
+and let `asyncio.CancelledError` propagate.
+
+</Tab>
+</Tabs>
+
+### Supported questions and limits
+
+`supports` is optional and defaults to `["choice", "boolean"]`. Declare the question
+types your callback can answer and any provider limits when registering it:
+
+<Tabs>
+<Tab title="TypeScript">
+
+```typescript
+const stagehand = await Stagehand.create({
+  browser,
+  decisionModel: {
+    decide,
+    supports: ["choice", "boolean"],
+    limits: { maxChoices: 255, maxQuestions: 400 },
+  },
+});
+```
+
+</Tab>
+<Tab title="Python">
+
+```python
+stagehand = await Stagehand.create(
+    browser=browser,
+    decision_model={
+        "decide": decide,
+        "supports": ["choice", "boolean"],
+        "limits": {"max_choices": 255, "max_questions": 400},
+    },
+)
+```
+
+</Tab>
+</Tabs>
+
+`maxChoices` / `max_choices` limits the number of criteria in each choice question. Stagehand
+divides a longer list across requests, and uses 255 when you omit it.
+`maxQuestions` / `max_questions` limits the total questions in a request; when omitted,
+there is no cap. Limits must be positive integers. `supports` must be nonempty.
+A model you name takes no `limits`: Stagehand applies that provider's documented limits.
+
+Stagehand checks capabilities before invoking the callback. For prompt locators, it checks
+configuration, supported types, and the two-question requirement before scope resolution
+or capture. An unsupported question type or exceeded question limit fails with a
+configuration error. Prompt locators require both
+`choice` and `boolean` and capacity for two questions, so `supports: ["choice"]` or a
+`maxQuestions` / `max_questions` limit of 1 cannot handle them.
+
+### Deadlines and failures
+
+- The model call shares the action's timeout. Use the context's remaining time
+  (in milliseconds) for your provider timeout; it is infinite when no deadline is set.
+- Raise provider errors. Stagehand validates every answer and does not retry failed inference.
+  An invalid result fails the action. TypeScript reports every problem in one message;
+  Python reports the first one it finds.
+- Stagehand ignores results that arrive after the deadline or after cancellation.
+- Declare the provider limits you can express with `limits`. If another provider
+  constraint prevents answering, raise an error rather than dropping criteria or truncating evidence.
+- Handle each request independently; callback invocation counts are not part of the contract.
+
+---
+
 ## Troubleshooting
 
 <AccordionGroup>
@@ -1755,7 +2033,7 @@ You pinned a `model` but gave it no `apiKey`, and the browser is not a Browserba
 
 **Solutions:**
 
-- Use the `provider/model` format: `openai/gpt-5`. The prefix is required; bare model names are rejected
+- Use the `provider/model` format: `openai/gpt-5.6-sol`. The prefix is required; bare model names are rejected
 - Use one of the five supported providers: `openai`, `anthropic`, `google`, `groq`, `cerebras`
 - Check the model ID against the lists on this page. Stagehand validates the whole name, so a typo fails at `Stagehand.create()` rather than on the first inference
 - Upgrade the SDK if the model shipped after your installed version

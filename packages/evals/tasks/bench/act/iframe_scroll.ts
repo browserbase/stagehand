@@ -4,16 +4,11 @@ export default defineBenchTask(
   { name: "iframe_scroll" },
   async ({ debugUrl, sessionUrl, stagehand, page, logger }) => {
     try {
-      await page.goto(
-        "https://browserbase.github.io/stagehand-eval-sites/sites/iframe-same-proc-scroll/",
-      );
+      await page.goto("https://stagehand-eval-sites.vercel.app/sites/iframe-same-proc-scroll/");
       await stagehand.act("scroll down 50% inside the iframe");
 
       await new Promise((resolve) => setTimeout(resolve, 5000));
 
-      // v3 evaluated inside page.frames()[1]; v4 exposes no frames() list,
-      // so the same measurement is re-expressed via the same-origin iframe's
-      // contentWindow/contentDocument.
       const scrollInfo = await page.evaluate(() => {
         const iframe = document.querySelector("iframe");
         const win = iframe?.contentWindow;

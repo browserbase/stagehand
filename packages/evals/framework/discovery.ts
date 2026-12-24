@@ -1,27 +1,11 @@
-/**
- * Auto-discovery: scans task directories and builds an in-memory TaskRegistry.
- *
- * Convention:
- *   core/tasks/<category>/<taskName>.ts
- *   tasks/bench/<category>/<taskName>.ts
- *
- * Discovery checks for:
- *   1. Default export from defineTask() (new API)
- *   2. Named export matching the filename (legacy EvalFunction pattern)
- */
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { BenchTaskMeta, DiscoveredTask, TaskDefinition, TaskRegistry, Tier } from "./types.js";
+import { listBenchSuiteTaskNames } from "./benchSuites.js";
 
 const TIERS = ["core", "bench"] as const satisfies readonly Tier[];
 
-/**
- * Category tags applied to specific bench tasks during non-eager discovery
- * so filters like `evals run regression` work without importing every task
- * module. Sourced from the legacy cli.ts. Long-term these belong in each
- * task's `meta.tags` — that migration is a separate cleanup.
- */
 const EXTRA_CATEGORIES: Record<string, string[]> = {
   instructions: ["regression"],
   ionwave: ["regression"],
@@ -47,16 +31,65 @@ const EXTRA_CATEGORIES: Record<string, string[]> = {
   extract_aigrant_targeted_2: ["targeted_extract"],
   extract_geniusee: ["targeted_extract"],
   extract_geniusee_2: ["targeted_extract"],
+  get_by_prompt_checkboxes: ["regression"],
+  get_by_prompt_checkboxes_click: ["regression"],
+  get_by_prompt_custom_dropdown: ["regression"],
+  get_by_prompt_dropdown: ["regression"],
+  get_by_prompt_hidden_input_dropdown: ["regression"],
+  get_by_prompt_login: ["regression"],
+  get_by_prompt_login_fill: ["regression"],
+  get_by_prompt_namespace_xpath: ["regression"],
+  get_by_prompt_no_js_click: ["regression"],
+  get_by_prompt_no_match: ["regression"],
+  get_by_prompt_os_dropdown: ["regression"],
+  get_by_prompt_radio_btn: ["regression"],
+  get_by_prompt_shadow_dom: ["regression"],
+  get_by_prompt_csr_in_oopif: ["regression"],
+  get_by_prompt_csr_in_spif: ["regression"],
+  get_by_prompt_osr_in_oopif: ["regression"],
+  get_by_prompt_osr_in_spif: ["regression"],
+  get_by_prompt_spif_in_csr: ["regression"],
+  get_by_prompt_spif_in_osr: ["regression"],
+  get_by_prompt_oopif_in_csr: ["regression"],
+  get_by_prompt_oopif_in_osr: ["regression"],
+  get_by_prompt_iframe_same_proc: ["regression"],
+  get_by_prompt_iframes_nested: ["regression"],
+  get_by_prompt_nested_iframes_2: ["regression"],
+  get_by_prompt_iframe_form_filling: ["regression"],
+  get_by_prompt_tab_handling: ["regression"],
+  get_by_prompt_large_table_edit_first: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_large_table_edit_middle: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_large_table_edit_last: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_large_table_delete: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_large_table_hover_row: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_large_table_fill_search: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_large_table_type_search: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_large_table_select_plan: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_large_table_send_click_event: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_large_table_no_match: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_oversized_page_add_to_cart: ["get_by_prompt_stress"],
+  get_by_prompt_oversized_page_scoped_add_to_cart: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_oversized_page_icon_button: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_oversized_page_fill_email: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_oversized_page_fill_quantity: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_oversized_page_select_delivery: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_multi_scroll_files: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_multi_scroll_server_logs: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_multi_scroll_deploy_logs: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_multi_scroll_usage: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_multi_scroll_refresh: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_multi_scroll_open_file: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_multi_scroll_no_match: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_multi_scroll_page: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_file_upload: ["regression", "get_by_prompt_stress"],
+  get_by_prompt_wikipedia_baseball: ["get_by_prompt_stress"],
 };
 
-/**
- * Tasks whose primary category should be replaced entirely (not
- * augmented) during discovery. External agent benchmarks are grouped here.
- */
 const CATEGORY_OVERRIDES: Record<string, string[]> = {
   "agent/webvoyager": ["external_agent_benchmarks"],
   "agent/onlineMind2Web": ["external_agent_benchmarks"],
   "agent/webtailbench": ["external_agent_benchmarks"],
+  "agent/hardbenchmark": ["external_agent_benchmarks"],
   "agent/odysseysbench": ["external_agent_benchmarks"],
 };
 
@@ -76,9 +109,6 @@ type ParsedTaskPath = {
   name: string;
 };
 
-/**
- * Recursively find all .ts files in a directory, ignoring .d.ts files.
- */
 function walkDir(dir: string): string[] {
   const results: string[] = [];
   if (!fs.existsSync(dir)) return results;
@@ -109,24 +139,15 @@ function getTierRoots(tasksRoot: string, tier: Tier): string[] {
   return [path.join(packageRoot, "core", "tasks")];
 }
 
-/**
- * Extract category and task name from a file path rooted at a tier directory.
- *
- * Given core/tasks/navigation/open.ts or tasks/bench/act/dropdown.ts:
- * Returns tier/category/name using the provided tier.
- */
 function parseTaskPath(filePath: string, tierRoot: string, tier: Tier): ParsedTaskPath | null {
   const relative = path.relative(tierRoot, filePath);
   const parts = relative.replace(/\\/g, "/").split("/");
 
-  // Minimum: <category>/<file>.ts
   if (parts.length < 2) return null;
 
   const category = parts[0];
   const fileName = parts[parts.length - 1].replace(/\.(ts|js)$/, "");
 
-  // For deeper nesting (e.g., bench/agent/subfolder/task.ts), include the
-  // intermediate path in the name for uniqueness.
   const nameParts = parts.slice(0, -1);
   const name =
     nameParts.length > 1 ? `${nameParts.join("/")}/${fileName}` : `${category}/${fileName}`;
@@ -140,11 +161,6 @@ function parseTaskPath(filePath: string, tierRoot: string, tier: Tier): ParsedTa
   };
 }
 
-/**
- * Import a task module and extract the task definition.
- *
- * Handles both new defineTask() default exports and legacy named exports.
- */
 async function loadTaskModule(
   filePath: string,
   expectedName: string,
@@ -166,24 +182,7 @@ async function loadTaskModule(
   return { isLegacy: false };
 }
 
-/**
- * Discover all tasks by scanning the filesystem.
- *
- * @param tasksRoot - Absolute path to the tasks/ directory
- * @param eager - If true, imports modules to read defineTask metadata.
- *                If false (default), only uses filesystem-based inference.
- */
-/**
- * Agent benchmark suites are planner-level constructs (dataset builders in
- * suites/), not task files: they run exclusively through the external
- * harnesses, so discovery registers them as virtual entries.
- */
-const AGENT_SUITE_NAMES = [
-  "agent/webvoyager",
-  "agent/onlineMind2Web",
-  "agent/webtailbench",
-  "agent/odysseysbench",
-] as const;
+const AGENT_SUITE_NAMES = listBenchSuiteTaskNames();
 
 export async function discoverTasks(tasksRoot: string, eager = false): Promise<TaskRegistry> {
   const tasks: DiscoveredTask[] = [];
@@ -290,16 +289,6 @@ export async function discoverTasks(tasksRoot: string, eager = false): Promise<T
   return { tasks, byName, byTier, byCategory };
 }
 
-/**
- * Resolve a CLI target string to a list of tasks.
- *
- * Target resolution order:
- *   1. Tier-qualified: "core:navigation" → tier=core, category=navigation
- *   2. Tier name: "core" → all tasks in that tier
- *   3. Category name: "act" → all tasks with that category (errors on ambiguity)
- *   4. Task name: "dropdown" → specific task by name
- *   5. No target: defaults to all bench tasks
- */
 export function resolveTarget(registry: TaskRegistry, target?: string): DiscoveredTask[] {
   if (!target) {
     return registry.byTier.get("bench") ?? [];

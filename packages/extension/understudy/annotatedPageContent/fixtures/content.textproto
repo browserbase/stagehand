@@ -1,0 +1,62 @@
+version: ANNOTATED_PAGE_CONTENT_VERSION_1_0
+mode: ANNOTATED_PAGE_CONTENT_MODE_ACTIONABLE_ELEMENTS
+root_node {
+  children_nodes {
+    content_attributes {
+      attribute_type: CONTENT_ATTRIBUTE_TEXT
+      text_data { text_content: "Hello, 世界" }
+    }
+  }
+  children_nodes {
+    content_attributes {
+      common_ancestor_dom_node_id: 42
+      attribute_type: CONTENT_ATTRIBUTE_FORM_CONTROL
+      form_control_data {
+        form_control_type: FORM_CONTROL_TYPE_INPUT_EMAIL
+        field_name: "email"
+        is_readonly: false
+      }
+      interaction_info {
+        is_disabled: false
+        clickability_reasons: CLICKABILITY_REASON_EDITABLE
+      }
+    }
+  }
+  children_nodes {
+    content_attributes {
+      common_ancestor_dom_node_id: 50
+      attribute_type: CONTENT_ATTRIBUTE_IFRAME
+      iframe_data {
+        frame_data {
+          document_identifier { serialized_token: "child-document" }
+          url: "https://child.example/"
+        }
+      }
+    }
+    children_nodes {
+      content_attributes {
+        common_ancestor_dom_node_id: 42
+        attribute_type: CONTENT_ATTRIBUTE_FORM_CONTROL
+        redaction_decision: REDACTION_DECISION_REDACTED_HAS_BEEN_PASSWORD
+        form_control_data {
+          form_control_type: FORM_CONTROL_TYPE_INPUT_PASSWORD
+          field_value: ""
+        }
+      }
+    }
+  }
+  children_nodes {
+    content_attributes {
+      attribute_type: CONTENT_ATTRIBUTE_IFRAME
+      iframe_data { redacted_frame_metadata { reason: REASON_CROSS_ORIGIN } }
+    }
+  }
+}
+main_frame_data {
+  document_identifier { serialized_token: "main-document" }
+  url: "https://main.example/"
+  media_data {
+    duration_milliseconds: 9007199254740993
+    is_playing: false
+  }
+}

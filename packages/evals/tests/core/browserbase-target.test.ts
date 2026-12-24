@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { classifyThrottle } from "../../framework/providerConcurrency.js";
 import { cleanupActiveRunResources } from "../../framework/activeRunCleanup.js";
 
 const createMock = vi.fn();
@@ -46,6 +47,15 @@ describe("runner-provided Browserbase target", () => {
     process.env = { ...originalEnv };
   });
 
+  it("validates configuration before acquiring an extension", async () => {
+    process.env.EVAL_BROWSERBASE_SESSION_TIMEOUT_SECONDS = "59";
+    const { launchRunnerProvidedBrowserbaseChrome } =
+      await import("../../core/targets/browserbase.js");
+    await expect(launchRunnerProvidedBrowserbaseChrome()).rejects.toThrow("between 60 and 21600");
+    expect(extensionCreateMock).not.toHaveBeenCalled();
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
   it("creates and releases a Browserbase session", async () => {
     createMock.mockResolvedValue({
       id: "session-123",
@@ -70,8 +80,12 @@ describe("runner-provided Browserbase target", () => {
       expect.objectContaining({
         projectId: "test-project-id",
         extensionId: "extension-123",
+        keepAlive: true,
+        timeout: 3600,
+        proxies: true,
         browserSettings: {
           viewport: { width: 1288, height: 711 },
+          verified: true,
         },
       }),
     );
@@ -121,11 +135,26 @@ describe("runner-provided Browserbase target", () => {
       await import("../../core/targets/browserbase.js");
 
     await expect(launchRunnerProvidedBrowserbaseChrome()).rejects.toThrow(
-      "Browserbase session creation failed.",
+      /^Browserbase session creation failed\.$/,
     );
     expect(extensionDeleteMock).toHaveBeenCalledWith("extension-123", {
       headers: { "Content-Type": null },
     });
+  });
+
+  it("surfaces only the HTTP status of a failed session create", async () => {
+    createMock.mockRejectedValue(
+      Object.assign(new Error("429 rate limited for project proj-secret req_abc"), {
+        status: 429,
+      }),
+    );
+
+    const { launchRunnerProvidedBrowserbaseChrome } =
+      await import("../../core/targets/browserbase.js");
+
+    const error = await launchRunnerProvidedBrowserbaseChrome().catch((err: Error) => err);
+    expect((error as Error).message).toBe("Browserbase session creation failed (HTTP 429).");
+    expect(classifyThrottle((error as Error).message)).toBe("browserbase");
   });
 
   it("releases a session that finishes creating after an active-run abort", async () => {

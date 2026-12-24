@@ -1,4 +1,3 @@
-/** Discover or run the v4 extension-backed integration tests. */
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -23,8 +22,6 @@ export interface IntegrationCliArgs {
   args: string[];
 }
 
-// Every integration test file must appear in exactly one semantic group. Discovery
-// throws when this map and packages/sdk-ts/tests/integration fall out of sync.
 export const integrationTestGroups = {
   "local/browser-lifecycle": [
     "cdpSessionDetached",
@@ -37,26 +34,54 @@ export const integrationTestGroups = {
     "contextDomainPolicy",
     "contextExtraHttpHeaders",
   ],
-  "local/frames-shadow": ["coordinateClick", "nestedDiv"],
+  "local/frames-shadow": [
+    "actIframeAttachment",
+    "coordinateClick",
+    "iframeLocatorReadiness",
+    "iframeNetworkCapture",
+    "locatorChaining",
+    "nestedDiv",
+  ],
   "local/input": ["clipboard", "keyboard"],
   "local/locators-read": [
     "locatorContentMethods",
     "locatorCount",
     "locatorNth",
     "locatorTextInputLabels",
+    "locatorXPathTextPredicates",
     "textSelectorInnermost",
   ],
-  "local/locators-write": ["locatorFill", "locatorInputMethods", "locatorSelectOption"],
-  "local/page-navigation": ["pageAddInitScript", "pageExtraHttpHeaders", "pageGotoResponse"],
+  "local/locators-write": [
+    "fileUpload",
+    "locatorClickHitTarget",
+    "locatorFill",
+    "locatorInputMethods",
+    "locatorSelectOption",
+  ],
+  "local/page-navigation": [
+    "pageAddInitScript",
+    "pageExtraHttpHeaders",
+    "pageGotoResponse",
+    "pageOnConsole",
+    "pageOnRequest",
+    "pageOnResponse",
+  ],
   "local/page-interactions": [
     "clickCount",
     "pageDragAndDrop",
     "pageHover",
+    "pagePdf",
     "pageScreenshot",
     "pageScroll",
   ],
-  "local/snapshots-ai": ["observeElementIdFormat", "unicodeWellFormed"],
-  "local/waits-timeouts": ["waitForSelector", "waitForTimeout"],
+  "local/snapshots-ai": ["observeElementIdFormat", "serviceTimeouts", "unicodeWellFormed"],
+  "local/waits-timeouts": [
+    "waitForFunction",
+    "waitForLoadState",
+    "waitForSelector",
+    "waitForTimeout",
+  ],
+  "local/webmcp": ["webmcpDiscovery", "webmcpIframes"],
 } as const;
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

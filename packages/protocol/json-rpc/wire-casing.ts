@@ -2,8 +2,6 @@ import camelcaseKeys from "camelcase-keys";
 import snakecaseKeys from "snakecase-keys";
 import { z } from "zod/v4";
 
-// Values under these keys are user-controlled maps or JSON, so casing conversion
-// must rename the container but preserve every key inside it.
 const defaultOpaqueKeys = new Set([
   "headers",
   "variables",
@@ -13,7 +11,15 @@ const defaultOpaqueKeys = new Set([
   "userMetadata",
 ]);
 
+// camelcase-keys cannot recover consecutive API acronyms from snake_case on its own.
+const apiAcronymWireKeys: Readonly<Record<string, string>> = {
+  base_url: "base_URL",
+  prefer_css_page_size: "prefer_CSS_page_size",
+};
+
 export type WireCasingOptions = {
+  /** API-side map containers whose ID keys stay unchanged while their values are cased. */
+  readonly preserveMapKeys?: readonly string[];
   /** API-side container keys whose nested, user-controlled keys must retain their casing. */
   readonly opaqueKeys?: readonly string[];
   /**
@@ -29,13 +35,15 @@ export function wireSchema<TSchema extends z.ZodType>(
 ): z.ZodType<z.output<TSchema>, unknown> {
   return z.preprocess(
     (value) =>
-      isCaseable(value)
-        ? camelcaseKeys(preserveApiAcronyms(value, options.opaqueKeys), {
-            deep: true,
-            preserveConsecutiveUppercase: true,
-            stopPaths: findOpaquePaths(value, options),
-          })
-        : value,
+      options.preserveMapKeys?.length
+        ? caseMappedValue(value, options, "api")
+        : isCaseable(value)
+          ? camelcaseKeys(preserveApiAcronyms(value, options.opaqueKeys), {
+              deep: true,
+              preserveConsecutiveUppercase: true,
+              stopPaths: findOpaquePaths(value, options),
+            })
+          : value,
     schema,
   );
 }
@@ -43,13 +51,45 @@ export function wireSchema<TSchema extends z.ZodType>(
 export function encodeWireValue(value: unknown, options: WireCasingOptions = {}) {
   const opaqueKeys = resolveOpaqueKeys(options);
   return z.json().parse(
-    isCaseable(value)
-      ? snakecaseKeys(value, {
-          deep: true,
-          shouldRecurse: (key) => !opaqueKeys.has(String(key)),
-        })
-      : value,
+    options.preserveMapKeys?.length
+      ? caseMappedValue(value, options, "wire")
+      : isCaseable(value)
+        ? snakecaseKeys(value, {
+            deep: true,
+            shouldRecurse: (key) => !opaqueKeys.has(String(key)),
+          })
+        : value,
   );
+}
+
+/** Preserve exactly the map's keys, not the protocol fields inside each map value. */
+function caseMappedValue(value: unknown, options: WireCasingOptions, direction: "api" | "wire") {
+  const opaqueKeys = resolveOpaqueKeys(options);
+  const mapKeys = new Set(options.preserveMapKeys);
+  const apiKey = (key: string) =>
+    Object.keys(
+      camelcaseKeys(
+        {
+          [Object.hasOwn(apiAcronymWireKeys, key) ? apiAcronymWireKeys[key]! : key]: null,
+        },
+        { preserveConsecutiveUppercase: true },
+      ),
+    )[0]!;
+
+  function visit(entry: unknown, preserveKeys = false): unknown {
+    if (Array.isArray(entry)) return entry.map((item) => visit(item));
+    if (!isRecord(entry)) return entry;
+    return Object.fromEntries(
+      Object.entries(entry).map(([key, child]) => {
+        if (preserveKeys) return [key, visit(child)];
+        const name = direction === "api" ? apiKey(key) : key;
+        const outputKey = direction === "api" ? name : toWirePropertyName(key);
+        return [outputKey, opaqueKeys.has(name) ? child : visit(child, mapKeys.has(name))];
+      }),
+    );
+  }
+
+  return visit(value);
 }
 
 export function toWireJsonSchema(
@@ -148,7 +188,7 @@ function preserveApiAcronyms(
     if (!isRecord(entry)) return entry;
     return Object.fromEntries(
       Object.entries(entry).map(([key, child]) => [
-        key === "base_url" ? "base_URL" : key,
+        Object.hasOwn(apiAcronymWireKeys, key) ? apiAcronymWireKeys[key] : key,
         opaqueKeys.has(key) ? child : visit(child),
       ]),
     );

@@ -4,10 +4,15 @@ import type { EvalInput } from "../types/evals.js";
 import type { DiscoveredTask, TaskResult } from "./types.js";
 import type { RunEvalsOptions } from "./runner.js";
 import { onceAsync, registerActiveRunCleanup } from "./activeRunCleanup.js";
-import { getBenchHarness, type BenchHarnessContext } from "./benchHarness.js";
+import {
+  formatBenchHarnessFlags,
+  getBenchHarness,
+  type BenchHarnessContext,
+} from "./benchHarness.js";
 import { buildBenchMatrixRow } from "./benchPlanner.js";
 import { DEFAULT_BENCH_HARNESS } from "./benchTypes.js";
 import { loadTaskModuleFromPath } from "./taskLoader.js";
+import { reportRowPhase } from "./rowContext.js";
 
 function withBenchSessionUrls(
   result: TaskResult,
@@ -47,6 +52,13 @@ export async function executeBenchTask(
       });
     }
 
+    if (!harness.start) {
+      throw new EvalsError(
+        `Harness "${harnessName}" is registered for dry-run planning only and cannot execute bench tasks. Use ${formatBenchHarnessFlags()} for executable bench runs.`,
+      );
+    }
+
+    reportRowPhase("session");
     const startedHarness = await harness.start({
       task,
       input,
@@ -58,6 +70,10 @@ export async function executeBenchTask(
     unregisterCleanup = registerActiveRunCleanup(cleanup);
 
     harnessCtx = startedHarness.ctx;
+    reportRowPhase(
+      "agent",
+      harnessCtx.sessionUrl ? { sessionUrl: harnessCtx.sessionUrl } : undefined,
+    );
     const taskModule = await loadTaskModuleFromPath(task.filePath, task.name);
     if (taskModule.definition) {
       const ctx = {

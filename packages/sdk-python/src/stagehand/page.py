@@ -4,6 +4,7 @@ import asyncio
 import base64
 import builtins
 import inspect
+import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Literal, TypeVar, cast, overload
@@ -11,7 +12,14 @@ from uuid import uuid4
 
 from pydantic import JsonValue, TypeAdapter
 
-from ._generated.input_types import PageDragAndDropRoutePoint, PageEventName, PageScreenshotClip
+from ._generated.input_types import (
+    AriaRole,
+    PageDragAndDropRoutePoint,
+    PageEventName,
+    PagePDFMargin,
+    PageScreenshotClip,
+    PageSubscriptionEventName,
+)
 from ._generated.models import (
     Animations,
     Caret,
@@ -27,6 +35,7 @@ from ._generated.models import (
     PageDragAndDropParams,
     PageEvaluateParams,
     PageEvaluateResult,
+    PageEventNotification,
     PageGoBackParams,
     PageGoForwardParams,
     PageGotoParams,
@@ -38,9 +47,14 @@ from ._generated.models import (
     PageNavigationResult,
     PageOffParams,
     PageOnParams,
+    PagePDFOptions,
+    PagePDFParams,
+    PagePDFResult,
     PageRef,
     PageReloadOptions,
     PageReloadParams,
+    PageRequestNotification,
+    PageResponseNotification,
     PageScreenshotOptions,
     PageScreenshotParams,
     PageScreenshotResult,
@@ -51,10 +65,15 @@ from ._generated.models import (
     PageSnapshotOptions,
     PageSnapshotParams,
     PageTitleResult,
+    PageToolsAddedNotification,
+    PageToolsRemovedNotification,
     PageTypeOptions,
     PageTypeParams,
     PageUrlResult,
     PageVoidResult,
+    PageWaitForFunctionOptions,
+    PageWaitForFunctionParams,
+    PageWaitForFunctionResult,
     PageWaitForLoadStateParams,
     PageWaitForSelectorOptions,
     PageWaitForSelectorParams,
@@ -65,18 +84,31 @@ from ._generated.models import (
     Scale,
     SnapshotResult,
     State,
+    WebMCPToolIdentity,
     WebMCPToolsOptions,
 )
 from ._generated.models import (
     Type as ScreenshotType,
 )
+from ._locator_selectors import role_query_step
+from ._runtime_errors import is_older_runtime_rejection, older_runtime_error
 from .locator import Locator
+from .prompt_locator import PromptLocator
+from .request import Request
 from .response import Response
-from .rpc_client import RPCClient
+from .rpc_client import RPCClient, RPCError
 from .webmcp import WebMCPTool
 
 EvaluateResult = TypeVar("EvaluateResult")
 PageEventListener = Callable[[PageCDPEvent], object | Awaitable[object]]
+ConsoleListener = PageEventListener
+RequestListener = Callable[[Request], object | Awaitable[object]]
+ResponseListener = Callable[[Response], object | Awaitable[object]]
+ToolsAddedListener = Callable[[list[WebMCPTool]], object | Awaitable[object]]
+ToolsRemovedListener = Callable[[list[WebMCPToolIdentity]], object | Awaitable[object]]
+NotificationT = TypeVar("NotificationT", PageCDPEventNotification, PageEventNotification)
+
+_UNSET_ARG = object()
 
 
 class CDPSubscription:
@@ -390,13 +422,83 @@ class Page:
         event: PageEventName,
         listener: PageEventListener,
     ) -> CDPSubscription:
+        """Deprecated: use on_console(listener) instead."""
+        if event != "console":
+            raise ValueError('page.on only supports "console" events')
+        return await self.on_console(listener)
+
+    async def on_console(self, listener: ConsoleListener) -> CDPSubscription:
+        """Subscribe to console messages from this page and its page-owned sessions."""
+        return await self._subscribe(
+            "console",
+            "page.cdp_event",
+            PageCDPEventNotification,
+            lambda notification: listener(notification.event),
+        )
+
+    async def on_request(self, listener: RequestListener) -> CDPSubscription:
+        """Observe future requests from this page and its child frames, including redirect hops."""
+
+        def deliver(notification: PageEventNotification) -> object | Awaitable[object]:
+            if isinstance(notification.root, PageRequestNotification):
+                return listener(Request(self._rpc_client, notification.root.request))
+            return None
+
+        try:
+            return await self._subscribe("request", "page.event", PageEventNotification, deliver)
+        except RPCError as error:
+            if is_older_runtime_rejection(error, "event"):
+                raise older_runtime_error("page.on_request()") from None
+            raise
+
+    async def on_response(self, listener: ResponseListener) -> CDPSubscription:
+        """Observe future response headers; body methods wait for completion."""
+
+        def deliver(notification: PageEventNotification) -> object | Awaitable[object]:
+            if isinstance(notification.root, PageResponseNotification):
+                return listener(Response(self._rpc_client, notification.root.response))
+            return None
+
+        return await self._subscribe("response", "page.event", PageEventNotification, deliver)
+
+    async def on_tools_added(self, listener: ToolsAddedListener) -> CDPSubscription:
+        def deliver(notification: PageEventNotification) -> object | Awaitable[object]:
+            event = notification.root
+            if isinstance(event, PageToolsAddedNotification):
+                return listener([
+                    WebMCPTool(self._rpc_client, self.page_id, tool) for tool in event.tools
+                ])
+            return None
+
+        return await self._subscribe("toolsadded", "page.event", PageEventNotification, deliver)
+
+    async def on_tools_removed(self, listener: ToolsRemovedListener) -> CDPSubscription:
+        def deliver(notification: PageEventNotification) -> object | Awaitable[object]:
+            if isinstance(notification.root, PageToolsRemovedNotification):
+                return listener(notification.root.tools)
+            return None
+
+        return await self._subscribe("toolsremoved", "page.event", PageEventNotification, deliver)
+
+    async def _subscribe(
+        self,
+        event: PageSubscriptionEventName,
+        method: str,
+        model: builtins.type[NotificationT],
+        deliver: Callable[[NotificationT], object | Awaitable[object]],
+    ) -> CDPSubscription:
         subscription_id = uuid4().hex
 
-        async def notify(notification: PageCDPEventNotification) -> None:
-            if notification.subscription_id != subscription_id:
+        async def notify(notification: NotificationT) -> None:
+            payload = (
+                notification.root
+                if isinstance(notification, PageEventNotification)
+                else notification
+            )
+            if payload.subscription_id != subscription_id:
                 return
             try:
-                result = listener(notification.event)
+                result = deliver(notification)
                 if inspect.isawaitable(result):
                     await result
             except Exception as error:
@@ -406,8 +508,8 @@ class Page:
                 })
 
         remove_notification_listener = self._rpc_client.on_notification(
-            "page.cdp_event",
-            PageCDPEventNotification,
+            method,
+            model,
             notify,
         )
 
@@ -420,18 +522,21 @@ class Page:
         )
         self._event_subscriptions.add(subscription)
         try:
-            await self._rpc_client.send(
-                "page.on",
-                PageOnParams.model_validate({
-                    "page_id": self.page_id,
-                    "subscription_id": subscription_id,
-                    "event": event,
-                }),
-                PageVoidResult,
+            params = PageOnParams(
+                page_id=self.page_id, subscription_id=subscription_id, event=event
             )
-        except Exception:
+            if event in ("toolsadded", "toolsremoved"):
+                params.include_tool_ids = True
+            await self._rpc_client.send("page.on", params, PageVoidResult)
+        except BaseException:
             remove_notification_listener()
-            self._event_subscriptions.discard(subscription)
+            try:
+                await subscription.unsubscribe()
+            except Exception as error:
+                asyncio.get_running_loop().call_exception_handler({
+                    "message": "Failed to clean up unsuccessful page subscription",
+                    "exception": error,
+                })
             raise
         return subscription
 
@@ -476,6 +581,44 @@ class Page:
             PageWaitForTimeoutParams(page_id=self.page_id, ms=ms),
             PageVoidResult,
         )
+
+    async def wait_for_function(
+        self,
+        expression: str,
+        *,
+        arg: JsonValue = cast(JsonValue, _UNSET_ARG),
+        polling: Literal["raf"] | float | None = None,
+        timeout: int | None = None,
+    ) -> JsonValue:
+        """Poll JavaScript in the page until it returns a truthy JSON value."""
+        if arg is not _UNSET_ARG:
+            try:
+                serialized_arg = json.dumps(arg, allow_nan=False)
+            except (TypeError, ValueError) as error:
+                message = "page.wait_for_function: 'arg' must be JSON-serializable."
+                raise TypeError(message) from error
+            # Like Playwright, a function expression receives arg; other expressions ignore it.
+            # The browser invokes the returned thunk once per poll. JSON.parse keeps own
+            # "__proto__" keys that an object literal would treat as a prototype.
+            parsed_arg = f"JSON.parse({json.dumps(serialized_arg)})"
+            expression = (
+                f'((value) => typeof value === "function" ? () => value({parsed_arg}) : value)'
+                f"(({expression}))"
+            )
+        params = PageWaitForFunctionParams(page_id=self.page_id, expression=expression)
+        options = PageWaitForFunctionOptions.model_validate({
+            name: value
+            for name, value in (("polling", polling), ("timeout", timeout))
+            if value is not None
+        })
+        if options.model_fields_set:
+            params.options = options
+        result = await self._rpc_client.send(
+            "page.wait_for_function",
+            params,
+            PageWaitForFunctionResult,
+        )
+        return None if result.value is None else cast(JsonValue, result.value.model_dump())
 
     async def wait_for_selector(
         self,
@@ -555,14 +698,69 @@ class Page:
             Path(path).write_bytes(data)
         return data
 
-    async def snapshot(self, *, include_iframes: bool | None = None) -> SnapshotResult:
+    async def pdf(
+        self,
+        *,
+        landscape: bool | None = None,
+        display_header_footer: bool | None = None,
+        print_background: bool | None = None,
+        scale: float | None = None,
+        width: float | None = None,
+        height: float | None = None,
+        margin: PagePDFMargin | None = None,
+        page_ranges: str | None = None,
+        header_template: str | None = None,
+        footer_template: str | None = None,
+        prefer_css_page_size: bool | None = None,
+        tagged: bool | None = None,
+        outline: bool | None = None,
+        timeout: float | None = None,
+        path: str | Path | None = None,
+    ) -> bytes:
+        params = PagePDFParams(page_id=self.page_id)
+        options = PagePDFOptions.model_validate({
+            name: value
+            for name, value in (
+                ("landscape", landscape),
+                ("display_header_footer", display_header_footer),
+                ("print_background", print_background),
+                ("scale", scale),
+                ("width", width),
+                ("height", height),
+                ("margin", margin),
+                ("page_ranges", page_ranges),
+                ("header_template", header_template),
+                ("footer_template", footer_template),
+                ("prefer_css_page_size", prefer_css_page_size),
+                ("tagged", tagged),
+                ("outline", outline),
+                ("timeout", timeout),
+            )
+            if value is not None
+        })
+        if options.model_fields_set:
+            params.options = options
+        result = await self._rpc_client.send("page.pdf", params, PagePDFResult)
+        data = base64.b64decode(result.data, validate=True)
+        if path is not None:
+            Path(path).write_bytes(data)
+        return data
+
+    async def snapshot(
+        self, *, include_iframes: bool | None = None, timeout: float | None = None
+    ) -> SnapshotResult:
         params = PageSnapshotParams(page_id=self.page_id)
-        if include_iframes is not None:
-            params.options = PageSnapshotOptions(include_iframes=include_iframes)
+        options = PageSnapshotOptions.model_validate({
+            key: value
+            for key, value in {"include_iframes": include_iframes, "timeout": timeout}.items()
+            if value is not None
+        })
+        if options.model_fields_set:
+            params.options = options
         return await self._rpc_client.send("page.snapshot", params, SnapshotResult)
 
     async def tools(self, *, timeout: float | None = None) -> list[WebMCPTool]:
-        params = PageWebMCPToolsParams(page_id=self.page_id)
+        params = PageWebMCPToolsParams(page_id=self.page_id, include_tool_ids=True)
         if timeout is not None:
             params.options = WebMCPToolsOptions(timeout=timeout)
         result = await self._rpc_client.send(
@@ -600,3 +798,38 @@ class Page:
 
     def locator(self, selector: str) -> Locator:
         return Locator(self._rpc_client, page_id=self.page_id, selector=selector)
+
+    def get_by_prompt(self, prompt: str) -> PromptLocator:
+        return PromptLocator(self._rpc_client, page_id=self.page_id, prompt=prompt)
+
+    def get_by_text(self, text: str, *, exact: bool = False) -> Locator:
+        return Locator._from_text(self._rpc_client, self.page_id, text, exact)
+
+    def get_by_role(
+        self,
+        role: AriaRole,
+        *,
+        name: str | None = None,
+        exact: bool = False,
+        checked: bool | Literal["mixed"] | None = None,
+        pressed: bool | Literal["mixed"] | None = None,
+        selected: bool | None = None,
+        expanded: bool | None = None,
+        disabled: bool | None = None,
+        level: int | None = None,
+    ) -> Locator:
+        return Locator._from_query(
+            self._rpc_client,
+            self.page_id,
+            role_query_step(
+                role,
+                name=name,
+                exact=exact,
+                checked=checked,
+                pressed=pressed,
+                selected=selected,
+                expanded=expanded,
+                disabled=disabled,
+                level=level,
+            ),
+        )

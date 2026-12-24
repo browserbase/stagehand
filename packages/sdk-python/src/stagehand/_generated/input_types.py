@@ -21,6 +21,9 @@ class ActResultData(TypedDict):
 AnthropicModelName: TypeAlias = str
 
 
+AriaRole: TypeAlias = Literal["alert", "alertdialog", "application", "article", "banner", "blockquote", "button", "caption", "cell", "checkbox", "code", "columnheader", "combobox", "comment", "complementary", "contentinfo", "definition", "deletion", "dialog", "directory", "document", "emphasis", "feed", "figure", "form", "generic", "grid", "gridcell", "group", "heading", "img", "insertion", "link", "list", "listbox", "listitem", "log", "main", "mark", "marquee", "math", "menu", "menubar", "menuitem", "menuitemcheckbox", "menuitemradio", "meter", "navigation", "none", "note", "option", "paragraph", "presentation", "progressbar", "radio", "radiogroup", "region", "row", "rowgroup", "rowheader", "scrollbar", "search", "searchbox", "separator", "slider", "spinbutton", "status", "strong", "subscript", "suggestion", "superscript", "switch", "tab", "table", "tablist", "tabpanel", "term", "textbox", "time", "timer", "toolbar", "tooltip", "tree", "treegrid", "treeitem"]
+
+
 class BrowserbaseContext(TypedDict):
     id: str
     persist: NotRequired[bool]
@@ -42,6 +45,14 @@ class BrowserbaseFingerprint(TypedDict):
     screen: NotRequired[BrowserbaseFingerprintScreen]
 
 
+class BrowserbaseHttpResponse(TypedDict):
+    type: Literal["response"]
+    status: int
+    status_text: str
+    headers: dict[str, str]
+    body: str
+
+
 class BrowserbaseProxyGeolocation(TypedDict):
     country: str
     city: NotRequired[str]
@@ -60,6 +71,22 @@ BrowserbaseRegion: TypeAlias = Literal["us-west-2", "us-east-1", "eu-central-1",
 class BrowserSessionMetadata(TypedDict):
     session_id: str
     region: NotRequired[BrowserbaseRegion]
+
+
+class BrowserbaseRequestParams(TypedDict):
+    operation: Literal["gateway.responses", "cache.get", "cache.set"]
+    headers: dict[str, str]
+    body: str
+    remaining_timeout_ms: NotRequired[float]
+
+
+class BrowserbaseTransportError(TypedDict):
+    type: Literal["error"]
+    reason: Literal["network", "cancelled", "timeout", "unavailable", "disconnected"]
+    message: str
+
+
+BrowserbaseRequestResult: TypeAlias = BrowserbaseHttpResponse | BrowserbaseTransportError
 
 
 class BrowserbaseViewport(TypedDict):
@@ -208,6 +235,81 @@ class ContextClearCookiesParams(TypedDict):
     options: NotRequired[ClearCookieOptions]
 
 
+class DecisionBooleanAnswer(TypedDict):
+    type: Literal["boolean"]
+    probability: float
+
+
+class DecisionBooleanQuestion(TypedDict):
+    instructions: str
+    type: Literal["boolean"]
+
+
+class DecisionChoiceAnswer(TypedDict):
+    type: Literal["choice"]
+    choice: str
+    probabilities: NotRequired[dict[str, float]]
+    confidence: NotRequired[float]
+
+
+class DecisionChoiceQuestion(TypedDict):
+    instructions: str
+    type: Literal["choice"]
+    criteria: dict[str, str | None]
+
+
+class DecisionModelLimits(TypedDict):
+    max_choices: NotRequired[int]
+    max_questions: NotRequired[int]
+
+
+DecisionQuestion: TypeAlias = DecisionChoiceQuestion | DecisionBooleanQuestion
+
+
+DecisionQuestionType: TypeAlias = Literal["choice", "boolean"]
+
+
+class ClientDecisionModelReference(TypedDict):
+    source: Literal["client"]
+    supports: list[DecisionQuestionType]
+    limits: NotRequired[DecisionModelLimits]
+
+
+class DecisionRefusalAnswer(TypedDict):
+    type: Literal["refusal"]
+
+
+DecisionAnswer: TypeAlias = DecisionChoiceAnswer | DecisionBooleanAnswer | DecisionRefusalAnswer
+
+
+class DecisionRequestMetadata(TypedDict):
+    source: str
+    operation: NotRequired[str]
+
+
+class DecisionTextStatePart(TypedDict):
+    type: Literal["text"]
+    text: str
+
+
+DecisionStatePart: TypeAlias = DecisionTextStatePart
+
+
+class DecisionRequestParams(TypedDict):
+    state: list[DecisionStatePart]
+    questions: dict[str, DecisionQuestion]
+    metadata: NotRequired[DecisionRequestMetadata]
+    remaining_timeout_ms: NotRequired[float]
+
+
+class DecisionUsage(TypedDict):
+    input_tokens: NotRequired[int]
+    output_tokens: NotRequired[int]
+    total_tokens: NotRequired[int]
+    reasoning_tokens: NotRequired[int]
+    cached_input_tokens: NotRequired[int]
+
+
 class DomainPolicy(TypedDict):
     allowed_domains: NotRequired[list[str]]
     blocked_domains: NotRequired[list[str]]
@@ -253,6 +355,12 @@ FieldSchema13: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema13"
 FieldSchema14: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema14"], dict[str, "FieldSchema14"]]]
 
 
+FieldSchema15: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema15"], dict[str, "FieldSchema15"]]]
+
+
+FieldSchema16: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema16"], dict[str, "FieldSchema16"]]]
+
+
 FieldSchema2: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema2"], dict[str, "FieldSchema2"]]]
 
 
@@ -287,6 +395,12 @@ FieldSchema8: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema8"],
 FieldSchema9: TypeAlias = Optional[Union[str, float, bool, list["FieldSchema9"], dict[str, "FieldSchema9"]]]
 
 
+class DecisionRequestResult(TypedDict):
+    usage: NotRequired[DecisionUsage]
+    diagnostics: NotRequired[dict[str, FieldSchema9]]
+    answers: dict[str, DecisionAnswer]
+
+
 GoogleModelName: TypeAlias = str
 
 
@@ -308,10 +422,20 @@ class InputFilePayload(TypedDict):
 class JSONRPCErrorObject(TypedDict):
     code: int
     message: str
-    data: NotRequired[FieldSchema14]
+    data: NotRequired[FieldSchema16]
 
 
 JSONRPCRequestId: TypeAlias = int
+
+
+class BrowserbaseCancelParams(TypedDict):
+    request_id: JSONRPCRequestId
+    reason: Literal["cancelled", "timeout"]
+
+
+class DecisionCancelParams(TypedDict):
+    request_id: JSONRPCRequestId
+    reason: Literal["cancelled", "timeout"]
 
 
 JSONRPCErrorResponseId: TypeAlias = JSONRPCRequestId | None
@@ -496,15 +620,14 @@ class LocatorDescriptor(TypedDict):
     nth: NotRequired[int]
 
 
-class LocatorFillParams(TypedDict):
-    page_id: str
-    selector: str
-    nth: NotRequired[int]
-    value: str
-
-
 class LocatorFillResult(TypedDict):
     filled: Literal[True]
+
+
+class LocatorFilterStep(TypedDict):
+    type: Literal["filter"]
+    has_text: NotRequired[str]
+    has_not_text: NotRequired[str]
 
 
 class LocatorHighlightResult(TypedDict):
@@ -530,10 +653,63 @@ LocatorIsCheckedResult: TypeAlias = bool
 LocatorIsVisibleResult: TypeAlias = bool
 
 
-class LocatorScrollToParams(TypedDict):
+class LocatorNthStep(TypedDict):
+    type: Literal["nth"]
+    index: int
+
+
+class LocatorOptions(TypedDict):
+    timeout: NotRequired[float]
+
+
+class LocatorFillParams1(TypedDict):
     page_id: str
     selector: str
     nth: NotRequired[int]
+    options: NotRequired[LocatorOptions]
+    value: str
+
+
+class LocatorHoverParams1(TypedDict):
+    page_id: str
+    selector: str
+    nth: NotRequired[int]
+    options: NotRequired[LocatorOptions]
+
+
+class LocatorParams1(TypedDict):
+    page_id: str
+    selector: str
+    nth: NotRequired[int]
+    options: NotRequired[LocatorOptions]
+
+
+class LocatorQuerySelector1(TypedDict):
+    kind: Literal["css"]
+    value: str
+
+
+class LocatorQuerySelector2(TypedDict):
+    kind: Literal["xpath"]
+    value: str
+
+
+class LocatorQuerySelector3(TypedDict):
+    kind: Literal["text"]
+    value: str
+
+
+class LocatorQuerySelector4(TypedDict):
+    exact: NotRequired[bool]
+    kind: Literal["textMatch"]
+    value: str
+
+
+class LocatorScrollToParams1(TypedDict):
+    page_id: str
+    selector: str
+    nth: NotRequired[int]
+    options: NotRequired[LocatorOptions]
     percent: float | str
 
 
@@ -541,10 +717,11 @@ class LocatorScrollToResult(TypedDict):
     scrolled: Literal[True]
 
 
-class LocatorSelectOptionParams(TypedDict):
+class LocatorSelectOptionParams1(TypedDict):
     page_id: str
     selector: str
     nth: NotRequired[int]
+    options: NotRequired[LocatorOptions]
     values: str | list[str]
 
 
@@ -552,13 +729,14 @@ LocatorSelectOptionResult: TypeAlias = list[str]
 
 
 class LocatorSendClickEventOptions(TypedDict):
+    timeout: NotRequired[float]
     bubbles: NotRequired[bool]
     cancelable: NotRequired[bool]
     composed: NotRequired[bool]
     detail: NotRequired[float]
 
 
-class LocatorSendClickEventParams(TypedDict):
+class LocatorSendClickEventParams1(TypedDict):
     page_id: str
     selector: str
     nth: NotRequired[int]
@@ -569,10 +747,11 @@ class LocatorSendClickEventResult(TypedDict):
     clicked: Literal[True]
 
 
-class LocatorSetInputFilesParams(TypedDict):
+class LocatorSetInputFilesParams1(TypedDict):
     page_id: str
     selector: str
     nth: NotRequired[int]
+    options: NotRequired[LocatorOptions]
     files: list[InputFilePayload]
 
 
@@ -584,15 +763,16 @@ LocatorTextContentResult: TypeAlias = str
 
 
 class LocatorTypeOptions(TypedDict):
+    timeout: NotRequired[float]
     delay: NotRequired[float]
 
 
-class LocatorTypeParams(TypedDict):
+class LocatorTypeParams1(TypedDict):
     page_id: str
     selector: str
     nth: NotRequired[int]
-    text: str
     options: NotRequired[LocatorTypeOptions]
+    text: str
 
 
 class LocatorTypeResult(TypedDict):
@@ -603,11 +783,12 @@ MouseButton: TypeAlias = Literal["left", "right", "middle"]
 
 
 class LocatorClickOptions(TypedDict):
+    timeout: NotRequired[float]
     button: NotRequired[MouseButton]
     click_count: NotRequired[int]
 
 
-class LocatorClickParams(TypedDict):
+class LocatorClickParams1(TypedDict):
     page_id: str
     selector: str
     nth: NotRequired[int]
@@ -657,21 +838,12 @@ class ModelConfig(TypedDict):
     model_name: ModelName
 
 
-class ExtractOptions(TypedDict):
-    model: NotRequired[ModelConfig]
-    timeout: NotRequired[float]
-    locator: NotRequired[Locator]
-    ignore_locators: NotRequired[list[Locator]]
-    screenshot: NotRequired[bool]
-    cache: NotRequired[Caching]
-
-
 class PageAddInitScriptParams(TypedDict):
     page_id: str
     source: str
 
 
-PageCDPEventParams: TypeAlias = dict[str, FieldSchema12]
+PageCDPEventParams: TypeAlias = dict[str, FieldSchema14]
 
 
 class PageCDPEvent(TypedDict):
@@ -730,7 +902,7 @@ class PageEvaluateParams(TypedDict):
 
 
 class PageEvaluateResult(TypedDict):
-    value: FieldSchema9
+    value: FieldSchema10
 
 
 PageEventName: TypeAlias = Literal["console"]
@@ -781,10 +953,37 @@ class PageOffParams(TypedDict):
     subscription_id: str
 
 
-class PageOnParams(TypedDict):
+class PagePDFMargin(TypedDict):
+    top: NotRequired[float]
+    bottom: NotRequired[float]
+    left: NotRequired[float]
+    right: NotRequired[float]
+
+
+class PagePDFOptions(TypedDict):
+    landscape: NotRequired[bool]
+    display_header_footer: NotRequired[bool]
+    print_background: NotRequired[bool]
+    scale: NotRequired[float]
+    width: NotRequired[float]
+    height: NotRequired[float]
+    margin: NotRequired[PagePDFMargin]
+    page_ranges: NotRequired[str]
+    header_template: NotRequired[str]
+    footer_template: NotRequired[str]
+    prefer_css_page_size: NotRequired[bool]
+    tagged: NotRequired[bool]
+    outline: NotRequired[bool]
+    timeout: NotRequired[float]
+
+
+class PagePDFParams(TypedDict):
     page_id: str
-    subscription_id: str
-    event: PageEventName
+    options: NotRequired[PagePDFOptions]
+
+
+class PagePDFResult(TypedDict):
+    data: str
 
 
 class PageRef(TypedDict):
@@ -815,31 +1014,20 @@ class PageReloadParams(TypedDict):
     options: NotRequired[PageReloadOptions]
 
 
+class PageResponseNotification(TypedDict):
+    subscription_id: str
+    page_id: str
+    session_id: str
+    target_id: str
+    event: Literal["response"]
+    response: NavigationResponseDescriptor
+
+
 class PageScreenshotClip(TypedDict):
     x: float
     y: float
     width: float
     height: float
-
-
-class PageScreenshotOptions(TypedDict):
-    animations: NotRequired[Literal["disabled", "allow"]]
-    caret: NotRequired[Literal["hide", "initial"]]
-    clip: NotRequired[PageScreenshotClip]
-    full_page: NotRequired[bool]
-    mask: NotRequired[list[LocatorDescriptor]]
-    mask_color: NotRequired[str]
-    omit_background: NotRequired[bool]
-    quality: NotRequired[int]
-    scale: NotRequired[Literal["css", "device"]]
-    style: NotRequired[str]
-    timeout: NotRequired[float]
-    type: NotRequired[Literal["png", "jpeg"]]
-
-
-class PageScreenshotParams(TypedDict):
-    page_id: str
-    options: NotRequired[PageScreenshotOptions]
 
 
 class PageScreenshotResult(TypedDict):
@@ -871,12 +1059,23 @@ class PageSetViewportSizeParams(TypedDict):
 
 
 class PageSnapshotOptions(TypedDict):
+    timeout: NotRequired[float]
     include_iframes: NotRequired[bool]
 
 
 class PageSnapshotParams(TypedDict):
     page_id: str
     options: NotRequired[PageSnapshotOptions]
+
+
+PageSubscriptionEventName: TypeAlias = Literal["console", "toolsadded", "toolsremoved", "response", "request"]
+
+
+class PageOnParams(TypedDict):
+    page_id: str
+    subscription_id: str
+    event: PageSubscriptionEventName
+    include_tool_ids: NotRequired[bool]
 
 
 PageTitleResult: TypeAlias = str
@@ -898,6 +1097,21 @@ PageUrlResult: TypeAlias = str
 
 class PageVoidResult(TypedDict):
     ok: Literal[True]
+
+
+class PageWaitForFunctionOptions(TypedDict):
+    polling: NotRequired[Literal["raf"] | float]
+    timeout: NotRequired[int]
+
+
+class PageWaitForFunctionParams(TypedDict):
+    page_id: str
+    expression: str
+    options: NotRequired[PageWaitForFunctionOptions]
+
+
+class PageWaitForFunctionResult(TypedDict):
+    value: FieldSchema11
 
 
 class PageWaitForLoadStateParams(TypedDict):
@@ -945,6 +1159,34 @@ class BrowserbaseSessionCreateParams(TypedDict):
     user_metadata: NotRequired[dict[str, Any]]
 
 
+class RequestDescriptor(TypedDict):
+    request_id: str
+    url: str
+    method: str
+    headers: dict[str, str]
+    has_post_data: bool
+    resource_type: str
+    is_navigation_request: bool
+    frame_id: str | None
+
+
+class PageRequestNotification(TypedDict):
+    subscription_id: str
+    page_id: str
+    session_id: str
+    target_id: str
+    event: Literal["request"]
+    request: RequestDescriptor
+
+
+class RequestIdParams(TypedDict):
+    request_id: str
+
+
+class RequestPostDataResult(TypedDict):
+    post_data: str | None
+
+
 class ResponseAllHeadersResult(TypedDict):
     headers: dict[str, str]
 
@@ -966,6 +1208,10 @@ class ResponseIdParams(TypedDict):
     response_id: str
 
 
+class ResponseRequestResult(TypedDict):
+    request: RequestDescriptor | None
+
+
 class ResponseSecurityDetailsResult(TypedDict):
     value: NavigationSecurityDetails | None
 
@@ -982,16 +1228,252 @@ class RgbaColor(TypedDict):
 
 
 class LocatorHighlightOptions(TypedDict):
+    timeout: NotRequired[float]
     duration_ms: NotRequired[int]
     border_color: NotRequired[RgbaColor]
     content_color: NotRequired[RgbaColor]
 
 
-class LocatorHighlightParams(TypedDict):
+class LocatorHighlightParams1(TypedDict):
     page_id: str
     selector: str
     nth: NotRequired[int]
     options: NotRequired[LocatorHighlightOptions]
+
+
+class RoleSelectorQuery(TypedDict):
+    name: NotRequired[str]
+    exact: NotRequired[bool]
+    checked: NotRequired[bool | Literal["mixed"]]
+    pressed: NotRequired[bool | Literal["mixed"]]
+    selected: NotRequired[bool]
+    expanded: NotRequired[bool]
+    disabled: NotRequired[bool]
+    level: NotRequired[int]
+    kind: Literal["role"]
+    value: AriaRole
+
+
+LocatorQuerySelector: TypeAlias = LocatorQuerySelector1 | LocatorQuerySelector2 | LocatorQuerySelector3 | LocatorQuerySelector4 | RoleSelectorQuery
+
+
+class LocatorFrameStep(TypedDict):
+    type: Literal["frame"]
+    selector: LocatorQuerySelector
+
+
+class LocatorQueryStep(TypedDict):
+    type: Literal["query"]
+    selector: LocatorQuerySelector
+
+
+LocatorStep: TypeAlias = LocatorQueryStep | LocatorFrameStep | LocatorNthStep | LocatorFilterStep
+
+
+class LocatorChain(TypedDict):
+    steps: list[LocatorQueryStep | LocatorStep]
+
+
+class ChainLocator(TypedDict):
+    chain: LocatorChain
+
+
+class ChainLocatorDescriptor(TypedDict):
+    chain: LocatorChain
+    page_id: str
+
+
+class LocatorClickParams2(TypedDict):
+    chain: LocatorChain
+    page_id: str
+    options: NotRequired[LocatorClickOptions]
+
+
+class LocatorFillParams2(TypedDict):
+    chain: LocatorChain
+    page_id: str
+    options: NotRequired[LocatorOptions]
+    value: str
+
+
+class LocatorHighlightParams2(TypedDict):
+    chain: LocatorChain
+    page_id: str
+    options: NotRequired[LocatorHighlightOptions]
+
+
+LocatorHighlightParams: TypeAlias = LocatorHighlightParams1 | LocatorHighlightParams2
+
+
+class LocatorHoverParams2(TypedDict):
+    chain: LocatorChain
+    page_id: str
+    options: NotRequired[LocatorOptions]
+
+
+LocatorInput: TypeAlias = Locator | ChainLocator
+
+
+class ExtractOptions(TypedDict):
+    model: NotRequired[ModelConfig]
+    timeout: NotRequired[float]
+    locator: NotRequired[LocatorInput]
+    ignore_locators: NotRequired[list[LocatorInput]]
+    screenshot: NotRequired[bool]
+    cache: NotRequired[Caching]
+
+
+class LocatorParams2(TypedDict):
+    chain: LocatorChain
+    page_id: str
+    options: NotRequired[LocatorOptions]
+
+
+LocatorParams: TypeAlias = LocatorParams1 | LocatorParams2
+
+
+LocatorRequestDescriptor: TypeAlias = LocatorDescriptor | ChainLocatorDescriptor
+
+
+class LocatorScrollToParams2(TypedDict):
+    chain: LocatorChain
+    page_id: str
+    options: NotRequired[LocatorOptions]
+    percent: float | str
+
+
+class LocatorSelectOptionParams2(TypedDict):
+    chain: LocatorChain
+    page_id: str
+    options: NotRequired[LocatorOptions]
+    values: str | list[str]
+
+
+class LocatorSendClickEventParams2(TypedDict):
+    chain: LocatorChain
+    page_id: str
+    options: NotRequired[LocatorSendClickEventOptions]
+
+
+class LocatorSetInputFilesParams2(TypedDict):
+    chain: LocatorChain
+    page_id: str
+    options: NotRequired[LocatorOptions]
+    files: list[InputFilePayload]
+
+
+class LocatorTypeParams2(TypedDict):
+    chain: LocatorChain
+    page_id: str
+    options: NotRequired[LocatorTypeOptions]
+    text: str
+
+
+class PageScreenshotOptions(TypedDict):
+    animations: NotRequired[Literal["disabled", "allow"]]
+    caret: NotRequired[Literal["hide", "initial"]]
+    clip: NotRequired[PageScreenshotClip]
+    full_page: NotRequired[bool]
+    mask: NotRequired[list[LocatorRequestDescriptor]]
+    mask_color: NotRequired[str]
+    omit_background: NotRequired[bool]
+    quality: NotRequired[int]
+    scale: NotRequired[Literal["css", "device"]]
+    style: NotRequired[str]
+    timeout: NotRequired[float]
+    type: NotRequired[Literal["png", "jpeg"]]
+
+
+class PageScreenshotParams(TypedDict):
+    page_id: str
+    options: NotRequired[PageScreenshotOptions]
+
+
+class PromptLocatorQuery(TypedDict):
+    value: str
+    prefix: NotRequired[LocatorChain]
+
+
+class LocatorClickParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorClickOptions]
+
+
+LocatorClickParams: TypeAlias = LocatorClickParams1 | LocatorClickParams2 | LocatorClickParams3
+
+
+class LocatorFillParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorOptions]
+    value: str
+
+
+LocatorFillParams: TypeAlias = LocatorFillParams1 | LocatorFillParams2 | LocatorFillParams3
+
+
+class LocatorHoverParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorOptions]
+
+
+LocatorHoverParams: TypeAlias = LocatorHoverParams1 | LocatorHoverParams2 | LocatorHoverParams3
+
+
+class LocatorScrollToParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorOptions]
+    percent: float | str
+
+
+LocatorScrollToParams: TypeAlias = LocatorScrollToParams1 | LocatorScrollToParams2 | LocatorScrollToParams3
+
+
+class LocatorSelectOptionParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorOptions]
+    values: str | list[str]
+
+
+LocatorSelectOptionParams: TypeAlias = LocatorSelectOptionParams1 | LocatorSelectOptionParams2 | LocatorSelectOptionParams3
+
+
+class LocatorSendClickEventParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorSendClickEventOptions]
+
+
+LocatorSendClickEventParams: TypeAlias = LocatorSendClickEventParams1 | LocatorSendClickEventParams2 | LocatorSendClickEventParams3
+
+
+class LocatorSetInputFilesParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorOptions]
+    files: list[InputFilePayload]
+
+
+LocatorSetInputFilesParams: TypeAlias = LocatorSetInputFilesParams1 | LocatorSetInputFilesParams2 | LocatorSetInputFilesParams3
+
+
+class LocatorTypeParams3(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
+    options: NotRequired[LocatorTypeOptions]
+    text: str
+
+
+LocatorTypeParams: TypeAlias = LocatorTypeParams1 | LocatorTypeParams2 | LocatorTypeParams3
+
+
+class PromptLocatorDescriptor(TypedDict):
+    page_id: str
+    prompt: PromptLocatorQuery
 
 
 class SnapshotResult(TypedDict):
@@ -1016,7 +1498,7 @@ class StagehandInitResult(TypedDict):
     pages: list[PageRef]
 
 
-StagehandLogData: TypeAlias = dict[str, FieldSchema11]
+StagehandLogData: TypeAlias = dict[str, FieldSchema13]
 
 
 StagehandLogLevel: TypeAlias = Literal["debug", "info", "warn", "error"]
@@ -1089,13 +1571,25 @@ class TelemetryConfig(TypedDict):
     traces: TelemetryTraces
 
 
+TypeSafeAiModelName: TypeAlias = str
+
+
+DecisionModelName: TypeAlias = OpenAIModelName | GoogleModelName | AnthropicModelName | TypeSafeAiModelName
+
+
+class DecisionModelConfig(TypedDict):
+    api_key: NotRequired[str]
+    headers: NotRequired[dict[str, str]]
+    model_name: DecisionModelName
+
+
 class StagehandInitParams(TypedDict):
     protocol_version: str
     client_info: ImplementationInfo
     browser_cdp_url: NotRequired[str]
-    api_key: NotRequired[str]
-    api_url: NotRequired[str]
+    browserbase: NotRequired[Literal["client"]]
     browser: NotRequired[BrowserSessionMetadata]
+    decision_model: NotRequired[DecisionModelConfig | ClientDecisionModelReference]
     model: NotRequired[ModelConfig | ClientModelReference]
     telemetry: NotRequired[TelemetryConfig]
     log_level: NotRequired[Literal["off", "error", "warn", "info", "debug"]]
@@ -1123,8 +1617,8 @@ class ActOptions(TypedDict):
     model: NotRequired[ModelConfig]
     variables: NotRequired[Variables]
     timeout: NotRequired[float]
-    locator: NotRequired[Locator]
-    ignore_locators: NotRequired[list[Locator]]
+    locator: NotRequired[LocatorInput]
+    ignore_locators: NotRequired[list[LocatorInput]]
     cache: NotRequired[Caching]
 
 
@@ -1132,8 +1626,8 @@ class ObserveOptions(TypedDict):
     model: NotRequired[ModelConfig]
     variables: NotRequired[Variables]
     timeout: NotRequired[float]
-    locator: NotRequired[Locator]
-    ignore_locators: NotRequired[list[Locator]]
+    locator: NotRequired[LocatorInput]
+    ignore_locators: NotRequired[list[LocatorInput]]
     cache: NotRequired[Caching]
 
 
@@ -1152,19 +1646,22 @@ class StagehandObserveParams(TypedDict):
 class WebMCPAnnotation(TypedDict):
     read_only: NotRequired[bool]
     untrusted_content: NotRequired[bool]
+    consequential: NotRequired[bool]
+    debugging: NotRequired[bool]
     autosubmit: NotRequired[bool]
 
 
 WebMCPInvocationStatus: TypeAlias = Literal["Completed", "Canceled", "Error"]
 
 
-WebMCPJsonValue: TypeAlias = FieldSchema10
+WebMCPJsonValue: TypeAlias = FieldSchema12
 
 
 class PageWebMCPInvokeToolParams(TypedDict):
     page_id: str
     frame_id: str
     tool_name: str
+    tool_id: NotRequired[str]
     input: NotRequired[dict[str, WebMCPJsonValue]]
 
 
@@ -1189,16 +1686,45 @@ class PageWebMCPInvocationResultParams(TypedDict):
 
 
 class WebMCPToolDescriptor(TypedDict):
+    tool_id: NotRequired[str]
     name: str
     description: str
     input_schema: NotRequired[dict[str, WebMCPJsonValue]]
+    output_schema: NotRequired[dict[str, WebMCPJsonValue]]
     annotations: NotRequired[WebMCPAnnotation]
     frame_id: str
     backend_node_id: NotRequired[int]
 
 
+class PageToolsAddedNotification(TypedDict):
+    subscription_id: str
+    page_id: str
+    session_id: str
+    target_id: str
+    event: Literal["toolsadded"]
+    tools: list[WebMCPToolDescriptor]
+
+
 class PageWebMCPToolsResult(TypedDict):
     tools: list[WebMCPToolDescriptor]
+
+
+class WebMCPToolIdentity(TypedDict):
+    tool_id: NotRequired[str]
+    frame_id: str
+    name: str
+
+
+class PageToolsRemovedNotification(TypedDict):
+    subscription_id: str
+    page_id: str
+    session_id: str
+    target_id: str
+    event: Literal["toolsremoved"]
+    tools: list[WebMCPToolIdentity]
+
+
+PageEventNotification: TypeAlias = PageToolsAddedNotification | PageToolsRemovedNotification | PageResponseNotification | PageRequestNotification
 
 
 class WebMCPToolResponse(TypedDict):
@@ -1216,3 +1742,4 @@ class WebMCPToolsOptions(TypedDict):
 class PageWebMCPToolsParams(TypedDict):
     page_id: str
     options: NotRequired[WebMCPToolsOptions]
+    include_tool_ids: NotRequired[bool]

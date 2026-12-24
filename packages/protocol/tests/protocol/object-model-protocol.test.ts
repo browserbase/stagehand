@@ -49,7 +49,7 @@ describe("Stagehand object-model protocol", () => {
     const params = StagehandMethods.stagehandInit.params.parse({
       protocolVersion: STAGEHAND_PROTOCOL_VERSION,
       clientInfo: { name: "stagehand-sdk-test", version: "1.0.0" },
-      apiKey: "bb_key",
+      browserbase: "client" as const,
       browser: {
         sessionId: "session_123",
         region: "eu-central-1",
@@ -61,18 +61,12 @@ describe("Stagehand object-model protocol", () => {
       protocolVersion: STAGEHAND_PROTOCOL_VERSION,
       clientInfo: { name: "stagehand-sdk-test", version: "1.0.0" },
       logLevel: "info",
-      apiKey: "bb_key",
+      browserbase: "client" as const,
       browser: {
         sessionId: "session_123",
         region: "eu-central-1",
       },
       model: { modelName: "openai/gpt-5-mini" },
-      telemetry: {
-        traces: {
-          endpoint: "https://example.com/v1/traces",
-          headers: {},
-        },
-      },
     });
   });
 
@@ -397,11 +391,13 @@ describe("Stagehand object-model protocol", () => {
       "page.off",
       "page.set_extra_http_headers",
       "page.screenshot",
+      "page.pdf",
       "page.snapshot",
       "page.set_viewport_size",
       "page.wait_for_load_state",
       "page.wait_for_timeout",
       "page.wait_for_selector",
+      "page.wait_for_function",
       "page.webmcp_tools",
       "page.webmcp_invoke_tool",
       "page.webmcp_invocation_result",
@@ -421,6 +417,7 @@ describe("Stagehand object-model protocol", () => {
       "response.security_details",
       "response.server_addr",
       "response.finished",
+      "response.request",
     ]);
   });
 

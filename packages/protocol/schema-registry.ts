@@ -8,8 +8,14 @@ import {
 import { wireSchema } from "./json-rpc/wire-casing.ts";
 import {
   ActResultSchema,
+  BrowserbaseCancelParamsSchema,
+  BrowserbaseRequestParamsSchema,
+  BrowserbaseRequestResultSchema,
   CallbackBatchParamsSchema,
   CallbackBatchResultSchema,
+  DecisionCancelParamsSchema,
+  DecisionRequestParamsSchema,
+  DecisionRequestResultSchema,
   ContextActivePageResultSchema,
   ContextAddCookiesParamsSchema,
   ContextAddInitScriptParamsSchema,
@@ -36,7 +42,8 @@ import {
   LocatorClickResultSchema,
   LocatorCentroidResultSchema,
   LocatorCountResultSchema,
-  LocatorDescriptorSchema,
+  LocatorParamsSchema,
+  LocatorHoverParamsSchema,
   LocatorFillParamsSchema,
   LocatorFillResultSchema,
   LocatorHighlightParamsSchema,
@@ -63,6 +70,7 @@ import {
   ObserveResultSchema,
   PageAddInitScriptParamsSchema,
   PageCDPEventNotificationSchema,
+  PageEventNotificationSchema,
   PageClickParamsSchema,
   PageCloseResultSchema,
   PageDragAndDropParamsSchema,
@@ -79,6 +87,8 @@ import {
   PageOnParamsSchema,
   PageRefSchema,
   PageReloadParamsSchema,
+  PagePDFParamsSchema,
+  PagePDFResultSchema,
   PageScreenshotParamsSchema,
   PageScreenshotResultSchema,
   PageScrollParamsSchema,
@@ -92,6 +102,8 @@ import {
   PageWaitForLoadStateParamsSchema,
   PageWaitForSelectorParamsSchema,
   PageWaitForSelectorResultSchema,
+  PageWaitForFunctionParamsSchema,
+  PageWaitForFunctionResultSchema,
   PageWaitForTimeoutParamsSchema,
   PageWebMCPCancelInvocationParamsSchema,
   PageWebMCPInvocationResultParamsSchema,
@@ -101,6 +113,9 @@ import {
   ResponseAllHeadersResultSchema,
   ResponseBodyResultSchema,
   ResponseFinishedResultSchema,
+  RequestIdParamsSchema,
+  RequestPostDataResultSchema,
+  ResponseRequestResultSchema,
   ResponseHeadersArrayResultSchema,
   ResponseIdParamsSchema,
   ResponseSecurityDetailsResultSchema,
@@ -165,6 +180,11 @@ export const StagehandMethods = {
     paramsWire: { opaqueKeys: ["input"] },
     resultWire: { opaqueKeys: ["value"] },
   },
+  browserbaseRequest: {
+    name: "browserbase.request",
+    params: BrowserbaseRequestParamsSchema,
+    result: BrowserbaseRequestResultSchema,
+  },
   llmGenerate: {
     name: "llm.generate",
     params: LLMGenerateParamsSchema,
@@ -173,6 +193,13 @@ export const StagehandMethods = {
       opaqueKeys: ["inputSchema", "outputSchema", "input", "structuredContent", "schema"],
     },
     resultWire: { opaqueKeys: ["structuredContent"] },
+  },
+  decisionRequest: {
+    name: "decision.request",
+    params: DecisionRequestParamsSchema,
+    result: DecisionRequestResultSchema,
+    paramsWire: { preserveMapKeys: ["questions"], opaqueKeys: ["criteria"] },
+    resultWire: { preserveMapKeys: ["answers"], opaqueKeys: ["probabilities", "diagnostics"] },
   },
   contextPages: {
     name: "context.pages",
@@ -345,6 +372,11 @@ export const StagehandMethods = {
     params: PageScreenshotParamsSchema,
     result: PageScreenshotResultSchema,
   },
+  pagePDF: {
+    name: "page.pdf",
+    params: PagePDFParamsSchema,
+    result: PagePDFResultSchema,
+  },
   pageSnapshot: {
     name: "page.snapshot",
     params: PageSnapshotParamsSchema,
@@ -371,11 +403,17 @@ export const StagehandMethods = {
     params: PageWaitForSelectorParamsSchema,
     result: PageWaitForSelectorResultSchema,
   },
+  pageWaitForFunction: {
+    name: "page.wait_for_function",
+    params: PageWaitForFunctionParamsSchema,
+    result: PageWaitForFunctionResultSchema,
+    resultWire: { opaqueKeys: ["value"] },
+  },
   pageWebMCPTools: {
     name: "page.webmcp_tools",
     params: PageWebMCPToolsParamsSchema,
     result: PageWebMCPToolsResultSchema,
-    resultWire: { opaqueKeys: ["inputSchema"] },
+    resultWire: { opaqueKeys: ["inputSchema", "outputSchema"] },
   },
   pageWebMCPInvokeTool: {
     name: "page.webmcp_invoke_tool",
@@ -407,42 +445,42 @@ export const StagehandMethods = {
   },
   locatorHover: {
     name: "locator.hover",
-    params: LocatorDescriptorSchema,
+    params: LocatorHoverParamsSchema,
     result: LocatorHoverResultSchema,
   },
   locatorCount: {
     name: "locator.count",
-    params: LocatorDescriptorSchema,
+    params: LocatorParamsSchema,
     result: LocatorCountResultSchema,
   },
   locatorIsChecked: {
     name: "locator.is_checked",
-    params: LocatorDescriptorSchema,
+    params: LocatorParamsSchema,
     result: LocatorIsCheckedResultSchema,
   },
   locatorInputValue: {
     name: "locator.input_value",
-    params: LocatorDescriptorSchema,
+    params: LocatorParamsSchema,
     result: LocatorInputValueResultSchema,
   },
   locatorIsVisible: {
     name: "locator.is_visible",
-    params: LocatorDescriptorSchema,
+    params: LocatorParamsSchema,
     result: LocatorIsVisibleResultSchema,
   },
   locatorInnerText: {
     name: "locator.inner_text",
-    params: LocatorDescriptorSchema,
+    params: LocatorParamsSchema,
     result: LocatorInnerTextResultSchema,
   },
   locatorInnerHtml: {
     name: "locator.inner_html",
-    params: LocatorDescriptorSchema,
+    params: LocatorParamsSchema,
     result: LocatorInnerHtmlResultSchema,
   },
   locatorTextContent: {
     name: "locator.text_content",
-    params: LocatorDescriptorSchema,
+    params: LocatorParamsSchema,
     result: LocatorTextContentResultSchema,
   },
   locatorScrollTo: {
@@ -452,7 +490,7 @@ export const StagehandMethods = {
   },
   locatorCentroid: {
     name: "locator.centroid",
-    params: LocatorDescriptorSchema,
+    params: LocatorParamsSchema,
     result: LocatorCentroidResultSchema,
   },
   locatorHighlight: {
@@ -511,6 +549,17 @@ export const StagehandMethods = {
     params: ResponseIdParamsSchema,
     result: ResponseFinishedResultSchema,
   },
+  requestPostData: {
+    name: "request.post_data",
+    params: RequestIdParamsSchema,
+    result: RequestPostDataResultSchema,
+  },
+  responseRequest: {
+    name: "response.request",
+    params: ResponseIdParamsSchema,
+    result: ResponseRequestResultSchema,
+    resultWire: { opaqueKeys: ["headers"] },
+  },
 } as const satisfies Record<string, RPCMethod>;
 
 export const StagehandMethodSchema = z
@@ -534,11 +583,26 @@ export const StagehandRpcRequestSchema = z
   .meta({ id: "StagehandRpcRuntimeRequest" });
 
 export const StagehandNotifications = {
+  decisionCancel: {
+    name: "decision.cancel",
+    params: DecisionCancelParamsSchema,
+    paramsWire: undefined,
+  },
+  browserbaseCancel: {
+    name: "browserbase.cancel",
+    params: BrowserbaseCancelParamsSchema,
+    paramsWire: undefined,
+  },
   log: { name: "stagehand.log", params: StagehandLogSchema, paramsWire: undefined },
   pageCDPEvent: {
     name: "page.cdp_event",
     params: PageCDPEventNotificationSchema,
     paramsWire: { opaqueKeys: ["params"] },
+  },
+  pageEvent: {
+    name: "page.event",
+    params: PageEventNotificationSchema,
+    paramsWire: { opaqueKeys: ["inputSchema", "outputSchema"] },
   },
 } as const satisfies Record<string, RPCNotification>;
 

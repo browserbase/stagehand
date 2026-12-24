@@ -1,9 +1,9 @@
 import type { Protocol } from "devtools-protocol";
 import type { CDPSessionLike } from "../../cdp.js";
+import { type Progress, runLocatorStep } from "../../progress.js";
 import type { SessionDomIndex } from "../../../types/private/snapshot.js";
 import { buildChildXPathSegments, joinXPath, normalizeXPath } from "./xpathUtils.js";
 
-// starting from infinite depth (-1), exponentially shrink down to 1
 const DOM_DEPTH_ATTEMPTS = [-1, 256, 128, 64, 32, 16, 8, 4, 2, 1];
 const DESCRIBE_DEPTH_ATTEMPTS = [-1, 64, 32, 16, 8, 4, 2, 1];
 
@@ -23,7 +23,6 @@ export function shouldExpandNode(node: Protocol.DOM.Node): boolean {
   return declaredChildren > realizedChildren;
 }
 
-/** Merge an expanded DescribeNode payload back into the original shallow node. */
 export function mergeDomNodes(target: Protocol.DOM.Node, source: Protocol.DOM.Node): void {
   target.childNodeCount = source.childNodeCount ?? target.childNodeCount;
   target.children = source.children ?? target.children;
@@ -31,29 +30,30 @@ export function mergeDomNodes(target: Protocol.DOM.Node, source: Protocol.DOM.No
   target.contentDocument = source.contentDocument ?? target.contentDocument;
 }
 
-/** Helper that returns every nested collection we recurse through uniformly. */
 export function collectDomTraversalTargets(node: Protocol.DOM.Node): Protocol.DOM.Node[] {
   const targets: Protocol.DOM.Node[] = [];
-  if (node.children) targets.push(...node.children);
-  if (node.shadowRoots) targets.push(...node.shadowRoots);
+  if (node.children) {
+    for (const child of node.children) targets.push(child);
+  }
+  if (node.shadowRoots) {
+    for (const shadowRoot of node.shadowRoots) targets.push(shadowRoot);
+  }
   if (node.contentDocument) targets.push(node.contentDocument);
   return targets;
 }
 
-/**
- * Rehydrate a truncated DOM tree by repeatedly calling DOM.describeNode with
- * decreasing depths. Any non-CBOR failure is surfaced directly.
- */
 export async function hydrateDomTree(
   session: CDPSessionLike,
   root: Protocol.DOM.Node,
   pierce: boolean,
+  progress?: Progress,
 ): Promise<void> {
   const stack: Protocol.DOM.Node[] = [root];
   const expandedNodeIds = new Set<number>();
   const expandedBackendIds = new Set<number>();
 
   while (stack.length) {
+    progress?.throwIfStopped();
     const node = stack.pop()!;
     const nodeId = typeof node.nodeId === "number" && node.nodeId > 0 ? node.nodeId : undefined;
     const backendId =
@@ -74,13 +74,12 @@ export async function hydrateDomTree(
       let lastRetryError: unknown;
       for (const depth of DESCRIBE_DEPTH_ATTEMPTS) {
         try {
-          const described = await session.send<Protocol.DOM.DescribeNodeResponse>(
-            "DOM.describeNode",
-            {
+          const described = await runLocatorStep(progress, "expanding snapshot DOM", () =>
+            session.send<Protocol.DOM.DescribeNodeResponse>("DOM.describeNode", {
               ...describeParamsBase,
               depth,
               pierce,
-            },
+            }),
           );
           mergeDomNodes(node, described.node);
           if (!nodeId && described.node.nodeId && described.node.nodeId > 0) {
@@ -90,6 +89,7 @@ export async function hydrateDomTree(
           expanded = true;
           break;
         } catch (err) {
+          progress?.throwIfStopped();
           const message = err instanceof Error ? err.message : String(err);
           if (isCborStackError(message)) {
             lastRetryError = err;
@@ -110,30 +110,26 @@ export async function hydrateDomTree(
   }
 }
 
-/**
- * Attempt DOM.getDocument with progressively shallower depths until CBOR stops
- * complaining. When a shallower snapshot is returned we hydrate the missing
- * branches so downstream DOM traversals see the full tree shape.
- */
 export async function getDomTreeWithFallback(
   session: CDPSessionLike,
   pierce: boolean,
+  progress?: Progress,
 ): Promise<Protocol.DOM.Node> {
   let lastRetryError: unknown;
 
   for (const depth of DOM_DEPTH_ATTEMPTS) {
     try {
-      const { root } = await session.send<{ root: Protocol.DOM.Node }>("DOM.getDocument", {
-        depth,
-        pierce,
-      });
+      const { root } = await runLocatorStep(progress, "reading snapshot DOM", () =>
+        session.send<{ root: Protocol.DOM.Node }>("DOM.getDocument", { depth, pierce }),
+      );
 
       if (depth !== -1) {
-        await hydrateDomTree(session, root, pierce);
+        await hydrateDomTree(session, root, pierce, progress);
       }
 
       return root;
     } catch (err) {
+      progress?.throwIfStopped();
       const message = err instanceof Error ? err.message : String(err);
       if (isCborStackError(message)) {
         lastRetryError = err;
@@ -147,30 +143,27 @@ export async function getDomTreeWithFallback(
   throw new Error("CDP DOM.getDocument failed after adaptive depth retries");
 }
 
-/**
- * Build tag name and XPath maps for a single frame session.
- * EncodedId is produced by a frame-aware encoder provided by the caller.
- */
 export async function domMapsForSession(
   session: CDPSessionLike,
   frameId: string,
   pierce: boolean,
   encode: (fid: string, backendNodeId: number) => string,
   attemptOwnerLookup = true,
+  progress?: Progress,
 ): Promise<{
   tagNameMap: Record<string, string>;
   xpathMap: Record<string, string>;
   scrollableMap: Record<string, boolean>;
 }> {
-  await session.send("DOM.enable").catch(() => {});
-  const root = await getDomTreeWithFallback(session, pierce);
+  await runLocatorStep(progress, "enabling DOM", () => session.send("DOM.enable").catch(() => {}));
+  const root = await getDomTreeWithFallback(session, pierce, progress);
 
   let startNode: Protocol.DOM.Node = root;
   if (attemptOwnerLookup) {
     try {
-      const owner = await session.send<{ backendNodeId?: number }>("DOM.getFrameOwner", {
-        frameId,
-      });
+      const owner = await runLocatorStep(progress, "finding snapshot iframe owner", () =>
+        session.send<{ backendNodeId?: number }>("DOM.getFrameOwner", { frameId }),
+      );
       const ownerBackendId = owner.backendNodeId;
       if (typeof ownerBackendId === "number") {
         const ownerEl = findNodeByBackendId(root, ownerBackendId);
@@ -179,7 +172,7 @@ export async function domMapsForSession(
         }
       }
     } catch {
-      // OOPIF or race → keep startNode = root
+      progress?.throwIfStopped();
     }
   }
 
@@ -191,6 +184,7 @@ export async function domMapsForSession(
   const stack: StackEntry[] = [{ node: startNode, xpath: "" }];
 
   while (stack.length) {
+    progress?.throwIfStopped();
     const { node, xpath } = stack.pop()!;
 
     if (node.backendNodeId) {
@@ -222,20 +216,19 @@ export async function domMapsForSession(
     }
   }
 
+  progress?.throwIfStopped();
   return { tagNameMap, xpathMap, scrollableMap };
 }
 
-/**
- * Build an index of absolute XPath/tag metadata for an entire CDP session.
- * Once the index is cached, per-frame slices are derived without extra DOM
- * calls, which keeps snapshot capture linear in the number of frames.
- */
 export async function buildSessionDomIndex(
   session: CDPSessionLike,
   pierce: boolean,
+  progress?: Progress,
 ): Promise<SessionDomIndex> {
-  await session.send("DOM.enable").catch(() => {});
-  const root = await getDomTreeWithFallback(session, pierce);
+  await runLocatorStep(progress, "enabling DOM", () => session.send("DOM.enable").catch(() => {}));
+  // CDP uses one piercing flag for both shadow roots and iframe documents.
+  // Fetch both, then independently omit shadow roots while building the index.
+  const root = await getDomTreeWithFallback(session, true, progress);
 
   const absByBe = new Map<number, string>();
   const tagByBe = new Map<number, string>();
@@ -256,6 +249,7 @@ export async function buildSessionDomIndex(
   let dfsIndex = 0;
 
   while (stack.length) {
+    progress?.throwIfStopped();
     const { node, xp, docRootBe, phase } = stack.pop()!;
     if (phase === "exit") {
       if (node.backendNodeId) {
@@ -289,7 +283,7 @@ export async function buildSessionDomIndex(
       }
     }
 
-    for (const sr of node.shadowRoots ?? []) {
+    for (const sr of pierce ? (node.shadowRoots ?? []) : []) {
       stack.push({
         node: sr,
         xp: joinXPath(xp, "//"),
@@ -310,6 +304,7 @@ export async function buildSessionDomIndex(
     }
   }
 
+  progress?.throwIfStopped();
   return {
     rootBackend: rootBe,
     absByBe,
@@ -322,10 +317,6 @@ export async function buildSessionDomIndex(
   };
 }
 
-/**
- * Relativize an absolute XPath against a document root's absolute path.
- * When the node lives outside the document we return the absolute path as-is.
- */
 export function relativizeXPath(baseAbs: string, nodeAbs: string): string {
   const base = normalizeXPath(baseAbs);
   const abs = normalizeXPath(nodeAbs);
@@ -351,7 +342,6 @@ function getAttr(attrs: string[] | undefined, name: string): string | undefined 
   return undefined;
 }
 
-/** Build an enriched tag name that includes the type attribute for inputs. */
 function enrichedTagName(node: Protocol.DOM.Node): string {
   const tag = String(node.nodeName).toLowerCase();
   if (tag === "input") {
@@ -361,7 +351,6 @@ function enrichedTagName(node: Protocol.DOM.Node): string {
   return tag;
 }
 
-/** Find a node by backendNodeId inside a DOM.getDocument tree. */
 export function findNodeByBackendId(
   root: Protocol.DOM.Node,
   backendNodeId: number,

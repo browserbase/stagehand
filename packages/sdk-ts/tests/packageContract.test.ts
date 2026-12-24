@@ -27,7 +27,7 @@ describe("published TypeScript SDK", () => {
           {
             private: true,
             type: "module",
-            packageManager: "pnpm@11.10.0",
+            packageManager: "pnpm@11.11.0",
             dependencies: {
               "@browserbasehq/stagehand": "file:../stagehand-sdk.tgz",
             },
@@ -84,6 +84,7 @@ describe("published TypeScript SDK", () => {
             const archiveUrl = new URL("./assets/stagehand-extension.zip", entryUrl);
             const manifestUrl = new URL("./extension/manifest.json", entryUrl);
             await access(fileURLToPath(archiveUrl));
+            await access(fileURLToPath(new URL("./assets/extension-build.json", entryUrl)));
             const manifest = JSON.parse(await readFile(fileURLToPath(manifestUrl), "utf8"));
             if (manifest.manifest_version !== 3) throw new Error("Invalid packaged manifest");
           `,
@@ -92,10 +93,14 @@ describe("published TypeScript SDK", () => {
         path.join(consumerDirectory, "verify.ts"),
         `
           import type {
+            BrowserbaseClientOptions,
+            BrowserbaseConnectOptions,
+            LocalBrowserConnectOptions,
             Caching,
             LoadState,
             LocatorCentroidResult,
             LocatorClickOptions,
+            LocatorOptions,
             LocatorHighlightOptions,
             LocatorSendClickEventOptions,
             LocatorTypeOptions,
@@ -122,9 +127,27 @@ describe("published TypeScript SDK", () => {
             Variables,
           } from "@browserbasehq/stagehand";
 
+          const browserbaseClientOptions: BrowserbaseClientOptions = {
+            timeout: 5_000,
+            maxRetries: 1,
+            defaultHeaders: { "X-Caller": "app" },
+          };
+          declare const extensionId: string | undefined;
+          const localConnect: LocalBrowserConnectOptions = {
+            cdpUrl: "ws://127.0.0.1:9222",
+            extensionId,
+          };
+          const browserbaseConnect: BrowserbaseConnectOptions = {
+            apiKey: "bb_key",
+            sessionId: "session_123",
+            clientOptions: browserbaseClientOptions,
+            extensionId,
+          };
+          const localWithoutId: LocalBrowserConnectOptions = { ...localConnect, extensionId: undefined };
+          const browserbaseWithoutId: BrowserbaseConnectOptions = { ...browserbaseConnect, extensionId: undefined };
           const loadState: LoadState = "domcontentloaded";
           const mouseButton: MouseButton = "left";
-          const modelName: ModelName = "openai/gpt-5";
+          const modelName: ModelName = "openai/future-model-v1";
           const model: ModelConfig = { modelName };
           const caching: Caching = { threshold: 2 };
           const variables: Variables = {
@@ -139,10 +162,11 @@ describe("published TypeScript SDK", () => {
           const pageKeyPress: PageKeyPressOptions = { delay: 0 };
           const pageReload: PageReloadOptions = navigation;
           const pageViewport: PageSetViewportSizeOptions = { deviceScaleFactor: 2 };
-          const pageSnapshot: PageSnapshotOptions = { includeIframes: true };
+          const pageSnapshot: PageSnapshotOptions = { includeIframes: true, timeout: 5_000 };
           const pageType: PageTypeOptions = { delay: 0, withMistakes: false };
           const pageWait: PageWaitForSelectorOptions = { state: "visible", timeout: 1_000 };
-          const locatorClick: LocatorClickOptions = pageClick;
+          const locatorOptions: LocatorOptions = { timeout: 0 };
+          const locatorClick: LocatorClickOptions = { ...pageClick, timeout: 50 };
           const locatorHighlight: LocatorHighlightOptions = { borderColor: color };
           const locatorSendClick: LocatorSendClickEventOptions = { bubbles: true };
           const locatorType: LocatorTypeOptions = { delay: 0 };
@@ -155,6 +179,7 @@ describe("published TypeScript SDK", () => {
           declare const usage: StagehandResultUsage;
 
           void [
+            browserbaseConnect,
             clip,
             navigation,
             pageClick,
@@ -165,6 +190,7 @@ describe("published TypeScript SDK", () => {
             pageSnapshot,
             pageType,
             pageWait,
+            locatorOptions,
             locatorClick,
             locatorHighlight,
             locatorSendClick,
@@ -188,6 +214,8 @@ describe("published TypeScript SDK", () => {
           "exec",
           "tsc",
           "--noEmit",
+          "--strictNullChecks",
+          "--exactOptionalPropertyTypes",
           "--module",
           "nodenext",
           "--moduleResolution",

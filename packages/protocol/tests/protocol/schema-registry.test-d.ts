@@ -93,25 +93,35 @@ expectTypeOf(StagehandMethods.pageScreenshot.name).toEqualTypeOf<"page.screensho
 expectTypeOf<z.output<typeof StagehandMethods.pageScreenshot.result>>().toEqualTypeOf<{
   data: string;
 }>();
+expectTypeOf(StagehandMethods.pagePDF.name).toEqualTypeOf<"page.pdf">();
+expectTypeOf<z.output<typeof StagehandMethods.pagePDF.result>>().toEqualTypeOf<{
+  data: string;
+}>();
 expectTypeOf(StagehandMethods.pageWaitForSelector.name).toEqualTypeOf<"page.wait_for_selector">();
 expectTypeOf<z.output<typeof StagehandMethods.pageWaitForSelector.result>>().toEqualTypeOf<{
   matched: boolean;
 }>();
 expectTypeOf(StagehandMethods.locatorSelectOption.name).toEqualTypeOf<"locator.select_option">();
-expectTypeOf<z.input<typeof StagehandMethods.locatorSelectOption.params>>().toEqualTypeOf<{
+expectTypeOf<
+  Extract<z.input<typeof StagehandMethods.locatorSelectOption.params>, { selector: string }>
+>().toEqualTypeOf<{
   pageId: string;
   selector: string;
   nth?: number;
   values: string | string[];
+  options?: { timeout?: number };
 }>();
 expectTypeOf<z.output<typeof StagehandMethods.locatorSelectOption.result>>().toEqualTypeOf<
   string[]
 >();
 expectTypeOf(StagehandMethods.locatorSetInputFiles.name).toEqualTypeOf<"locator.set_input_files">();
-expectTypeOf<z.input<typeof StagehandMethods.locatorSetInputFiles.params>>().toEqualTypeOf<{
+expectTypeOf<
+  Extract<z.input<typeof StagehandMethods.locatorSetInputFiles.params>, { selector: string }>
+>().toEqualTypeOf<{
   pageId: string;
   selector: string;
   nth?: number;
+  options?: { timeout?: number };
   files: Array<{
     name: string;
     mimeType?: string;

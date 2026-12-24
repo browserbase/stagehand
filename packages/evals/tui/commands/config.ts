@@ -1,22 +1,9 @@
-/**
- * Config command — read/write `evals.config.json`.
- *
- * The config file lives in the same directory as the running module:
- *   - Source mode (tsx packages/evals/cli.ts): packages/evals/evals.config.json
- *   - Built mode (dist/cli/cli.js):            packages/evals/dist/cli/evals.config.json
- *
- * `scripts/build-cli.ts` seeds the dist copy from source on build and
- * preserves user-set `defaults` across rebuilds — so per-mode storage is
- * intentional, not a bug.
- *
- * The `entryDir` is computed via `getCurrentDirPath()` at the top of
- * `cli.ts` (the entry) and passed down so this module stays side-effect
- * free.
- */
-
 import fs from "node:fs";
 import path from "node:path";
-import { bold, dim, cyan, gray, green, red } from "../format.js";
+import { bold, dim, cyan, gray, green, red, yellow } from "../format.js";
+import { getPackageRootDir } from "../../runtimePaths.js";
+
+export const CONFIG_SCHEMA_VERSION = 2;
 
 type Defaults = {
   env?: string | null;
@@ -25,6 +12,31 @@ type Defaults = {
   model?: string | null;
   api?: boolean | null;
   verbose?: boolean | null;
+  harness?: string | null;
+  successMode?: string | null;
+};
+
+export type BenchmarkConfigSection = {
+  limit?: number | null;
+};
+
+export type HarnessConfigSection = {
+  models?: string[] | null;
+  tool?: string | null;
+  nodeOptions?: string | null;
+};
+
+export type ProviderConfigSection = {
+  concurrency?: number | null;
+};
+
+export type VerifierConfigSection = {
+  model?: string | null;
+  maxUnverifiableCriteria?: number | null;
+};
+
+export type CampaignConfigSection = {
+  tag?: string | null;
 };
 
 export type CoreConfigSection = {
@@ -32,28 +44,11 @@ export type CoreConfigSection = {
   startup?: string;
 };
 
-/**
- * First-run / welcome metadata. Persisted inside `evals.config.json` so it
- * follows the same per-mode (source vs. dist) storage as `defaults`/`core`.
- * Owned by tui/welcomeState.ts; the type lives here because it round-trips
- * through readConfig/writeConfig.
- */
 export type WelcomeMeta = {
-  /** ISO 8601 timestamp when the first-run welcome was completed. */
   firstRunCompletedAt?: string;
-  /** Schema version for the welcome marker (currently 1). */
   version?: number;
 };
 
-/**
- * Trace sink configuration. Every key maps 1:1 to an env var, and the env var
- * always wins — this section is a persisted default for users who don't want
- * to export vars per shell. Owned by tui/commands/tracing.ts.
- *
- *   transport         → EVAL_TRACE_TRANSPORT   ("native" | "otel")
- *   braintrustProject → BRAINTRUST_PROJECT_NAME (both transports)
- *   langsmithProject  → LANGSMITH_PROJECT       (otel transport only)
- */
 export type TracingConfigSection = {
   transport?: TraceTransport;
   braintrustProject?: string;
@@ -69,12 +64,19 @@ export const TRACING_ENV_VARS: Record<keyof TracingConfigSection, string> = {
 };
 
 export type ConfigFile = {
+  version?: number;
   defaults: Defaults;
-  benchmarks?: Record<string, unknown>;
+  benchmarks?: Record<string, BenchmarkConfigSection>;
+  harnesses?: Record<string, HarnessConfigSection>;
+  providers?: Record<string, ProviderConfigSection>;
+  verifier?: VerifierConfigSection;
+  campaign?: CampaignConfigSection;
   core?: CoreConfigSection;
   tracing?: TracingConfigSection;
   _meta?: WelcomeMeta;
 };
+
+export type ConfigScope = "local" | "shared";
 
 const VALID_KEYS: Array<keyof Defaults> = [
   "env",
@@ -83,7 +85,14 @@ const VALID_KEYS: Array<keyof Defaults> = [
   "model",
   "api",
   "verbose",
+  "harness",
+  "successMode",
 ];
+
+const DEPRECATED_KEYS: Record<string, string> = {
+  provider:
+    'provider is derived from the model id ("openai/gpt-5.4-mini" → openai) and was never read',
+};
 
 const DEFAULT_VALUES: Defaults = {
   env: "local",
@@ -92,59 +101,259 @@ const DEFAULT_VALUES: Defaults = {
   model: null,
   api: false,
   verbose: false,
+  harness: null,
+  successMode: null,
 };
 
+export const CONFIG_FILE_NAME = "evals.config.json";
+export const LOCAL_CONFIG_FILE_NAME = "evals.config.local.json";
+
 export function resolveConfigPath(entryDir: string): string {
-  return path.join(entryDir, "evals.config.json");
+  return path.join(entryDir, CONFIG_FILE_NAME);
 }
 
-export function readConfig(entryDir: string): ConfigFile {
-  const configPath = resolveConfigPath(entryDir);
+export function resolveLocalConfigPath(entryDir: string): string {
+  return path.join(entryDir, LOCAL_CONFIG_FILE_NAME);
+}
+
+type JsonObject = Record<string, unknown>;
+
+function isPlainObject(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function mergeConfig<T extends JsonObject>(base: T, overlay: JsonObject | undefined): T {
+  if (!overlay) return base;
+  const out: JsonObject = { ...base };
+  for (const [key, value] of Object.entries(overlay)) {
+    if (value === undefined) continue;
+    if (value === null) {
+      delete out[key];
+      continue;
+    }
+    const existing = out[key];
+    out[key] =
+      isPlainObject(existing) && isPlainObject(value) ? mergeConfig(existing, value) : value;
+  }
+  return out as T;
+}
+
+function deepEqual(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+export function diffConfig(merged: JsonObject, base: JsonObject): JsonObject {
+  const out: JsonObject = {};
+  for (const [key, value] of Object.entries(merged)) {
+    const baseValue = base[key];
+    const absent = value === undefined || value === null;
+    if (absent) {
+      if (baseValue !== undefined && baseValue !== null) out[key] = null;
+      continue;
+    }
+    if (baseValue === undefined || baseValue === null) {
+      out[key] = value;
+      continue;
+    }
+    if (isPlainObject(value) && isPlainObject(baseValue)) {
+      const nested = diffConfig(value, baseValue);
+      if (Object.keys(nested).length > 0) out[key] = nested;
+      continue;
+    }
+    if (!deepEqual(value, baseValue)) out[key] = value;
+  }
+  for (const key of Object.keys(base)) {
+    if (!(key in merged) && base[key] !== undefined && base[key] !== null) out[key] = null;
+  }
+  return out;
+}
+
+function normalizeConfig(raw: JsonObject): ConfigFile {
+  const defaults = isPlainObject(raw.defaults) ? { ...raw.defaults } : {};
+  delete defaults.provider;
+  return {
+    ...(typeof raw.version === "number" && { version: raw.version }),
+    defaults: defaults as Defaults,
+    ...(isPlainObject(raw.benchmarks) && {
+      benchmarks: raw.benchmarks as Record<string, BenchmarkConfigSection>,
+    }),
+    ...(isPlainObject(raw.harnesses) && {
+      harnesses: raw.harnesses as Record<string, HarnessConfigSection>,
+    }),
+    ...(isPlainObject(raw.providers) && {
+      providers: raw.providers as Record<string, ProviderConfigSection>,
+    }),
+    ...(isPlainObject(raw.verifier) && { verifier: raw.verifier as VerifierConfigSection }),
+    ...(isPlainObject(raw.campaign) && { campaign: raw.campaign as CampaignConfigSection }),
+    ...(isPlainObject(raw.core) && { core: raw.core as CoreConfigSection }),
+    ...(isPlainObject(raw.tracing) && { tracing: raw.tracing as TracingConfigSection }),
+    ...(isPlainObject(raw._meta) && { _meta: raw._meta as WelcomeMeta }),
+  };
+}
+
+function readJsonFile(
+  filePath: string,
+  { optional }: { optional: boolean },
+): JsonObject | undefined {
   try {
-    const raw = JSON.parse(fs.readFileSync(configPath, "utf-8"));
-    return {
-      defaults: raw.defaults ?? {},
-      benchmarks: raw.benchmarks ?? {},
-      core: raw.core ?? undefined,
-      tracing: raw.tracing ?? undefined,
-      _meta: raw._meta ?? undefined,
-    };
+    const raw: unknown = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+    if (!isPlainObject(raw)) throw new SyntaxError("top-level value must be an object");
+    return raw;
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
-      throw new Error(`Missing config file: ${configPath}`, { cause: error });
+      if (optional) return undefined;
+      throw new Error(`Missing config file: ${filePath}`, { cause: error });
     }
-
     if (error instanceof SyntaxError) {
-      throw new Error(`Invalid JSON in ${configPath}: ${error.message}`, {
-        cause: error,
-      });
+      throw new Error(`Invalid JSON in ${filePath}: ${error.message}`, { cause: error });
     }
-
     throw error;
   }
 }
 
-export function writeConfig(entryDir: string, config: ConfigFile): void {
-  const configPath = resolveConfigPath(entryDir);
-  // Prune undefined top-level fields so optional sections don't round-trip as `null`.
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(config)) {
+export function readTrackedConfig(entryDir: string): ConfigFile {
+  const raw = readJsonFile(resolveConfigPath(entryDir), { optional: false })!;
+  const config = normalizeConfig(raw);
+  return { ...config, benchmarks: config.benchmarks ?? {} };
+}
+
+const CONFIG_SECTIONS = [
+  "version",
+  "defaults",
+  "benchmarks",
+  "harnesses",
+  "providers",
+  "verifier",
+  "campaign",
+  "core",
+  "tracing",
+  "_meta",
+] as const;
+
+export function readLocalConfig(entryDir: string): Partial<ConfigFile> {
+  const raw = readJsonFile(resolveLocalConfigPath(entryDir), { optional: true });
+  if (!raw) return {};
+  const local: JsonObject = {};
+  for (const section of CONFIG_SECTIONS) {
+    if (section in raw) local[section] = raw[section];
+  }
+  if ("defaults" in local && !isPlainObject(local.defaults)) {
+    throw new Error(`Invalid ${resolveLocalConfigPath(entryDir)}: "defaults" must be an object.`);
+  }
+  if (isPlainObject(local.defaults)) {
+    const defaults = { ...local.defaults };
+    delete defaults.provider;
+    local.defaults = defaults;
+  }
+  return local as Partial<ConfigFile>;
+}
+
+export function readConfig(entryDir: string): ConfigFile {
+  return mergeConfig(readTrackedConfig(entryDir), readLocalConfig(entryDir) as JsonObject);
+}
+
+function writeJsonFile(filePath: string, value: JsonObject): void {
+  const out: JsonObject = {};
+  for (const [k, v] of Object.entries(value)) {
     if (v !== undefined) out[k] = v;
   }
-  fs.writeFileSync(configPath, JSON.stringify(out, null, 2) + "\n");
+  fs.writeFileSync(filePath, JSON.stringify(out, null, 2) + "\n");
+}
+
+export function writeConfig(entryDir: string, config: ConfigFile): void {
+  const tracked = readTrackedConfig(entryDir) as JsonObject;
+  writeJsonFile(resolveLocalConfigPath(entryDir), diffConfig(config as JsonObject, tracked));
+}
+
+function sharedConfigPaths(entryDir: string): string[] {
+  const running = resolveConfigPath(entryDir);
+  const isDist = /[/\\]dist[/\\]cli[/\\]?$/.test(entryDir);
+  if (!isDist) return [running];
+  return [path.join(getPackageRootDir(), CONFIG_FILE_NAME), running];
+}
+
+export function updateConfig(
+  entryDir: string,
+  mutate: (config: ConfigFile) => void,
+  options: { scope?: ConfigScope } = {},
+): void {
+  if ((options.scope ?? "local") === "local") {
+    const config = readConfig(entryDir);
+    mutate(config);
+    writeConfig(entryDir, config);
+    return;
+  }
+  const tracked = structuredClone(readTrackedConfig(entryDir));
+  mutate(tracked);
+  const { _meta, ...shared } = tracked;
+  const nextTracked: JsonObject = { ...shared, version: CONFIG_SCHEMA_VERSION };
+  for (const filePath of sharedConfigPaths(entryDir)) writeJsonFile(filePath, nextTracked);
+  const local = readLocalConfig(entryDir) as JsonObject;
+  const remaining = pruneOverrides(local, nextTracked);
+  const meta = (local._meta as WelcomeMeta | undefined) ?? _meta;
+  if (meta) remaining._meta = meta;
+  writeJsonFile(resolveLocalConfigPath(entryDir), remaining);
+}
+
+function pruneOverrides(local: JsonObject, base: JsonObject): JsonObject {
+  const out: JsonObject = {};
+  for (const [key, value] of Object.entries(local)) {
+    const baseValue = base[key];
+    if (value === null) {
+      if (baseValue !== undefined && baseValue !== null) out[key] = null;
+      continue;
+    }
+    if (isPlainObject(value) && isPlainObject(baseValue)) {
+      const nested = pruneOverrides(value, baseValue);
+      if (Object.keys(nested).length > 0) out[key] = nested;
+      continue;
+    }
+    if (!deepEqual(value, baseValue)) out[key] = value;
+  }
+  return out;
+}
+
+export function localOverrideSections(entryDir: string): string[] {
+  return Object.keys(readLocalConfig(entryDir)).filter((key) => key !== "_meta");
 }
 
 export function printConfig(entryDir: string): void {
   const config = readConfig(entryDir);
+  const local = readLocalConfig(entryDir);
   const defaults = config.defaults;
+  const localDefaults = local.defaults ?? {};
+  const mark = (key: keyof Defaults) => (key in localDefaults ? dim(" (local)") : "");
 
   console.log(`\n  ${bold("Configuration:")}\n`);
-  console.log(`    ${cyan("env")}          ${defaults.env ?? "local"}`);
-  console.log(`    ${cyan("trials")}       ${defaults.trials ?? 3}`);
-  console.log(`    ${cyan("concurrency")}  ${defaults.concurrency ?? 3}`);
-  console.log(`    ${cyan("api")}          ${defaults.api ?? false}`);
-  console.log(`    ${cyan("verbose")}      ${defaults.verbose ?? false}`);
-  console.log(`    ${cyan("model")}        ${defaults.model ?? gray("(default per category)")}`);
+  console.log(`    ${cyan("env")}          ${defaults.env ?? "local"}${mark("env")}`);
+  console.log(`    ${cyan("trials")}       ${defaults.trials ?? 3}${mark("trials")}`);
+  console.log(`    ${cyan("concurrency")}  ${defaults.concurrency ?? 3}${mark("concurrency")}`);
+  console.log(`    ${cyan("api")}          ${defaults.api ?? false}${mark("api")}`);
+  console.log(`    ${cyan("verbose")}      ${defaults.verbose ?? false}${mark("verbose")}`);
+  console.log(
+    `    ${cyan("model")}        ${defaults.model ?? gray("(default per category)")}${mark("model")}`,
+  );
+  console.log(
+    `    ${cyan("harness")}      ${defaults.harness ?? gray("(stagehand)")}${mark("harness")}`,
+  );
+  console.log(
+    `    ${cyan("successMode")}  ${defaults.successMode ?? gray("(outcome)")}${mark("successMode")}`,
+  );
+
+  const sections: Array<[string, unknown]> = [
+    ["harnesses", config.harnesses],
+    ["providers", config.providers],
+    ["verifier", config.verifier],
+    ["campaign", config.campaign],
+  ];
+  for (const [name, section] of sections) {
+    if (!section || Object.keys(section as JsonObject).length === 0) continue;
+    const localMark = name in local ? dim(" (local overrides)") : "";
+    console.log(`\n    ${cyan(name)}${localMark}`);
+    for (const [key, value] of Object.entries(section as JsonObject)) {
+      console.log(`      ${key}  ${gray(JSON.stringify(value))}`);
+    }
+  }
 
   const env = process.env;
   const overrides: string[] = [];
@@ -164,10 +373,32 @@ export function printConfig(entryDir: string): void {
     }
   }
 
+  console.log(
+    `\n    ${dim("Precedence: flag → evals.config.local.json → evals.config.json → env for most defaults; env wins for successMode, the browser target and the other sections")}`,
+  );
+  console.log(
+    `    ${dim(`Files: ${resolveConfigPath(entryDir)}${fs.existsSync(resolveLocalConfigPath(entryDir)) ? ` + ${LOCAL_CONFIG_FILE_NAME}` : ""}`)}`,
+  );
   console.log("");
 }
 
-export async function handleConfig(args: string[], entryDir: string): Promise<void> {
+export function rejectSharedScope(section: "core" | "tracing"): void {
+  console.error(
+    red(
+      `  --shared is not supported for config ${section}; edit ${CONFIG_FILE_NAME} directly to change the team default.`,
+    ),
+  );
+  process.exitCode = 1;
+}
+
+export function takeScopeFlag(args: string[]): { args: string[]; scope: ConfigScope } {
+  const index = args.indexOf("--shared");
+  if (index === -1) return { args, scope: "local" };
+  return { args: [...args.slice(0, index), ...args.slice(index + 1)], scope: "shared" };
+}
+
+export async function handleConfig(rawArgs: string[], entryDir: string): Promise<void> {
+  const { args, scope } = takeScopeFlag(rawArgs);
   if (args.length === 0) {
     printConfig(entryDir);
     return;
@@ -175,9 +406,20 @@ export async function handleConfig(args: string[], entryDir: string): Promise<vo
 
   const sub = args[0];
 
+  if (sub === "harnesses" || sub === "providers" || sub === "verifier" || sub === "campaign") {
+    const { handleConfigSection } = await import("./configSections.js");
+    handleConfigSection(sub, args.slice(1), entryDir, scope);
+    return;
+  }
+
   if (sub === "help" || sub === "-h" || sub === "--help") {
     const { printConfigHelp } = await import("./help.js");
-    printConfigHelp();
+    await printConfigHelp();
+    return;
+  }
+
+  if ((sub === "core" || sub === "tracing") && scope === "shared") {
+    rejectSharedScope(sub);
     return;
   }
 
@@ -193,18 +435,16 @@ export async function handleConfig(args: string[], entryDir: string): Promise<vo
     return;
   }
 
-  // Per-sub help. We only intercept when the help token is at args[1] —
-  // immediately after the verb — so leaf values at args[2+] (e.g.
-  // `set model --help`) are never swallowed as help and reach `parseValue`
-  // unchanged. Core has its own help and is handled above.
   if (args[1] === "--help" || args[1] === "-h" || args[1] === "help") {
     const { printConfigHelp } = await import("./help.js");
-    printConfigHelp();
+    await printConfigHelp();
     return;
   }
 
   if (sub === "path") {
-    console.log(resolveConfigPath(entryDir));
+    console.log(
+      args[1] === "local" ? resolveLocalConfigPath(entryDir) : resolveConfigPath(entryDir),
+    );
     return;
   }
 
@@ -216,6 +456,12 @@ export async function handleConfig(args: string[], entryDir: string): Promise<vo
     }
     const key = args[1] as keyof Defaults;
     const rawValue = args.slice(2).join(" ");
+    if (key in DEPRECATED_KEYS) {
+      console.log(
+        yellow(`  ⚠ config key "${key}" is deprecated: ${DEPRECATED_KEYS[key]}. Ignored.`),
+      );
+      return;
+    }
     if (!VALID_KEYS.includes(key)) {
       console.error(red(`  Unknown config key "${key}"`));
       console.log(dim(`  Valid keys: ${VALID_KEYS.join(", ")}`));
@@ -227,20 +473,39 @@ export async function handleConfig(args: string[], entryDir: string): Promise<vo
       process.exitCode = 1;
       return;
     }
+    if (key === "harness" && typeof parsed === "string") {
+      const { isBenchHarness, listBenchHarnesses } =
+        await import("../../framework/benchHarness.js");
+      if (!isBenchHarness(parsed)) {
+        console.error(
+          red(`  Unknown harness "${parsed}". Registered: ${listBenchHarnesses().join(", ")}`),
+        );
+        process.exitCode = 1;
+        return;
+      }
+    }
 
-    const config = readConfig(entryDir);
-    config.defaults = { ...config.defaults, [key]: parsed };
-    writeConfig(entryDir, config);
-    console.log(green(`  ✓ Set ${key} to ${String(parsed)}`));
+    updateConfig(
+      entryDir,
+      (config) => {
+        config.defaults = { ...config.defaults, [key]: parsed };
+      },
+      { scope },
+    );
+    console.log(green(`  ✓ Set ${key} to ${String(parsed)}${scopeSuffix(scope)}`));
     return;
   }
 
   if (sub === "reset") {
-    const config = readConfig(entryDir);
     if (args.length === 1) {
-      config.defaults = { ...DEFAULT_VALUES };
-      writeConfig(entryDir, config);
-      console.log(green("  ✓ Reset all defaults"));
+      updateConfig(
+        entryDir,
+        (config) => {
+          config.defaults = { ...DEFAULT_VALUES };
+        },
+        { scope },
+      );
+      console.log(green(`  ✓ Reset all defaults${scopeSuffix(scope)}`));
       return;
     }
     const key = args[1] as keyof Defaults;
@@ -249,15 +514,28 @@ export async function handleConfig(args: string[], entryDir: string): Promise<vo
       process.exitCode = 1;
       return;
     }
-    config.defaults = { ...config.defaults, [key]: DEFAULT_VALUES[key] };
-    writeConfig(entryDir, config);
-    console.log(green(`  ✓ Reset ${key} to default`));
+    updateConfig(
+      entryDir,
+      (config) => {
+        config.defaults = { ...config.defaults, [key]: DEFAULT_VALUES[key] };
+      },
+      { scope },
+    );
+    console.log(green(`  ✓ Reset ${key} to default${scopeSuffix(scope)}`));
     return;
   }
 
   console.error(red(`  Unknown config subcommand "${sub}"`));
-  console.log(dim("  Usage: config [set <key> <value> | reset [key] | path | core | tracing]"));
+  console.log(
+    dim(
+      "  Usage: config [set <key> <value> [--shared] | reset [key] | path | core | tracing | harnesses | providers | verifier | campaign]",
+    ),
+  );
   process.exitCode = 1;
+}
+
+export function scopeSuffix(scope: ConfigScope): string {
+  return scope === "shared" ? dim(` (${CONFIG_FILE_NAME})`) : dim(` (${LOCAL_CONFIG_FILE_NAME})`);
 }
 
 const parseError = Symbol("parse-error");
@@ -293,6 +571,13 @@ function parseValue(
       return parseError;
     }
     return raw === "true";
+  }
+  if (key === "successMode") {
+    if (!["outcome", "process", "both"].includes(raw)) {
+      console.error(red("  successMode must be outcome, process or both"));
+      return parseError;
+    }
+    return raw;
   }
   return raw;
 }

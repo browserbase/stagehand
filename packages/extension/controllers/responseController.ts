@@ -1,4 +1,4 @@
-import type { ResponseIdParams } from "../../protocol/types.js";
+import type { ResponseIdParams } from "@browserbasehq/stagehand-protocol/types";
 import type { HandlerContext } from "../rpcRouter.js";
 import type { StagehandRuntime } from "../runtime.js";
 
@@ -33,6 +33,11 @@ export function createResponseController(runtime: StagehandRuntime) {
     return runtime.responseFinished(params);
   }
 
+  async function request(params: ResponseIdParams, { logger }: HandlerContext) {
+    logger.debug("response.request", {});
+    return runtime.responseRequest(params);
+  }
+
   return {
     body,
     allHeaders,
@@ -40,5 +45,6 @@ export function createResponseController(runtime: StagehandRuntime) {
     securityDetails,
     serverAddr,
     finished,
+    request,
   };
 }

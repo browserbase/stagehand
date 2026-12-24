@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from types import UnionType
 from typing import (
     Annotated,
@@ -18,6 +19,7 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from stagehand import client_models, client_types
+from stagehand._generated.models import DecisionModelConfig
 from stagehand.client_models import (
     BrowserbaseConnectOptions,
     StagehandClientCreateConfig,
@@ -82,6 +84,7 @@ def _normalized_type(annotation: object) -> object:
         ("BrowserbaseConnectOptions", "BrowserbaseConnectOptions"),
         ("CacheOptions", "CacheOptions"),
         ("ClientLLM", "ClientLLM"),
+        ("ClientDecisionModel", "ClientDecisionModel"),
         ("LocalBrowserConnectOptions", "LocalBrowserConnectOptions"),
         ("LocalBrowserLaunchOptions", "LocalBrowserLaunchOptions"),
         ("LocalProxyConfig", "LocalProxyConfig"),
@@ -160,3 +163,132 @@ def test_create_logging_accepts_json_output_and_a_structured_callback() -> None:
     assert config.logging.level == "debug"
     assert config.logging.format == "json"
     assert config.logging.on_log is on_log
+
+
+@pytest.mark.parametrize("mode", ["python", "json", "assignment"])
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Authorization": "dummy-secret\r\nInjected: 1"},
+        {"Authorization": "dummy-secret\xe9"},
+        {"Authorization": " dummy-secret"},
+        {"Authorization": "dummy-secret\t"},
+        {"dummy-secret invalid name": "value"},
+        {"Authorization": ["dummy-secret"]},
+        "dummy-secret",
+    ],
+)
+def test_local_connect_model_redacts_header_errors(mode: str, headers: object) -> None:
+    options = {"cdp_url": "https://gateway", "headers": headers}
+    with pytest.raises(ValidationError) as error:
+        if mode == "python":
+            client_models.LocalBrowserConnectOptions.model_validate(options)
+        elif mode == "json":
+            client_models.LocalBrowserConnectOptions.model_validate_json(json.dumps(options))
+        else:
+            model = client_models.LocalBrowserConnectOptions(cdp_url="https://gateway")
+            model.headers = cast(Any, headers)
+
+    assert "dummy-secret" not in str(error.value)
+    assert "dummy-secret" not in repr(error.value.errors())
+    assert "dummy-secret" not in error.value.json()
+    details = error.value.errors()
+    assert len(details) == 1
+    assert details[0]["loc"] == ("headers",)
+    assert details[0]["input"] == "[redacted]"
+    assert "valid HTTP header names" in details[0]["msg"]
+
+
+@pytest.mark.parametrize("value", ["", "Bearer dummy-secret", "a b", "a\tb", "!~"])
+def test_local_connect_model_preserves_valid_header_values(value: str) -> None:
+    headers = {"X-Api-Key": value}
+    model = client_models.LocalBrowserConnectOptions(cdp_url="https://gateway", headers=headers)
+    assert model.headers == {"X-Api-Key": value}
+    assert headers == {"X-Api-Key": value}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"source": "client"},
+        {"choose": lambda *_: None},
+        {"decide": "invalid"},
+        {"decide": lambda *_: None, "api_key": "secret"},
+    ],
+)
+def test_invalid_decision_configuration_is_rejected(value: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        StagehandClientCreateConfig.model_validate({"decision_model": value})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"model_name": "typesafe-ai/jev-latest"},
+        {"model_name": "anthropic/claude-haiku-4-5-20251001", "api_key": "test-key"},
+    ],
+)
+def test_decision_model_config_is_accepted(value: dict[str, object]) -> None:
+    config = StagehandClientCreateConfig.model_validate({"decision_model": value})
+    assert isinstance(config.decision_model, DecisionModelConfig)
+    assert config.decision_model.model_dump(exclude_unset=True) == value
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"model_name": "groq/some-model"},
+        {"model_name": "gpt-6-luna"},
+        {"api_key": "test-key"},
+        {"model_name": "openai/gpt-6-luna", "supports": ["choice"]},
+        {"model_name": "openai/gpt-6-luna", "decide": lambda *_: None},
+    ],
+)
+def test_invalid_decision_model_config_is_rejected(value: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        StagehandClientCreateConfig.model_validate({"decision_model": value})
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"supports": []},
+        {"supports": ["score"]},
+        {"supports": None},
+        {"limits": None},
+        {"limits": {"max_choices": 0}},
+        {"limits": {"max_choices": 1.5}},
+        {"limits": {"max_choices": True}},
+        {"limits": {"max_choices": None}},
+        {"limits": {"max_questions": -1}},
+        {"limits": {"max_questions": float("inf")}},
+        {"limits": {"max_tokens": 1000}},
+    ],
+)
+def test_invalid_decision_capabilities_are_rejected(fields: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        client_models.ClientDecisionModel.model_validate({"decide": lambda *_: None, **fields})
+
+
+def test_decision_capabilities_default_independently_and_preserve_declared_limits() -> None:
+    first = client_models.ClientDecisionModel.model_validate({"decide": lambda *_: None})
+    second = client_models.ClientDecisionModel.model_validate({"decide": lambda *_: None})
+    assert first.supports == ["choice", "boolean"]
+    assert first.model_dump(exclude={"decide"}, exclude_unset=True) == {
+        "supports": ["choice", "boolean"]
+    }
+    first.supports.pop()
+    assert second.supports == ["choice", "boolean"]
+    configured = client_models.ClientDecisionModel.model_validate({
+        "decide": lambda *_: None,
+        "supports": ["boolean"],
+        "limits": {"max_choices": 255, "max_questions": 400},
+    })
+    assert configured.model_dump(mode="json", exclude={"decide"}, exclude_unset=True) == {
+        "supports": ["boolean"],
+        "limits": {"max_choices": 255, "max_questions": 400},
+    }
+    with pytest.raises(ValidationError):
+        configured.limits = None
+    with pytest.raises(ValidationError):
+        configured.supports = []

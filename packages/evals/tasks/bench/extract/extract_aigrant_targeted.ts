@@ -5,8 +5,7 @@ export default defineBenchTask(
   { name: "extract_aigrant_targeted" },
   async ({ logger, debugUrl, sessionUrl, stagehand, page }) => {
     try {
-      await page.goto("https://browserbase.github.io/stagehand-eval-sites/sites/aigrant/");
-      // The locator engine prefix is required for XPath selectors.
+      await page.goto("https://stagehand-eval-sites.vercel.app/sites/aigrant/");
       const locator = page.locator("xpath=/html/body/div/ul[5]/li[28]");
       const { data: company } = await stagehand.extract(
         "Extract the company name.",

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { buildAllowlistedEnv } from "@browserbasehq/stagehand-integrations/harness";
 
 import { createFacadeMCPClient } from "../src/client.js";
 
@@ -14,9 +15,6 @@ describe("Stagehand facade MCP client", () => {
     delete process.env.NOT_ALLOWLISTED_SECRET;
   });
 
-  // The contract itself (tool names, descriptions, schemas) is pinned by
-  // core's facade tests; this test covers only what is unique to this
-  // example — the host-env allowlist actually reaching the spawned server.
   it("forwards allowlisted host env vars and nothing else", async () => {
     process.env.STAGEHAND_BROWSER = "invalid";
     process.env.NOT_ALLOWLISTED_SECRET = "must-not-cross";
@@ -36,9 +34,6 @@ describe("Stagehand facade MCP client", () => {
       isError?: boolean;
     };
 
-    // The server saw STAGEHAND_BROWSER=invalid from the host environment via
-    // the allowlist filter — proving the filter path runs (an options.env
-    // injection would bypass it).
     expect(result.isError).toBe(true);
     expect(result.content).toEqual(
       expect.arrayContaining([
@@ -53,7 +48,6 @@ describe("Stagehand facade MCP client", () => {
   it("allowlist excludes non-STAGEHAND/BROWSERBASE host vars", async () => {
     process.env.STAGEHAND_BROWSER = "local";
     process.env.NOT_ALLOWLISTED_SECRET = "must-not-cross";
-    const { buildAllowlistedEnv } = await import("../src/client.js");
     const env = buildAllowlistedEnv();
     expect(env.STAGEHAND_BROWSER).toBe("local");
     expect(env).not.toHaveProperty("NOT_ALLOWLISTED_SECRET");

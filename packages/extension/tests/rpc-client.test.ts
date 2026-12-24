@@ -1,12 +1,16 @@
 import { ROOT_CONTEXT, TraceFlags, context, trace } from "@opentelemetry/api";
 import { StackContextManager } from "@opentelemetry/sdk-trace-web";
 import { describe, expect, it, vi } from "vitest";
-import { JSONRPCRequestSchema } from "../../protocol/json-rpc/schemas.ts";
-import { StagehandMethods } from "../../protocol/schema-registry.ts";
+import { JSONRPCRequestSchema } from "@browserbasehq/stagehand-protocol/json-rpc/schemas";
+import { StagehandMethods } from "@browserbasehq/stagehand-protocol/schema-registry";
+import { STAGEHAND_PROTOCOL_VERSION } from "@browserbasehq/stagehand-protocol/schemas";
 import { ChromeRuntimeClient } from "../clients/chromeRuntimeClient.ts";
 import { RPCClient } from "../clients/rpcClient.ts";
 import { createStagehandRuntime } from "../runtime.ts";
 import { RPCRouter } from "../rpcRouter.ts";
+
+const [protocolMajor, protocolMinor, protocolPatch] =
+  STAGEHAND_PROTOCOL_VERSION.split(".").map(Number);
 
 describe("worker RPCClient", () => {
   function createRuntime() {
@@ -315,10 +319,10 @@ describe("worker RPCClient", () => {
   });
 
   it.each([
-    ["1.0.9", true, undefined],
-    ["1.1.0", false, "protocol-server-too-old"],
-    ["2.0.0", false, "protocol-major-mismatch"],
-    ["1.0.0-beta.1", false, "protocol-prerelease-mismatch"],
+    [`${protocolMajor}.${protocolMinor}.${protocolPatch + 1}`, true, undefined],
+    [`${protocolMajor}.${protocolMinor + 1}.0`, false, "protocol-server-too-old"],
+    [`${protocolMajor + 1}.0.0`, false, "protocol-major-mismatch"],
+    [`${STAGEHAND_PROTOCOL_VERSION}-beta.1`, false, "protocol-prerelease-mismatch"],
   ] as const)(
     "negotiates client protocol %s through the stagehand.init wire handshake",
     async (protocolVersion, compatible, reason) => {
@@ -378,6 +382,47 @@ describe("worker RPCClient", () => {
       }
     },
   );
+
+  it.each([
+    { api_key: "old-key" },
+    { api_url: "https://example.com" },
+    { apiKey: "old-key" },
+    { apiUrl: "https://example.com" },
+  ])("rejects removed init options before invoking initialization: %j", async (options) => {
+    const responses: Array<Record<string, unknown>> = [];
+    const runtimeClient = new ChromeRuntimeClient(
+      {
+        sendToHost(payload: string): void {
+          responses.push(JSON.parse(payload) as Record<string, unknown>);
+        },
+      },
+      "sendToHost",
+    );
+    const runtime = createRuntime();
+    const initializeStagehand = vi.fn(async () => ({ initialized: true as const, pages: [] }));
+    const client = new RPCClient(runtimeClient, new RPCRouter(runtime, { initializeStagehand }));
+    try {
+      await runtimeClient.receive(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 12,
+          method: "stagehand.init",
+          params: {
+            protocol_version: STAGEHAND_PROTOCOL_VERSION,
+            client_info: { name: "stagehand-sdk-test", version: "4.0.0" },
+            ...options,
+          },
+        }),
+      );
+      expect(responses).toMatchObject([
+        { id: 12, error: { code: -32602, data: { name: "ZodError" } } },
+      ]);
+      expect(initializeStagehand).not.toHaveBeenCalled();
+      expect(runtime.state.getState()).toStrictEqual({ status: "idle" });
+    } finally {
+      client.close();
+    }
+  });
 
   it("rejects a malformed protocol version as invalid params on the wire", async () => {
     const responses: Array<Record<string, unknown>> = [];

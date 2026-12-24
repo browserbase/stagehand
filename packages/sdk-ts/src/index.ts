@@ -1,57 +1,87 @@
+export { PromptLocator } from "@browserbasehq/stagehand-browser-api/promptLocator";
 export {
   BrowserContext,
   type ClearCookieOptions,
   type Cookie,
   type CookieParam,
   type DomainPolicy,
-} from "./browserContext.js";
+} from "@browserbasehq/stagehand-browser-api/browserContext";
 export {
   BrowserClipboard,
   type ClipboardOptions,
   type ClipboardPasteOptions,
-} from "./browserClipboard.js";
+} from "@browserbasehq/stagehand-browser-api/browserClipboard";
 export {
   Locator,
+  type LocatorOptions,
+  type LocatorFilterOptions,
+  type GetByTextOptions,
+  type GetByRoleOptions,
+  type AriaRole,
   type LocatorClickOptions,
   type LocatorHighlightOptions,
   type LocatorSendClickEventOptions,
   type LocatorTypeOptions,
-} from "./locator.js";
-export type { FileInput, FilePayload } from "./fileUpload.js";
+} from "@browserbasehq/stagehand-browser-api/locator";
+export type { FileInput, FilePayload } from "@browserbasehq/stagehand-browser-api/fileUpload";
 export {
   CDPSubscription,
   Page,
   type PageClickOptions,
   type PageDragAndDropOptions,
+  type ConsoleListener,
   type PageEventListener,
+  type RequestListener,
+  type ResponseListener,
+  type ToolsAddedListener,
+  type ToolsRemovedListener,
   type PageKeyPressOptions,
   type PageReloadOptions,
+  type PDFOptions,
   type PageSetViewportSizeOptions,
   type PageTypeOptions,
   type PageWaitForSelectorOptions,
+  type PageWaitForFunctionOptions,
   type ScreenshotOptions,
-} from "./page.js";
+} from "@browserbasehq/stagehand-browser-api/page";
+export { Request } from "@browserbasehq/stagehand-browser-api/request";
 export {
   Response,
   type ResponseHeader,
   type ResponseSecurityDetails,
   type ResponseServerAddr,
-} from "./response.js";
-export { WebMCPInvocation, WebMCPTool } from "./webmcp.js";
-export type { InitScriptSource } from "./pageScripts.js";
+} from "@browserbasehq/stagehand-browser-api/response";
+export { WebMCPInvocation, WebMCPTool } from "@browserbasehq/stagehand-browser-api/webmcp";
+export { CDPConnectionClosedError } from "./cdpClient.js";
+export { RPCResponseTimeoutError } from "./rpcErrors.js";
+export type { InitScriptSource } from "@browserbasehq/stagehand-browser-api/pageScripts";
 export { Stagehand, type ExtractResult } from "./stagehand.js";
+export { StagehandRuntimeIncompatibleError } from "./cdpClient.js";
 export type {
-  ExperimentalBatchCallback,
-  ExperimentalBatchBrowserContext,
-  ExperimentalBatchContext,
-  ExperimentalBatchExtractOptions,
-  ExperimentalBatchOptions,
+  ReportedRuntimeDescriptor,
+  RuntimeCompatibility,
+  RuntimeIncompatibilityReason,
+  RuntimeRequirement,
+} from "./runtimeCompatibility.js";
+export {
+  CALLBACK_BATCH_CLIENT_GRACE_MS,
+  StagehandBatchTimeoutError,
+  type ExperimentalBatchCallback,
+  type ExperimentalBatchBrowserContext,
+  type ExperimentalBatchContext,
+  type ExperimentalBatchExtractOptions,
+  type ExperimentalBatchOptions,
 } from "./batch.js";
 export { browserbase, localBrowser } from "./browser/factories.js";
 export type {
   BrowserbaseBrowser,
+  BrowserbaseClientOptions,
   BrowserbaseConnectOptions,
+  BrowserbaseFetchOptions,
+  BrowserbaseFetchResult,
   BrowserbaseLaunchOptions,
+  BrowserbaseSearchOptions,
+  BrowserbaseSearchResult,
   LocalBrowser,
   LocalBrowserConnectOptions,
   LocalBrowserLaunchOptions,
@@ -77,6 +107,8 @@ export type {
   PageDragAndDropRoutePoint,
   PageEventName,
   PageNavigationOptions,
+  PagePDFMargin,
+  PagePDFOptions,
   PageScreenshotClip,
   PageSnapshotOptions,
   RgbaColor,
@@ -89,11 +121,17 @@ export type {
   WebMCPInvocationStatus,
   WebMCPRemoteObject,
   WebMCPToolResponse,
-} from "../../protocol/types.js";
+  WebMCPToolIdentity,
+} from "@browserbasehq/stagehand-protocol/types";
 export {
   BrowserbaseConnectOptionsSchema,
+  BrowserbaseFetchOptionsSchema,
+  BrowserbaseFetchResultSchema,
   BrowserbaseLaunchOptionsSchema,
+  BrowserbaseSearchOptionsSchema,
+  BrowserbaseSearchResultSchema,
   ClientLLMSchema,
+  ClientDecisionModelSchema,
   LocalBrowserConnectOptionsSchema,
   LocalBrowserLaunchOptionsSchema,
   StagehandClientLogFormatSchema,
@@ -106,6 +144,7 @@ export {
   WebMCPResultOptionsSchema,
   WebMCPToolsOptionsSchema,
   type ClientLLM,
+  type ClientDecisionModel,
   type ResolvedStagehandClientLoggingConfig,
   type StagehandClientActOptions,
   type StagehandClientExtractOptions,
@@ -118,3 +157,29 @@ export {
   type WebMCPResultOptions,
   type WebMCPToolsOptions,
 } from "./clientSchemas.js";
+
+export { getExtensionArchive } from "./extensionAssets.js";
+
+export type {
+  DecisionRequest,
+  DecisionResult,
+  DecisionCallback,
+  DecisionContext,
+} from "./decisionRpc.js";
+export type {
+  DecisionChoiceQuestion,
+  DecisionBooleanQuestion,
+  DecisionQuestion,
+  DecisionChoiceAnswer,
+  DecisionBooleanAnswer,
+  DecisionRefusalAnswer,
+  DecisionAnswer,
+  DecisionTextStatePart,
+  DecisionStatePart,
+  DecisionRequestMetadata,
+  DecisionQuestionType,
+  DecisionModelConfig,
+  DecisionModelLimits,
+  DecisionModelName,
+  DecisionUsage,
+} from "@browserbasehq/stagehand-protocol/types";

@@ -4,7 +4,7 @@ sidebarTitle: "Introduction"
 description: "Developers use Stagehand to reliably automate the web."
 ---
 
-Stagehand is the SDK for browser agents. Playwright was built for testing, Stagehand is built for agents. Use familiar APIs, self-healing actions, and network-level security across TypeScript, Python, and Go.
+Stagehand is built for agents. Playwright was built for testing. Use familiar APIs, self-healing actions, and network-level security across TypeScript, Python, and Go.
 
 ## The problem with browser automation
 
@@ -16,7 +16,7 @@ Traditional frameworks like Playwright and Puppeteer force you to write brittle 
 
 ## Enter Stagehand
 
-Stagehand gives you two layers of control:
+Stagehand provides access to multiple layers of control:
 
 - **AI primitives** (`act`, `extract`, `observe`) for self-healing natural-language steps
 - **Playwright-style APIs** on [`page`](/v4/reference/page) (`goto`, `click`, `type`, `locator`, `screenshot`) for deterministic browser control
@@ -161,7 +161,7 @@ if _, err := page.Screenshot(ctx, nil); err != nil {
 - **Extraction is typed:** [`extract`](/v4/basics/extract) validates results against a schema you define and hands back fully typed data.
 - **Models are flexible:** Use a supported provider by name or supply your own client-side LLM callback.
 - **Metrics are built in:** Read per-method token usage and inference timing with [`metrics()`](/v4/reference/stagehand).
-- **Built for agent harnesses:** Stagehand is the hands. Bring your own agent as the brain (LangChain, CrewAI, Mastra, or a custom loop).
+- **Built for agent harnesses:** Stagehand is the hands. Bring your own agent as the brain (LangChain, Mastra, or a custom loop).
 
 ## Built for modern development
 Stagehand is designed for developers building production browser automations and AI agents that need reliable web access.

@@ -1,27 +1,25 @@
 import { readFile } from "node:fs/promises";
-import go from "@ast-grep/lang-go";
 import python from "@ast-grep/lang-python";
 import { parse, registerDynamicLanguage, type SgNode } from "@ast-grep/napi";
 import { describe, expect, it } from "vitest";
 import * as ClientSchemas from "../../packages/sdk-ts/src/clientSchemas.js";
+import * as BrowserApiSchemas from "../../packages/shared/browser-api/src/schemas.js";
+import { DecisionModelLimitsSchema } from "../../packages/protocol/schemas.js";
 
-registerDynamicLanguage({ go, python });
+registerDynamicLanguage({ python });
 
 type ObjectSchema = {
   shape: Record<string, unknown>;
 };
 
 type Concept = {
-  go: () => Promise<string[]>;
   name: string;
   python: () => Promise<string[]>;
   typescript: ObjectSchema;
 };
 
 const pythonSource = new URL("../../packages/sdk-python/src/stagehand/", import.meta.url);
-const goSource = new URL("../../packages/sdk-go/", import.meta.url);
 const docsSource = new URL("../../packages/docs/v4/", import.meta.url);
-// These legacy Chrome extension ID overrides are not user-actionable and are pending deprecation.
 const intentionallyUndocumentedBrowserFields = new Set([
   "LocalBrowserConnectOptions.extension_id",
   "BrowserbaseConnectOptions.extension_id",
@@ -29,68 +27,71 @@ const intentionallyUndocumentedBrowserFields = new Set([
 
 const concepts: readonly Concept[] = [
   {
+    name: "ClientDecisionModel",
+    typescript: ClientSchemas.ClientDecisionModelSchema,
+    python: () => pythonClassFields("client_types.py", "ClientDecisionModel"),
+  },
+  {
     name: "LocalBrowserLaunchOptions",
     typescript: ClientSchemas.LocalBrowserLaunchOptionsSchema,
     python: () => pythonClassFields("client_types.py", "LocalBrowserLaunchOptions"),
-    go: () => goStructFields("browser_factories.go", "LocalBrowserLaunchOptions"),
   },
   {
     name: "LocalBrowserConnectOptions",
     typescript: ClientSchemas.LocalBrowserConnectOptionsSchema,
     python: () => pythonClassFields("client_types.py", "LocalBrowserConnectOptions"),
-    go: () => goStructFields("browser_factories.go", "LocalBrowserConnectOptions"),
   },
   {
     name: "BrowserbaseConnectOptions",
     typescript: ClientSchemas.BrowserbaseConnectOptionsSchema,
     python: () => pythonClassFields("client_types.py", "BrowserbaseConnectOptions"),
-    go: () => goStructFields("browser_factories.go", "BrowserbaseConnectOptions"),
+  },
+  {
+    name: "BrowserbaseSearchOptions",
+    typescript: ClientSchemas.BrowserbaseSearchOptionsSchema,
+    python: () => pythonMethodParameters("browser.py", "BrowserbaseBrowser", "search"),
+  },
+  {
+    name: "BrowserbaseFetchOptions",
+    typescript: ClientSchemas.BrowserbaseFetchOptionsSchema,
+    python: () => pythonMethodParameters("browser.py", "BrowserbaseBrowser", "fetch"),
+  },
+  {
+    name: "BrowserbaseSearchResult",
+    typescript: ClientSchemas.BrowserbaseSearchResultSchema,
+    python: () => pythonClassFields("client_models.py", "BrowserbaseSearchResult"),
+  },
+  {
+    name: "BrowserbaseFetchResult",
+    typescript: ClientSchemas.BrowserbaseFetchResultSchema,
+    python: () => pythonClassFields("client_models.py", "BrowserbaseFetchResult"),
   },
   {
     name: "StagehandClientLoggingConfig",
     typescript: ClientSchemas.StagehandClientLoggingConfigSchema,
     python: () => pythonClassFields("client_types.py", "StagehandClientLoggingConfig"),
-    go: () => goStructFields("client_options.go", "StagehandClientLoggingConfig"),
   },
   {
     name: "StagehandClientActOptions",
     typescript: ClientSchemas.StagehandClientActOptionsSchema,
     python: () => pythonMethodParameters("stagehand.py", "Stagehand", "act", ["instruction"]),
-    go: () => goStructFields("client_options.go", "StagehandClientActOptions"),
   },
   {
     name: "StagehandClientObserveOptions",
     typescript: ClientSchemas.StagehandClientObserveOptionsSchema,
     python: () => pythonMethodParameters("stagehand.py", "Stagehand", "observe", ["instruction"]),
-    go: () => goStructFields("client_options.go", "StagehandClientObserveOptions"),
   },
   {
     name: "StagehandClientExtractOptions",
     typescript: ClientSchemas.StagehandClientExtractOptionsSchema,
     python: () =>
       pythonMethodParameters("stagehand.py", "Stagehand", "extract", ["instruction", "schema"]),
-    go: () => goStructFields("client_options.go", "StagehandClientExtractOptions"),
   },
 ] as const;
 
-describe("SDK-owned schemas remain one cross-language contract", () => {
-  it("keeps every comparable SDK-only field in TypeScript, Python, and Go", async () => {
-    const differences: string[] = [];
-
-    for (const concept of concepts) {
-      const expected = schemaFields(concept.typescript);
-      const [pythonFields, goFields] = await Promise.all([concept.python(), concept.go()]);
-      if (!arraysEqual(pythonFields, expected)) {
-        differences.push(
-          `${concept.name} Python: expected [${expected.join(", ")}], received [${pythonFields.join(", ")}]`,
-        );
-      }
-      if (!arraysEqual(goFields, expected)) {
-        differences.push(
-          `${concept.name} Go: expected [${expected.join(", ")}], received [${goFields.join(", ")}]`,
-        );
-      }
-    }
+describe("SDK-owned schemas remain one TypeScript/Python contract", () => {
+  it("keeps every comparable SDK-only field in TypeScript and Python", async () => {
+    const differences = await clientSchemaDifferences(concepts);
 
     expect(
       differences,
@@ -103,8 +104,10 @@ describe("SDK-owned schemas remain one cross-language contract", () => {
       "LocalBrowserLaunchOptions",
       "LocalBrowserConnectOptions",
       "BrowserbaseConnectOptions",
+      "BrowserbaseClientOptions",
       "StagehandClientLoggingConfig",
       "StagehandClientCreateConfig",
+      "ClientDecisionModel",
     ];
     const differences: string[] = [];
 
@@ -129,13 +132,14 @@ describe("SDK-owned schemas remain one cross-language contract", () => {
   it("keeps Stagehand creation fields aligned while naming intentional language adapters", async () => {
     const expectedConfig = schemaFields(ClientSchemas.StagehandClientCreateConfigSchema);
     const expectedCreate = schemaFields(ClientSchemas.StagehandCreateOptionsSchema);
-    const [pythonConfig, pythonCreate, goCreate] = await Promise.all([
+    const [pythonConfig, pythonCreate] = await Promise.all([
       pythonClassFields("client_models.py", "StagehandClientCreateConfig"),
       pythonMethodParameters("stagehand.py", "Stagehand", "create", [
         "model_api_key",
         "model_headers",
+        "decision_model_api_key",
+        "decision_model_headers",
       ]),
-      goStructFields("client_options.go", "CreateOptions"),
     ]);
 
     expect(pythonConfig, "Python create config must match the canonical client schema").toEqual(
@@ -143,13 +147,6 @@ describe("SDK-owned schemas remain one cross-language contract", () => {
     );
     expect(pythonCreate, "Python create parameters must match StagehandCreateOptions").toEqual(
       expectedCreate,
-    );
-    expect(
-      goCreate.filter((field) => field !== "generate"),
-      "Go splits the client-LLM callback into Generate; every other CreateOptions field must match",
-    ).toEqual(expectedCreate);
-    expect(goCreate, "Go must retain its explicit client-LLM callback adapter").toContain(
-      "generate",
     );
   });
 
@@ -160,20 +157,16 @@ describe("SDK-owned schemas remain one cross-language contract", () => {
       "StagehandCreateOptionsSchema",
     ]);
     const intentionallySpecialized = new Set([
-      // Browserbase owns this open pass-through surface.
       "BrowserbaseLaunchOptionsSchema",
-      // These validate Browserbase SDK responses rather than cross-language caller input.
       "BrowserbaseSessionConnectionSchema",
       "BrowserbaseSessionCreateResultSchema",
       "BrowserbaseSessionRetrieveResultSchema",
-      // Runtime callbacks and handles are necessarily language-specific.
       "ClientLLMSchema",
-      // These are partial views of already-generated protocol schemas.
       "WebMCPInvokeOptionsSchema",
       "WebMCPResultOptionsSchema",
       "WebMCPToolsOptionsSchema",
     ]);
-    const objectSchemas = Object.entries(ClientSchemas)
+    const objectSchemas = Object.entries({ ...ClientSchemas, ...BrowserApiSchemas })
       .filter(
         ([name, value]) =>
           name.endsWith("Schema") &&
@@ -196,15 +189,12 @@ describe("SDK-owned schemas remain one cross-language contract", () => {
     const expected = {
       TypeScript: Object.keys(ClientSchemas.StagehandCreateOptionsSchema.shape).sort(),
       Python: pythonFields,
-      Go: (await goStructFieldSpellings("client_options.go", "CreateOptions"))
-        .map((field) => `options.${field}`)
-        .sort(),
     } as const;
     const differences: string[] = [];
 
     for (const [language, fields] of Object.entries(expected)) {
       const section = languageSection(source, language);
-      const create = headingSection(section, language === "Go" ? "Create" : "create");
+      const create = headingSection(section, "create");
       const documented = [...create.matchAll(/<ParamField\s+path="([^"]+)"/gu)]
         .map((match) => match[1] as string)
         .sort();
@@ -238,11 +228,6 @@ describe("SDK-owned schemas remain one cross-language contract", () => {
     for (const concept of browserConcepts) {
       const typescriptFields = Object.keys(concept.typescript.shape);
       const pythonFields = await concept.python();
-      const goFile =
-        concept.name === "StagehandClientLoggingConfig"
-          ? "client_options.go"
-          : "browser_factories.go";
-      const goFields = await goStructFieldSpellings(goFile, concept.name);
       for (const field of typescriptFields) {
         if (
           !isIntentionallyUndocumentedBrowserField(concept.name, field) &&
@@ -259,14 +244,6 @@ describe("SDK-owned schemas remain one cross-language contract", () => {
           missing.push(`browser Python ${concept.name}.${field}`);
         }
       }
-      for (const field of goFields) {
-        if (
-          !isIntentionallyUndocumentedBrowserField(concept.name, field) &&
-          !browserDocs.includes(field)
-        ) {
-          missing.push(`browser Go ${concept.name}.${field}`);
-        }
-      }
     }
     for (const field of Object.keys(ClientSchemas.StagehandClientLoggingConfigSchema.shape)) {
       if (!loggingDocs.includes(field)) missing.push(`logging TypeScript ${field}`);
@@ -277,17 +254,37 @@ describe("SDK-owned schemas remain one cross-language contract", () => {
     )) {
       if (!loggingDocs.includes(field)) missing.push(`logging Python ${field}`);
     }
-    for (const field of await goStructFieldSpellings(
-      "client_options.go",
-      "StagehandClientLoggingConfig",
-    )) {
-      if (!loggingDocs.includes(field)) missing.push(`logging Go ${field}`);
-    }
 
     expect(
       missing,
       "Configuration docs must mention every SDK-owned field in each language's public spelling",
     ).toEqual([]);
+  });
+
+  it("documents decision callback configuration and limits in each language", async () => {
+    const source = await readFile(new URL("configuration/models.mdx", docsSource), "utf8");
+    const capabilities = source
+      .split("### Supported questions and limits\n")[1]
+      ?.split("\n### ")[0];
+    expect(capabilities).toBeDefined();
+    const pythonFields = await Promise.all([
+      pythonClassFields("client_types.py", "ClientDecisionModel"),
+      pythonClassFields("_generated/input_types.py", "DecisionModelLimits"),
+    ]);
+    const expected = {
+      TypeScript: [
+        ...Object.keys(ClientSchemas.ClientDecisionModelSchema.shape),
+        ...Object.keys(DecisionModelLimitsSchema.shape),
+      ],
+      Python: pythonFields.flat(),
+    };
+    for (const [language, fields] of Object.entries(expected)) {
+      const section = languageSection(capabilities!, language);
+      expect(
+        fields.filter((field) => !new RegExp(`\\b${field}\\b`, "u").test(section)),
+        `${language} decision callback examples must document all configuration fields`,
+      ).toEqual([]);
+    }
   });
 });
 
@@ -374,22 +371,6 @@ function pythonParameterName(parameter: SgNode): string | undefined {
   return parameter.find({ rule: { kind: "identifier" } })?.text();
 }
 
-async function goStructFields(file: string, structName: string): Promise<string[]> {
-  return (await goStructFieldSpellings(file, structName)).map(snakeCase).sort();
-}
-
-async function goStructFieldSpellings(file: string, structName: string): Promise<string[]> {
-  const source = await readFile(new URL(file, goSource), "utf8");
-  const body = source.match(
-    new RegExp(`^type ${structName} struct \\{\\n([\\s\\S]*?)^\\}`, "mu"),
-  )?.[1];
-  if (body === undefined) throw new Error(`${structName} was not found in ${file}`);
-  return body
-    .split("\n")
-    .flatMap((line) => line.match(/^\s*([A-Z][A-Za-z0-9_]*)\s+/u)?.[1] ?? [])
-    .sort();
-}
-
 function languageSection(source: string, language: string): string {
   const start = source.indexOf(`<Tab title="${language}">`);
   if (start < 0) throw new Error(`Missing ${language} tab`);
@@ -424,3 +405,40 @@ function snakeCase(value: string): string {
 function namedChildren(node: SgNode): SgNode[] {
   return node.children().filter((child) => child.isNamed());
 }
+
+async function clientSchemaDifferences(concepts: readonly Concept[]): Promise<string[]> {
+  const differences: string[] = [];
+
+  for (const concept of concepts) {
+    const expected = schemaFields(concept.typescript);
+    const pythonFields = await concept.python();
+    if (!arraysEqual(pythonFields, expected)) {
+      differences.push(
+        `${concept.name} Python: expected [${expected.join(", ")}], received [${pythonFields.join(", ")}]`,
+      );
+    }
+  }
+  return differences;
+}
+
+describe("active SDK client-schema coverage regressions", () => {
+  it.each(["none", "typescript", "python"] as const)(
+    "checks a TS/Python-only option with missing SDK: %s",
+    async (missing) => {
+      const differences = await clientSchemaDifferences([
+        {
+          name: "FreshOptions",
+          typescript: { shape: missing === "typescript" ? {} : { freshOption: {} } },
+          python: async () => (missing === "python" ? [] : ["fresh_option"]),
+        },
+      ]);
+      expect(differences).toEqual(
+        missing === "typescript"
+          ? ["FreshOptions Python: expected [], received [fresh_option]"]
+          : missing === "python"
+            ? ["FreshOptions Python: expected [fresh_option], received []"]
+            : [],
+      );
+    },
+  );
+});

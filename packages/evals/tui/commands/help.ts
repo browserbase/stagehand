@@ -1,4 +1,5 @@
 import { bold, dim, cyan, gray, padRight, dustyCyanHeader } from "../format.js";
+import { listBenchSuites } from "../../framework/benchSuites.js";
 
 const HELP_COL_WIDTH = 34;
 
@@ -24,6 +25,8 @@ export function printHelp(): void {
     ),
     row(`${cyan("verify")} ${dim("<trajectory-dir> [options]")}`, "Re-score a saved trajectory"),
     row(`${cyan("doctor")} ${dim("| health")}`, "Health report"),
+    row(cyan("setup"), "Guided setup for agent benchmarks"),
+    row(cyan("welcome"), "Guided onboarding on a real benchmark task"),
     row(`${cyan("new")} ${dim("<tier> <cat> <name>")}`, "Scaffold a new task"),
     row(cyan("help"), "Show this help"),
     row(cyan("clear"), "Clear the screen"),
@@ -34,7 +37,11 @@ export function printHelp(): void {
   ]);
 }
 
-export function printRunHelp(): void {
+export async function printRunHelp(): Promise<void> {
+  const { getBenchHarness, listBenchHarnesses, listBenchHarnessesForTaskKind } =
+    await import("../../framework/benchHarness.js");
+  const { listCoreRunnableTools } = await import("../../core/tools/registry.js");
+  const suiteHarness = listBenchHarnessesForTaskKind("suite")[0];
   print([
     "",
     `  ${dustyCyanHeader("evals run")} ${dim("[target] [options]")}`,
@@ -55,6 +62,7 @@ export function printRunHelp(): void {
       "Benchmark suite shorthand",
     ),
     row(cyan("b:webtailbench"), "WebTailBench benchmark shorthand"),
+    row(cyan("b:hardbenchmark"), "HardBench core38 (EVAL_HARDBENCHMARK_SET: core|extended)"),
     "",
     `  ${bold("Options:")}`,
     "",
@@ -68,7 +76,7 @@ export function printRunHelp(): void {
     "",
     row(
       `${cyan("--tool")} ${dim("<surface>")}`,
-      `Core tool surface ${gray("(understudy_code, playwright_code, ...)")}`,
+      `Core tool surface ${gray(`(${listCoreRunnableTools().join(", ")})`)}`,
     ),
     row(`${cyan("--startup")} ${dim("<profile>")}`, "Core startup profile"),
     "",
@@ -76,8 +84,18 @@ export function printRunHelp(): void {
     "",
     row(
       `${cyan("--harness")} ${dim("<name>")}`,
-      `Bench harness ${gray("(stagehand | claude_code | codex)")}`,
+      `Bench harness ${gray(`(${listBenchHarnesses().join(" | ")})`)}`,
     ),
+    row(
+      `${cyan("--tool")} ${dim("<surface>")}`,
+      `Tool surface the harness mounts ${gray("(default marked *)")}`,
+    ),
+    ...buildHarnessToolRows(listBenchHarnesses(), getBenchHarness),
+    row(
+      "",
+      `${gray("stagehand_facade")} ${dim("— Playwright-batch MCP surface (agent mount only)")}`,
+    ),
+    row(`${cyan("b:<suite>")}`, `Suites: ${gray(listBenchSuites().join(", "))}`),
     row(
       `${cyan("--success")} ${dim("<mode>")}`,
       `Rubric success mode ${gray("(outcome | process | both)")}`,
@@ -96,6 +114,23 @@ export function printRunHelp(): void {
       `Print a human-readable plan ${gray("(combinations + tasks)")} and exit`,
     ),
     "",
+    `  ${bold("Output:")}`,
+    "",
+    row(`${cyan("-v, --verbose")}`, `Stream every case's log lines above the board`),
+    row(
+      `${cyan("--follow")} ${dim("<id>")}`,
+      `Stream one case's log lines ${gray("(case id prefix)")}`,
+    ),
+    row(
+      cyan("--json"),
+      `Print the summary as JSON on stdout ${gray("(board + logs go to stderr)")}`,
+    ),
+    row(dim("keys"), `${cyan("esc")} stop · ${cyan("v")} logs off → all → one · ${cyan("?")} help`),
+    row(
+      dim("logs"),
+      `One file per case that logs, under ${gray(".trajectories/<run>/logs/")}, streamed or not`,
+    ),
+    "",
     `  ${bold("Examples:")}`,
     "",
     `    ${dim("$")} evals run act -t 3 -c 5`,
@@ -103,9 +138,25 @@ export function printRunHelp(): void {
     `    ${dim("$")} evals run b:webvoyager -l 10`,
     `    ${dim("$")} evals run b:onlineMind2Web -l 25`,
     `    ${dim("$")} evals run b:webtailbench -l 10`,
-    `    ${dim("$")} evals run b:webvoyager --harness claude_code --tool stagehand_code -l 3`,
+    ...(suiteHarness
+      ? [
+          `    ${dim("$")} evals run b:webvoyager --harness ${suiteHarness} --tool stagehand_code -l 3`,
+        ]
+      : []),
     "",
   ]);
+}
+
+function buildHarnessToolRows(
+  harnesses: string[],
+  getHarness: (harness: string) => { supportedToolSurfaces: readonly string[] },
+): string[] {
+  return harnesses.flatMap((harness) => {
+    const surfaces = getHarness(harness).supportedToolSurfaces;
+    if (surfaces.length === 0) return [];
+    const list = surfaces.map((surface, index) => (index === 0 ? `${surface}*` : surface));
+    return [row("", `${gray(`${harness}:`)} ${dim(list.join(" | "))}`)];
+  });
 }
 
 export function printListHelp(): void {
@@ -145,7 +196,8 @@ export function printNewHelp(): void {
   ]);
 }
 
-export function printConfigHelp(): void {
+export async function printConfigHelp(): Promise<void> {
+  const { listCoreRunnableTools } = await import("../../core/tools/registry.js");
   print([
     "",
     `  ${dustyCyanHeader("evals config")} ${dim("[subcommand]")}`,
@@ -153,14 +205,30 @@ export function printConfigHelp(): void {
     `  ${bold("Subcommands:")}`,
     "",
     row(dim("(none)"), "Print current defaults + env overrides"),
-    row(cyan("path"), "Print the evals.config.json file path"),
+    row(`${cyan("path")} ${dim("[local]")}`, "Print the tracked (or local) config file path"),
     row(
       `${cyan("set")} ${dim("<key> <value>")}`,
-      `Set a default ${gray("(env/trials/concurrency/model/api/verbose)")}`,
+      `Set a default ${gray("(env/trials/concurrency/model/api/verbose/harness/successMode)")}`,
     ),
     row(`${cyan("reset")} ${dim("[key]")}`, "Reset one key or all defaults"),
     row(`${cyan("core")} ${dim("[...]")}`, "Configure core tier tool + startup defaults"),
     row(`${cyan("tracing")} ${dim("[...]")}`, "Configure trace transport + sink projects"),
+    row(
+      `${cyan("harnesses")} ${dim("[set <h> models a,b | tool x | reset <h>]")}`,
+      "Per-harness model list + --tool default",
+    ),
+    row(
+      `${cyan("providers")} ${dim("[set <p> concurrency n]")}`,
+      "Per-provider concurrency under the global cap",
+    ),
+    row(
+      `${cyan("verifier")} ${dim("[set model <provider/model> | set maxUnverifiableCriteria <n> | reset]")}`,
+      "Judge model + verifiability gate defaults",
+    ),
+    row(`${cyan("campaign")} ${dim("[set tag <v>]")}`, "Campaign tag stamped on experiments"),
+    "",
+    `  ${dim("Writes go to evals.config.local.json (gitignored); add")} ${cyan("--shared")} ${dim("to write the tracked file.")}`,
+    `  ${dim("Precedence: flag → evals.config.local.json → evals.config.json → env for most defaults; env wins for successMode, the browser target and the other sections")}`,
     "",
     `  ${bold("Core subcommands:")} ${dim("(under `evals config core`)")}`,
     "",
@@ -173,7 +241,7 @@ export function printConfigHelp(): void {
     row(`${cyan("reset")} ${dim("[key]")}`, "Reset one key or the whole core section"),
     row(cyan("setup"), `Interactive wizard ${gray("(coming soon)")}`),
     "",
-    `  ${bold("Valid core tools:")} ${gray("understudy_code, playwright_code, cdp_code, playwright_mcp, chrome_devtools_mcp, browse_cli")}`,
+    `  ${bold("Valid core tools:")} ${gray(listCoreRunnableTools().join(", "))}`,
     "",
     `  ${bold("Examples:")}`,
     "",
@@ -181,12 +249,16 @@ export function printConfigHelp(): void {
     `    ${dim("$")} evals config core set tool understudy_code`,
     `    ${dim("$")} evals config core set startup tool_launch_local`,
     `    ${dim("$")} evals config tracing set transport otel`,
+    `    ${dim("$")} evals config harnesses set claude_code tool stagehand_facade`,
+    `    ${dim("$")} evals config providers set openai concurrency 6`,
+    `    ${dim("$")} evals config set concurrency 10 --shared`,
     `    ${dim("$")} evals config core reset`,
     "",
   ]);
 }
 
-export function printConfigCoreHelp(): void {
+export async function printConfigCoreHelp(): Promise<void> {
+  const { listCoreRunnableTools } = await import("../../core/tools/registry.js");
   print([
     "",
     `  ${dustyCyanHeader("evals config core")} ${dim("[subcommand]")}`,
@@ -204,7 +276,7 @@ export function printConfigCoreHelp(): void {
     row(`${cyan("reset")} ${dim("[key]")}`, "Reset one key or the whole core section"),
     row(cyan("setup"), `Interactive wizard ${gray("(coming soon)")}`),
     "",
-    `  ${bold("Valid core tools:")} ${gray("understudy_code, playwright_code, cdp_code, playwright_mcp, chrome_devtools_mcp, browse_cli")}`,
+    `  ${bold("Valid core tools:")} ${gray(listCoreRunnableTools().join(", "))}`,
     "",
     `  ${bold("Examples:")}`,
     "",

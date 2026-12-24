@@ -1,7 +1,11 @@
 import { writeFile } from "node:fs/promises";
 import { z } from "zod/v4";
 import { StagehandMethods, StagehandNotifications } from "../schema-registry.ts";
-import { BrowserbaseSessionCreateParamsSchema } from "../schemas.ts";
+import {
+  BrowserbaseSessionCreateParamsSchema,
+  PageEventNameSchema,
+  PromptLocatorDescriptorSchema,
+} from "../schemas.ts";
 import {
   JSONRPCErrorResponseSchema,
   JSONRPCNotificationSchema,
@@ -49,7 +53,12 @@ const StagehandProtocolDocumentSchema = z
     legacyClientModels: z
       .strictObject({
         browserbaseSessionCreateParams: BrowserbaseSessionCreateParamsSchema,
+        pageEventName: PageEventNameSchema,
       })
+      .optional(),
+    // Models SDKs build before adding per-action fields; no method takes them on their own.
+    clientModels: z
+      .strictObject({ promptLocatorDescriptor: PromptLocatorDescriptorSchema })
       .optional(),
     jsonrpc: z.strictObject({
       request: z
@@ -63,7 +72,8 @@ const StagehandProtocolDocumentSchema = z
       errorResponse: JSONRPCErrorResponseSchema,
     }),
   })
-  .meta({ id: "StagehandProtocolDocument", title: "Stagehand V4 Protocol" });
+  // Keep the document root inline; an id makes Zod extract it into $defs.
+  .meta({ title: "Stagehand V4 Protocol" });
 
 function buildStagehandProtocolDocument(): Record<string, unknown> {
   const preservedDocumentPropertyNames = new Set([

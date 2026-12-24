@@ -1,7 +1,7 @@
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from types import UnionType
-from typing import Union, get_args, get_origin, is_typeddict
+from typing import Union, get_args, get_origin, get_type_hints, is_typeddict
 
 import pytest
 
@@ -12,6 +12,12 @@ from stagehand import (
     BrowserContext,
     CacheOptions,
     CookieParam,
+    DecisionBooleanQuestion,
+    DecisionChoiceQuestion,
+    DecisionQuestion,
+    DecisionRequest,
+    DecisionStatePart,
+    DecisionTextStatePart,
     DomainPolicyInput,
     ExternalProxyConfig,
     Locator,
@@ -23,8 +29,39 @@ from stagehand import (
     Stagehand,
     StagehandClientLoggingConfig,
     TelemetryConfig,
+    ToolsAddedListener,
+    ToolsRemovedListener,
+    WebMCPTool,
+    WebMCPToolIdentity,
     browserbase,
 )
+
+
+def test_tool_hooks_expose_concrete_callback_types() -> None:
+    assert get_type_hints(Page.on_tools_added)["listener"] == ToolsAddedListener
+    assert get_type_hints(Page.on_tools_removed)["listener"] == ToolsRemovedListener
+    assert get_args(ToolsAddedListener)[0] == [list[WebMCPTool]]
+    assert get_args(ToolsRemovedListener)[0] == [list[WebMCPToolIdentity]]
+
+
+def test_decision_request_exposes_concrete_public_models() -> None:
+    assert DecisionQuestion == DecisionChoiceQuestion | DecisionBooleanQuestion
+    assert DecisionStatePart is DecisionTextStatePart
+    assert get_type_hints(DecisionRequest)["questions"] == Mapping[str, DecisionQuestion]
+    request = DecisionRequest(
+        state=(DecisionTextStatePart(type="text", text="[7] Save"),),
+        questions={
+            "target": DecisionChoiceQuestion(
+                type="choice", instructions="Pick", criteria={"7": None}
+            ),
+            "match": DecisionBooleanQuestion(type="boolean", instructions="Match?"),
+        },
+    )
+    assert request.state[0].text == "[7] Save"
+    question = request.questions["target"]
+    assert isinstance(question, DecisionChoiceQuestion)
+    assert question.criteria == {"7": None}
+    assert request.questions["match"].type == "boolean"
 
 
 def _is_typed_dict_shape(value: object) -> bool:

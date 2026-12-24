@@ -1,16 +1,19 @@
-"""Stagehand Python SDK."""
-
 from ._generated.input_types import (
     Action as ActionInput,
 )
 from ._generated.input_types import (
+    AriaRole,
     BrowserbaseBrowserSettings,
     BrowserbaseProxyConfig,
     CookieParam,
+    DecisionModelConfig,
+    DecisionModelLimits,
+    DecisionQuestionType,
     ExternalProxyConfig,
     ModelConfig,
     PageDragAndDropRoutePoint,
     PageEventName,
+    PagePDFMargin,
     PageScreenshotClip,
     RgbaColor,
     TelemetryConfig,
@@ -31,6 +34,15 @@ from ._generated.models import (
     CacheTokenSavings,
     Caret,
     Cookie,
+    DecisionAnswer,
+    DecisionBooleanAnswer,
+    DecisionBooleanQuestion,
+    DecisionChoiceAnswer,
+    DecisionChoiceQuestion,
+    DecisionRefusalAnswer,
+    DecisionRequestMetadata,
+    DecisionTextStatePart,
+    DecisionUsage,
     DomainPolicy,
     LLMImageContent,
     LLMMessageGenerateParams,
@@ -58,20 +70,48 @@ from ._generated.models import (
 from .browser import StagehandBrowser, browserbase, local_browser
 from .browser_clipboard import BrowserClipboard
 from .browser_context import BrowserContext
+from .cdp_client import StagehandRuntimeIncompatibleError
 from .client_models import (
+    BrowserbaseFetchResult,
+    BrowserbaseSearchResult,
+    BrowserbaseSearchResultItem,
     DefaultExtract,
     ExtractResult,
 )
 from .client_types import (
+    BrowserbaseClientOptions,
     CacheOptions,
+    ClientDecisionModel,
     LLMGenerateCallback,
     LLMGenerateInput,
     LLMGenerateOutput,
     StagehandClientLoggingConfig,
 )
+from .decision import (
+    DecisionCallback,
+    DecisionContext,
+    DecisionQuestion,
+    DecisionRequest,
+    DecisionResult,
+    DecisionResultInput,
+    DecisionStatePart,
+)
+from .extension_assets import get_extension_archive
 from .file_upload import FileInput, FilePayload
 from .locator import Locator
-from .page import CDPSubscription, Page, PageEventListener
+from .page import (
+    CDPSubscription,
+    ConsoleListener,
+    Page,
+    PageEventListener,
+    RequestListener,
+    ResponseListener,
+    ToolsAddedListener,
+    ToolsRemovedListener,
+    WebMCPToolIdentity,
+)
+from .prompt_locator import PromptLocator
+from .request import Request
 from .response import Response
 from .stagehand import Stagehand
 from .webmcp import (
@@ -82,6 +122,7 @@ from .webmcp import (
 )
 
 __all__ = [
+    "AriaRole",
     "ActResult",
     "ActResultData",
     "Action",
@@ -90,8 +131,12 @@ __all__ = [
     "BrowserClipboard",
     "BrowserContext",
     "BrowserbaseBrowserSettings",
+    "BrowserbaseClientOptions",
+    "BrowserbaseFetchResult",
     "BrowserbaseProxyConfig",
     "BrowserbaseRegion",
+    "BrowserbaseSearchResult",
+    "BrowserbaseSearchResultItem",
     "CacheOptions",
     "CacheMetadata",
     "CacheStatus",
@@ -103,6 +148,26 @@ __all__ = [
     "DomainPolicy",
     "DomainPolicyInput",
     "DefaultExtract",
+    "ClientDecisionModel",
+    "DecisionAnswer",
+    "DecisionBooleanAnswer",
+    "DecisionBooleanQuestion",
+    "DecisionChoiceAnswer",
+    "DecisionChoiceQuestion",
+    "DecisionQuestion",
+    "DecisionRefusalAnswer",
+    "DecisionRequestMetadata",
+    "DecisionStatePart",
+    "DecisionTextStatePart",
+    "DecisionModelConfig",
+    "DecisionModelLimits",
+    "DecisionQuestionType",
+    "DecisionUsage",
+    "DecisionRequest",
+    "DecisionResult",
+    "DecisionResultInput",
+    "DecisionCallback",
+    "DecisionContext",
     "ExternalProxyConfig",
     "ExtractResult",
     "FileInput",
@@ -120,6 +185,7 @@ __all__ = [
     "LLMUsage",
     "LoadState",
     "Locator",
+    "PromptLocator",
     "ModelConfig",
     "MouseButton",
     "NavigationSecurityDetails",
@@ -128,11 +194,19 @@ __all__ = [
     "Page",
     "PageCDPEvent",
     "PageDragAndDropRoutePoint",
+    "ConsoleListener",
     "PageEventListener",
+    "RequestListener",
+    "ResponseListener",
+    "ToolsAddedListener",
+    "ToolsRemovedListener",
+    "WebMCPToolIdentity",
     "PageEventName",
+    "PagePDFMargin",
     "PageScreenshotClip",
     "ProtocolLocator",
     "RgbaColor",
+    "Request",
     "Response",
     "Scale",
     "ScreenshotType",
@@ -141,6 +215,7 @@ __all__ = [
     "StagehandClientLoggingConfig",
     "StagehandMetrics",
     "StagehandResultMetadata",
+    "StagehandRuntimeIncompatibleError",
     "State",
     "TelemetryConfig",
     "Variables",
@@ -150,5 +225,6 @@ __all__ = [
     "WebMCPTool",
     "WebMCPToolResponse",
     "browserbase",
+    "get_extension_archive",
     "local_browser",
 ]

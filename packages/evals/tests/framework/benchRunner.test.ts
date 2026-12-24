@@ -3,7 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AvailableModel } from "stagehand-v3";
+import {
+  formatBenchHarnessFlags,
+  listBenchHarnessesForTaskKind,
+} from "../../framework/benchHarness.js";
 import { executeBenchTask } from "../../framework/benchRunner.js";
+import { runInRowContext } from "../../framework/rowContext.js";
 import type { DiscoveredTask, TaskRegistry } from "../../framework/types.js";
 
 const tempDirs: string[] = [];
@@ -110,6 +115,34 @@ describe("bench runner", () => {
     expect(browserCloseMock).toHaveBeenCalledTimes(1);
   });
 
+  it("reports session then agent phases around the Stagehand harness start", async () => {
+    const taskFile = writeDefinitionTask(
+      makeTempDir(),
+      "phase_task.mjs",
+      `return { _success: true };`,
+    );
+    const task: DiscoveredTask = {
+      name: "act/phase_task",
+      tier: "bench",
+      primaryCategory: "act",
+      categories: ["act"],
+      tags: [],
+      isLegacy: false,
+      filePath: taskFile,
+    };
+    const phases: string[] = [];
+    await runInRowContext({ reportPhase: (phase) => phases.push(phase) }, () =>
+      executeBenchTask({ name: task.name, modelName: "gpt-4o-mini" as AvailableModel }, task, {
+        tasks: [task],
+        registry: makeRegistry([task]),
+        environment: "LOCAL",
+        harness: "stagehand",
+        verbose: false,
+      }),
+    );
+    expect(phases).toEqual(["session", "agent"]);
+  });
+
   it("preserves task error messages", async () => {
     const taskFile = writeDefinitionTask(
       makeTempDir(),
@@ -172,7 +205,9 @@ describe("bench runner", () => {
     );
 
     expect(result._success).toBe(false);
-    expect(String(result.error)).toMatch(/--harness claude_code or --harness codex/);
+    expect(String(result.error)).toContain(
+      formatBenchHarnessFlags(listBenchHarnessesForTaskKind("suite")),
+    );
     expect(closeMock).not.toHaveBeenCalled();
   });
 });

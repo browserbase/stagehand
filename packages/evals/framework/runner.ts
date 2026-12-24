@@ -1,13 +1,3 @@
-/**
- * Unified multi-tier eval runner.
- *
- * Wraps Braintrust Eval() to support both:
- *   - Core tier: deterministic tasks, no model matrix, assertion-based scoring
- *   - Bench tier: agent benchmarks, model × task matrix, exactMatch scoring
- *
- * This module replaces the monolithic task execution logic in index.eval.ts
- * while preserving backward compatibility with legacy EvalFunction tasks.
- */
 import type { AvailableModel } from "stagehand-v3";
 import type { AgentToolMode } from "stagehand-v3";
 import { shouldPersistTrajectory } from "stagehand-v3";
@@ -46,16 +36,48 @@ export { discoverTasks, resolveTarget } from "./discovery.js";
 export { inferEffectiveBenchCategory, resolveBenchModelEntries } from "./benchPlanner.js";
 export type { Harness } from "./benchTypes.js";
 export { cleanupActiveRunResources } from "./activeRunCleanup.js";
-import { resolveDefaultCoreStartupProfile } from "./context.js";
+import { rejectAgentMountOnlyCoreTool, resolveDefaultCoreStartupProfile } from "./context.js";
 import { withBrowserbaseExtensionScope } from "../core/targets/browserbase.js";
+import { resolveVerifierModel } from "./verifierModel.js";
+import { describeCase, rowKey, type CaseLabel } from "./caseIdentity.js";
+import { runInRowContext, type RowLogEntry, type RowPhase } from "./rowContext.js";
+import { RowLogNames, RowLogWriter, resolveRunLogDir, rowLogFileName } from "./rowLog.js";
+import path from "node:path";
+import { classifyRowOutcome, type RowOutcome } from "./runSummary.js";
+import {
+  ProviderConcurrency,
+  interleaveByProvider,
+  runGatedRow,
+  type ConcurrencyQueueSnapshot,
+  type ThrottleRecord,
+} from "./providerConcurrency.js";
 
 export interface RunProgressEvent {
-  type: "planned" | "started" | "passed" | "failed" | "error";
+  type:
+    | "planned"
+    | "started"
+    | "phase"
+    | "passed"
+    | "failed"
+    | "error"
+    | "queue"
+    | "throttled"
+    | "log";
   taskName?: string;
   modelName?: string;
+  rowKey?: string;
+  case?: CaseLabel;
+  trial?: number;
   durationMs?: number;
+  outcome?: RowOutcome;
+  phase?: RowPhase;
+  sessionUrl?: string;
+  log?: RowLogEntry;
+  logPath?: string;
   error?: string;
   total?: number;
+  queue?: ConcurrencyQueueSnapshot;
+  throttle?: ThrottleRecord;
 }
 
 export interface RunEvalsOptions {
@@ -73,18 +95,10 @@ export interface RunEvalsOptions {
   coreStartupProfile?: StartupProfile;
   onProgress?: (event: RunProgressEvent) => void;
   verbose?: boolean;
-  /**
-   * Cooperative abort. When triggered, the runner short-circuits any
-   * unstarted testcases and any in-flight bench task is asked to close
-   * its V3 instance early via `addEventListener('abort', …)`. The reason
-   * passed to `controller.abort(reason)` is read as one of:
-   *   - "cooperative" (default) — let in-flight tasks finish their current step
-   *   - "aggressive" — close V3 sessions immediately to force a throw
-   */
+  providerConcurrency?: Record<string, number>;
   signal?: AbortSignal;
 }
 
-/** Reason values we read from `controller.abort(reason)`. */
 type AbortMode = "cooperative" | "aggressive";
 
 function readAbortMode(signal?: AbortSignal): AbortMode {
@@ -217,7 +231,6 @@ async function executeCoreTask(
     taskMs = performance.now() - taskStart;
   } catch (error) {
     if (taskMs === 0 && taskStart > 0) {
-      // The task threw before the success path captured a duration.
       taskMs = performance.now() - taskStart;
     }
     if (error instanceof AssertionError) {
@@ -278,6 +291,10 @@ async function executeCoreTask(
 
 export interface RunEvalsResult {
   experimentName: string;
+  experimentUrl?: string;
+  judgeModel?: string;
+  trajectoryGroup?: string;
+  logDir?: string;
   summary: { passed: number; failed: number; total: number };
   results: Array<{
     input: EvalInput;
@@ -285,6 +302,49 @@ export interface RunEvalsResult {
     name: string;
     score: number;
   }>;
+}
+
+export type SummaryResult = RunEvalsResult["results"][number] & { categories?: string[] };
+
+/**
+ * Normalize one Braintrust Eval result row for the run summary. Braintrust
+ * leaves `output` undefined when the task function threw (or its span failed
+ * after the task returned) and reports the failure in `error`; that row must
+ * still count as a failure so the summary, experiment link, and per-model
+ * table are written for the rest of the run.
+ */
+export function toSummaryResult(result: {
+  input: EvalInput;
+  output?: unknown;
+  error?: unknown;
+  metadata?: Record<string, unknown>;
+}): SummaryResult {
+  const output: SummaryResult["output"] =
+    typeof result.output === "boolean"
+      ? { _success: result.output }
+      : result.output !== null && typeof result.output === "object"
+        ? (result.output as SummaryResult["output"])
+        : {
+            _success: false,
+            error:
+              formatProgressError(result.error) ??
+              (result.output === undefined
+                ? "Braintrust reported no output for this task"
+                : String(result.output)),
+          };
+  const categories = Array.isArray(result.metadata?.categories)
+    ? result.metadata.categories.filter(
+        (category): category is string => typeof category === "string",
+      )
+    : undefined;
+
+  return {
+    input: result.input,
+    output,
+    name: result.input.name,
+    score: output._success ? 1 : 0,
+    ...(categories && { categories }),
+  };
 }
 
 function formatProgressError(error: unknown): string | undefined {
@@ -297,6 +357,53 @@ function formatProgressError(error: unknown): string | undefined {
   } catch {
     return String(error);
   }
+}
+
+export function buildExperimentMetadata(input: {
+  environment: "LOCAL" | "BROWSERBASE";
+  tier: "core" | "bench";
+  coreToolSurface?: string;
+  coreStartupProfile?: string;
+  harness?: Harness;
+  modelOverride?: string;
+  useApi?: boolean;
+  campaign?: string;
+  testcases: Testcase[];
+}): Record<string, unknown> {
+  const distinct = (pick: (tc: Testcase) => unknown): string[] => {
+    const values = new Set<string>();
+    for (const tc of input.testcases) {
+      const value = pick(tc);
+      if (typeof value === "string" && value) values.add(value);
+    }
+    return [...values].sort();
+  };
+  const scalarOrList = (values: string[]): string | string[] | undefined =>
+    values.length === 0 ? undefined : values.length === 1 ? values[0] : values;
+
+  const toolSurface =
+    input.coreToolSurface ?? scalarOrList(distinct((tc) => tc.metadata?.toolSurface));
+  const startupProfile =
+    input.coreStartupProfile ?? scalarOrList(distinct((tc) => tc.metadata?.startupProfile));
+  const model =
+    input.modelOverride ??
+    scalarOrList(distinct((tc) => tc.metadata?.model).filter((m) => m !== "none"));
+  const provider = scalarOrList(distinct((tc) => tc.metadata?.provider));
+  const dataset = scalarOrList(distinct((tc) => tc.metadata?.dataset));
+
+  return {
+    environment: input.environment,
+    tier: input.tier,
+    ...(toolSurface && { tool_surface: toolSurface, toolSurface }),
+    ...(startupProfile && { startup_profile: startupProfile, startupProfile }),
+    ...(input.harness && { harness: input.harness }),
+    ...(model && { model }),
+    ...(provider && { provider }),
+    ...(dataset && { dataset }),
+    task_count: input.testcases.length,
+    ...(input.useApi && { api: true }),
+    ...(input.campaign && { campaign: input.campaign }),
+  };
 }
 
 const MAX_SPAN_PAYLOAD_BYTES = 2_000_000;
@@ -323,9 +430,7 @@ export function capForSpan(value: Record<string, unknown>): Record<string, unkno
     }
     delete truncated.logs;
     if (byteLength(truncated) <= MAX_SPAN_PAYLOAD_BYTES) return truncated;
-  } catch {
-    // Fall through to a small, serializable replacement.
-  }
+  } catch {}
 
   return {
     _truncated: `Span payload exceeded ${MAX_SPAN_PAYLOAD_BYTES} UTF-8 bytes; non-log fields were dropped.`,
@@ -336,17 +441,35 @@ export async function runEvals(options: RunEvalsOptions): Promise<RunEvalsResult
   const traceTransport = resolveTraceTransport();
   const hasCoreOnly = options.tasks.every((t: DiscoveredTask) => t.tier === "core");
   const braintrustProjectName = resolveBraintrustProjectName(hasCoreOnly ? "core" : "bench");
+  let scheduler: ProviderConcurrency | undefined;
 
   try {
     const concurrency = options.concurrency ?? 3;
     const trials = options.trials ?? 3;
     const environment = options.environment ?? "LOCAL";
 
-    const testcases = generateTestcases(options.tasks, options);
+    const effectiveCoreToolSurface = hasCoreOnly
+      ? (options.coreToolSurface ?? "understudy_code")
+      : undefined;
+    if (effectiveCoreToolSurface) rejectAgentMountOnlyCoreTool(effectiveCoreToolSurface);
+
+    scheduler = ProviderConcurrency.fromEnv(concurrency, {
+      configWidths: options.providerConcurrency,
+      onChange: (queue) => options.onProgress?.({ type: "queue", queue }),
+    });
+    const activeScheduler = scheduler;
+    const testcases = interleaveByProvider(
+      generateTestcases(options.tasks, options),
+      (testcase) => testcase.input.modelName,
+      (provider) => (provider ? activeScheduler.configuredWidth(provider) : 1),
+    );
+    // Braintrust runs every testcase once per trial; counts are per execution.
+    const plannedExecutions = testcases.length * trials;
     options.onProgress?.({
       type: "planned",
-      total: testcases.length,
+      total: plannedExecutions,
     });
+    scheduler.setTotal(plannedExecutions);
     if (testcases.length === 0) {
       console.log("No testcases to run.");
       return {
@@ -356,9 +479,6 @@ export async function runEvals(options: RunEvalsOptions): Promise<RunEvalsResult
       };
     }
 
-    const effectiveCoreToolSurface = hasCoreOnly
-      ? (options.coreToolSurface ?? "understudy_code")
-      : undefined;
     const effectiveCoreStartupProfile =
       hasCoreOnly && effectiveCoreToolSurface
         ? (options.coreStartupProfile ??
@@ -381,13 +501,17 @@ export async function runEvals(options: RunEvalsOptions): Promise<RunEvalsResult
       testcases.map((testcase) => testcase.input?.modelName),
     );
 
-    // Stamp the run-scoped trajectory group; the token is generated once here and
-    // reused for the completion-time experiment link. Local persistence only.
     const trajectoryGroup = buildTrajectoryGroupSlug({
       experimentName,
       model: runModel,
       runToken: generateRunToken(),
     });
+    const logDir = resolveRunLogDir({
+      trajectoryRoot: resolveTrajectoryRoot(),
+      trajectoryGroup,
+      persist: shouldPersistTrajectory(undefined),
+    });
+    const logNames = new RowLogNames();
     process.env.EVAL_EXPERIMENT_NAME = experimentName;
     process.env.EVAL_TRAJECTORY_GROUP = trajectoryGroup;
     if (runModel) process.env.EVAL_TRAJECTORY_MODEL = runModel;
@@ -403,10 +527,6 @@ export async function runEvals(options: RunEvalsOptions): Promise<RunEvalsResult
     const { Eval, flush } = await loadBraintrust();
     const sendLogs = hasBraintrustApiKey();
 
-    // Aggressive abort: when the caller flips signal.reason to "aggressive",
-    // close every active session so any in-flight task throws on its next
-    // page operation. The cleanup path inside executeBenchTask handles the
-    // throw; finished tasks' cleanup is a no-op via onceAsync.
     const onAggressiveAbort = async (): Promise<void> => {
       if (readAbortMode(options.signal) !== "aggressive") return;
       const { cleanupActiveRunResources } = await import("./activeRunCleanup.js");
@@ -421,32 +541,30 @@ export async function runEvals(options: RunEvalsOptions): Promise<RunEvalsResult
         braintrustProjectName,
         {
           experimentName,
-          metadata: {
+          metadata: buildExperimentMetadata({
             environment,
             tier: hasCoreOnly ? "core" : "bench",
-            ...(effectiveCoreToolSurface && {
-              toolSurface: effectiveCoreToolSurface,
-            }),
-            ...(effectiveCoreStartupProfile && {
-              startupProfile: effectiveCoreStartupProfile,
-            }),
-            ...(effectiveBenchHarness && { harness: effectiveBenchHarness }),
-            ...(options.modelOverride && { model: options.modelOverride }),
-            ...(options.useApi && { api: true }),
-          },
+            coreToolSurface: effectiveCoreToolSurface,
+            coreStartupProfile: effectiveCoreStartupProfile,
+            harness: effectiveBenchHarness,
+            modelOverride: options.modelOverride,
+            useApi: options.useApi,
+            testcases,
+            campaign: process.env.EVAL_CAMPAIGN_TAG?.trim() || undefined,
+          }),
           data: () => testcases,
-          task: async (input: EvalInput): Promise<TaskResult> => {
-            // Cooperative abort: skip any testcase that hasn't started yet
-            // when the signal has flipped. The in-flight task at the moment of
-            // abort still finishes its current step; this stops the next one
-            // from spinning up.
+          task: async (input: EvalInput, hooks?: { trialIndex?: number }): Promise<TaskResult> => {
+            const trial = hooks?.trialIndex ?? 0;
+            const row = {
+              taskName: input.name,
+              modelName: input.modelName,
+              rowKey: rowKey(input, trial),
+              case: describeCase(input),
+              trial,
+            };
             if (options.signal?.aborted) {
-              options.onProgress?.({
-                type: "failed",
-                taskName: input.name,
-                modelName: input.modelName,
-                error: "aborted",
-              });
+              activeScheduler.markFinished();
+              options.onProgress?.({ type: "failed", ...row, error: "aborted" });
               return {
                 _success: false,
                 error: "aborted by user",
@@ -461,16 +579,11 @@ export async function runEvals(options: RunEvalsOptions): Promise<RunEvalsResult
                 : options.registry.byName.get(`agent/${input.name}`));
 
             if (!resolvedTask) {
+              activeScheduler.markFinished();
               throw new EvalsError(`Task "${input.name}" not found in registry.`);
             }
 
-            options.onProgress?.({
-              type: "started",
-              taskName: input.name,
-              modelName: input.modelName,
-            });
-
-            const result =
+            const executeAttempt = async (): Promise<TaskResult> =>
               traceTransport === "otel"
                 ? await tracedSpan(
                     async (span) => {
@@ -480,6 +593,7 @@ export async function runEvals(options: RunEvalsOptions): Promise<RunEvalsResult
                           _success: r._success,
                           ...(r.error === undefined ? {} : { error: r.error }),
                           ...(r.metrics === undefined ? {} : { metrics: r.metrics }),
+                          ...(r.sessionUrl === undefined ? {} : { sessionUrl: r.sessionUrl }),
                           ...(r.logs === undefined ? {} : { logs: r.logs }),
                         }),
                         metadata: {
@@ -487,6 +601,9 @@ export async function runEvals(options: RunEvalsOptions): Promise<RunEvalsResult
                           thread_id: traceThreadId,
                           model: input.modelName,
                           task: input.name,
+                          ...(typeof r.browserbaseSessionId === "string"
+                            ? { browserbase_session_id: r.browserbaseSessionId }
+                            : {}),
                         },
                       });
                       return r;
@@ -499,10 +616,57 @@ export async function runEvals(options: RunEvalsOptions): Promise<RunEvalsResult
                   )
                 : await executeTask(input, resolvedTask, options);
 
+            let startedAt: number | undefined;
+            const rowLog = new RowLogWriter(
+              path.join(
+                logDir,
+                logNames.claim(
+                  rowLogFileName({
+                    name: row.case.shortId ?? input.name,
+                    domain: row.case.domain,
+                    model: input.modelName,
+                    trial,
+                  }),
+                  row.rowKey,
+                ),
+              ),
+            );
+            const rowContext = {
+              reportPhase: (phase: RowPhase, detail?: { sessionUrl?: string }) =>
+                options.onProgress?.({ type: "phase", ...row, phase, ...detail }),
+              log: (entry: RowLogEntry) => {
+                rowLog.write(entry);
+                options.onProgress?.({ type: "log", ...row, log: entry });
+              },
+            };
+            const rawResult = await runGatedRow({
+              scheduler: activeScheduler,
+              modelName: input.modelName,
+              execute: (attempt) => {
+                rowLog.attempt(attempt);
+                return runInRowContext(rowContext, executeAttempt);
+              },
+              signal: options.signal,
+              onStart: () => {
+                startedAt = Date.now();
+                options.onProgress?.({ type: "started", ...row });
+              },
+              onThrottle: (throttle) =>
+                options.onProgress?.({ type: "throttled", ...row, throttle }),
+            });
+
+            await rowLog.close();
+            const result: TaskResult = rowLog.hasContent
+              ? { ...rawResult, logPath: rowLog.filePath }
+              : rawResult;
+
             options.onProgress?.({
               type: result._success ? "passed" : "failed",
-              taskName: input.name,
-              modelName: input.modelName,
+              ...row,
+              ...(startedAt !== undefined && { durationMs: Date.now() - startedAt }),
+              outcome: classifyRowOutcome(result),
+              ...(typeof result.sessionUrl === "string" && { sessionUrl: result.sessionUrl }),
+              ...(typeof result.logPath === "string" && { logPath: result.logPath }),
               error: result._success ? undefined : formatProgressError(result.error),
             });
 
@@ -524,31 +688,11 @@ export async function runEvals(options: RunEvalsOptions): Promise<RunEvalsResult
       await flush();
     }
 
-    const summaryResults = evalResult.results.map((result) => {
-      const output =
-        typeof result.output === "boolean" ? { _success: result.output } : result.output;
-      const categories = Array.isArray(result.metadata?.categories)
-        ? result.metadata.categories.filter(
-            (category): category is string => typeof category === "string",
-          )
-        : undefined;
-
-      return {
-        input: result.input,
-        output,
-        name: result.input.name,
-        score: output._success ? 1 : 0,
-        ...(categories && { categories }),
-      };
-    });
+    const summaryResults = evalResult.results.map((result) => toSummaryResult(result));
 
     const resolvedExperimentName = evalResult.summary?.experimentName ?? experimentName;
     const resolvedExperimentUrl = evalResult.summary?.experimentUrl;
 
-    // Cross-link local trajectories to the resolved Braintrust experiment. The
-    // hashed name (e.g. `agent/onlineMind2Web-92918006`) is only known now, after
-    // Eval() resolves — so write it once at the group-dir root of the group this
-    // run recorded into.
     await writeExperimentLink(
       resolveTrajectoryRoot(),
       trajectoryGroup,
@@ -573,12 +717,18 @@ export async function runEvals(options: RunEvalsOptions): Promise<RunEvalsResult
     const passed = summaryResults.filter((r) => r.output._success).length;
     const failed = summaryResults.filter((r) => !r.output._success).length;
 
+    const persistedTrajectories = !hasCoreOnly && shouldPersistTrajectory(undefined);
     return {
       experimentName: resolvedExperimentName,
+      ...(resolvedExperimentUrl && { experimentUrl: resolvedExperimentUrl }),
+      ...(!hasCoreOnly && { judgeModel: resolveVerifierModel().modelName }),
+      ...(persistedTrajectories && { trajectoryGroup }),
+      logDir,
       summary: { passed, failed, total: summaryResults.length },
       results: summaryResults,
     };
   } finally {
+    scheduler?.dispose();
     if (traceTransport === "otel") {
       try {
         await shutdownTracing();

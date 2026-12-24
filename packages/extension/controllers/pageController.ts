@@ -11,6 +11,7 @@ import type {
   PageKeyPressParams,
   PageOffParams,
   PageOnParams,
+  PagePDFParams,
   PageReloadParams,
   PageScrollParams,
   PageScreenshotParams,
@@ -20,12 +21,13 @@ import type {
   PageTypeParams,
   PageWaitForLoadStateParams,
   PageWaitForSelectorParams,
+  PageWaitForFunctionParams,
   PageWaitForTimeoutParams,
   PageWebMCPCancelInvocationParams,
   PageWebMCPInvocationResultParams,
   PageWebMCPInvokeToolParams,
   PageWebMCPToolsParams,
-} from "../../protocol/types.js";
+} from "@browserbasehq/stagehand-protocol/types";
 import type { HandlerContext } from "../rpcRouter.js";
 import type { StagehandRuntime } from "../runtime.js";
 
@@ -118,9 +120,19 @@ export function createPageController(runtime: StagehandRuntime) {
     return runtime.pageWaitForSelector(params);
   }
 
+  async function waitForFunction(params: PageWaitForFunctionParams, { logger }: HandlerContext) {
+    logger.debug("page.wait_for_function", {});
+    return runtime.pageWaitForFunction(params);
+  }
+
   async function screenshot(params: PageScreenshotParams, { logger }: HandlerContext) {
     logger.debug("page.screenshot", {});
     return runtime.pageScreenshot(params);
+  }
+
+  async function pdf(params: PagePDFParams, { logger }: HandlerContext) {
+    logger.debug("page.pdf", {});
+    return runtime.pagePDF(params);
   }
 
   async function snapshot(params: PageSnapshotParams, { logger }: HandlerContext) {
@@ -197,7 +209,9 @@ export function createPageController(runtime: StagehandRuntime) {
     waitForLoadState,
     waitForTimeout,
     waitForSelector,
+    waitForFunction,
     screenshot,
+    pdf,
     snapshot,
     webMCPTools,
     webMCPInvokeTool,

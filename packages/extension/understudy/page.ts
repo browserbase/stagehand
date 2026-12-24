@@ -2,10 +2,16 @@ import { Protocol } from "devtools-protocol";
 import type { StagehandLogger } from "../logger.js";
 import type { CDPSessionLike } from "./cdp.js";
 import { CdpConnection } from "./cdp.js";
+import { evaluateWithShadowRoots } from "./shadowRootEvaluation.js";
 import { Frame } from "./frame.js";
+import { type Progress, runLocatorStep, runWithProgress } from "./progress.js";
 import { FrameLocator } from "./frameLocator.js";
 import { deepLocatorFromPage, resolveLocatorTarget } from "./deepLocator.js";
 import { captureHybridSnapshot } from "./a11y/snapshot/index.js";
+import {
+  captureAnnotatedPageContent,
+  type AnnotatedPageContent,
+} from "./annotatedPageContent/index.js";
 import { FrameRegistry } from "./frameRegistry.js";
 import { executionContexts } from "./executionContextRegistry.js";
 import {
@@ -16,12 +22,18 @@ import {
   WebMCPToolResponseSchema,
   WebMCPToolsOptionsSchema,
   PageCDPEventSchema,
-} from "../../protocol/schemas.js";
+} from "@browserbasehq/stagehand-protocol/schemas";
 import type {
   LoadState,
   LocalBrowserLaunchOptions,
+  PageEventName,
   PageCDPEvent,
+  PageToolsAddedNotification,
+  PageToolsRemovedNotification,
+  WebMCPToolIdentity,
   PageSnapshotOptions,
+  PagePDFOptions,
+  PagePDFResult,
   SnapshotResult,
   WebMCPAnnotation,
   WebMCPInvocationDescriptor,
@@ -30,14 +42,18 @@ import type {
   WebMCPToolDescriptor,
   WebMCPToolResponse,
   WebMCPToolsOptions,
-} from "../../protocol/types.js";
+} from "@browserbasehq/stagehand-protocol/types";
 import type { HybridSnapshot, SnapshotOptions } from "../types/private/snapshot.js";
+import { TimeoutError } from "../errors.js";
 import { NetworkManager } from "./networkManager.js";
+import type { SessionNetworkCapture } from "./sessionNetworkCapture.js";
 import { LifecycleWatcher } from "./lifecycleWatcher.js";
 import { NavigationResponseTracker } from "./navigationResponseTracker.js";
+import type { Request } from "./request.js";
 import { Response } from "./response.js";
 import { normalizeInitScriptSource } from "./initScripts.js";
 import { buildLocatorInvocation } from "./locatorInvocation.js";
+import { waitForFunction, type FunctionWaitOptions } from "./functionWait.js";
 import type { UnderstudyScreenshotOptions } from "../types/private/screenshot.js";
 import {
   applyMaskOverlays,
@@ -49,24 +65,10 @@ import {
   normalizeScreenshotClip,
   runScreenshotCleanups,
   setTransparentBackground,
+  withScreenshotLock,
   type ScreenshotCleanup,
 } from "./screenshotUtils.js";
 import { InitScriptSource } from "../types/private/index.js";
-import { withTimeout } from "../timeoutConfig.js";
-
-/**
- * Page
- *
- * One instance per **top-level target**. It owns:
- *  - the top-level CDP session (for the page target)
- *  - all adopted OOPIF child sessions (Target.attachToTarget with flatten: true)
- *  - a **FrameRegistry** that is the single source of truth for BOTH:
- *      • frame topology (parent/children, root swaps, last-seen CDP Frame)
- *      • frame → session ownership (which session owns which frameId)
- *
- * Page exposes convenient APIs (goto/reload/url/screenshot/locator),
- * and simple bridges that Context uses to feed Page/Target events in.
- */
 
 const LIFECYCLE_NAME: Record<LoadState, string> = {
   load: "load",
@@ -75,7 +77,21 @@ const LIFECYCLE_NAME: Record<LoadState, string> = {
 };
 
 const MAX_WEBMCP_TOOLS_QUIET_WINDOW_MS = 100;
+export type WebMCPToolsEvent =
+  | Omit<PageToolsAddedNotification, "subscriptionId">
+  | Omit<PageToolsRemovedNotification, "subscriptionId">;
+type WebMCPToolsChange =
+  | Pick<PageToolsAddedNotification, "event" | "tools">
+  | Pick<PageToolsRemovedNotification, "event" | "tools">;
 const WEBMCP_SETTLED_INVOCATION_RETENTION_MS = 5 * 60 * 1_000;
+// Bounds responses held for invocations whose invokeTool command has not resolved yet.
+export const WEBMCP_MAX_EARLY_RESPONSES_PER_SESSION = 1_000;
+
+type PageCDPEventMethod = PageCDPEvent["method"];
+
+export const PAGE_TO_CDP_EVENTS: Record<PageEventName, PageCDPEventMethod> = {
+  ["console"]: "Runtime.consoleAPICalled",
+};
 
 type Deferred<T> = {
   promise: Promise<T>;
@@ -85,12 +101,36 @@ type Deferred<T> = {
 
 type WebMCPInvocationRecord = {
   descriptor: WebMCPInvocationDescriptor;
+  session: CDPSessionLike;
   deferred: Deferred<WebMCPToolResponse>;
   result?: WebMCPToolResponse;
   retentionTimer?: ReturnType<typeof setTimeout>;
 };
 
+type WebMCPResponseSessionState = {
+  handler: (event: Protocol.WebMCP.ToolRespondedEvent) => void;
+  invocationIds: Set<string>;
+  pendingCommands: number;
+  /** Responses that arrived before their invokeTool command resolved, kept only while one is pending. */
+  earlyResponses: Map<string, Protocol.WebMCP.ToolRespondedEvent>;
+};
+
+// Older Chrome versions omit the registration ID from tool events.
+type CDPWebMCPTool<T extends { toolId: string }> = Omit<T, "toolId"> & { toolId?: string };
+
+type WebMCPToolSessionState = {
+  targetId?: string;
+  ready: Deferred<void>;
+  tools: Map<string, WebMCPToolDescriptor>;
+  pendingTools: Map<string, WebMCPToolDescriptor>;
+  added: (event: { tools: CDPWebMCPTool<Protocol.WebMCP.Tool>[] }) => void;
+  removed: (event: { tools: CDPWebMCPTool<Protocol.WebMCP.RemovedTool>[] }) => void;
+  error?: Error;
+  enableFailed?: boolean;
+};
+
 type CDPEventSubscription = {
+  cdpEventMethod: PageCDPEventMethod;
   listener: (event: PageCDPEvent) => void;
   sessionHandlers: Map<string, { session: CDPSessionLike; handler: (params: unknown) => void }>;
 };
@@ -112,21 +152,35 @@ function webMCPAnnotation(annotation: Protocol.WebMCP.Annotation): WebMCPAnnotat
     ...(annotation.untrustedContent === undefined
       ? {}
       : { untrustedContent: annotation.untrustedContent }),
+    ...(annotation.consequential === undefined ? {} : { consequential: annotation.consequential }),
+    ...(annotation.debugging === undefined ? {} : { debugging: annotation.debugging }),
     ...(annotation.autosubmit === undefined ? {} : { autosubmit: annotation.autosubmit }),
   };
 }
 
-function webMCPTool(tool: Protocol.WebMCP.Tool): WebMCPToolDescriptor {
+function webMCPTool(tool: CDPWebMCPTool<Protocol.WebMCP.Tool>): WebMCPToolDescriptor {
   return WebMCPToolDescriptorSchema.parse({
+    ...(tool.toolId === undefined ? {} : { toolId: tool.toolId }),
     name: tool.name,
     description: tool.description,
     ...(tool.inputSchema === undefined
       ? {}
       : { inputSchema: tool.inputSchema as Record<string, unknown> }),
+    ...(tool.outputSchema === undefined
+      ? {}
+      : { outputSchema: tool.outputSchema as Record<string, unknown> }),
     ...(tool.annotations === undefined ? {} : { annotations: webMCPAnnotation(tool.annotations) }),
     frameId: tool.frameId,
     ...(tool.backendNodeId === undefined ? {} : { backendNodeId: tool.backendNodeId }),
   });
+}
+
+function webMCPToolKey(frameId: string, name: string): string {
+  return `${frameId}\u0000${name}`;
+}
+
+function webMCPToolIdentity({ toolId, frameId, name }: WebMCPToolDescriptor): WebMCPToolIdentity {
+  return { frameId, name, ...(toolId === undefined ? {} : { toolId }) };
 }
 
 function webMCPToolResponse(event: Protocol.WebMCP.ToolRespondedEvent): WebMCPToolResponse {
@@ -140,53 +194,78 @@ function webMCPToolResponse(event: Protocol.WebMCP.ToolRespondedEvent): WebMCPTo
 }
 
 export class Page {
-  /** Every CDP child session this page owns (top-level + adopted OOPIF sessions). */
-  readonly sessions = new Map<string, CDPSessionLike>(); // sessionId -> session
+  readonly sessions = new Map<string, CDPSessionLike>();
 
-  /** Unified truth for frame topology + ownership. */
   readonly registry: FrameRegistry;
 
-  /** A convenience wrapper bound to the current main frame id (top-level session). */
   mainFrameWrapper: Frame;
 
-  /** Compact ordinal per frameId (used by snapshot encoding). */
   frameOrdinals = new Map<string, number>();
   nextOrdinal = 0;
 
-  /** cache Frames per frameId so everyone uses the same one */
   readonly frameCache = new Map<string, Frame>();
   readonly browserIsRemote: boolean;
 
-  /** Stable id for Frames created by this Page (use top-level TargetId). */
   readonly pageId: string;
-  /** Cached current URL for synchronous page.url() */
   _currentUrl: string = "about:blank";
 
   navigationCommandSeq = 0;
   latestNavigationCommandId = 0;
 
   readonly networkManager: NetworkManager;
-  /** Document-start scripts installed across every session this page owns. */
   readonly initScripts: string[] = [];
-  extraHTTPHeaders: Record<string, string> = {};
+  /** Headers set with page.setExtraHTTPHeaders(). */
+  pageExtraHTTPHeaders: Record<string, string> = {};
+  /** Headers set with context.setExtraHTTPHeaders(); the page's own headers win on a clash. */
+  contextExtraHTTPHeaders: Record<string, string> = {};
   private readonly webMCPInvocations = new Map<string, WebMCPInvocationRecord>();
-  private webMCPResponseListenerInstalled = false;
+  private readonly webMCPResponseSessions = new Map<CDPSessionLike, WebMCPResponseSessionState>();
+  private readonly webMCPToolSessions = new Map<CDPSessionLike, WebMCPToolSessionState>();
+  private readonly webMCPToolsChanged = new Set<() => void>();
+  private readonly webMCPToolEventListeners = new Set<(event: WebMCPToolsEvent) => void>();
+  private disposed = false;
   private readonly cdpEventSubscriptions = new Set<CDPEventSubscription>();
+  private readonly pageEventDisposers = new Set<() => void>();
 
-  private readonly onWebMCPToolResponded = (event: Protocol.WebMCP.ToolRespondedEvent): void => {
+  private onWebMCPToolResponded(
+    session: CDPSessionLike,
+    event: Protocol.WebMCP.ToolRespondedEvent,
+  ): void {
     const record = this.webMCPInvocations.get(event.invocationId);
-    if (!record || record.result !== undefined) return;
+    if (!record) {
+      // The event can beat the invokeTool response that tells us this ID exists. Hold it while
+      // a command is in flight; the first response wins, as it does for registered invocations.
+      const responseState = this.webMCPResponseSessions.get(session);
+      if (
+        responseState &&
+        responseState.pendingCommands > 0 &&
+        !responseState.earlyResponses.has(event.invocationId)
+      ) {
+        responseState.earlyResponses.set(event.invocationId, event);
+        if (responseState.earlyResponses.size > WEBMCP_MAX_EARLY_RESPONSES_PER_SESSION) {
+          // Drop the oldest held response so one stuck command cannot grow this without bound.
+          const oldest = responseState.earlyResponses.keys().next().value;
+          if (oldest !== undefined) responseState.earlyResponses.delete(oldest);
+        }
+      }
+      return;
+    }
+    if (record.session !== session || record.result !== undefined) return;
+    this.settleWebMCPInvocation(event.invocationId, record, event);
+  }
 
+  private settleWebMCPInvocation(
+    invocationId: string,
+    record: WebMCPInvocationRecord,
+    event: Protocol.WebMCP.ToolRespondedEvent,
+  ): void {
     const result = webMCPToolResponse(event);
     record.result = result;
     record.deferred.resolve(result);
     record.retentionTimer = setTimeout(() => {
-      if (this.webMCPInvocations.get(event.invocationId) === record) {
-        this.webMCPInvocations.delete(event.invocationId);
-        this.removeWebMCPResponseListenerIfIdle();
-      }
+      this.removeWebMCPInvocation(invocationId, record);
     }, WEBMCP_SETTLED_INVOCATION_RETENTION_MS);
-  };
+  }
 
   constructor(
     readonly conn: CdpConnection,
@@ -199,13 +278,10 @@ export class Page {
     this.pageId = _targetId;
     this.browserIsRemote = browserIsRemote;
 
-    // own the main session
     if (mainSession.id) this.sessions.set(mainSession.id, mainSession);
 
-    // initialize registry with root/main frame id
     this.registry = new FrameRegistry(_targetId, mainFrameId);
 
-    // main-frame wrapper is always bound to the **top-level** session
     this.mainFrameWrapper = new Frame(
       this.mainSession,
       mainFrameId,
@@ -214,25 +290,22 @@ export class Page {
       this.logger,
     );
 
-    this.networkManager = new NetworkManager();
+    this.networkManager = new NetworkManager(this);
     this.networkManager.trackSession(this.mainSession);
   }
 
-  // Send a single init script to a specific CDP session.
   async installInitScriptOnSession(session: CDPSessionLike, source: string): Promise<void> {
     await session.send("Page.addScriptToEvaluateOnNewDocument", {
       source: source,
     });
   }
 
-  // Replay every previously registered init script onto a newly adopted session.
   async applyInitScriptsToSession(session: CDPSessionLike): Promise<void> {
     for (const source of this.initScripts) {
       await this.installInitScriptOnSession(session, source);
     }
   }
 
-  // Register a new init script and fan it out to all active sessions for this page.
   public async registerInitScript(source: string): Promise<void> {
     if (this.initScripts.includes(source)) return;
     this.initScripts.push(source);
@@ -246,17 +319,15 @@ export class Page {
     await Promise.all(installs);
   }
 
-  // Seed an init script without re-installing it on the current sessions.
   public seedInitScript(source: string): void {
     if (this.initScripts.includes(source)) return;
     this.initScripts.push(source);
   }
 
-  // --- Optional visual cursor overlay management ---
   cursorEnabled = false;
   async ensureCursorScript(): Promise<void> {
     await this.mainFrameWrapper
-      .evaluateInLocatorWorld("globalThis.__stagehandLocatorScripts.installCursorOverlay()")
+      .evaluateInLocatorWorld(() => "globalThis.__stagehandLocatorScripts.installCursorOverlay()")
       .catch(() => {});
   }
 
@@ -266,14 +337,16 @@ export class Page {
     this.cursorEnabled = true;
   }
 
-  async updateCursor(x: number, y: number): Promise<void> {
+  async updateCursor(x: number, y: number, progress?: Progress): Promise<void> {
     if (!this.cursorEnabled) return;
     try {
       await this.mainFrameWrapper.evaluateInLocatorWorld(
-        `globalThis.__stagehandLocatorScripts.moveCursorOverlay(${Math.round(x)}, ${Math.round(y)})`,
+        () =>
+          `globalThis.__stagehandLocatorScripts.moveCursorOverlay(${Math.round(x)}, ${Math.round(y)})`,
+        progress,
       );
     } catch {
-      //
+      progress?.throwIfStopped();
     }
   }
 
@@ -282,10 +355,6 @@ export class Page {
     await this.registerInitScript(source);
   }
 
-  /**
-   * Factory: create Page and seed registry with the shallow tree from Page.getFrameTree.
-   * Assumes Page domain is already enabled on the session passed in.
-   */
   static async create(
     conn: CdpConnection,
     session: CDPSessionLike,
@@ -306,7 +375,6 @@ export class Page {
     const mainFrameId = frameTree.frame.id;
 
     const page = new Page(conn, session, targetId, mainFrameId, logger, browserIsRemote);
-    // Seed current URL from initial frame tree
     try {
       page._currentUrl = String(frameTree?.frame?.url ?? page._currentUrl);
       if (localBrowserLaunchOptions?.viewport) {
@@ -318,46 +386,39 @@ export class Page {
           },
         );
       }
-    } catch {
-      // ignore
-    }
+    } catch {}
 
-    // Seed topology + ownership for nodes known at creation time.
     page.registry.seedFromFrameTree(session.id ?? "root", frameTree);
+
+    void page.ensureWebMCPToolTracking(session).catch(() => {});
 
     return page;
   }
 
-  // ---------------- Event-driven updates from Context ----------------
-
-  /**
-   * Parent/child session emitted a `frameAttached`.
-   * Topology update + ownership stamped to **emitting session**.
-   */
   public onFrameAttached(frameId: string, parentId: string | null, session: CDPSessionLike): void {
     this.ensureOrdinal(frameId);
     this.registry.onFrameAttached(frameId, parentId, session.id ?? "root");
-    // Cache is keyed by frameId → invalidate to ensure future frameForId resolves with latest owner
+    this.reconcilePendingWebMCPTools();
     this.frameCache.delete(frameId);
   }
 
-  /**
-   * Parent/child session emitted a `frameDetached`.
-   */
   public onFrameDetached(frameId: string, reason: string = "remove"): void {
+    if (reason !== "swap") this.invalidateWebMCPFrame(frameId);
     this.registry.onFrameDetached(frameId, reason);
     this.frameCache.delete(frameId);
   }
 
-  /**
-   * Parent/child session emitted a `frameNavigated`.
-   * Topology + ownership update. Handles root swaps.
-   */
   public onFrameNavigated(frame: Protocol.Page.Frame, session: CDPSessionLike): void {
+    const previous = this.registry.frames.get(frame.id);
+    if (previous?.lastSeen?.loaderId !== frame.loaderId) {
+      this.invalidateWebMCPFrame(
+        frame.parentId ? frame.id : this.mainFrameId(),
+        !!previous?.lastSeen?.loaderId,
+      );
+    }
     const prevRoot = this.mainFrameId();
     this.registry.onFrameNavigated(frame, session.id ?? "root");
 
-    // If the root changed, keep the convenience wrapper in sync
     const newRoot = this.mainFrameId();
     if (newRoot !== prevRoot) {
       const oldOrd = this.frameOrdinals.get(prevRoot) ?? 0;
@@ -371,18 +432,14 @@ export class Page {
       );
     }
 
-    // Update cached URL if this navigation pertains to the current main frame
     if (frame.id === this.mainFrameId()) {
       try {
-        // Prefer frame.url; fallback keeps previous value
         this._currentUrl = String((frame as { url?: string })?.url ?? this._currentUrl);
-      } catch {
-        // ignore
-      }
+      } catch {}
     }
 
-    // Invalidate the cached Frame for this id (session may have changed)
     this.frameCache.delete(frame.id);
+    this.reconcilePendingWebMCPTools();
   }
 
   public onNavigatedWithinDocument(frameId: string, url: string, session: CDPSessionLike): void {
@@ -390,52 +447,66 @@ export class Page {
     if (!normalized) return;
 
     this.registry.onNavigatedWithinDocument(frameId, normalized, session.id ?? "root");
+    this.reconcilePendingWebMCPTools();
 
     if (frameId === this.mainFrameId()) {
       this._currentUrl = normalized;
     }
   }
 
-  /**
-   * An OOPIF child session whose **main** frame id equals the parent iframe’s frameId
-   * has been attached; adopt the session into this Page and seed ownership for its subtree.
-   */
-  public adoptOopifSession(childSession: CDPSessionLike, childMainFrameId: string): void {
+  public adoptOopifSession(
+    childSession: CDPSessionLike,
+    childMainFrameId: string,
+    onFrameTreeSeeded?: () => void,
+    networkCapture?: SessionNetworkCapture,
+  ): void {
+    if (this.disposed) {
+      networkCapture?.dispose();
+      return;
+    }
+    const previous = childSession.id ? this.sessions.get(childSession.id) : undefined;
     if (childSession.id) this.sessions.set(childSession.id, childSession);
+    if (previous && previous !== childSession) this.stopWebMCPToolTracking(previous);
 
     for (const subscription of this.cdpEventSubscriptions) {
       this.attachCDPEventSubscription(subscription, childSession);
     }
 
-    this.networkManager.trackSession(childSession);
-    if (this.extraHTTPHeaders)
-      void this.applyExtraHTTPHeadersToSession(childSession, this.extraHTTPHeaders).catch(() => {});
+    this.networkManager.trackSession(childSession, networkCapture, childMainFrameId);
+    // The context already sent its headers before the child resumed. Skip the extra
+    // write when both header layers are empty.
+    const extraHTTPHeaders = this.mergedExtraHTTPHeaders();
+    if (Object.keys(extraHTTPHeaders).length > 0)
+      void this.applyExtraHTTPHeadersToSession(childSession).catch(() => {});
 
     void this.applyInitScriptsToSession(childSession).catch(() => {});
 
-    // session will start emitting its own page events; mark ownership seed now
     this.registry.adoptChildSession(childSession.id ?? "child", childMainFrameId);
+    this.reconcilePendingWebMCPTools();
     this.frameCache.delete(childMainFrameId);
 
-    // Bridge events from the child session to keep registry in sync
     childSession.on<Protocol.Page.FrameNavigatedEvent>("Page.frameNavigated", (evt) => {
       this.onFrameNavigated(evt.frame, childSession);
-    });
-    childSession.on<Protocol.Page.FrameAttachedEvent>("Page.frameAttached", (evt) => {
-      this.onFrameAttached(evt.frameId, evt.parentFrameId ?? null, childSession);
     });
     childSession.on<Protocol.Page.FrameDetachedEvent>("Page.frameDetached", (evt) => {
       this.onFrameDetached(evt.frameId, evt.reason ?? "remove");
     });
+    childSession.on<Protocol.Page.FrameStartedLoadingEvent>("Page.frameStartedLoading", (evt) => {
+      this.registry.onFrameLoading(evt.frameId, true);
+    });
+    childSession.on<Protocol.Page.FrameStoppedLoadingEvent>("Page.frameStoppedLoading", (evt) => {
+      this.registry.onFrameLoading(evt.frameId, false);
+    });
+    childSession.on<Protocol.Page.LifecycleEventEvent>("Page.lifecycleEvent", (evt) => {
+      if (evt.name === "DOMContentLoaded") this.registry.onFrameLoading(evt.frameId, false);
+    });
 
-    // One-shot seed the child's subtree ownership from its current tree
-    void (async () => {
+    const seedOwnership = (async () => {
       try {
         await childSession.send("Page.enable").catch(() => {});
         let { frameTree } =
           await childSession.send<Protocol.Page.GetFrameTreeResponse>("Page.getFrameTree");
 
-        // Normalize: ensure the child’s reported root id matches our known main id
         if (frameTree.frame.id !== childMainFrameId) {
           frameTree = {
             ...frameTree,
@@ -443,37 +514,61 @@ export class Page {
           };
         }
 
-        this.registry.seedFromFrameTree(childSession.id ?? "child", frameTree);
-      } catch {
-        // If snapshot races, live events will still converge the registry.
-      }
+        if (!this.disposed && this.sessions.get(childSession.id ?? "") === childSession) {
+          this.registry.seedFromFrameTree(childSession.id ?? "child", frameTree);
+          this.reconcilePendingWebMCPTools();
+          onFrameTreeSeeded?.();
+        }
+      } catch {}
     })();
+    void this.ensureWebMCPToolTracking(childSession, seedOwnership).catch(() => {});
+    // A frame whose document was parsed before Page.enable never reports it. Kept off the
+    // seeding promise, which WebMCP waits on, since a dialog or a long script can stall it.
+    void seedOwnership
+      .then(() =>
+        childSession.send<Protocol.Runtime.EvaluateResponse>("Runtime.evaluate", {
+          expression: "document.readyState",
+          returnByValue: true,
+        }),
+      )
+      .then(({ result }) => {
+        if (
+          result.value !== "loading" &&
+          this.registry.getOwnerSessionId(childMainFrameId) === (childSession.id ?? "child")
+        )
+          this.registry.onFrameLoading(childMainFrameId, false);
+      })
+      .catch(() => {});
   }
 
-  /** Detach an adopted child session and prune its subtree */
   public detachOopifSession(sessionId: string): void {
+    const session = this.sessions.get(sessionId);
+    this.sessions.delete(sessionId);
+    if (session) {
+      this.stopWebMCPToolTracking(session);
+      this.teardownWebMCPInvocationsForSession(
+        session,
+        (invocationId) =>
+          `WebMCP invocation "${invocationId}" was disposed before it completed because its ` +
+          `frame detached from page "${this.pageId}".`,
+      );
+    }
     for (const subscription of this.cdpEventSubscriptions) {
       this.detachCDPEventSubscription(subscription, sessionId);
     }
-    // Find which frames were owned by this session and prune by tree starting from each root.
     for (const fid of this.registry.framesForSession(sessionId)) {
       this.registry.onFrameDetached(fid, "remove");
       this.frameCache.delete(fid);
     }
-    this.sessions.delete(sessionId);
     this.networkManager.untrackSession(sessionId);
   }
 
-  // ---------------- Ownership helpers / lookups ----------------
-
-  /** Return the owning CDP session for a frameId (falls back to main session) */
   public getSessionForFrame(frameId: string): CDPSessionLike {
     const sid = this.registry.getOwnerSessionId(frameId);
     if (!sid) return this.mainSession;
     return this.sessions.get(sid) ?? this.mainSession;
   }
 
-  /** Always returns a Frame bound to the owning session */
   public frameForId(frameId: string): Frame {
     const hit = this.frameCache.get(frameId);
     if (hit) return hit;
@@ -484,7 +579,6 @@ export class Page {
     return f;
   }
 
-  /** Expose a session by id (used by snapshot to resolve session id -> session) */
   public getSessionById(id: string): CDPSessionLike | undefined {
     return this.sessions.get(id);
   }
@@ -497,8 +591,6 @@ export class Page {
     this.networkManager.untrackSession(sessionId);
   }
 
-  // ---------------- MAIN APIs ----------------
-
   public targetId(): string {
     return this._targetId;
   }
@@ -507,19 +599,119 @@ export class Page {
     return this.mainSession.send<T>(method, params);
   }
 
-  /** Subscribe to console events on every session owned by this page. */
-  public subscribeCDPEvent(listener: (event: PageCDPEvent) => void): () => void {
+  public async subscribeCDPEvent(
+    pageEventName: PageEventName,
+    listener: (event: PageCDPEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<() => void> {
+    return this.subscribeWhenReady(
+      undefined,
+      () => this.attachCDPEventListener(pageEventName, listener),
+      signal,
+    );
+  }
+
+  public async subscribeResponse(
+    listener: (response: Response) => void,
+    signal?: AbortSignal,
+  ): Promise<() => void> {
+    return this.subscribeWhenReady(
+      undefined,
+      () => this.networkManager.subscribeResponse(listener),
+      signal,
+    );
+  }
+
+  public async subscribeRequest(
+    listener: (request: Request) => void,
+    signal?: AbortSignal,
+  ): Promise<() => void> {
+    return this.subscribeWhenReady(
+      undefined,
+      () => this.networkManager.subscribeRequest(listener),
+      signal,
+    );
+  }
+
+  public async subscribeWebMCPToolsChanged(
+    listener: (event: WebMCPToolsEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<() => void> {
+    return this.subscribeWhenReady(
+      () =>
+        Promise.all(
+          [...new Set([this.mainSession, ...this.sessions.values()])].map((session) =>
+            this.ensureWebMCPToolTracking(session),
+          ),
+        ),
+      () => {
+        for (const [session, state] of this.webMCPToolSessions) {
+          state.targetId ??= this.conn.targetIdForSession(session.id) ?? this._targetId;
+        }
+        const handler = (event: WebMCPToolsEvent) => {
+          if (!this.webMCPToolEventListeners.has(handler)) return;
+          try {
+            listener(event);
+          } catch (error) {
+            this.logger.error("WebMCP state listener failed", {
+              pageId: this.pageId,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+        };
+        this.webMCPToolEventListeners.add(handler);
+        return () => {
+          this.webMCPToolEventListeners.delete(handler);
+        };
+      },
+      signal,
+    );
+  }
+
+  private async subscribeWhenReady(
+    ready: (() => Promise<unknown>) | undefined,
+    activate: () => () => void,
+    signal?: AbortSignal,
+  ): Promise<() => void> {
+    if (this.disposed) throw new Error("Page is disposed");
+    signal?.throwIfAborted();
+    const canceled = createDeferred<never>();
+    let active = true;
+    let disposeListener: (() => void) | undefined;
+    const dispose = () => {
+      if (!active) return;
+      active = false;
+      signal?.removeEventListener("abort", dispose);
+      this.pageEventDisposers.delete(dispose);
+      disposeListener?.();
+      canceled.reject(new Error("Page event subscription was canceled"));
+    };
+    this.pageEventDisposers.add(dispose);
+    signal?.addEventListener("abort", dispose, { once: true });
+    try {
+      if (ready) await Promise.race([ready(), canceled.promise]);
+      if (!active) throw new Error("Page event subscription was canceled");
+      disposeListener = activate();
+      return dispose;
+    } catch (error) {
+      dispose();
+      throw error;
+    }
+  }
+
+  private attachCDPEventListener(
+    pageEventName: PageEventName,
+    listener: (event: PageCDPEvent) => void,
+  ): () => void {
+    const cdpEventMethod = PAGE_TO_CDP_EVENTS[pageEventName];
     const subscription: CDPEventSubscription = {
+      cdpEventMethod,
       listener,
       sessionHandlers: new Map(),
     };
     this.cdpEventSubscriptions.add(subscription);
-    for (const session of this.sessions.values()) {
-      this.attachCDPEventSubscription(subscription, session);
-    }
-
     let active = true;
-    return () => {
+    const dispose = () => {
       if (!active) return;
       active = false;
       this.cdpEventSubscriptions.delete(subscription);
@@ -527,6 +719,15 @@ export class Page {
         this.detachCDPEventSubscription(subscription, sessionId);
       }
     };
+    try {
+      for (const session of this.sessions.values()) {
+        this.attachCDPEventSubscription(subscription, session);
+      }
+      return dispose;
+    } catch (error) {
+      dispose();
+      throw error;
+    }
   }
 
   private attachCDPEventSubscription(
@@ -536,13 +737,18 @@ export class Page {
     const sessionId = session.id ?? "root";
     if (subscription.sessionHandlers.has(sessionId)) return;
     const handler = (params: unknown): void => {
+      if (
+        !this.cdpEventSubscriptions.has(subscription) ||
+        subscription.sessionHandlers.get(sessionId)?.handler !== handler
+      )
+        return;
       const normalizedParams =
         params !== null && typeof params === "object" && !Array.isArray(params)
           ? (params as Record<string, unknown>)
           : {};
       const event = PageCDPEventSchema.parse({
         pageId: this.pageId,
-        method: "Runtime.consoleAPICalled",
+        method: subscription.cdpEventMethod,
         params: normalizedParams,
         sessionId,
         targetId: this.conn.targetIdForSession(session.id) ?? this._targetId,
@@ -553,153 +759,344 @@ export class Page {
         this.logger.error("Page CDP event listener failed", {
           category: "page",
           pageId: this.pageId,
-          method: "Runtime.consoleAPICalled",
+          method: subscription.cdpEventMethod,
           sessionId,
           error: error instanceof Error ? error.message : String(error),
         });
       }
     };
     subscription.sessionHandlers.set(sessionId, { session, handler });
-    session.on("Runtime.consoleAPICalled", handler);
+    session.on(subscription.cdpEventMethod, handler);
   }
 
   private detachCDPEventSubscription(subscription: CDPEventSubscription, sessionId: string): void {
     const registered = subscription.sessionHandlers.get(sessionId);
     if (!registered) return;
-    registered.session.off("Runtime.consoleAPICalled", registered.handler);
+    registered.session.off(subscription.cdpEventMethod, registered.handler);
     subscription.sessionHandlers.delete(sessionId);
   }
 
-  /**
-   * Return a fresh snapshot of the WebMCP tools registered by the current page.
-   *
-   * Enabling the domain emits `toolsAdded` for every currently registered tool. Keep the
-   * listeners scoped to this call so tools from an earlier document or call are never cached.
-   */
+  private notifyWebMCPToolsChanged(): void {
+    for (const listener of this.webMCPToolsChanged) listener();
+  }
+
+  private emitWebMCPToolsChange(session: CDPSessionLike, change: WebMCPToolsChange): void {
+    this.notifyWebMCPToolsChanged();
+    if (this.disposed || !this.webMCPToolEventListeners.size || !change.tools.length) return;
+    const state = this.webMCPToolSessions.get(session);
+    const targetId = state?.targetId ?? this.conn.targetIdForSession(session.id) ?? this._targetId;
+    if (state) state.targetId = targetId;
+    const event: WebMCPToolsEvent = {
+      ...change,
+      pageId: this.pageId,
+      sessionId: session.id ?? "root",
+      targetId,
+    };
+    const listeners = [...this.webMCPToolEventListeners];
+    for (const listener of listeners) listener(structuredClone(event));
+  }
+
+  private removeWebMCPTools(
+    session: CDPSessionLike,
+    state: WebMCPToolSessionState,
+    matches: (tool: WebMCPToolDescriptor) => boolean = () => true,
+    clearPending = true,
+  ): void {
+    if (clearPending) {
+      for (const [key, tool] of state.pendingTools) {
+        if (matches(tool)) state.pendingTools.delete(key);
+      }
+    }
+    const tools: WebMCPToolIdentity[] = [];
+    for (const [key, tool] of state.tools) {
+      if (!matches(tool)) continue;
+      state.tools.delete(key);
+      tools.push(webMCPToolIdentity(tool));
+    }
+    if (tools.length) this.emitWebMCPToolsChange(session, { event: "toolsremoved", tools });
+  }
+
+  private ownsWebMCPFrame(session: CDPSessionLike, frameId: string): boolean {
+    if (this.disposed) return false;
+    if (frameId === this.mainFrameId()) return session === this.mainSession;
+    return (
+      this.registry.getOwnerSessionId(frameId) === (session.id ?? "root") &&
+      (session === this.mainSession || this.sessions.get(session.id ?? "") === session)
+    );
+  }
+
+  private publishWebMCPTools(
+    session: CDPSessionLike,
+    state: WebMCPToolSessionState,
+    tools: WebMCPToolDescriptor[],
+  ): void {
+    const removed: WebMCPToolIdentity[] = [];
+    const added: WebMCPToolDescriptor[] = [];
+    for (const tool of tools) {
+      const key = webMCPToolKey(tool.frameId, tool.name);
+      const previous = state.tools.get(key);
+      if (JSON.stringify(previous) === JSON.stringify(tool)) continue;
+      if (previous && previous.toolId !== tool.toolId) {
+        removed.push(webMCPToolIdentity(previous));
+      }
+      state.tools.set(key, tool);
+      added.push(tool);
+    }
+    if (removed.length)
+      this.emitWebMCPToolsChange(session, { event: "toolsremoved", tools: removed });
+    if (added.length) this.emitWebMCPToolsChange(session, { event: "toolsadded", tools: added });
+  }
+
+  private reconcilePendingWebMCPTools(): void {
+    for (const [session, state] of this.webMCPToolSessions) {
+      if (state.error) continue;
+      const owned: WebMCPToolDescriptor[] = [];
+      for (const [key, tool] of state.pendingTools) {
+        if (this.ownsWebMCPFrame(session, tool.frameId)) {
+          state.pendingTools.delete(key);
+          owned.push(tool);
+        } else if (this.registry.getOwnerSessionId(tool.frameId)) {
+          state.pendingTools.delete(key);
+        }
+      }
+      this.publishWebMCPTools(session, state, owned);
+    }
+  }
+
+  private ensureWebMCPToolTracking(
+    session: CDPSessionLike,
+    seedOwnership: Promise<void> = Promise.resolve(),
+  ): Promise<void> {
+    if (this.disposed) return Promise.reject(new Error("WebMCP page is disposed"));
+    const existing = this.webMCPToolSessions.get(session);
+    if (existing && !existing.enableFailed)
+      return existing.error ? Promise.reject(existing.error) : existing.ready.promise;
+
+    const state: WebMCPToolSessionState = {
+      ready: createDeferred<void>(),
+      tools: new Map(),
+      pendingTools: new Map(),
+      added: (event) => {
+        if (this.webMCPToolSessions.get(session) !== state || state.error) return;
+        try {
+          const tools = event.tools.map(webMCPTool);
+          const owned: WebMCPToolDescriptor[] = [];
+          for (const tool of tools) {
+            if (this.ownsWebMCPFrame(session, tool.frameId)) {
+              owned.push(tool);
+            } else if (!this.registry.getOwnerSessionId(tool.frameId)) {
+              state.pendingTools.set(webMCPToolKey(tool.frameId, tool.name), tool);
+            }
+          }
+          this.publishWebMCPTools(session, state, owned);
+        } catch (error) {
+          fail(error);
+        }
+      },
+      removed: (event) => {
+        if (this.webMCPToolSessions.get(session) !== state || state.error) return;
+        const removed: WebMCPToolIdentity[] = [];
+        for (const tool of event.tools) {
+          const key = webMCPToolKey(tool.frameId, tool.name);
+          const pending = state.pendingTools.get(key);
+          if (pending && pending.toolId === tool.toolId) state.pendingTools.delete(key);
+          const published = state.tools.get(key);
+          if (published && published.toolId === tool.toolId) {
+            state.tools.delete(key);
+            removed.push(webMCPToolIdentity(published));
+          }
+        }
+        if (removed.length)
+          this.emitWebMCPToolsChange(session, { event: "toolsremoved", tools: removed });
+      },
+    };
+    const fail = (error: unknown, enableFailed = false): void => {
+      if (this.webMCPToolSessions.get(session) !== state || state.error) return;
+      state.error = error instanceof Error ? error : new Error(String(error));
+      state.enableFailed = enableFailed;
+      this.removeWebMCPTools(session, state);
+      session.off("WebMCP.toolsAdded", state.added);
+      session.off("WebMCP.toolsRemoved", state.removed);
+      state.ready.reject(state.error);
+      this.notifyWebMCPToolsChanged();
+      this.logger.error("WebMCP tracking failed", {
+        pageId: this.pageId,
+        sessionId: session.id ?? "root",
+        targetId: this.targetId(),
+        domain: "WebMCP",
+        error: state.error.message,
+      });
+    };
+    this.webMCPToolSessions.set(session, state);
+    session.on("WebMCP.toolsAdded", state.added);
+    session.on("WebMCP.toolsRemoved", state.removed);
+    void seedOwnership
+      .then(async () => {
+        if (this.webMCPToolSessions.get(session) !== state) return;
+        try {
+          await session.send("WebMCP.enable");
+        } catch (error) {
+          fail(error, true);
+        }
+      })
+      .then(() => {
+        if (this.webMCPToolSessions.get(session) === state && !state.error) {
+          state.ready.resolve();
+          this.notifyWebMCPToolsChanged();
+        }
+      })
+      .catch(fail);
+    return state.ready.promise;
+  }
+
+  private stopWebMCPToolTracking(session: CDPSessionLike): void {
+    const state = this.webMCPToolSessions.get(session);
+    if (!state) return;
+    session.off("WebMCP.toolsAdded", state.added);
+    session.off("WebMCP.toolsRemoved", state.removed);
+    this.removeWebMCPTools(session, state);
+    this.webMCPToolSessions.delete(session);
+    state.ready.reject(new Error("WebMCP session was detached or disposed"));
+    this.notifyWebMCPToolsChanged();
+  }
+
+  private invalidateWebMCPFrame(frameId: string, clearPending = true): void {
+    const frames = new Set<string>();
+    const visit = (id: string): void => {
+      if (frames.has(id)) return;
+      frames.add(id);
+      for (const child of this.registry.frames.get(id)?.children ?? []) visit(child);
+    };
+    visit(frameId);
+    for (const [session, state] of this.webMCPToolSessions) {
+      this.removeWebMCPTools(session, state, (tool) => frames.has(tool.frameId), clearPending);
+    }
+  }
+
   public async listWebMCPTools(
     options?: Partial<WebMCPToolsOptions>,
   ): Promise<WebMCPToolDescriptor[]> {
     const { timeout } = WebMCPToolsOptionsSchema.parse(options ?? {});
-    const quietWindowMs = Math.min(MAX_WEBMCP_TOOLS_QUIET_WINDOW_MS, timeout);
-    const tools = new Map<string, WebMCPToolDescriptor>();
-    let toolsVersion = 0;
-    let lastUpdatedAt: number | undefined;
-    let scheduleQuietWindow: (() => void) | undefined;
-
-    const toolKey = (tool: Pick<WebMCPToolDescriptor, "frameId" | "name">): string =>
-      `${tool.frameId}\u0000${tool.name}`;
-
-    const onToolsAdded = (event: Protocol.WebMCP.ToolsAddedEvent): void => {
-      for (const tool of event.tools) {
-        const normalized = webMCPTool(tool);
-        tools.set(toolKey(normalized), normalized);
-      }
-      if (event.tools.length === 0) return;
-      toolsVersion += 1;
-      lastUpdatedAt = Date.now();
-      scheduleQuietWindow?.();
-    };
-
-    const onToolsRemoved = (event: Protocol.WebMCP.ToolsRemovedEvent): void => {
-      let changed = false;
-      for (const tool of event.tools) {
-        changed = tools.delete(toolKey(tool)) || changed;
-      }
-      if (!changed) return;
-      toolsVersion += 1;
-      lastUpdatedAt = Date.now();
-      scheduleQuietWindow?.();
-    };
-
     const deadline = Date.now() + timeout;
-    this.mainSession.on("WebMCP.toolsAdded", onToolsAdded);
-    this.mainSession.on("WebMCP.toolsRemoved", onToolsRemoved);
-
-    try {
-      await this.mainSession.send("WebMCP.enable");
-      if (quietWindowMs === 0) return [...tools.values()];
-
-      await new Promise<void>((resolve) => {
-        const versionAfterEnable = toolsVersion;
-        let quietTimer: ReturnType<typeof setTimeout> | undefined;
-        let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-        let settled = false;
-
-        const finish = (): void => {
-          if (settled) return;
-          settled = true;
-          if (quietTimer !== undefined) clearTimeout(quietTimer);
-          if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
-          resolve();
-        };
-
-        scheduleQuietWindow = (): void => {
-          if (settled) return;
-          if (quietTimer !== undefined) clearTimeout(quietTimer);
-
-          const now = Date.now();
-          if (now >= deadline) {
-            finish();
-            return;
-          }
-
-          const updatedAfterEnable = toolsVersion > versionAfterEnable;
-          const quietRemaining =
-            updatedAfterEnable && lastUpdatedAt !== undefined
-              ? Math.max(0, quietWindowMs - (now - lastUpdatedAt))
-              : quietWindowMs;
-          quietTimer = setTimeout(finish, Math.min(quietRemaining, deadline - now));
-        };
-
-        deadlineTimer = setTimeout(finish, Math.max(0, deadline - Date.now()));
-        scheduleQuietWindow();
-      });
-    } finally {
-      this.mainSession.off("WebMCP.toolsAdded", onToolsAdded);
-      this.mainSession.off("WebMCP.toolsRemoved", onToolsRemoved);
+    const ownedSessions = (): CDPSessionLike[] => [
+      this.mainSession,
+      ...[...this.sessions.values()].filter((session) => session !== this.mainSession),
+    ];
+    const ready = async (): Promise<void> => {
+      await Promise.all(ownedSessions().map((session) => this.ensureWebMCPToolTracking(session)));
+      if (this.disposed) throw new Error("WebMCP page is disposed");
+      for (const state of this.webMCPToolSessions.values()) {
+        if (state.error) throw state.error;
+      }
+    };
+    await ready();
+    if (timeout > 0 && Date.now() < deadline) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let changed!: () => void;
+      try {
+        await new Promise<void>((resolve) => {
+          changed = () => {
+            if (timer !== undefined) clearTimeout(timer);
+            if (
+              this.disposed ||
+              [...this.webMCPToolSessions.values()].some((state) => state.error)
+            ) {
+              resolve();
+              return;
+            }
+            timer = setTimeout(
+              resolve,
+              Math.max(0, Math.min(MAX_WEBMCP_TOOLS_QUIET_WINDOW_MS, deadline - Date.now())),
+            );
+          };
+          this.webMCPToolsChanged.add(changed);
+          changed();
+        });
+      } finally {
+        this.webMCPToolsChanged.delete(changed);
+        if (timer !== undefined) clearTimeout(timer);
+      }
     }
-
-    return [...tools.values()];
+    await ready();
+    return ownedSessions().flatMap((session) =>
+      [...(this.webMCPToolSessions.get(session)?.tools.values() ?? [])]
+        .filter((tool) => this.ownsWebMCPFrame(session, tool.frameId))
+        .map((tool) => structuredClone(tool)),
+    );
   }
 
   public async invokeWebMCPTool(
     frameId: string,
     toolName: string,
-    options?: Partial<WebMCPInvokeOptions>,
+    options?: Partial<WebMCPInvokeOptions> & Pick<WebMCPToolIdentity, "toolId">,
   ): Promise<WebMCPInvocationDescriptor> {
-    const { input } = WebMCPInvokeOptionsSchema.parse(options ?? {});
-    this.ensureWebMCPResponseListener();
+    const { toolId, ...invokeOptions } = options ?? {};
+    const { input } = WebMCPInvokeOptionsSchema.parse(invokeOptions);
+    const session = this.webMCPSessionForFrame(frameId);
+    await this.ensureWebMCPToolTracking(session);
+    if (this.disposed || !this.ownsWebMCPFrame(session, frameId)) {
+      throw new Error(
+        `WebMCP session for frame "${frameId}" was disposed before invocation registration completed.`,
+      );
+    }
+    const selector = toolId === undefined ? { toolName } : { toolId };
+    const responseState = this.ensureWebMCPResponseListener(session);
+    responseState.pendingCommands += 1;
 
     let response: Protocol.WebMCP.InvokeToolResponse;
     try {
-      response = await this.mainSession.send<Protocol.WebMCP.InvokeToolResponse>(
-        "WebMCP.invokeTool",
-        {
-          frameId,
-          toolName,
-          input,
-        },
-      );
+      response = await session.send<Protocol.WebMCP.InvokeToolResponse>("WebMCP.invokeTool", {
+        frameId,
+        ...selector,
+        input,
+      } satisfies Protocol.WebMCP.InvokeToolRequest);
     } catch (error) {
-      this.removeWebMCPResponseListenerIfIdle();
+      this.finishWebMCPCommand(responseState);
+      this.removeWebMCPResponseListenerIfIdle(session);
       throw error;
+    }
+    const earlyResponse = responseState.earlyResponses.get(response.invocationId);
+    responseState.earlyResponses.delete(response.invocationId);
+    this.finishWebMCPCommand(responseState);
+    if (this.webMCPResponseSessions.get(session) !== responseState) {
+      throw new Error(
+        `WebMCP session for frame "${frameId}" was disposed before invocation registration ` +
+          `completed on page "${this.pageId}".`,
+      );
     }
 
     if (this.webMCPInvocations.has(response.invocationId)) {
+      this.removeWebMCPResponseListenerIfIdle(session);
       throw new Error(`WebMCP returned duplicate invocation ID "${response.invocationId}".`);
     }
 
-    const descriptor = WebMCPInvocationDescriptorSchema.parse({
-      invocationId: response.invocationId,
-      toolName,
-      frameId,
-      input,
-    });
-    this.webMCPInvocations.set(response.invocationId, {
+    let descriptor: WebMCPInvocationDescriptor;
+    try {
+      descriptor = WebMCPInvocationDescriptorSchema.parse({
+        invocationId: response.invocationId,
+        toolName,
+        frameId,
+        input,
+      });
+    } catch (error) {
+      this.removeWebMCPResponseListenerIfIdle(session);
+      throw error;
+    }
+    const record: WebMCPInvocationRecord = {
       descriptor,
+      session,
       deferred: createDeferred<WebMCPToolResponse>(),
-    });
+    };
+    this.webMCPInvocations.set(response.invocationId, record);
+    responseState.invocationIds.add(response.invocationId);
+    if (earlyResponse) this.settleWebMCPInvocation(response.invocationId, record, earlyResponse);
     return descriptor;
+  }
+
+  private finishWebMCPCommand(state: WebMCPResponseSessionState): void {
+    state.pendingCommands -= 1;
+    // Once no command is in flight, unclaimed early responses can never be matched.
+    if (state.pendingCommands === 0) state.earlyResponses.clear();
   }
 
   public async waitForWebMCPInvocationResult(
@@ -730,26 +1127,50 @@ export class Page {
   }
 
   public async cancelWebMCPInvocation(invocationId: string): Promise<void> {
-    this.webMCPInvocation(invocationId);
-    await this.mainSession.send("WebMCP.cancelInvocation", { invocationId });
+    const record = this.webMCPInvocation(invocationId);
+    await record.session.send("WebMCP.cancelInvocation", { invocationId });
   }
 
-  private ensureWebMCPResponseListener(): void {
-    if (this.webMCPResponseListenerInstalled) return;
-    this.mainSession.on<Protocol.WebMCP.ToolRespondedEvent>(
-      "WebMCP.toolResponded",
-      this.onWebMCPToolResponded,
+  private webMCPSessionForFrame(frameId: string): CDPSessionLike {
+    if (frameId === this.mainFrameId()) return this.mainSession;
+
+    const sessionId = this.registry.getOwnerSessionId(frameId);
+    const session = sessionId ? this.sessions.get(sessionId) : undefined;
+    if (session) return session;
+
+    throw new Error(
+      `WebMCP frame "${frameId}" was not found on page "${this.pageId}" or has detached.`,
     );
-    this.webMCPResponseListenerInstalled = true;
   }
 
-  private removeWebMCPResponseListenerIfIdle(): void {
-    if (this.webMCPInvocations.size > 0 || !this.webMCPResponseListenerInstalled) return;
-    this.mainSession.off<Protocol.WebMCP.ToolRespondedEvent>(
-      "WebMCP.toolResponded",
-      this.onWebMCPToolResponded,
-    );
-    this.webMCPResponseListenerInstalled = false;
+  private ensureWebMCPResponseListener(session: CDPSessionLike): WebMCPResponseSessionState {
+    const existing = this.webMCPResponseSessions.get(session);
+    if (existing) return existing;
+
+    const state: WebMCPResponseSessionState = {
+      handler: (event) => this.onWebMCPToolResponded(session, event),
+      invocationIds: new Set<string>(),
+      pendingCommands: 0,
+      earlyResponses: new Map(),
+    };
+    session.on<Protocol.WebMCP.ToolRespondedEvent>("WebMCP.toolResponded", state.handler);
+    this.webMCPResponseSessions.set(session, state);
+    return state;
+  }
+
+  private removeWebMCPResponseListenerIfIdle(session: CDPSessionLike): void {
+    const state = this.webMCPResponseSessions.get(session);
+    if (!state || state.pendingCommands > 0 || state.invocationIds.size > 0) return;
+    session.off<Protocol.WebMCP.ToolRespondedEvent>("WebMCP.toolResponded", state.handler);
+    this.webMCPResponseSessions.delete(session);
+  }
+
+  private removeWebMCPInvocation(invocationId: string, record: WebMCPInvocationRecord): void {
+    if (this.webMCPInvocations.get(invocationId) !== record) return;
+    if (record.retentionTimer !== undefined) clearTimeout(record.retentionTimer);
+    this.webMCPInvocations.delete(invocationId);
+    this.webMCPResponseSessions.get(record.session)?.invocationIds.delete(invocationId);
+    this.removeWebMCPResponseListenerIfIdle(record.session);
   }
 
   private webMCPInvocation(invocationId: string): WebMCPInvocationRecord {
@@ -758,39 +1179,47 @@ export class Page {
     throw new Error(`WebMCP invocation "${invocationId}" was not found on page "${this.pageId}".`);
   }
 
-  private teardownWebMCPInvocations(): void {
-    if (this.webMCPResponseListenerInstalled) {
-      this.mainSession.off<Protocol.WebMCP.ToolRespondedEvent>(
+  private teardownWebMCPInvocationsForSession(
+    session: CDPSessionLike,
+    errorMessage: (invocationId: string) => string,
+  ): void {
+    const responseState = this.webMCPResponseSessions.get(session);
+    if (responseState) {
+      responseState.earlyResponses.clear();
+      session.off<Protocol.WebMCP.ToolRespondedEvent>(
         "WebMCP.toolResponded",
-        this.onWebMCPToolResponded,
+        responseState.handler,
       );
-      this.webMCPResponseListenerInstalled = false;
+      this.webMCPResponseSessions.delete(session);
     }
-
     for (const [invocationId, record] of this.webMCPInvocations) {
+      if (record.session !== session) continue;
       if (record.retentionTimer !== undefined) clearTimeout(record.retentionTimer);
       if (record.result === undefined) {
-        record.deferred.reject(
-          new Error(
-            `WebMCP invocation "${invocationId}" was disposed before it completed on page ` +
-              `"${this.pageId}".`,
-          ),
-        );
+        record.deferred.reject(new Error(errorMessage(invocationId)));
       }
+      this.webMCPInvocations.delete(invocationId);
     }
-    this.webMCPInvocations.clear();
   }
 
-  /** Seed the cached URL before navigation events converge. */
+  private teardownWebMCPInvocations(): void {
+    for (const session of this.webMCPResponseSessions.keys()) {
+      this.teardownWebMCPInvocationsForSession(
+        session,
+        (invocationId) =>
+          `WebMCP invocation "${invocationId}" was disposed before it completed on page ` +
+          `"${this.pageId}".`,
+      );
+    }
+  }
+
   public seedCurrentUrl(url: string | undefined | null): void {
     if (!url) return;
     try {
       const normalized = String(url).trim();
       if (!normalized) return;
       this._currentUrl = normalized;
-    } catch {
-      // ignore invalid url seeds
-    }
+    } catch {}
   }
 
   public mainFrameId(): string {
@@ -801,28 +1230,19 @@ export class Page {
     return this.mainFrameWrapper;
   }
 
-  /** Release page-scoped listeners, pending work, and network tracking. */
   public dispose(): void {
-    for (const subscription of this.cdpEventSubscriptions) {
-      this.cdpEventSubscriptions.delete(subscription);
-      for (const sessionId of subscription.sessionHandlers.keys()) {
-        this.detachCDPEventSubscription(subscription, sessionId);
-      }
-    }
+    this.disposed = true;
+    for (const dispose of this.pageEventDisposers) dispose();
+    for (const session of this.webMCPToolSessions.keys()) this.stopWebMCPToolTracking(session);
     this.teardownWebMCPInvocations();
     this.networkManager.dispose();
   }
 
-  /**
-   * Close this top-level page (tab). Best-effort via Target.closeTarget.
-   */
   public async close(): Promise<void> {
     this.teardownWebMCPInvocations();
     try {
       await this.conn.send("Target.closeTarget", { targetId: this._targetId });
-    } catch {
-      // ignore
-    }
+    } catch {}
     const deadline = Date.now() + 2000;
     while (Date.now() < deadline) {
       try {
@@ -831,9 +1251,7 @@ export class Page {
           this.dispose();
           return;
         }
-      } catch {
-        // ignore and retry
-      }
+      } catch {}
       await new Promise((r) => setTimeout(r, 25));
     }
     this.dispose();
@@ -847,13 +1265,28 @@ export class Page {
     return this.registry.asProtocolFrameTree(rootMainFrameId);
   }
 
-  async applyExtraHTTPHeadersToSession(
-    session: CDPSessionLike,
-    headers: Record<string, string>,
-  ): Promise<void> {
+  /**
+   * The headers every session of this page sends: the context's headers with this page's
+   * own headers on top. Network.setExtraHTTPHeaders replaces the whole set, so both layers
+   * have to be sent together. Header names are case-insensitive, so a page header also
+   * replaces a context header whose name differs only in case.
+   */
+  mergedExtraHTTPHeaders(): Record<string, string> {
+    const pageHeaderNames = new Set(
+      Object.keys(this.pageExtraHTTPHeaders).map((name) => name.toLowerCase()),
+    );
+    const merged: Record<string, string> = {};
+    for (const [name, value] of Object.entries(this.contextExtraHTTPHeaders)) {
+      if (!pageHeaderNames.has(name.toLowerCase())) merged[name] = value;
+    }
+    return { ...merged, ...this.pageExtraHTTPHeaders };
+  }
+
+  async applyExtraHTTPHeadersToSession(session: CDPSessionLike): Promise<void> {
     await session.send("Network.enable");
+    // Another setter may have updated either layer while Network.enable was pending.
     await session.send("Network.setExtraHTTPHeaders", {
-      headers: headers,
+      headers: this.mergedExtraHTTPHeaders(),
     });
   }
 
@@ -865,7 +1298,6 @@ export class Page {
     return ord;
   }
 
-  /** Public getter for snapshot code / handlers. */
   public getOrdinal(frameId: string): number {
     return this.ensureOrdinal(frameId);
   }
@@ -874,12 +1306,6 @@ export class Page {
     return this.registry.listAllFrames();
   }
 
-  // -------- Convenience APIs delegated to the current main frame --------
-
-  /**
-   * Navigate the page; optionally wait for a lifecycle state.
-   * Waits on the **current** main frame and follows root swaps during navigation.
-   */
   async goto(
     url: string,
     options?: { waitUntil?: LoadState; timeout?: number },
@@ -923,9 +1349,6 @@ export class Page {
     }
   }
 
-  /**
-   * Reload the page; optionally wait for a lifecycle state.
-   */
   async reload(options?: {
     waitUntil?: LoadState;
     timeout?: number;
@@ -965,16 +1388,13 @@ export class Page {
     }
   }
 
-  /**
-   * Navigate back in history if possible; optionally wait for a lifecycle state.
-   */
   async goBack(options?: { waitUntil?: LoadState; timeout?: number }): Promise<Response | null> {
     const { entries, currentIndex } =
       await this.mainSession.send<Protocol.Page.GetNavigationHistoryResponse>(
         "Page.getNavigationHistory",
       );
     const prev = entries[currentIndex - 1];
-    if (!prev) return null; // nothing to do
+    if (!prev) return null;
     const waitUntil: LoadState = options?.waitUntil ?? "domcontentloaded";
     const timeout = options?.timeout ?? 15000;
 
@@ -1010,16 +1430,13 @@ export class Page {
     }
   }
 
-  /**
-   * Navigate forward in history if possible; optionally wait for a lifecycle state.
-   */
   async goForward(options?: { waitUntil?: LoadState; timeout?: number }): Promise<Response | null> {
     const { entries, currentIndex } =
       await this.mainSession.send<Protocol.Page.GetNavigationHistoryResponse>(
         "Page.getNavigationHistory",
       );
     const next = entries[currentIndex + 1];
-    if (!next) return null; // nothing to do
+    if (!next) return null;
     const waitUntil: LoadState = options?.waitUntil ?? "domcontentloaded";
     const timeout = options?.timeout ?? 15000;
 
@@ -1055,9 +1472,6 @@ export class Page {
     }
   }
 
-  /**
-   * Return the current page URL (synchronous, cached from navigation events).
-   */
   url(): string {
     return this._currentUrl;
   }
@@ -1072,11 +1486,6 @@ export class Page {
     return this.latestNavigationCommandId === id;
   }
 
-  /**
-   * Return the current page title.
-   * Prefers reading from the active document via Runtime.evaluate to reflect dynamic changes.
-   * Falls back to navigation history title if evaluation is unavailable.
-   */
   async title(): Promise<string> {
     try {
       await this.mainSession.send("Runtime.enable").catch(() => {});
@@ -1091,7 +1500,6 @@ export class Page {
       );
       return String(result?.value ?? "");
     } catch {
-      // Fallback: use navigation history entry title
       try {
         const { entries, currentIndex } =
           await this.mainSession.send<Protocol.Page.GetNavigationHistoryResponse>(
@@ -1104,35 +1512,10 @@ export class Page {
     }
   }
 
-  /**
-   * Capture a screenshot with Playwright-style options.
-   *
-   * @param options Optional screenshot configuration.
-   * @param options.animations Control CSS/Web animations during capture. Use
-   * "disabled" to fast-forward finite animations and pause infinite ones.
-   * @param options.caret Either hide the text caret (default) or leave it
-   * visible via "initial".
-   * @param options.clip Restrict capture to a specific rectangle (in CSS
-   * pixels). Cannot be combined with `fullPage`.
-   * @param options.fullPage Capture the full scrollable page instead of the
-   * current viewport.
-   * @param options.mask Array of locators that should be covered with an
-   * overlay while the screenshot is taken.
-   * @param options.maskColor CSS color used for the mask overlay (default
-   * `#FF00FF`).
-   * @param options.omitBackground Make the default page background transparent
-   * (PNG only).
-   * @param options.quality JPEG quality (0–100). Only applies when
-   * `type === "jpeg"`.
-   * @param options.scale Render scale: use "css" for one pixel per CSS pixel,
-   * otherwise the default "device" leverages the current device pixel ratio.
-   * @param options.style Additional CSS text injected into every frame before
-   * capture (removed afterwards).
-   * @param options.timeout Maximum capture duration in milliseconds before a
-   * timeout error is thrown.
-   * @param options.type Image format (`"png"` by default).
-   */
-  async screenshot(options?: UnderstudyScreenshotOptions): Promise<Uint8Array> {
+  async screenshot(
+    options?: UnderstudyScreenshotOptions,
+    parentProgress?: Progress,
+  ): Promise<Uint8Array> {
     const opts = options ?? {};
     const type = opts.type ?? "png";
 
@@ -1154,64 +1537,112 @@ export class Page {
     const scaleMode: NonNullable<UnderstudyScreenshotOptions["scale"]> = opts.scale ?? "device";
     const frames = collectFramesForScreenshot(this);
     const clip = opts.clip ? normalizeScreenshotClip(opts.clip) : undefined;
-    const captureScale = await computeScreenshotScale(this, scaleMode);
     const maskLocators = opts.mask ?? [];
 
     const cleanupTasks: ScreenshotCleanup[] = [];
 
-    const exec = async (): Promise<Uint8Array> => {
+    let failure: { error: unknown } | undefined;
+    const exec = async (progress: Progress): Promise<Uint8Array> => {
       try {
+        const captureScale = await computeScreenshotScale(this, scaleMode, progress);
         if (opts.omitBackground) {
-          cleanupTasks.push(await setTransparentBackground(this.mainSession));
+          await setTransparentBackground(this.mainSession, progress, cleanupTasks);
         }
 
         if (animationsMode === "disabled") {
-          cleanupTasks.push(await disableAnimations(frames));
+          await disableAnimations(frames, progress, cleanupTasks);
         }
 
         if (caretMode === "hide") {
-          cleanupTasks.push(await hideCaret(frames));
+          await hideCaret(frames, progress, cleanupTasks);
         }
 
         if (opts.style && opts.style.trim()) {
-          cleanupTasks.push(await applyStyleToFrames(frames, opts.style, "custom"));
+          await applyStyleToFrames(frames, opts.style, "custom", progress, cleanupTasks);
         }
 
         if (maskLocators.length > 0) {
-          cleanupTasks.push(await applyMaskOverlays(maskLocators, opts.maskColor ?? "#FF00FF"));
+          await applyMaskOverlays(
+            maskLocators,
+            opts.maskColor ?? "#FF00FF",
+            progress,
+            cleanupTasks,
+          );
         }
 
-        const buffer = await this.mainFrameWrapper.screenshot({
-          fullPage: opts.fullPage,
-          clip,
-          type,
-          quality: type === "jpeg" ? opts.quality : undefined,
-          scale: captureScale,
-        });
-
-        return buffer;
+        return await withScreenshotLock(
+          this.conn,
+          () =>
+            this.mainFrameWrapper.screenshot(
+              {
+                fullPage: opts.fullPage,
+                clip,
+                type,
+                quality: type === "jpeg" ? opts.quality : undefined,
+                scale: captureScale,
+              },
+              progress,
+            ),
+          progress,
+        );
+      } catch (error) {
+        progress.throwIfStopped();
+        failure = { error };
+        throw error;
       } finally {
         await runScreenshotCleanups(cleanupTasks);
       }
     };
 
-    return await withTimeout(exec(), opts.timeout, "screenshot");
+    try {
+      return await runWithProgress(
+        parentProgress ?? { name: "screenshot", timeout: opts.timeout ?? 0 },
+        (progress) => withScreenshotLock(this, () => exec(progress), progress),
+      );
+    } catch (error) {
+      throw failure ? failure.error : error;
+    }
   }
 
-  /**
-   * specifies additional HTTP headers to be included in every request sent by
-   * the root CDP session of the page, and all of its child CDP sessions.
-   *
-   * @param headers - the headers to be set.
-   * Throws the first original CDP error when one or more sessions fail to enable
-   * the Network domain or apply the headers.
-   * @return void
-   */
-  async setExtraHTTPHeaders(headers: Record<string, string>): Promise<void> {
-    const headersToSet = { ...headers };
-    this.extraHTTPHeaders = headersToSet;
+  async pdf(options?: PagePDFOptions, parentProgress?: Progress): Promise<PagePDFResult> {
+    const {
+      timeout = 30_000,
+      width,
+      height,
+      margin,
+      tagged = false,
+      outline = false,
+      ...printOptions
+    } = options ?? {};
+    return await runWithProgress(parentProgress ?? { name: "pdf", timeout }, (progress) =>
+      withScreenshotLock(
+        this,
+        async () => {
+          const { data } = await this.mainSession.send<Protocol.Page.PrintToPDFResponse>(
+            "Page.printToPDF",
+            {
+              ...printOptions,
+              paperWidth: width,
+              paperHeight: height,
+              marginTop: margin?.top ?? 0,
+              marginBottom: margin?.bottom ?? 0,
+              marginLeft: margin?.left ?? 0,
+              marginRight: margin?.right ?? 0,
+              generateTaggedPDF: tagged,
+              generateDocumentOutline: outline,
+              transferMode: "ReturnAsBase64",
+            },
+          );
+          return { data };
+        },
+        progress,
+      ),
+    );
+  }
 
-    // get the session(s) for this page:
+  async setExtraHTTPHeaders(headers: Record<string, string>): Promise<void> {
+    this.pageExtraHTTPHeaders = { ...headers };
+
     const sessions: CDPSessionLike[] = [this.mainSession];
     for (const session of this.sessions.values()) {
       if (session === this.mainSession) continue;
@@ -1220,11 +1651,10 @@ export class Page {
 
     const results = await Promise.allSettled(
       sessions.map(async (session) => {
-        await this.applyExtraHTTPHeadersToSession(session, headersToSet);
+        await this.applyExtraHTTPHeadersToSession(session);
       }),
     );
 
-    // get list of objects containing results & corresponding session IDs
     const pairs = results.map((result, index) => ({
       result,
       id: sessions[index].id,
@@ -1251,35 +1681,18 @@ export class Page {
     }
   }
 
-  /**
-   * Create a locator bound to the current main frame.
-   */
   locator(selector: string): ReturnType<Frame["locator"]> {
     return this.mainFrameWrapper.locator(selector);
   }
 
-  /**
-   * Deep locator that supports cross-iframe traversal.
-   * - Recognizes '>>' hop notation to enter iframe contexts.
-   * - Supports deep XPath that includes iframe steps (e.g., '/html/body/iframe[2]//div').
-   * Returns a Locator scoped to the appropriate frame.
-   */
   deepLocator(selector: string) {
     return deepLocatorFromPage(this, this.mainFrameWrapper, selector);
   }
 
-  /**
-   * Frame locator similar to Playwright: targets iframe elements and scopes
-   * subsequent locators to that frame. Supports chaining.
-   */
   frameLocator(selector: string): FrameLocator {
     return new FrameLocator(this, selector);
   }
 
-  /**
-   * List all frames belonging to this page as Frame objects bound to their owning sessions.
-   * The list is ordered by a stable ordinal assigned during the page lifetime.
-   */
   frames(): Frame[] {
     const ids = this.listAllFrameIds();
     const withOrd = ids.map((id) => ({ id, ord: this.getOrdinal(id) }));
@@ -1287,37 +1700,34 @@ export class Page {
     return withOrd.map(({ id }) => this.frameForId(id));
   }
 
-  /**
-   * Wait until the page reaches a lifecycle state on the current main frame.
-   * Mirrors Playwright's API signatures.
-   */
-  async waitForLoadState(state: LoadState, timeout?: number): Promise<void> {
-    await this.waitForMainLoadState(state, timeout ?? 15000);
+  async waitForLoadState(state: LoadState, timeout = 15000): Promise<void> {
+    if (state !== "networkidle") return this.waitForMainLoadState(state, timeout);
+
+    await new LifecycleWatcher({
+      page: this,
+      mainSession: this.mainSession,
+      networkManager: this.networkManager,
+      waitUntil: state,
+      timeout,
+    }).wait();
   }
 
-  /**
-   * Wait for a specified amount of time.
-   *
-   * @param ms The number of milliseconds to wait.
-   */
   async waitForTimeout(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  /**
-   * Wait for an element matching the selector to appear in the DOM.
-   * Uses MutationObserver for efficiency
-   * Pierces shadow DOM by default.
-   * Supports iframe hop notation with '>>' (e.g., 'iframe#checkout >> .submit-btn').
-   *
-   * @param selector CSS selector to wait for (supports '>>' for iframe hops)
-   * @param options
-   * @param options.state Element state to wait for: 'attached' | 'detached' | 'visible' | 'hidden' (default: 'visible')
-   * @param options.timeout Maximum time to wait in milliseconds (default: 30000)
-   * @param options.pierceShadow Whether to search inside shadow DOM (default: true)
-   * @returns True when the condition is met
-   * @throws Error if timeout is reached before the condition is met
-   */
+  async waitForFunction(expression: string, options?: FunctionWaitOptions): Promise<unknown> {
+    return waitForFunction(
+      () => {
+        if (this.disposed) throw new Error("Page is disposed");
+        if (!this.conn.connected) throw new Error("CDP connection closed: function wait stopped");
+        return this.mainFrameWrapper;
+      },
+      expression,
+      options,
+    );
+  }
+
   async waitForSelector(
     selector: string,
     options?: {
@@ -1325,36 +1735,39 @@ export class Page {
       timeout?: number;
       pierceShadow?: boolean;
     },
+    parentProgress?: Progress,
   ): Promise<boolean> {
-    const timeout = options?.timeout ?? 30000;
-    const state = options?.state ?? "visible";
-    const pierceShadow = options?.pierceShadow ?? true;
-    const startTime = Date.now();
-    const root = this.mainFrameWrapper;
-    const { frame: targetFrame, selector: finalSelector } = await resolveLocatorTarget(
-      this,
-      root,
-      selector,
+    return runWithProgress(
+      parentProgress ?? { name: "waitForSelector", timeout: options?.timeout ?? 30_000 },
+      async (progress) => {
+        const { frame: targetFrame, selector: finalSelector } = await resolveLocatorTarget(
+          this,
+          this.mainFrameWrapper,
+          selector,
+          progress,
+        );
+        return targetFrame.waitInLocatorWorld(() => {
+          const remaining = progress.remainingMs();
+          progress.throwIfStopped();
+          return buildLocatorInvocation("createSelectorWait", [
+            JSON.stringify(finalSelector),
+            JSON.stringify(options?.state ?? "visible"),
+            String(remaining === Infinity ? 0 : Math.ceil(remaining)),
+            String(options?.pierceShadow ?? true),
+          ]);
+        }, progress);
+      },
     );
-    const elapsed = Date.now() - startTime;
-    const remainingTimeout = Math.max(0, timeout - elapsed);
-
-    const expression = buildLocatorInvocation("waitForSelector", [
-      JSON.stringify(finalSelector),
-      JSON.stringify(state),
-      String(remainingTimeout),
-      String(pierceShadow),
-    ]);
-    return targetFrame.evaluateInLocatorWorld(expression);
   }
 
-  /**
-   * Evaluate a function or expression in the current main frame's main world.
-   * - If a string is provided, it is treated as a JS expression.
-   * - If a function is provided, it is stringified and invoked with the optional argument.
-   * - The return value should be JSON-serializable. Non-serializable objects will
-   *   best-effort serialize via JSON.stringify inside the page context.
-   */
+  async evaluateWithShadowRoots(functionSource: string): Promise<unknown> {
+    return evaluateWithShadowRoots(
+      this.mainSession,
+      (expression) => this.evaluate(expression),
+      functionSource,
+    );
+  }
+
   async evaluate<R = unknown, Arg = unknown>(
     pageFunctionOrExpression: string | ((arg: Arg) => R | Promise<R>),
     arg?: Arg,
@@ -1399,10 +1812,6 @@ export class Page {
     return result?.value as R;
   }
 
-  /**
-   * Force the page viewport to an exact CSS size and device scale factor.
-   * Ensures screenshots match width x height pixels when deviceScaleFactor = 1.
-   */
   async setViewportSize(
     width: number,
     height: number,
@@ -1423,16 +1832,9 @@ export class Page {
       } as Protocol.Emulation.SetDeviceMetricsOverrideRequest)
       .catch(() => {});
 
-    // Best-effort ensure visible size in headless
     await this.mainSession.send("Emulation.setVisibleSize", { width, height }).catch(() => {});
   }
 
-  /**
-   * Click at absolute page coordinates (CSS pixels).
-   * Dispatches mouseMoved → mousePressed → mouseReleased via CDP Input domain
-   * on the top-level page target's session. Coordinates are relative to the
-   * viewport origin (top-left). Does not scroll.
-   */
   async click(
     x: number,
     y: number,
@@ -1444,10 +1846,7 @@ export class Page {
     const button = options?.button ?? "left";
     const clickCount = options?.clickCount ?? 1;
 
-    // Synthesize a simple mouse move + press + release sequence.
     await this.updateCursor(x, y);
-    // Dispatch click events in a pipelined burst to reduce inter-click delay
-    // from network/CPU jitter between round trips.
     const dispatches: Array<Promise<unknown>> = [];
     dispatches.push(
       this.mainSession.send<never>("Input.dispatchMouseEvent", {
@@ -1481,11 +1880,6 @@ export class Page {
     await Promise.all(dispatches);
   }
 
-  /**
-   * Hover at absolute page coordinates (CSS pixels).
-   * Dispatches mouseMoved via CDP Input domain on the top-level page target's
-   * session.
-   */
   async hover(x: number, y: number): Promise<void> {
     await this.updateCursor(x, y);
     await this.mainSession.send<never>("Input.dispatchMouseEvent", {
@@ -1495,30 +1889,35 @@ export class Page {
       button: "none",
     } as Protocol.Input.DispatchMouseEventRequest);
   }
-  async scroll(x: number, y: number, deltaX: number, deltaY: number): Promise<void> {
-    await this.updateCursor(x, y);
-    await this.mainSession.send<never>("Input.dispatchMouseEvent", {
-      type: "mouseMoved",
-      x,
-      y,
-      button: "none",
-    } as Protocol.Input.DispatchMouseEventRequest);
+  async scroll(
+    x: number,
+    y: number,
+    deltaX: number,
+    deltaY: number,
+    progress?: Progress,
+  ): Promise<void> {
+    await runLocatorStep(progress, "updating cursor", () => this.updateCursor(x, y, progress));
+    await runLocatorStep(progress, "scrolling page", () =>
+      this.mainSession.send<never>("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x,
+        y,
+        button: "none",
+      } as Protocol.Input.DispatchMouseEventRequest),
+    );
 
-    // Synthesize a simple mouse move + press + release sequence
-    await this.mainSession.send<never>("Input.dispatchMouseEvent", {
-      type: "mouseWheel",
-      x,
-      y,
-      button: "none",
-      deltaX,
-      deltaY,
-    } as Protocol.Input.DispatchMouseEventRequest);
+    await runLocatorStep(progress, "scrolling page", () =>
+      this.mainSession.send<never>("Input.dispatchMouseEvent", {
+        type: "mouseWheel",
+        x,
+        y,
+        button: "none",
+        deltaX,
+        deltaY,
+      } as Protocol.Input.DispatchMouseEventRequest),
+    );
   }
 
-  /**
-   * Drag from (fromX, fromY) to (toX, toY) using mouse events.
-   * Sends mouseMoved → mousePressed → mouseMoved (route or steps) → mouseReleased.
-   */
   async dragAndDrop(
     fromX: number,
     fromY: number,
@@ -1530,12 +1929,14 @@ export class Page {
       delay?: number;
       route?: Array<{ x: number; y: number }>;
     },
+    progress?: Progress,
   ): Promise<void> {
     const button = options?.button ?? "left";
     const steps = Math.max(1, Math.floor(options?.steps ?? 1));
     const delay = Math.max(0, options?.delay ?? 0);
 
-    const sleep = (ms: number) => new Promise<void>((r) => (ms > 0 ? setTimeout(r, ms) : r()));
+    const sleep = (ms: number) =>
+      progress ? progress.delay(ms) : new Promise<void>((r) => (ms > 0 ? setTimeout(r, ms) : r()));
 
     const buttonMask = (b: typeof button): number => {
       switch (b) {
@@ -1550,74 +1951,109 @@ export class Page {
       }
     };
 
-    // Move to start
-    await this.updateCursor(fromX, fromY);
-    await this.mainSession.send<never>("Input.dispatchMouseEvent", {
-      type: "mouseMoved",
-      x: fromX,
-      y: fromY,
-      button: "none",
-    } as Protocol.Input.DispatchMouseEventRequest);
-
-    // Press
-    await this.mainSession.send<never>("Input.dispatchMouseEvent", {
-      type: "mousePressed",
-      x: fromX,
-      y: fromY,
-      button,
-      buttons: buttonMask(button),
-      clickCount: 1,
-    } as Protocol.Input.DispatchMouseEventRequest);
-
-    const samePoint = (point: { x: number; y: number }, x: number, y: number) =>
-      point.x === x && point.y === y;
-    const route = options?.route ?? [];
-    let routeStart = 0;
-    let routeEnd = route.length;
-    while (routeStart < routeEnd && samePoint(route[routeStart], fromX, fromY)) routeStart++;
-    while (routeEnd > routeStart && samePoint(route[routeEnd - 1], toX, toY)) routeEnd--;
-
-    const movementPoints =
-      route.length > 0
-        ? [...route.slice(routeStart, routeEnd), { x: toX, y: toY }]
-        : Array.from({ length: steps }, (_, index) => {
-            const t = (index + 1) / steps;
-            return {
-              x: fromX + (toX - fromX) * t,
-              y: fromY + (toY - fromY) * t,
-            };
-          });
-
-    for (const { x, y } of movementPoints) {
-      await this.updateCursor(x, y);
-      await this.mainSession.send<never>("Input.dispatchMouseEvent", {
+    await runLocatorStep(progress, "updating cursor", () =>
+      this.updateCursor(fromX, fromY, progress),
+    );
+    await runLocatorStep(progress, "dragging mouse", () =>
+      this.mainSession.send<never>("Input.dispatchMouseEvent", {
         type: "mouseMoved",
+        x: fromX,
+        y: fromY,
+        button: "none",
+      } as Protocol.Input.DispatchMouseEventRequest),
+    );
+
+    let pressed = false;
+    let x = fromX;
+    let y = fromY;
+    const release = () =>
+      this.mainSession.send<never>("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
         x,
         y,
         button,
         buttons: buttonMask(button),
+        clickCount: 1,
       } as Protocol.Input.DispatchMouseEventRequest);
-      if (delay) await sleep(delay);
-    }
+    try {
+      progress?.throwIfStopped();
+      await runLocatorStep(progress, "pressing mouse", () => {
+        pressed = true;
+        return this.mainSession.send<never>("Input.dispatchMouseEvent", {
+          type: "mousePressed",
+          x: fromX,
+          y: fromY,
+          button,
+          buttons: buttonMask(button),
+          clickCount: 1,
+        } as Protocol.Input.DispatchMouseEventRequest);
+      });
 
-    // Release at end
-    await this.updateCursor(toX, toY);
-    await this.mainSession.send<never>("Input.dispatchMouseEvent", {
-      type: "mouseReleased",
-      x: toX,
-      y: toY,
-      button,
-      buttons: buttonMask(button),
-      clickCount: 1,
-    } as Protocol.Input.DispatchMouseEventRequest);
+      const samePoint = (point: { x: number; y: number }, x: number, y: number) =>
+        point.x === x && point.y === y;
+      const route = options?.route ?? [];
+      let routeStart = 0;
+      let routeEnd = route.length;
+      while (routeStart < routeEnd && samePoint(route[routeStart], fromX, fromY)) routeStart++;
+      while (routeEnd > routeStart && samePoint(route[routeEnd - 1], toX, toY)) routeEnd--;
+
+      const movementPoints =
+        route.length > 0
+          ? [...route.slice(routeStart, routeEnd), { x: toX, y: toY }]
+          : Array.from({ length: steps }, (_, index) => {
+              const t = (index + 1) / steps;
+              return {
+                x: fromX + (toX - fromX) * t,
+                y: fromY + (toY - fromY) * t,
+              };
+            });
+
+      for (const point of movementPoints) {
+        progress?.throwIfStopped();
+        await runLocatorStep(progress, "updating cursor", () =>
+          this.updateCursor(point.x, point.y, progress),
+        );
+        await runLocatorStep(progress, "dragging mouse", () => {
+          x = point.x;
+          y = point.y;
+          return this.mainSession.send<never>("Input.dispatchMouseEvent", {
+            type: "mouseMoved",
+            x,
+            y,
+            button,
+            buttons: buttonMask(button),
+          } as Protocol.Input.DispatchMouseEventRequest);
+        });
+        if (delay) await sleep(delay);
+      }
+
+      await runLocatorStep(progress, "updating cursor", () =>
+        this.updateCursor(toX, toY, progress),
+      );
+      // The first move can initiate the native drag without delivering dragover.
+      // Move at the destination again so the target can accept the drop before release.
+      await runLocatorStep(progress, "dragging mouse", () =>
+        this.mainSession.send<never>("Input.dispatchMouseEvent", {
+          type: "mouseMoved",
+          x: toX,
+          y: toY,
+          button,
+          buttons: buttonMask(button),
+        } as Protocol.Input.DispatchMouseEventRequest),
+      );
+      await runLocatorStep(progress, "releasing mouse", () => {
+        pressed = false;
+        return release();
+      });
+    } finally {
+      if (pressed) {
+        if (progress) await progress.cleanup(release);
+        else await release().catch(() => {});
+      }
+    }
+    progress?.throwIfStopped();
   }
 
-  /**
-   * Type a string by dispatching keyDown/keyUp events per character.
-   * Focus must already be on the desired element. Uses CDP Input.dispatchKeyEvent
-   * and never falls back to Input.insertText. Optional delay applies between
-   * successive characters.
-   */
   async type(text: string, options?: { delay?: number; withMistakes?: boolean }): Promise<void> {
     const delay = Math.max(0, options?.delay ?? 0);
     const withMistakes = !!options?.withMistakes;
@@ -1657,7 +2093,6 @@ export class Page {
       let windowsVirtualKeyCode: number | undefined;
 
       if (isLetter) {
-        // For letters, key is the character, code is KeyX where X is uppercase
         key = ch;
         code = `Key${ch.toUpperCase()}`;
         windowsVirtualKeyCode = ch.toUpperCase().charCodeAt(0);
@@ -1706,7 +2141,6 @@ export class Page {
     };
 
     for (const ch of text) {
-      // Control keys that we explicitly map
       if (ch === "\n" || ch === "\r") {
         await keyStroke(ch, {
           key: "Enter",
@@ -1721,7 +2155,6 @@ export class Page {
         });
       } else {
         if (withMistakes && Math.random() < 0.12) {
-          // Type a wrong character, then backspace to correct
           const wrong = randomPrintable(ch);
           await keyStroke(wrong);
           if (delay) await sleep(delay);
@@ -1735,18 +2168,12 @@ export class Page {
     }
   }
 
-  /**
-   * Press a single key or key combination (keyDown then keyUp).
-   * For printable characters, uses the text path on keyDown; for named keys, sets key/code/VK.
-   * Supports key combinations with modifiers like "Cmd+A", "Ctrl+C", "Shift+Tab", etc.
-   */
-  async keyPress(key: string, options?: { delay?: number }): Promise<void> {
+  async keyPress(key: string, options?: { delay?: number }, progress?: Progress): Promise<void> {
     const delay = Math.max(0, options?.delay ?? 0);
-    const sleep = (ms: number) => new Promise<void>((r) => (ms > 0 ? setTimeout(r, ms) : r()));
+    const sleep = (ms: number) =>
+      progress ? progress.delay(ms) : new Promise<void>((r) => (ms > 0 ? setTimeout(r, ms) : r()));
 
-    // Split key combination by + but handle the special case of "+" key itself
     function split(keyString: string): string[] {
-      // Special case: if the entire string is just "+", return it as-is
       if (keyString === "+") {
         return ["+"];
       }
@@ -1771,45 +2198,68 @@ export class Page {
     const mainKey = tokens[tokens.length - 1];
     const modifierKeys = tokens.slice(0, -1);
 
+    const heldKeys = new Set<string>();
     try {
-      for (const modKey of modifierKeys) {
-        await this.keyDown(modKey);
+      for (const key of [...modifierKeys, mainKey]) {
+        await runLocatorStep(progress, "pressing key", () => {
+          heldKeys.add(key);
+          return this.keyDown(key);
+        });
       }
-
-      await this.keyDown(mainKey);
       if (delay) await sleep(delay);
-      await this.keyUp(mainKey);
-
-      for (let i = modifierKeys.length - 1; i >= 0; i--) {
-        await this.keyUp(modifierKeys[i]);
+      for (const key of [mainKey, ...modifierKeys.toReversed()]) {
+        await runLocatorStep(progress, "releasing key", () => {
+          heldKeys.delete(key);
+          return this.keyUp(key);
+        });
       }
     } catch (error) {
-      // Clear stuck modifiers on error to prevent affecting subsequent keyPress calls
+      if (progress) {
+        await progress.cleanup(() =>
+          Promise.allSettled([...heldKeys].reverse().map((key) => this.keyUp(key))),
+        );
+      }
       this._pressedModifiers.clear();
       throw error;
     }
   }
-  async captureSnapshot(options?: SnapshotOptions): Promise<HybridSnapshot> {
-    return await captureHybridSnapshot(this, options, this.logger);
+
+  /**
+   * Captures the page including child frames. Returned DOM node IDs belong to their
+   * source document; resolve OOPIF nodes through that frame's session, not mainSession.
+   * The result preserves document identity but does not map documents to CDP frame IDs.
+   */
+  captureAnnotatedPageContent(progress: Progress): Promise<AnnotatedPageContent> {
+    return captureAnnotatedPageContent(this.mainSession, progress);
   }
 
-  async snapshot(options?: PageSnapshotOptions): Promise<SnapshotResult> {
-    const { combinedTree, combinedXpathMap, combinedUrlMap } = await this.captureSnapshot({
-      pierceShadow: true,
-      includeIframes: options?.includeIframes,
-    });
-
-    return {
-      formattedTree: combinedTree,
-      xpathMap: combinedXpathMap,
-      urlMap: combinedUrlMap,
-    };
+  async captureSnapshot(
+    options?: SnapshotOptions,
+    parentProgress?: Progress,
+  ): Promise<HybridSnapshot> {
+    return await runWithProgress(parentProgress ?? { name: "snapshot", timeout: 0 }, (progress) =>
+      captureHybridSnapshot(this, options, progress, this.logger),
+    );
   }
 
-  // Track pressed modifier keys
+  async snapshot(
+    options?: PageSnapshotOptions,
+    parentProgress?: Progress,
+  ): Promise<SnapshotResult> {
+    return await runWithProgress(
+      parentProgress ?? { name: "snapshot", timeout: options?.timeout ?? 20_000 },
+      async (progress) => {
+        const { combinedTree, combinedXpathMap, combinedUrlMap } = await this.captureSnapshot(
+          { pierceShadow: true, includeIframes: options?.includeIframes },
+          progress,
+        );
+        return { formattedTree: combinedTree, xpathMap: combinedXpathMap, urlMap: combinedUrlMap };
+      },
+    );
+  }
+
   _pressedModifiers = new Set<string>();
 
-  /** Press a key down without releasing it */
   async keyDown(key: string): Promise<void> {
     const normalizedKey = this.normalizeModifierKey(key);
 
@@ -1832,7 +2282,6 @@ export class Page {
         this._pressedModifiers.has("Control") ||
         this._pressedModifiers.has("Meta");
       if (hasNonShiftModifier) {
-        // For accelerators (e.g., Cmd/Ctrl/Alt + key), do not send text. Use rawKeyDown with key/code/VK.
         const desc = this.describePrintableKey(normalizedKey);
         const macCommands = this.isMacOS() ? this.macCommandsFor(desc.code ?? "") : [];
         const req: Protocol.Input.DispatchKeyEventRequest = {
@@ -1845,7 +2294,6 @@ export class Page {
         } as Protocol.Input.DispatchKeyEventRequest;
         await this.mainSession.send("Input.dispatchKeyEvent", req);
       } else {
-        // Typing path (no non-Shift modifiers): send text to generate input
         await this.mainSession.send("Input.dispatchKeyEvent", {
           type: "keyDown",
           text: normalizedKey,
@@ -1878,7 +2326,6 @@ export class Page {
       return;
     }
 
-    // Fallback: send with key property only
     await this.mainSession.send("Input.dispatchKeyEvent", {
       type: "keyDown",
       key: normalizedKey,
@@ -1886,7 +2333,6 @@ export class Page {
     } as Protocol.Input.DispatchKeyEventRequest);
   }
 
-  /** Release a pressed key */
   async keyUp(key: string): Promise<void> {
     const normalizedKey = this.normalizeModifierKey(key);
 
@@ -1927,7 +2373,6 @@ export class Page {
       return;
     }
 
-    // Fallback: send with key property only
     await this.mainSession.send("Input.dispatchKeyEvent", {
       type: "keyUp",
       key: normalizedKey,
@@ -1935,11 +2380,9 @@ export class Page {
     } as Protocol.Input.DispatchKeyEventRequest);
   }
 
-  /** Normalize key names to match CDP expectations */
   normalizeModifierKey(key: string): string {
     const lower = key.toLowerCase();
     switch (lower) {
-      // Modifier keys
       case "cmd":
       case "command":
       case "controlormeta":
@@ -1958,7 +2401,6 @@ export class Page {
         return "Shift";
       case "meta":
         return "Meta";
-      // Action keys
       case "enter":
       case "return":
         return "Enter";
@@ -1975,7 +2417,6 @@ export class Page {
       case "delete":
       case "del":
         return "Delete";
-      // Arrow keys
       case "left":
       case "arrowleft":
         return "ArrowLeft";
@@ -1988,7 +2429,6 @@ export class Page {
       case "down":
       case "arrowdown":
         return "ArrowDown";
-      // Navigation keys
       case "home":
         return "Home";
       case "end":
@@ -2004,9 +2444,6 @@ export class Page {
     }
   }
 
-  /**
-   * Get the map of named keys with their properties
-   */
   getNamedKeys(): Record<
     string,
     {
@@ -2037,7 +2474,6 @@ export class Page {
       End: { key: "End", code: "End", vk: 35 },
       PageUp: { key: "PageUp", code: "PageUp", vk: 33 },
       PageDown: { key: "PageDown", code: "PageDown", vk: 34 },
-      // Modifier keys
       Alt: { key: "Alt", code: "AltLeft", vk: 18 },
       Control: { key: "Control", code: "ControlLeft", vk: 17 },
       Meta: { key: "Meta", code: "MetaLeft", vk: 91 },
@@ -2045,10 +2481,6 @@ export class Page {
     };
   }
 
-  /**
-   * Minimal description for printable keys (letters/digits/space) to provide code and VK.
-   * Used when non-Shift modifiers are pressed to avoid sending text while keeping accelerator info.
-   */
   describePrintableKey(ch: string): {
     key: string;
     code?: string;
@@ -2063,7 +2495,7 @@ export class Page {
       return {
         key: shiftDown ? upper : upper.toLowerCase(),
         code: `Key${upper}`,
-        vk: upper.charCodeAt(0), // 'A'..'Z' => 65..90
+        vk: upper.charCodeAt(0),
       };
     }
 
@@ -2071,7 +2503,7 @@ export class Page {
       return {
         key: ch,
         code: `Digit${ch}`,
-        vk: ch.charCodeAt(0), // '0'..'9' => 48..57
+        vk: ch.charCodeAt(0),
       };
     }
 
@@ -2079,7 +2511,6 @@ export class Page {
       return { key: " ", code: "Space", vk: 32 };
     }
 
-    // Fallback: just return the character as-is; VK best-effort from ASCII
     return {
       key: shiftDown ? ch.toUpperCase() : ch,
       vk: ch.toUpperCase().charCodeAt(0),
@@ -2116,9 +2547,6 @@ export class Page {
     return list.filter((c) => !c.startsWith("insert")).map((c) => c.substring(0, c.length - 1));
   }
 
-  // ---- Page-level lifecycle waiter that follows main frame id swaps ----
-
-  /** Resolve the main-world execution context for the current main frame. */
   async mainWorldExecutionContextId(): Promise<number> {
     return executionContexts.waitForMainWorld(this.mainSession, this.mainFrameId(), 1000);
   }
@@ -2144,18 +2572,11 @@ export class Page {
     }
   }
 
-  /**
-   * Wait until the **current** main frame reaches a lifecycle state.
-   * - Fast path via `document.readyState`.
-   * - Event path listens at the session level and compares incoming `frameId`
-   *   to `mainFrameId()` **at event time** to follow root swaps.
-   */
   async waitForMainLoadState(state: LoadState, timeout = 15000): Promise<void> {
     await this.mainSession
       .send("Page.setLifecycleEventsEnabled", { enabled: true })
       .catch(() => {});
 
-    // Fast path: check the *current* main frame's readyState.
     if (
       (state === "domcontentloaded" || state === "load") &&
       (await this.isMainLoadStateReady(state))
@@ -2196,7 +2617,6 @@ export class Page {
 
       const onLifecycle = (evt: Protocol.Page.LifecycleEventEvent) => {
         if (evt.name !== wanted) return;
-        // Compare against the *current* main frame id when the event arrives.
         if (evt.frameId === this.mainFrameId()) finish();
       };
 
@@ -2244,7 +2664,7 @@ export class Page {
         done = true;
         clearPollTimer();
         off();
-        reject(new Error(`waitForMainLoadState(${state}) timed out after ${timeout}ms`));
+        reject(new TimeoutError(`waitForMainLoadState(${state})`, timeout));
       }, timeout);
     });
   }

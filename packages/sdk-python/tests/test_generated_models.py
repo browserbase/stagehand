@@ -63,6 +63,27 @@ def test_generated_models_validate_and_serialize_wire_values() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    "model",
+    [
+        models.LocatorOptions,
+        models.LocatorClickOptions,
+        models.LocatorHighlightOptions,
+        models.LocatorSendClickEventOptions,
+        models.LocatorTypeOptions,
+        models.ActOptions,
+    ],
+)
+@pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")])
+def test_generated_models_reject_nonfinite_timeouts(model: type[BaseModel], value: float) -> None:
+    with pytest.raises(ValidationError, match="finite number"):
+        model.model_validate({"timeout": value})
+
+    options = model.model_validate({"timeout": 1000})
+    with pytest.raises(ValidationError, match="finite number"):
+        setattr(options, "timeout", value)
+
+
 def test_generated_json_values_preserve_integer_and_float_types() -> None:
     value = {
         "count": 7,
@@ -100,15 +121,33 @@ def test_generated_models_retain_cross_field_validation() -> None:
 
 def test_generated_models_serialize_protocol_defaults() -> None:
     telemetry = models.TelemetryConfig.model_validate({
-        "traces": {"endpoint": "https://example.com/v1/traces"}
+        "traces": {"endpoint": "https://collector.example.com/v1/traces"}
     })
 
     assert telemetry.model_dump(mode="json", exclude_unset=True) == {
         "traces": {
-            "endpoint": "https://example.com/v1/traces",
+            "endpoint": "https://collector.example.com/v1/traces",
             "headers": {},
         }
     }
+
+
+def test_generated_model_defaults_keep_their_declared_types_and_wire_values() -> None:
+    extract = models.StagehandExtractParams(page_id="page-1", instruction="extract")
+    init = models.StagehandInitParams(
+        protocol_version="4.1.0",
+        client_info=models.ImplementationInfo(name="test", version="1"),
+    )
+
+    assert isinstance(extract.schema_, models.FieldSchema0)
+    assert init.telemetry is None
+    assert "schema_" in extract.model_fields_set
+    assert "telemetry" not in init.model_fields_set
+    assert (
+        extract.model_dump(mode="json", by_alias=True, exclude_unset=True)["schema"]
+        == (PROTOCOL["$defs"]["StagehandExtractParams"]["properties"]["schema"]["default"])
+    )
+    assert "telemetry" not in init.model_dump(mode="json", by_alias=True, exclude_unset=True)
 
 
 def test_generated_webmcp_models_apply_defaults_and_preserve_user_keys() -> None:
@@ -142,3 +181,85 @@ def test_generated_webmcp_models_apply_defaults_and_preserve_user_keys() -> None
         "status": "Completed",
         "output": {"resultValue": "unchanged"},
     }
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "google", "groq", "cerebras"])
+def test_unknown_model_ids_round_trip(provider: str) -> None:
+    model_name = f"{provider}/vendor/future-model-v1"
+    model = models.ModelConfig.model_validate({"model_name": model_name})
+    assert model.model_dump(mode="json", by_alias=True, exclude_unset=True) == {
+        "model_name": model_name
+    }
+
+
+@pytest.mark.parametrize(
+    "model_name", ["unknown/model", "openai/", "openai/model id", "openai/model\n", "model"]
+)
+def test_invalid_model_names_are_rejected(model_name: str) -> None:
+    with pytest.raises(ValidationError):
+        models.ModelConfig.model_validate({"model_name": model_name})
+
+
+@pytest.mark.parametrize(
+    "fixture",
+    json.loads(
+        (Path(__file__).parents[3] / "tests/fixtures/browserbase-transport.json").read_text()
+    )["httpFailures"],
+    ids=lambda fixture: fixture["name"],
+)
+def test_browserbase_result_preserves_http_failures(fixture: dict[str, object]) -> None:
+    wire = {
+        "type": "response",
+        "status": fixture["status"],
+        "status_text": "",
+        "headers": fixture["headers"],
+        "body": fixture["body"],
+    }
+    result = models.BrowserbaseRequestResult.model_validate_json(json.dumps(wire))
+    assert isinstance(result.root, models.BrowserbaseHttpResponse)
+    assert result.model_dump(mode="json") == wire
+
+
+@pytest.mark.parametrize(
+    "reason", ["network", "cancelled", "timeout", "unavailable", "disconnected"]
+)
+def test_browserbase_result_preserves_transport_errors(reason: str) -> None:
+    wire = {"type": "error", "reason": reason, "message": "Request did not complete"}
+    result = models.BrowserbaseRequestResult.model_validate_json(json.dumps(wire))
+    assert isinstance(result.root, models.BrowserbaseTransportError)
+    assert result.model_dump(mode="json") == wire
+
+
+@pytest.mark.parametrize(
+    ("options", "valid"),
+    [
+        ({}, True),
+        ({"browser": {"session_id": "session-1"}}, True),
+        ({"browserbase": "client", "browser": {"session_id": "session-1"}}, True),
+        ({"browserbase": "client"}, False),
+        ({"browserbase": "client", "browser": None}, False),
+        (
+            {"browserbase": "client", "browser": {"session_id": "session-1"}, "api_key": "key"},
+            False,
+        ),
+        (
+            {
+                "browserbase": "client",
+                "browser": {"session_id": "session-1"},
+                "api_url": "https://example.com",
+            },
+            False,
+        ),
+    ],
+)
+def test_init_browserbase_metadata_dependency(options: dict[str, object], valid: bool) -> None:
+    params = {
+        "protocol_version": "4.1.0",
+        "client_info": {"name": "test", "version": "1"},
+        **options,
+    }
+    if valid:
+        models.StagehandInitParams.model_validate(params)
+    else:
+        with pytest.raises(ValidationError):
+            models.StagehandInitParams.model_validate(params)

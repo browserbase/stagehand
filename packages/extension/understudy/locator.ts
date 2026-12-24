@@ -1,9 +1,11 @@
-// lib/v3/understudy/locator.ts
 import { Protocol } from "devtools-protocol";
+import { isCdpClosedError } from "./cdp.js";
 import {
   assignFilePayloadsToInputElement,
+  type ClickablePointResult,
   dispatchDomClick,
   ensureFileInputElement,
+  findClickablePoint,
   fillElementValue,
   focusElement,
   isElementChecked,
@@ -17,39 +19,24 @@ import {
   selectElementOptions,
 } from "../dom/locatorScripts/scripts.js";
 import type { Frame } from "./frame.js";
-import { FrameSelectorResolver, type SelectorQuery } from "./selectorResolver.js";
+import { type Progress, runLocatorStep } from "./progress.js";
+import {
+  FrameSelectorResolver,
+  type SelectorQuery,
+  type ResolvedNodeBatch,
+} from "./selectorResolver.js";
 import { bytesToBase64, normalizeInputFiles } from "./fileUploadUtils.js";
-import type { MouseButton } from "../../protocol/types.js";
+import type { MouseButton } from "@browserbasehq/stagehand-protocol/types";
 import type { SetInputFilesArgument } from "../types/private/fileUpload.js";
 import type { NormalizedFilePayload } from "../types/private/locator.js";
 
-const MAX_REMOTE_UPLOAD_BYTES = 50 * 1024 * 1024; // 50MB guard copied from Playwright
+const MAX_REMOTE_UPLOAD_BYTES = 50 * 1024 * 1024;
 
-/**
- * Locator
- *
- * Purpose:
- * A small, CDP-based element interaction helper scoped to a specific `Frame`.
- * It resolves a CSS/XPath selector inside the frame’s **isolated world**, and then
- * performs low-level actions (click, type, select) using DOM/Runtime/Input
- * protocol domains with minimal abstraction.
- *
- * Key change:
- * - Prefer **objectId**-based CDP calls (scroll, geometry) to avoid brittle
- *   frontend nodeId mappings. nodeId is resolved on a best-effort basis and
- *   returned for compatibility, but actions do not depend on it.
- *
- * Notes:
- * - Resolution is lazy: every action resolves the selector again.
- * - Uses `Page.createIsolatedWorld` so evaluation is isolated from page scripts.
- * - Releases remote objects (`Runtime.releaseObject`) where appropriate.
- */
 export class Locator {
   readonly selectorResolver: FrameSelectorResolver;
 
   readonly selectorQuery: SelectorQuery;
 
-  // -1 means "no explicit nth()"; default locator resolves to first match for actions.
   readonly nthIndex: number;
 
   constructor(
@@ -64,73 +51,74 @@ export class Locator {
     this.nthIndex = normalized < 0 ? -1 : normalized;
   }
 
-  /** Return the owning Frame for this locator (typed accessor, no private access). */
+  /** How this locator is named in error messages. */
+  protected get description(): string {
+    return this.selector;
+  }
+
   public getFrame(): Frame {
     return this.frame;
   }
 
-  /**
-   * Set files on an <input type="file"> element.
-   *
-   * Accepts in-memory payload objects { name, mimeType, buffer } and constructs
-   * File objects in the page. Filesystem paths are not available in workers.
-   * - Passing an empty array clears the selection.
-   */
-  public async setInputFiles(files: SetInputFilesArgument): Promise<void> {
+  public async setInputFiles(files: SetInputFilesArgument, progress?: Progress): Promise<void> {
     const session = this.frame.session;
-    const { objectId } = await this.resolveNode();
+    const { objectId } = await this.resolveNode(progress);
+    let completed = false;
 
     try {
-      // Validate element is an <input type="file">
-      const res = await session.send<Protocol.Runtime.CallFunctionOnResponse>(
-        "Runtime.callFunctionOn",
-        {
+      const res = await runLocatorStep(progress, "validating file input", () =>
+        session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
           objectId,
           functionDeclaration: ensureFileInputElement.toString(),
           returnByValue: true,
-        },
+        }),
       );
       const ok = Boolean(res.result.value);
       if (!ok) throw new TypeError('Target is not an <input type="file"> element');
 
-      const normalized = await normalizeInputFiles(files);
-
-      if (!normalized.length) {
-        await this.assignFilesViaPayloadInjection(objectId, []);
-        return;
-      }
-
-      await this.assignFilesViaPayloadInjection(objectId, normalized);
+      const normalized = await runLocatorStep(progress, "preparing file uploads", () =>
+        normalizeInputFiles(files),
+      );
+      await this.assignFilesViaPayloadInjection(objectId, normalized, progress);
+      completed = true;
     } finally {
-      await session.send<never>("Runtime.releaseObject", { objectId }).catch(() => {});
+      const release = () =>
+        session.send<never>("Runtime.releaseObject", { objectId }).catch(() => {});
+      if (progress && !completed) void progress.cleanup(release);
+      else if (progress) await progress.cleanup(release);
+      else await release();
+      progress?.throwIfStopped();
     }
   }
 
-  /** Build File objects inside the page and attach them via JS. */
   async assignFilesViaPayloadInjection(
     objectId: Protocol.Runtime.RemoteObjectId,
     files: NormalizedFilePayload[],
+    progress?: Progress,
   ): Promise<void> {
     const session = this.frame.session;
 
-    for (const payload of files) {
-      if (payload.bytes.length > MAX_REMOTE_UPLOAD_BYTES) {
-        throw new RangeError(
-          `setInputFiles(): file "${payload.name}" is larger than the 50MB limit for remote uploads`,
-        );
+    const serialized = await runLocatorStep(progress, "encoding file uploads", async () => {
+      for (const payload of files) {
+        if (payload.bytes.length > MAX_REMOTE_UPLOAD_BYTES) {
+          throw new RangeError(
+            `setInputFiles(): file "${payload.name}" is larger than the 50MB limit for remote uploads`,
+          );
+        }
       }
-    }
+      return files.map((payload) => {
+        progress?.throwIfStopped();
+        return {
+          name: payload.name,
+          mimeType: payload.mimeType,
+          lastModified: payload.lastModified,
+          base64: bytesToBase64(payload.bytes),
+        };
+      });
+    });
 
-    const serialized = files.map((payload) => ({
-      name: payload.name,
-      mimeType: payload.mimeType,
-      lastModified: payload.lastModified,
-      base64: bytesToBase64(payload.bytes),
-    }));
-
-    const res = await session.send<Protocol.Runtime.CallFunctionOnResponse>(
-      "Runtime.callFunctionOn",
-      {
+    const res = await runLocatorStep(progress, "assigning files", () =>
+      session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
         objectId,
         functionDeclaration: assignFilePayloadsToInputElement.toString(),
         arguments: [
@@ -139,7 +127,7 @@ export class Locator {
           },
         ],
         returnByValue: true,
-      },
+      }),
     );
 
     const ok = Boolean(res.result?.value);
@@ -148,83 +136,129 @@ export class Locator {
     }
   }
 
-  /**
-   * Return the DOM backendNodeId for this locator's target element.
-   * Useful for identity comparisons without needing element handles.
-   */
-  async backendNodeId(): Promise<Protocol.DOM.BackendNodeId> {
+  async backendNodeId(progress?: Progress): Promise<Protocol.DOM.BackendNodeId> {
     const session = this.frame.session;
-    const { objectId } = await this.resolveNode();
+    const { objectId } = await this.resolveNode(progress);
     try {
-      await session.send("DOM.enable").catch(() => {});
-      const { node } = await session.send<{ node: Protocol.DOM.Node }>("DOM.describeNode", {
-        objectId,
-      });
+      await runLocatorStep(progress, "enabling DOM", () =>
+        session.send("DOM.enable").catch((error) => {
+          progress?.throwIfStopped();
+          if (progress && isCdpClosedError(error)) throw error;
+        }),
+      );
+      const { node } = await runLocatorStep(progress, "describing element", () =>
+        session.send<{ node: Protocol.DOM.Node }>("DOM.describeNode", {
+          objectId,
+        }),
+      );
       return node.backendNodeId as Protocol.DOM.BackendNodeId;
     } finally {
-      await session.send<never>("Runtime.releaseObject", { objectId }).catch(() => {});
+      const release = () =>
+        session.send<never>("Runtime.releaseObject", { objectId }).catch(() => {});
+      if (progress) await progress.cleanup(release);
+      else await release();
+      progress?.throwIfStopped();
     }
   }
 
-  /** Return how many nodes the current selector resolves to. */
-  public async count(): Promise<number> {
+  public async count(progress?: Progress): Promise<number> {
     const session = this.frame.session;
-    await session.send("Runtime.enable");
-    await session.send("DOM.enable");
-    return this.selectorResolver.count(this.selectorQuery);
+    await runLocatorStep(progress, "enabling runtime", () => session.send("Runtime.enable"));
+    await runLocatorStep(progress, "enabling DOM", () => session.send("DOM.enable"));
+    return this.selectorResolver.count(this.selectorQuery, progress);
   }
 
-  /**
-   * Return the center of the element's bounding box in the owning frame's viewport
-   * (CSS pixels), rounded to integers. Scrolls into view best-effort.
-   */
-  public async centroid(): Promise<{ x: number; y: number }> {
+  public async centroid(progress?: Progress): Promise<{ x: number; y: number }> {
     const session = this.frame.session;
-    const { objectId } = await this.resolveNode();
+    const { objectId } = await this.resolveNode(progress);
     try {
-      await session.send("DOM.scrollIntoViewIfNeeded", { objectId }).catch(() => {});
-      const box = await session.send<Protocol.DOM.GetBoxModelResponse>("DOM.getBoxModel", {
-        objectId,
-      });
-      if (!box.model) throw new Error(`Element not visible (no box model): ${this.selector}`);
+      // Not getClickPoint: centroid promises the box center, even when it is covered.
+      await runLocatorStep(progress, "scrolling into view", () =>
+        session.send("DOM.scrollIntoViewIfNeeded", { objectId }).catch((error) => {
+          progress?.throwIfStopped();
+          if (progress && isCdpClosedError(error)) throw error;
+        }),
+      );
+      const box = await runLocatorStep(progress, "reading element geometry", () =>
+        session.send<Protocol.DOM.GetBoxModelResponse>("DOM.getBoxModel", {
+          objectId,
+        }),
+      );
+      if (!box.model) throw new Error(`Element not visible (no box model): ${this.description}`);
       const { cx, cy } = this.centerFromBoxContent(box.model.content);
       return { x: Math.round(cx), y: Math.round(cy) };
     } finally {
-      await session.send<never>("Runtime.releaseObject", { objectId }).catch(() => {});
+      const release = () =>
+        session.send<never>("Runtime.releaseObject", { objectId }).catch(() => {});
+      if (progress) await progress.cleanup(release);
+      else await release();
+      progress?.throwIfStopped();
     }
   }
 
-  /**
-   * Highlight the element's bounding box using the CDP Overlay domain.
-   * - Scrolls element into view best-effort.
-   * - Shows a semi-transparent overlay briefly, then hides it.
-   */
-  public async highlight(options?: {
-    durationMs?: number;
-    borderColor?: { r: number; g: number; b: number; a?: number };
-    contentColor?: { r: number; g: number; b: number; a?: number };
-  }): Promise<void> {
+  public async highlight(
+    options?: {
+      durationMs?: number;
+      borderColor?: { r: number; g: number; b: number; a?: number };
+      contentColor?: { r: number; g: number; b: number; a?: number };
+    },
+    progress?: Progress,
+  ): Promise<void> {
     const session = this.frame.session;
-    const { objectId } = await this.resolveNode();
+    const { objectId } = await this.resolveNode(progress);
     const duration = Math.max(0, options?.durationMs ?? 800);
-
     const borderColor = options?.borderColor ?? { r: 255, g: 0, b: 0, a: 0.9 };
     const contentColor = options?.contentColor ?? ({ r: 255, g: 200, b: 0, a: 0.2 } as const);
+    const hide = () => session.send<never>("Overlay.hideHighlight").catch(() => {});
+    let completed = false;
+    const cleanup = async () => {
+      const removeHighlight = duration > 0 || !completed || progress?.remainingMs() === 0;
+      const work = () =>
+        Promise.all([
+          ...(removeHighlight ? [hide()] : []),
+          session.send<never>("Runtime.releaseObject", { objectId }).catch(() => {}),
+        ]);
+      if (progress && !completed) void progress.cleanup(work);
+      else if (progress) await progress.cleanup(work);
+      else await work();
+      try {
+        progress?.throwIfStopped();
+      } catch (error) {
+        if (progress && !removeHighlight) void progress.cleanup(hide);
+        throw error;
+      }
+    };
 
     try {
-      await session.send("Overlay.enable").catch(() => {});
-      await session.send("DOM.scrollIntoViewIfNeeded", { objectId }).catch(() => {});
+      await runLocatorStep(progress, "enabling overlay", () =>
+        session.send("Overlay.enable").catch((error) => {
+          progress?.throwIfStopped();
+          if (progress && isCdpClosedError(error)) throw error;
+        }),
+      );
+      await runLocatorStep(progress, "scrolling into view", () =>
+        session.send("DOM.scrollIntoViewIfNeeded", { objectId }).catch((error) => {
+          progress?.throwIfStopped();
+          if (progress && isCdpClosedError(error)) throw error;
+        }),
+      );
 
-      // Prefer backendNodeId to keep highlight stable even if objectId is released.
-      await session.send("DOM.enable").catch(() => {});
+      // Prefer backendNodeId to keep a persistent highlight after releasing objectId.
+      await runLocatorStep(progress, "enabling DOM", () =>
+        session.send("DOM.enable").catch((error) => {
+          progress?.throwIfStopped();
+          if (progress && isCdpClosedError(error)) throw error;
+        }),
+      );
       let backendNodeId: Protocol.DOM.BackendNodeId | undefined;
       try {
-        const { node } = await session.send<{ node: Protocol.DOM.Node }>("DOM.describeNode", {
-          objectId,
-        });
+        const { node } = await runLocatorStep(progress, "describing element", () =>
+          session.send<{ node: Protocol.DOM.Node }>("DOM.describeNode", { objectId }),
+        );
         backendNodeId = node.backendNodeId as Protocol.DOM.BackendNodeId;
-      } catch {
-        backendNodeId = undefined;
+      } catch (error) {
+        progress?.throwIfStopped();
+        if (progress && isCdpClosedError(error)) throw error;
       }
 
       const highlightConfig: Protocol.Overlay.HighlightConfig = {
@@ -235,209 +269,210 @@ export class Locator {
         borderColor,
         contentColor,
       } as Protocol.Overlay.HighlightConfig;
+      const highlightOnce = () =>
+        runLocatorStep(
+          progress,
+          "highlighting element",
+          () =>
+            session.send<never>("Overlay.highlightNode", {
+              ...(backendNodeId ? { backendNodeId } : { objectId }),
+              highlightConfig,
+            }),
+          hide,
+        );
 
-      const highlightOnce = async () => {
-        await session.send<never>("Overlay.highlightNode", {
-          ...(backendNodeId ? { backendNodeId } : { objectId }),
-          highlightConfig,
-        });
-      };
-
-      // Initial draw
       await highlightOnce();
-
-      // Keep alive until duration elapses to resist overlay clears on mouse move/repaints
       if (duration > 0) {
-        const start = Date.now();
+        const now = () => (progress ? performance.now() : Date.now());
+        const end = now() + duration;
         const tick = Math.min(300, Math.max(100, Math.floor(duration / 50)));
-        while (Date.now() - start < duration) {
-          await new Promise((r) => setTimeout(r, tick));
+        while (now() < end) {
+          const delay = Math.max(0, Math.min(tick, end - now()));
+          if (progress) await progress.delay(delay);
+          else await new Promise((resolve) => setTimeout(resolve, delay));
+          if (now() >= end) break;
           try {
             await highlightOnce();
-          } catch {
-            // ignore transient errors
+          } catch (error) {
+            progress?.throwIfStopped();
+            if (progress && isCdpClosedError(error)) throw error;
           }
         }
-        await session.send<never>("Overlay.hideHighlight").catch(() => {});
       }
+      completed = true;
     } finally {
-      // Releasing objectId should not affect highlight when using backendNodeId.
-      await session.send<never>("Runtime.releaseObject", { objectId }).catch(() => {});
+      await cleanup();
     }
   }
 
-  /**
-   * Move the mouse cursor to the element's visual center without clicking.
-   * - Scrolls into view best-effort, resolves geometry, then dispatches a mouse move.
-   */
-  async hover(): Promise<void> {
+  async hover(progress?: Progress): Promise<void> {
     const session = this.frame.session;
-    const { objectId } = await this.resolveNode();
+    const { objectId } = await this.resolveNode(progress);
     try {
-      await session.send("DOM.scrollIntoViewIfNeeded", { objectId }).catch(() => {});
+      const { x, y } = await this.getClickPoint(objectId, progress, { bestEffortScroll: true });
 
-      const box = await session.send<Protocol.DOM.GetBoxModelResponse>("DOM.getBoxModel", {
-        objectId,
-      });
-      if (!box.model) throw new Error(`Element not visible (no box model): ${this.selector}`);
-      const { cx, cy } = this.centerFromBoxContent(box.model.content);
-
-      await session.send<never>("Input.dispatchMouseEvent", {
-        type: "mouseMoved",
-        x: cx,
-        y: cy,
-        button: "none",
-      } as Protocol.Input.DispatchMouseEventRequest);
+      await runLocatorStep(progress, "dispatching mouse events", () =>
+        session.send<never>("Input.dispatchMouseEvent", {
+          type: "mouseMoved",
+          x,
+          y,
+          button: "none",
+        } as Protocol.Input.DispatchMouseEventRequest),
+      );
     } finally {
-      await session.send<never>("Runtime.releaseObject", { objectId }).catch(() => {});
+      const release = () =>
+        session.send<never>("Runtime.releaseObject", { objectId }).catch(() => {});
+      if (progress) await progress.cleanup(release);
+      else await release();
+      progress?.throwIfStopped();
     }
   }
 
-  /**
-   * Click the element at its visual center.
-   * Steps:
-   *  1) Resolve selector to { objectId } in the frame world.
-   *  2) Scroll into view via `DOM.scrollIntoViewIfNeeded({ objectId })`.
-   *  3) Read geometry via `DOM.getBoxModel({ objectId })` → compute a center point.
-   *  4) Synthesize mouse press + release via `Input.dispatchMouseEvent`.
-   */
-  async click(options?: { button?: MouseButton; clickCount?: number }): Promise<void> {
+  async click(
+    options?: { button?: MouseButton; clickCount?: number },
+    progress?: Progress,
+  ): Promise<void> {
     const session = this.frame.session;
-    const { objectId } = await this.resolveNode();
+    const { objectId } = await this.resolveNode(progress);
 
     const button = options?.button ?? "left";
     const clickCount = options?.clickCount ?? 1;
 
     try {
-      // Scroll into view using objectId (avoids frontend nodeId dependence)
-      await session.send("DOM.scrollIntoViewIfNeeded", { objectId });
+      const { x, y } = await this.getClickPoint(objectId, progress);
 
-      // Get geometry using objectId
-      const box = await session.send<Protocol.DOM.GetBoxModelResponse>("DOM.getBoxModel", {
-        objectId,
-      });
-      if (!box.model) throw new Error(`Element not visible (no box model): ${this.selector}`);
-      const { cx, cy } = this.centerFromBoxContent(box.model.content);
-
-      // Dispatch click events in a pipelined burst to reduce inter-click delay
-      // from network/CPU jitter between round trips.
       const dispatches: Array<Promise<unknown>> = [];
       dispatches.push(
-        session.send<never>("Input.dispatchMouseEvent", {
-          type: "mouseMoved",
-          x: cx,
-          y: cy,
-          button: "none",
-        } as Protocol.Input.DispatchMouseEventRequest),
+        runLocatorStep(progress, "dispatching mouse events", () =>
+          session.send<never>("Input.dispatchMouseEvent", {
+            type: "mouseMoved",
+            x,
+            y,
+            button: "none",
+          } as Protocol.Input.DispatchMouseEventRequest),
+        ),
       );
 
       for (let i = 1; i <= clickCount; i++) {
         dispatches.push(
-          session.send<never>("Input.dispatchMouseEvent", {
-            type: "mousePressed",
-            x: cx,
-            y: cy,
-            button,
-            clickCount: i,
-          } as Protocol.Input.DispatchMouseEventRequest),
+          runLocatorStep(progress, "dispatching mouse events", () =>
+            session.send<never>("Input.dispatchMouseEvent", {
+              type: "mousePressed",
+              x,
+              y,
+              button,
+              clickCount: i,
+            } as Protocol.Input.DispatchMouseEventRequest),
+          ),
         );
         dispatches.push(
-          session.send<never>("Input.dispatchMouseEvent", {
-            type: "mouseReleased",
-            x: cx,
-            y: cy,
-            button,
-            clickCount: i,
-          } as Protocol.Input.DispatchMouseEventRequest),
+          runLocatorStep(progress, "dispatching mouse events", () =>
+            session.send<never>("Input.dispatchMouseEvent", {
+              type: "mouseReleased",
+              x,
+              y,
+              button,
+              clickCount: i,
+            } as Protocol.Input.DispatchMouseEventRequest),
+          ),
         );
       }
       await Promise.all(dispatches);
     } finally {
-      // release the element handle
-      try {
-        await session.send<never>("Runtime.releaseObject", { objectId });
-      } catch {
-        // If the context navigated or was destroyed (e.g., link opens new tab),
-        // releaseObject may fail with -32000. Ignore as best-effort cleanup.
-      }
+      const release = () =>
+        session.send<never>("Runtime.releaseObject", { objectId }).catch(() => {});
+      if (progress) await progress.cleanup(release);
+      else await release();
+      progress?.throwIfStopped();
     }
   }
 
-  /**
-   * Dispatch a DOM 'click' MouseEvent on the element itself.
-   * - Does not synthesize real pointer input; directly dispatches an event.
-   * - Useful for elements that rely on click handlers without needing hit-testing.
-   */
-  async sendClickEvent(options?: {
-    bubbles?: boolean;
-    cancelable?: boolean;
-    composed?: boolean;
-    detail?: number;
-  }): Promise<void> {
+  async sendClickEvent(
+    options?: {
+      bubbles?: boolean;
+      cancelable?: boolean;
+      composed?: boolean;
+      detail?: number;
+    },
+    progress?: Progress,
+  ): Promise<void> {
     const session = this.frame.session;
-    const { objectId } = await this.resolveNode();
+    const { objectId } = await this.resolveNode(progress);
     const bubbles = options?.bubbles ?? true;
     const cancelable = options?.cancelable ?? true;
     const composed = options?.composed ?? true;
     const detail = options?.detail ?? 1;
     try {
-      await session.send("DOM.scrollIntoViewIfNeeded", { objectId }).catch(() => {});
-      await session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
-        objectId,
-        functionDeclaration: dispatchDomClick.toString(),
-        arguments: [
-          {
-            value: { bubbles, cancelable, composed, detail },
-          },
-        ],
-        returnByValue: true,
-      });
+      await runLocatorStep(progress, "scrolling into view", () =>
+        session.send("DOM.scrollIntoViewIfNeeded", { objectId }).catch((error) => {
+          progress?.throwIfStopped();
+          if (progress && isCdpClosedError(error)) throw error;
+        }),
+      );
+      await runLocatorStep(progress, "evaluating element", () =>
+        session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
+          objectId,
+          functionDeclaration: dispatchDomClick.toString(),
+          arguments: [
+            {
+              value: { bubbles, cancelable, composed, detail },
+            },
+          ],
+          returnByValue: true,
+        }),
+      );
     } finally {
-      await session.send<never>("Runtime.releaseObject", { objectId }).catch(() => {});
+      const release = () =>
+        session.send<never>("Runtime.releaseObject", { objectId }).catch(() => {});
+      if (progress) await progress.cleanup(release);
+      else await release();
+      progress?.throwIfStopped();
     }
   }
 
-  /**
-   * Scroll the element vertically to a given percentage (0–100).
-   * - If the element is <html> or <body>, scrolls the window/document.
-   * - Otherwise, scrolls the element itself via element.scrollTo.
-   */
-  async scrollTo(percent: number | string): Promise<void> {
+  async scrollTo(percent: number | string, progress?: Progress): Promise<void> {
     const session = this.frame.session;
-    const { objectId } = await this.resolveNode();
+    const { objectId } = await this.resolveNode(progress);
     try {
-      await session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
-        objectId,
-        functionDeclaration: scrollElementToPercent.toString(),
-        arguments: [{ value: percent as unknown as number }],
-        returnByValue: true,
-      });
+      await runLocatorStep(progress, "evaluating element", () =>
+        session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
+          objectId,
+          functionDeclaration: scrollElementToPercent.toString(),
+          arguments: [{ value: percent as unknown as number }],
+          returnByValue: true,
+        }),
+      );
     } finally {
-      await session.send<never>("Runtime.releaseObject", { objectId }).catch(() => {});
+      const release = () =>
+        session.send<never>("Runtime.releaseObject", { objectId }).catch(() => {});
+      if (progress) await progress.cleanup(release);
+      else await release();
+      progress?.throwIfStopped();
     }
   }
 
-  /**
-   * Fill an input/textarea/contenteditable element.
-   * Mirrors Playwright semantics: the DOM helper either applies the native
-   * value setter (for special input types) or asks us to type text via the CDP
-   * Input domain after focusing/selecting.
-   */
-  async fill(value: string): Promise<void> {
+  async fill(value: string, progress?: Progress): Promise<void> {
     const session = this.frame.session;
-    const { objectId } = await this.resolveNode();
+    const { objectId } = await this.resolveNode(progress);
 
     let releaseNeeded = true;
+    const release = async () => {
+      if (!releaseNeeded) return;
+      releaseNeeded = false;
+      const work = () => session.send<never>("Runtime.releaseObject", { objectId }).catch(() => {});
+      if (progress) await progress.cleanup(work);
+      else await work();
+      progress?.throwIfStopped();
+    };
 
     try {
-      const res = await session.send<Protocol.Runtime.CallFunctionOnResponse>(
-        "Runtime.callFunctionOn",
-        {
+      const res = await runLocatorStep(progress, "filling element", () =>
+        session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
           objectId,
           functionDeclaration: fillElementValue.toString(),
           arguments: [{ value }],
           returnByValue: true,
-        },
+        }),
       );
       if (res.exceptionDetails) {
         // prefer exception.description over text (eg "Uncaught")
@@ -445,7 +480,9 @@ export class Locator {
           res.exceptionDetails.exception?.description ??
           res.exceptionDetails.text ??
           "Unknown exception during locator().fill()";
-        throw new Error(`Error Filling Element with selector: ${this.selector} Reason: ${message}`);
+        throw new Error(
+          `Error Filling Element with selector: ${this.description} Reason: ${message}`,
+        );
       }
 
       const result = res.result.value as
@@ -459,57 +496,69 @@ export class Locator {
       }
 
       if (status === "needsinput") {
-        // Release the current handle before synthesizing keyboard input to avoid leaking it.
-        await session.send<never>("Runtime.releaseObject", { objectId }).catch(() => {});
-        releaseNeeded = false;
+        await release();
 
         const valueToType = typeof result?.value === "string" ? result.value : value;
 
         let prepared = false;
+        let prepareError: unknown;
+        // A target that can no longer be resolved must fail here, not fall through to the keyboard.
+        const { objectId: prepObjectId } = await this.resolveNode(progress);
         try {
-          const { objectId: prepObjectId } = await this.resolveNode();
           try {
-            const prepRes = await session.send<Protocol.Runtime.CallFunctionOnResponse>(
-              "Runtime.callFunctionOn",
-              {
+            const prepRes = await runLocatorStep(progress, "preparing text input", () =>
+              session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
                 objectId: prepObjectId,
                 functionDeclaration: prepareElementForTyping.toString(),
                 returnByValue: true,
-              },
+              }),
             );
             prepared = Boolean(prepRes.result.value);
           } finally {
-            await session
-              .send<never>("Runtime.releaseObject", { objectId: prepObjectId })
-              .catch(() => {});
+            const releasePrep = () =>
+              session
+                .send<never>("Runtime.releaseObject", { objectId: prepObjectId })
+                .catch(() => {});
+            if (progress) await progress.cleanup(releasePrep);
+            else await releasePrep();
+            progress?.throwIfStopped();
           }
-        } catch {
-          // Ignore preparation failures; we'll fall back to typing best-effort.
+        } catch (error) {
+          progress?.throwIfStopped();
+          if (progress && isCdpClosedError(error)) throw error;
+          prepareError = error;
         }
 
         if (!prepared && valueToType.length > 0) {
-          await this.type(valueToType);
+          await this.type(valueToType, undefined, progress);
           return;
         }
 
         if (valueToType.length === 0) {
-          // Simulate deleting the currently selected text to clear the field.
-          await session.send<never>("Input.dispatchKeyEvent", {
-            type: "keyDown",
-            key: "Backspace",
-            code: "Backspace",
-            windowsVirtualKeyCode: 8,
-            nativeVirtualKeyCode: 8,
-          } as Protocol.Input.DispatchKeyEventRequest);
-          await session.send<never>("Input.dispatchKeyEvent", {
-            type: "keyUp",
-            key: "Backspace",
-            code: "Backspace",
-            windowsVirtualKeyCode: 8,
-            nativeVirtualKeyCode: 8,
-          } as Protocol.Input.DispatchKeyEventRequest);
+          // Clearing sends a bare key press, so it needs the target to have been focused.
+          if (prepareError !== undefined) throw prepareError;
+          await runLocatorStep(progress, "dispatching keyboard events", () =>
+            session.send<never>("Input.dispatchKeyEvent", {
+              type: "keyDown",
+              key: "Backspace",
+              code: "Backspace",
+              windowsVirtualKeyCode: 8,
+              nativeVirtualKeyCode: 8,
+            } as Protocol.Input.DispatchKeyEventRequest),
+          );
+          await runLocatorStep(progress, "dispatching keyboard events", () =>
+            session.send<never>("Input.dispatchKeyEvent", {
+              type: "keyUp",
+              key: "Backspace",
+              code: "Backspace",
+              windowsVirtualKeyCode: 8,
+              nativeVirtualKeyCode: 8,
+            } as Protocol.Input.DispatchKeyEventRequest),
+          );
         } else {
-          await session.send<never>("Input.insertText", { text: valueToType });
+          await runLocatorStep(progress, "inserting text", () =>
+            session.send<never>("Input.insertText", { text: valueToType }),
+          );
         }
 
         return;
@@ -523,221 +572,212 @@ export class Locator {
         throw new Error(`Failed to fill element (${reason})`);
       }
 
-      // Backward compatibility: if no status is returned (older bundle), fall back to setter logic.
       if (!status) {
-        await this.type(value);
+        await release();
+        await this.type(value, undefined, progress);
       }
     } finally {
-      if (releaseNeeded) {
-        await session.send<never>("Runtime.releaseObject", { objectId }).catch(() => {});
-      }
+      await release();
+      progress?.throwIfStopped();
     }
   }
 
-  /**
-   * Type text into the element (focuses first).
-   * - Focus via element.focus() in page JS (no DOM.focus(nodeId)).
-   * - If no delay, uses `Input.insertText` for efficiency.
-   * - With delay, synthesizes `keyDown`/`keyUp` per character.
-   */
-  async type(text: string, options?: { delay?: number }): Promise<void> {
+  async type(text: string, options?: { delay?: number }, progress?: Progress): Promise<void> {
     const session = this.frame.session;
-    const { objectId } = await this.resolveNode();
+    const { objectId } = await this.resolveNode(progress);
 
     try {
-      // Focus using JS (avoids DOM.focus(nodeId))
-      await session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
-        objectId,
-        functionDeclaration: focusElement.toString(),
-        returnByValue: true,
-      });
+      await runLocatorStep(progress, "focusing element", () =>
+        session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
+          objectId,
+          functionDeclaration: focusElement.toString(),
+          returnByValue: true,
+        }),
+      );
 
       if (!options?.delay) {
-        await session.send<never>("Input.insertText", { text });
+        await runLocatorStep(progress, "inserting text", () =>
+          session.send<never>("Input.insertText", { text }),
+        );
         return;
       }
 
       for (const ch of text) {
-        await session.send<never>("Input.dispatchKeyEvent", {
-          type: "keyDown",
-          text: ch,
-          key: ch,
-        } as Protocol.Input.DispatchKeyEventRequest);
+        await runLocatorStep(progress, "dispatching keyboard events", () =>
+          session.send<never>("Input.dispatchKeyEvent", {
+            type: "keyDown",
+            text: ch,
+            key: ch,
+          } as Protocol.Input.DispatchKeyEventRequest),
+        );
 
-        await session.send<never>("Input.dispatchKeyEvent", {
-          type: "keyUp",
-          text: ch,
-          key: ch,
-        } as Protocol.Input.DispatchKeyEventRequest);
+        await runLocatorStep(progress, "dispatching keyboard events", () =>
+          session.send<never>("Input.dispatchKeyEvent", {
+            type: "keyUp",
+            text: ch,
+            key: ch,
+          } as Protocol.Input.DispatchKeyEventRequest),
+        );
 
-        await new Promise((r) => setTimeout(r, options.delay));
+        if (progress) await progress.delay(options.delay);
+        else await new Promise((r) => setTimeout(r, options.delay));
       }
     } finally {
-      await session.send<never>("Runtime.releaseObject", { objectId });
+      const release = () => session.send<never>("Runtime.releaseObject", { objectId });
+      if (progress) await progress.cleanup(release);
+      else await release();
+      progress?.throwIfStopped();
     }
   }
 
-  /**
-   * Select one or more options on a `<select>` element.
-   * Returns the values actually selected after the operation.
-   */
-  async selectOption(values: string | string[]): Promise<string[]> {
+  async selectOption(values: string | string[], progress?: Progress): Promise<string[]> {
     const session = this.frame.session;
     const desired = Array.isArray(values) ? values : [values];
-    const { objectId } = await this.resolveNode();
+    const { objectId } = await this.resolveNode(progress);
 
     try {
-      const res = await session.send<Protocol.Runtime.CallFunctionOnResponse>(
-        "Runtime.callFunctionOn",
-        {
+      const res = await runLocatorStep(progress, "evaluating element", () =>
+        session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
           objectId,
           functionDeclaration: selectElementOptions.toString(),
           arguments: [{ value: desired }],
           returnByValue: true,
-        },
+        }),
       );
 
       return (res.result.value as string[]) ?? [];
     } finally {
-      await session.send<never>("Runtime.releaseObject", { objectId });
+      const release = () => session.send<never>("Runtime.releaseObject", { objectId });
+      if (progress) await progress.cleanup(release);
+      else await release();
+      progress?.throwIfStopped();
     }
   }
 
-  /**
-   * Return true if the element is attached and visible (rough heuristic).
-   */
-  async isVisible(): Promise<boolean> {
+  async isVisible(progress?: Progress): Promise<boolean> {
     const session = this.frame.session;
-    const { objectId } = await this.resolveNode();
+    const { objectId } = await this.resolveNode(progress);
     try {
-      const res = await session.send<Protocol.Runtime.CallFunctionOnResponse>(
-        "Runtime.callFunctionOn",
-        {
+      const res = await runLocatorStep(progress, "evaluating element", () =>
+        session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
           objectId,
           functionDeclaration: isElementVisible.toString(),
           returnByValue: true,
-        },
+        }),
       );
       return Boolean(res.result.value);
     } finally {
-      await session.send<never>("Runtime.releaseObject", { objectId });
+      const release = () => session.send<never>("Runtime.releaseObject", { objectId });
+      if (progress) await progress.cleanup(release);
+      else await release();
+      progress?.throwIfStopped();
     }
   }
 
-  /**
-   * Return true if the element is an input[type=checkbox|radio] and is checked.
-   * Also considers aria-checked for ARIA widgets.
-   */
-  async isChecked(): Promise<boolean> {
+  async isChecked(progress?: Progress): Promise<boolean> {
     const session = this.frame.session;
-    const { objectId } = await this.resolveNode();
+    const { objectId } = await this.resolveNode(progress);
     try {
-      const res = await session.send<Protocol.Runtime.CallFunctionOnResponse>(
-        "Runtime.callFunctionOn",
-        {
+      const res = await runLocatorStep(progress, "evaluating element", () =>
+        session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
           objectId,
           functionDeclaration: isElementChecked.toString(),
           returnByValue: true,
-        },
+        }),
       );
       return Boolean(res.result.value);
     } finally {
-      await session.send<never>("Runtime.releaseObject", { objectId });
+      const release = () => session.send<never>("Runtime.releaseObject", { objectId });
+      if (progress) await progress.cleanup(release);
+      else await release();
+      progress?.throwIfStopped();
     }
   }
 
-  /**
-   * Return the element's input value (for input/textarea/select/contenteditable).
-   */
-  async inputValue(): Promise<string> {
+  async inputValue(progress?: Progress): Promise<string> {
     const session = this.frame.session;
-    const { objectId } = await this.resolveNode();
+    const { objectId } = await this.resolveNode(progress);
     try {
-      const res = await session.send<Protocol.Runtime.CallFunctionOnResponse>(
-        "Runtime.callFunctionOn",
-        {
+      const res = await runLocatorStep(progress, "evaluating element", () =>
+        session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
           objectId,
           functionDeclaration: readElementInputValue.toString(),
           returnByValue: true,
-        },
+        }),
       );
       return String(res.result.value ?? "");
     } finally {
-      await session.send<never>("Runtime.releaseObject", { objectId });
+      const release = () => session.send<never>("Runtime.releaseObject", { objectId });
+      if (progress) await progress.cleanup(release);
+      else await release();
+      progress?.throwIfStopped();
     }
   }
 
-  /**
-   * Return the element's textContent (raw, not innerText).
-   */
-  async textContent(): Promise<string> {
+  async textContent(progress?: Progress): Promise<string> {
     const session = this.frame.session;
-    const { objectId } = await this.resolveNode();
+    const { objectId } = await this.resolveNode(progress);
     try {
-      const res = await session.send<Protocol.Runtime.CallFunctionOnResponse>(
-        "Runtime.callFunctionOn",
-        {
+      const res = await runLocatorStep(progress, "evaluating element", () =>
+        session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
           objectId,
           functionDeclaration: readElementTextContent.toString(),
           returnByValue: true,
-        },
+        }),
       );
       return String(res.result.value ?? "");
     } finally {
-      await session.send<never>("Runtime.releaseObject", { objectId });
+      const release = () => session.send<never>("Runtime.releaseObject", { objectId });
+      if (progress) await progress.cleanup(release);
+      else await release();
+      progress?.throwIfStopped();
     }
   }
 
-  /**
-   * Return the element's innerHTML string.
-   */
-  async innerHtml(): Promise<string> {
+  async innerHtml(progress?: Progress): Promise<string> {
     const session = this.frame.session;
-    const { objectId } = await this.resolveNode();
+    const { objectId } = await this.resolveNode(progress);
     try {
-      const res = await session.send<Protocol.Runtime.CallFunctionOnResponse>(
-        "Runtime.callFunctionOn",
-        {
+      const res = await runLocatorStep(progress, "evaluating element", () =>
+        session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
           objectId,
           functionDeclaration: readElementInnerHTML.toString(),
           returnByValue: true,
-        },
+        }),
       );
       return String(res.result.value ?? "");
     } finally {
-      await session.send<never>("Runtime.releaseObject", { objectId });
+      const release = () => session.send<never>("Runtime.releaseObject", { objectId });
+      if (progress) await progress.cleanup(release);
+      else await release();
+      progress?.throwIfStopped();
     }
   }
 
-  /**
-   * Return the element's innerText (layout-aware, visible text).
-   */
-  async innerText(): Promise<string> {
+  async innerText(progress?: Progress): Promise<string> {
     const session = this.frame.session;
-    const { objectId } = await this.resolveNode();
+    const { objectId } = await this.resolveNode(progress);
     try {
-      const res = await session.send<Protocol.Runtime.CallFunctionOnResponse>(
-        "Runtime.callFunctionOn",
-        {
+      const res = await runLocatorStep(progress, "evaluating element", () =>
+        session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
           objectId,
           functionDeclaration: readElementInnerText.toString(),
           returnByValue: true,
-        },
+        }),
       );
       return String(res.result.value ?? "");
     } finally {
-      await session.send<never>("Runtime.releaseObject", { objectId });
+      const release = () => session.send<never>("Runtime.releaseObject", { objectId });
+      if (progress) await progress.cleanup(release);
+      else await release();
+      progress?.throwIfStopped();
     }
   }
 
-  /**
-   * Return a locator narrowed to the first match.
-   */
   first(): Locator {
     return this.nth(0);
   }
 
-  /** Return a locator narrowed to the element at the given zero-based index. */
   nth(index: number): Locator {
     const value = Number(index);
     if (!Number.isFinite(value) || value < 0) {
@@ -752,23 +792,22 @@ export class Locator {
     return new Locator(this.frame, this.selector, this.options, nextIndex);
   }
 
-  // ---------- helpers ----------
-
-  /**
-   * Resolve `this.selector` within the frame to `{ objectId, nodeId? }`:
-   * Delegates to a shared selector resolver so all selector logic stays in sync.
-   */
-  public async resolveNode(): Promise<{
+  public async resolveNode(progress?: Progress): Promise<{
     nodeId: Protocol.DOM.NodeId | null;
     objectId: Protocol.Runtime.RemoteObjectId;
   }> {
+    progress?.throwIfStopped();
     const session = this.frame.session;
 
-    await session.send("Runtime.enable");
-    await session.send("DOM.enable");
+    await runLocatorStep(progress, "enabling runtime", () => session.send("Runtime.enable"));
+    await runLocatorStep(progress, "enabling DOM", () => session.send("DOM.enable"));
 
     const index = this.nthIndex < 0 ? 0 : this.nthIndex;
-    const resolved = await this.selectorResolver.resolveAtIndex(this.selectorQuery, index);
+    const resolved = await this.selectorResolver.resolveAtIndex(
+      this.selectorQuery,
+      index,
+      progress,
+    );
     if (!resolved) {
       throw new Error(`Could not find an element for the given xPath(s): ${this.selector}`);
     }
@@ -776,40 +815,100 @@ export class Locator {
     return resolved;
   }
 
-  /**
-   * Resolve all matching nodes for this locator.
-   * If the locator is narrowed via nth(), only that index is returned.
-   */
-  public async resolveNodesForMask(): Promise<
-    Array<{
-      nodeId: Protocol.DOM.NodeId | null;
-      objectId: Protocol.Runtime.RemoteObjectId;
-    }>
-  > {
+  public async resolveNodesForMask(progress: Progress): Promise<ResolvedNodeBatch> {
     const session = this.frame.session;
-
-    await session.send("Runtime.enable");
-    await session.send("DOM.enable");
-
-    if (this.nthIndex >= 0) {
-      const resolved = await this.selectorResolver.resolveAtIndex(
-        this.selectorQuery,
-        this.nthIndex,
-      );
-      if (!resolved) {
-        throw new Error(`Could not find an element for the given xPath(s): ${this.selector}`);
-      }
-      return [resolved];
-    }
-
-    const resolved = await this.selectorResolver.resolveAll(this.selectorQuery);
-    if (!resolved.length) {
+    await progress.run("enabling runtime", () => session.send("Runtime.enable"));
+    await progress.run("enabling DOM", () => session.send("DOM.enable"));
+    const options = this.nthIndex >= 0 ? { start: this.nthIndex, limit: 1 } : {};
+    const batch = await this.selectorResolver.resolveAll(this.selectorQuery, options, progress);
+    if (!batch.nodes.length) {
+      await batch.release();
+      progress.throwIfStopped();
       throw new Error(`Could not find an element for the given xPath(s): ${this.selector}`);
     }
-    return resolved;
+    return batch;
   }
 
-  /** Compute a center point from a BoxModel content quad */
+  /**
+   * Scroll the element into view and return the point pointer input should
+   * target. Falls back to the center of the content box when no reachable
+   * point is found.
+   */
+  private async getClickPoint(
+    objectId: Protocol.Runtime.RemoteObjectId,
+    progress: Progress | undefined,
+    options?: { bestEffortScroll?: boolean },
+  ): Promise<{ x: number; y: number }> {
+    const session = this.frame.session;
+    const ignoreUnlessStopped = (error: unknown) => {
+      progress?.throwIfStopped();
+      if (progress && isCdpClosedError(error)) throw error;
+    };
+
+    await runLocatorStep(progress, "scrolling into view", () => {
+      const scrolled = session.send("DOM.scrollIntoViewIfNeeded", { objectId });
+      return options?.bestEffortScroll ? scrolled.catch(ignoreUnlessStopped) : scrolled;
+    });
+
+    const hitTest = await runLocatorStep(progress, "finding a clickable point", () =>
+      session
+        .send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
+          objectId,
+          functionDeclaration: findClickablePoint.toString(),
+          returnByValue: true,
+        })
+        .then(
+          (response) => response.result?.value as ClickablePointResult | null | undefined,
+          ignoreUnlessStopped,
+        ),
+    );
+
+    const box = await runLocatorStep(progress, "reading element geometry", () =>
+      session.send<Protocol.DOM.GetBoxModelResponse>("DOM.getBoxModel", {
+        objectId,
+      }),
+    );
+    if (!box.model) throw new Error(`Element not visible (no box model): ${this.description}`);
+
+    if (
+      hitTest?.status === "ok" &&
+      Number.isFinite(hitTest.fx) &&
+      Number.isFinite(hitTest.fy) &&
+      box.model.border?.length >= 8
+    ) {
+      // The page measured with getBoundingClientRect; the border quad's
+      // bounding box is the same rect in this session's input coordinates.
+      const { border } = box.model;
+      const xs = [border[0], border[2], border[4], border[6]];
+      const ys = [border[1], border[3], border[5], border[7]];
+      const left = Math.min(...xs);
+      const top = Math.min(...ys);
+      return {
+        x: left + (Math.max(...xs) - left) * hitTest.fx,
+        y: top + (Math.max(...ys) - top) * hitTest.fy,
+      };
+    }
+
+    if (hitTest?.status === "covered") {
+      // No element at the point means it is outside the viewport, not covered.
+      if (hitTest.coveredBy) {
+        this.frame.logger.warn("Element is covered at every point tried; clicking its center", {
+          category: "locator",
+          selector: this.description,
+          coveredBy: hitTest.coveredBy,
+        });
+      } else {
+        this.frame.logger.warn("Element could not be scrolled into view; clicking its center", {
+          category: "locator",
+          selector: this.description,
+        });
+      }
+    }
+
+    const { cx, cy } = this.centerFromBoxContent(box.model.content);
+    return { x: cx, y: cy };
+  }
+
   centerFromBoxContent(content: number[]): { cx: number; cy: number } {
     // content is [x1,y1, x2,y2, x3,y3, x4,y4]
     if (!content || content.length < 8) {

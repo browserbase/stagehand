@@ -1,11 +1,19 @@
 {
   "name": "@browserbasehq/stagehand",
-  "version": "4.0.2",
+  "version": "4.5.0",
   "description": "Browserbase's SDK for building browser agents",
   "keywords": [
+    "agent",
     "ai",
+    "ai-agent",
     "automation",
     "browser",
+    "browser-agent",
+    "cdp",
+    "chrome",
+    "llm",
+    "mcp",
+    "playwright",
     "testing",
     "web-scraping"
   ],
@@ -39,7 +47,8 @@
     "build": "tsdown",
     "test": "vitest run --root ../.. packages/sdk-ts/tests",
     "test:unit": "vitest run --root ../.. packages/sdk-ts/tests --exclude=packages/sdk-ts/tests/browser-runtime/**",
-    "test:browser": "vitest run --root ../.. packages/sdk-ts/tests/browser-runtime"
+    "test:browser": "vitest run --root ../.. packages/sdk-ts/tests/browser-runtime",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "@browserbasehq/sdk": "catalog:",
@@ -48,8 +57,12 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@browserbasehq/stagehand-browser-api": "workspace:*",
+    "@browserbasehq/stagehand-protocol": "workspace:*",
+    "@types/node": "catalog:",
     "publint": "catalog:",
     "tsdown": "catalog:",
+    "typescript": "catalog:",
     "vitest": "catalog:"
   },
   "engines": {
