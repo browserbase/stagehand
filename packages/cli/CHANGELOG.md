@@ -1,5 +1,29 @@
 # browse
 
+## 0.12.1
+
+### Patch Changes
+
+- [#3690](https://github.com/browserbase/stagehand/pull/3690) [`9a9fc71`](https://github.com/browserbase/stagehand/commit/9a9fc71a9f0bebb43f7bc5581aaa11a594fc062f) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Update `cross-spawn` to 7.1.2 and `ws` to 8.23.2 to pick up security fixes.
+
+- [#3583](https://github.com/browserbase/stagehand/pull/3583) [`496c9f6`](https://github.com/browserbase/stagehand/commit/496c9f6d02868ba72ad8540fd14fd45475f0b735) Thanks [@raunakpandey1](https://github.com/raunakpandey1)! - Fix `browse open` navigation to bracketed IPv6 addresses without a URL scheme.
+
+- [#3716](https://github.com/browserbase/stagehand/pull/3716) [`91e76ec`](https://github.com/browserbase/stagehand/commit/91e76ec66e85160191e409384499a00bb8f7c76e) Thanks [@charlypoly](https://github.com/charlypoly)! - Show the missing API key message, with where to get a key, when `browse open --remote` runs without `BROWSERBASE_API_KEY`.
+
+- [#3630](https://github.com/browserbase/stagehand/pull/3630) [`cd950a4`](https://github.com/browserbase/stagehand/commit/cd950a447f45f587147454b1507352e769a9467e) Thanks [@tomtommyyuan](https://github.com/tomtommyyuan)! - Fix `browse screenshot shot.png` and similar commands reporting an unknown command instead of an unexpected argument.
+
+- [#3515](https://github.com/browserbase/stagehand/pull/3515) [`b3391cd`](https://github.com/browserbase/stagehand/commit/b3391cdbf264ae20818e4f1fc623cb61b2246a71) Thanks [@shrey150](https://github.com/shrey150)! - classify page-level failures with stable error codes instead of reporting unexpected
+
+- [#3512](https://github.com/browserbase/stagehand/pull/3512) [`f7d7037`](https://github.com/browserbase/stagehand/commit/f7d70374bbc040c55f77fe58601584354e451593) Thanks [@shrey150](https://github.com/shrey150)! - accept bare hostnames in `browse open` (e.g. `example.com` instead of `https://example.com`)
+
+- [#3577](https://github.com/browserbase/stagehand/pull/3577) [`bbdaf94`](https://github.com/browserbase/stagehand/commit/bbdaf94a6ff09f98ea7c4df82f7c92f1f8b9f2d9) Thanks [@embrace897](https://github.com/embrace897)! - Prefix bare-host URLs with a scheme in `browse tab new` to match `browse open`
+
+- [#3711](https://github.com/browserbase/stagehand/pull/3711) [`d6d76ba`](https://github.com/browserbase/stagehand/commit/d6d76ba5714534881b3855f78f246c2244fbd78f) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - Show the README on the npm package page
+
+- [#3534](https://github.com/browserbase/stagehand/pull/3534) [`122a397`](https://github.com/browserbase/stagehand/commit/122a397273767f59251c0d7bf3448d3b04369751) Thanks [@sharvaribrowserbase](https://github.com/sharvaribrowserbase)! - Add `browse functions delete` and `browse functions recover` to soft-delete a Function and recover it within seven days.
+
+- [#3568](https://github.com/browserbase/stagehand/pull/3568) [`2290e72`](https://github.com/browserbase/stagehand/commit/2290e72aeecea208ca9fe11c941c74b4480326f4) Thanks [@seanmcguire12](https://github.com/seanmcguire12)! - bump stagehand dependency to 4.5.0
+
 ## 0.12.0
 
 ### Minor Changes
