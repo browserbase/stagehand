@@ -10,6 +10,8 @@ import { abortable, abortableDelay, throwIfAborted } from "../abort.js";
 const CHROME_POLL_INTERVAL_MS = 100;
 const CHROME_REQUEST_TIMEOUT_MS = 100;
 const CHROME_TERMINATION_TIMEOUT_MS = 3_000;
+const PROFILE_REMOVAL_ATTEMPTS = 10;
+const PROFILE_REMOVAL_BACKOFF_MS = 100;
 
 export const DEFAULT_CHROME_FLAGS = [
   "--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider," +
@@ -518,7 +520,7 @@ async function closeChrome(
   let profileError: unknown;
   if (removeProfile) {
     try {
-      await dependencies.rm(userDataDir, { force: true, recursive: true });
+      await removeChromeProfile(userDataDir, dependencies);
     } catch (error) {
       profileError = error;
     }
@@ -532,6 +534,32 @@ async function closeChrome(
   }
   if (processError) throw processError;
   if (profileError) throw profileError;
+}
+
+// Exiting Chrome helpers can briefly hold profile files open (EBUSY on Windows). Retry here with
+// a bounded backoff: fs.rm's own maxRetries compounds at every directory level.
+async function removeChromeProfile(
+  userDataDir: string,
+  dependencies: Pick<LocalBrowserLauncherDependencies, "rm">,
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await dependencies.rm(userDataDir, { force: true, recursive: true });
+      return;
+    } catch (error) {
+      if (attempt === PROFILE_REMOVAL_ATTEMPTS || !isBusyFileError(error)) throw error;
+      await abortableDelay(attempt * PROFILE_REMOVAL_BACKOFF_MS);
+    }
+  }
+}
+
+function isBusyFileError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error.code === "EBUSY" || error.code === "EPERM" || error.code === "ENOTEMPTY")
+  );
 }
 
 async function closeChromeProcess(

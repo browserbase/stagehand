@@ -445,6 +445,34 @@ describe("local browser launch lifecycle", () => {
     expect(removeProfile).toHaveBeenCalledOnce();
   });
 
+  it("retries removing an owned profile while exiting Chrome processes still hold its files", async () => {
+    const busy = Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+    const rm = vi
+      .fn()
+      .mockRejectedValueOnce(busy)
+      .mockRejectedValueOnce(busy)
+      .mockResolvedValue(undefined);
+    const { launch } = fakeLauncher({ platform: "win32", rm });
+    const browser = await launch({ executablePath: "/path/to/chrome" });
+
+    await expect(browser.close()).resolves.toBeUndefined();
+    expect(rm).toHaveBeenCalledTimes(3);
+  });
+
+  it("stops retrying a profile that stays locked and reports the error", async () => {
+    vi.useFakeTimers();
+    const busy = Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+    const rm = vi.fn().mockRejectedValue(busy);
+    const { launch } = fakeLauncher({ platform: "win32", rm });
+    const browser = await launch({ executablePath: "/path/to/chrome" });
+
+    const closing = browser.close().catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(await closing).toBe(busy);
+    expect(rm).toHaveBeenCalledTimes(10);
+  });
+
   it("force-kills the Unix process group after the graceful window", async () => {
     vi.useFakeTimers();
     const child = new FakeChromeProcess();
