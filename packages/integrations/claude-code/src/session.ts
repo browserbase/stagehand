@@ -5,6 +5,7 @@ import {
   type HarnessLogger,
   isRecord,
   isTokenCount,
+  positiveInteger,
   safeJson,
   sanitizeErrorMessage,
   stringifyError,
@@ -73,7 +74,8 @@ export async function loadClaudeAgentSdk(): Promise<ClaudeAgentSdk> {
 }
 
 export function normalizeClaudeModel(model: string): string {
-  return model.includes("/") ? model.slice(model.indexOf("/") + 1) : model;
+  const trimmed = model.trim();
+  return trimmed.includes("/") ? trimmed.slice(trimmed.indexOf("/") + 1) : trimmed;
 }
 
 export async function runClaudeAgentSession(input: {
@@ -90,7 +92,7 @@ export async function runClaudeAgentSession(input: {
   const forwardAbort = (): void => abortController.abort(input.signal?.reason);
   if (input.signal) {
     if (input.signal.aborted) abortController.abort(input.signal.reason);
-    input.signal.addEventListener("abort", forwardAbort, { once: true });
+    else input.signal.addEventListener("abort", forwardAbort, { once: true });
   }
 
   const messages: ClaudeSdkMessage[] = [];
@@ -114,7 +116,7 @@ export async function runClaudeAgentSession(input: {
         ...(input.session.canUseTool && { canUseTool: input.session.canUseTool }),
         ...(input.session.cwd && { cwd: input.session.cwd }),
         ...(input.session.env && { env: input.session.env }),
-        maxTurns: input.session.maxTurns ?? 50,
+        maxTurns: positiveInteger(input.session.maxTurns, 50),
         ...(input.session.mcpServers && { mcpServers: input.session.mcpServers }),
         model: normalizeClaudeModel(input.model),
         pathToClaudeCodeExecutable: input.session.pathToClaudeCodeExecutable,
@@ -123,7 +125,7 @@ export async function runClaudeAgentSession(input: {
         stderr: (data: string) => {
           input.logger.log({
             category: "claude_code",
-            message: data,
+            message: sanitizeErrorMessage(data),
             level: /\b(?:error|fatal|failed)\b/iu.test(data) ? 1 : 2,
           });
         },
@@ -138,7 +140,9 @@ export async function runClaudeAgentSession(input: {
         if (typeof message.result === "string") {
           resultText = message.result;
         } else if (Array.isArray(message.errors)) {
-          resultText = message.errors.join("\n");
+          resultText = message.errors.map((error) => safeString(error, "")).join("\n");
+        } else {
+          resultText = "";
         }
       }
     }
@@ -156,12 +160,19 @@ export async function runClaudeAgentSession(input: {
     input.signal?.removeEventListener("abort", forwardAbort);
   }
 
+  const effectiveError =
+    iterationError !== undefined
+      ? iterationError
+      : abortController.signal.aborted && resultMessage?.subtype !== "success"
+        ? (abortController.signal.reason ?? new Error("aborted"))
+        : undefined;
+
   return {
     messages,
     resultMessage,
     resultText,
-    status: resolveClaudeCodeStatus(resultMessage, iterationError),
-    stopReason: buildClaudeCodeStopReason(resultMessage, iterationError),
+    status: resolveClaudeCodeStatus(resultMessage, effectiveError),
+    stopReason: buildClaudeCodeStopReason(resultMessage, effectiveError),
     tokenUsage: extractClaudeCodeTokenUsage(resultMessage),
     ...(iterationError !== undefined && { iterationError }),
   };
@@ -172,14 +183,19 @@ async function notifyToolResults(
   toolUseNames: Map<string, string>,
   onToolResult?: (toolName: string) => void | Promise<void>,
 ): Promise<void> {
-  const type = String(message.type ?? "");
+  const type = safeString(message.type, "");
   const inner = message.message;
-  if (!isRecord(inner) || !Array.isArray(inner.content)) return;
+  if (!isPlainObject(inner) || !Array.isArray(inner.content)) return;
 
   if (type === "assistant") {
     for (const block of inner.content) {
-      if (!isRecord(block) || block.type !== "tool_use") continue;
-      if (typeof block.id === "string" && typeof block.name === "string") {
+      if (!isPlainObject(block) || block.type !== "tool_use") continue;
+      if (
+        typeof block.id === "string" &&
+        block.id.length > 0 &&
+        typeof block.name === "string" &&
+        block.name.length > 0
+      ) {
         toolUseNames.set(block.id, block.name);
       }
     }
@@ -188,8 +204,9 @@ async function notifyToolResults(
 
   if (type === "user" && onToolResult) {
     for (const block of inner.content) {
-      if (!isRecord(block) || block.type !== "tool_result") continue;
+      if (!isPlainObject(block) || block.type !== "tool_result") continue;
       const toolUseId = typeof block.tool_use_id === "string" ? block.tool_use_id : "";
+      if (!toolUseId) continue;
       const name = toolUseNames.get(toolUseId);
       if (name) await onToolResult(name);
     }
@@ -201,6 +218,10 @@ export function isClaudeCodeMaxTurnsError(value: unknown): boolean {
   return /(?:maximum number of turns|max(?:imum)? turns|turn limit)/i.test(message);
 }
 
+function isClaudeErrorSubtype(resultMessage: ClaudeSdkMessage | undefined): boolean {
+  return typeof resultMessage?.subtype === "string" && resultMessage.subtype.startsWith("error_");
+}
+
 export function resolveClaudeCodeStatus(
   resultMessage: ClaudeSdkMessage | undefined,
   iterationError: unknown,
@@ -209,7 +230,13 @@ export function resolveClaudeCodeStatus(
   // prose regex stays only for errors thrown before a result arrives.
   if (resultMessage?.subtype === "error_max_turns") return "max_turns";
   if (isClaudeCodeMaxTurnsError(iterationError)) return "max_turns";
-  if (iterationError || resultMessage?.is_error === true) return "sdk_error";
+  if (
+    (iterationError !== undefined && iterationError !== null) ||
+    resultMessage?.is_error === true ||
+    isClaudeErrorSubtype(resultMessage)
+  ) {
+    return "sdk_error";
+  }
   return "completed";
 }
 
@@ -217,15 +244,23 @@ export function buildClaudeCodeStopReason(
   resultMessage: ClaudeSdkMessage | undefined,
   iterationError: unknown,
 ): string | undefined {
-  if (iterationError) return sanitizeErrorMessage(stringifyError(iterationError));
-  if (resultMessage?.is_error === true) {
+  if (iterationError !== undefined && iterationError !== null) {
+    return sanitizeErrorMessage(stringifyError(iterationError) || "Claude Code session failed");
+  }
+  if (resultMessage?.is_error === true || isClaudeErrorSubtype(resultMessage)) {
     if (typeof resultMessage.result === "string" && resultMessage.result.trim()) {
-      return resultMessage.result.trim();
+      return sanitizeErrorMessage(resultMessage.result.trim());
     }
     if (Array.isArray(resultMessage.errors) && resultMessage.errors.length > 0) {
-      return resultMessage.errors.map((error) => String(error)).join("\n");
+      const joined = resultMessage.errors
+        .map((error) => safeString(error, ""))
+        .filter((item) => item.length > 0)
+        .join("\n")
+        .trim();
+      if (joined) return sanitizeErrorMessage(joined);
     }
-    return "Claude Code returned an error result";
+    if (resultMessage.is_error === true) return "Claude Code returned an error result";
+    return typeof resultMessage.subtype === "string" ? resultMessage.subtype : undefined;
   }
   return undefined;
 }
@@ -233,7 +268,7 @@ export function buildClaudeCodeStopReason(
 export function extractClaudeCodeTokenUsage(
   resultMessage: ClaudeSdkMessage | undefined,
 ): ClaudeCodeTokenUsage {
-  const usage = isRecord(resultMessage?.usage) ? resultMessage.usage : undefined;
+  const usage = isPlainObject(resultMessage?.usage) ? resultMessage.usage : undefined;
   const inputTokens =
     readNumber(usage, "input_tokens") ?? sumModelUsage(resultMessage, "inputTokens");
   const outputTokens =
@@ -251,10 +286,10 @@ export function extractClaudeCodeTokenUsage(
       "cache_creation_input_tokens",
       "cache_read_input_tokens",
     ].some((key) => isTokenCount(usage?.[key])) ||
-    (isRecord(resultMessage?.modelUsage) &&
+    (isPlainObject(resultMessage?.modelUsage) &&
       Object.values(resultMessage.modelUsage).some(
         (value) =>
-          isRecord(value) &&
+          isPlainObject(value) &&
           ["inputTokens", "outputTokens", "cacheCreationInputTokens", "cacheReadInputTokens"].some(
             (key) => isTokenCount(value[key]),
           ),
@@ -270,17 +305,17 @@ export function extractClaudeCodeTokenUsage(
 }
 
 function sumModelUsage(resultMessage: ClaudeSdkMessage | undefined, key: string): number {
-  if (!isRecord(resultMessage?.modelUsage)) return 0;
+  if (!isPlainObject(resultMessage?.modelUsage)) return 0;
   let total = 0;
   for (const usage of Object.values(resultMessage.modelUsage)) {
-    if (isRecord(usage)) total += readNumber(usage, key) ?? 0;
+    if (isPlainObject(usage)) total += readNumber(usage, key) ?? 0;
   }
   return total;
 }
 
 function readNumber(record: Record<string, unknown> | undefined, key: string): number | undefined {
   if (!record || !isTokenCount(record[key])) return undefined;
-  return Number(record[key]);
+  return Number(record[key]) || 0;
 }
 
 export function buildClaudeCodeTranscript(messages: ClaudeSdkMessage[]): string {
@@ -291,16 +326,17 @@ export function buildClaudeCodeTranscript(messages: ClaudeSdkMessage[]): string 
 }
 
 export function logClaudeCodeMessage(logger: HarnessLogger, message: ClaudeSdkMessage): void {
-  const type = String(message.type ?? "unknown");
+  const type = safeString(message.type, "unknown");
   const level = harnessEventLogLevel(type, {
     isError:
       (type === "result" && message.subtype !== undefined && message.subtype !== "success") ||
       message.is_error === true ||
       (type === "user" &&
-        isRecord(message.message) &&
+        isPlainObject(message.message) &&
         Array.isArray(message.message.content) &&
         message.message.content.some(
-          (block) => isRecord(block) && block.type === "tool_result" && block.is_error === true,
+          (block) =>
+            isPlainObject(block) && block.type === "tool_result" && block.is_error === true,
         )),
     hasContent: type === "assistant" || type === "user" || type === "result",
   });
@@ -311,7 +347,7 @@ export function logClaudeCodeMessage(logger: HarnessLogger, message: ClaudeSdkMe
     message: summary.message,
     level,
     auxiliary: {
-      type: { value: String(message.type ?? "unknown"), type: "string" },
+      type: { value: type, type: "string" },
       ...(summary.detail && { detail: { value: summary.detail, type: "string" } }),
     },
   });
@@ -321,33 +357,41 @@ export function summarizeClaudeCodeMessage(message: ClaudeSdkMessage): {
   message: string;
   detail?: string;
 } {
-  const type = String(message.type ?? "unknown");
+  const type = safeString(message.type, "unknown");
   if (type === "assistant") {
-    const text = extractText(message);
+    const rawText = extractText(message);
+    const text = rawText !== undefined ? sanitizeErrorMessage(rawText) : undefined;
     return { message: text ? `assistant: ${clip(text, 500)}` : "assistant message", detail: text };
   }
   if (type === "user") {
-    const text = extractText(message);
+    const rawText = extractText(message);
+    const text = rawText !== undefined ? sanitizeErrorMessage(rawText) : undefined;
     return { message: text ? `user/tool: ${clip(text, 500)}` : "user/tool message", detail: text };
   }
   if (type === "result") {
+    const detail =
+      typeof message.result === "string" ? sanitizeErrorMessage(message.result) : undefined;
     return {
-      message: `result: ${String(message.subtype ?? "done")}`,
-      detail: typeof message.result === "string" ? message.result : undefined,
+      message: sanitizeErrorMessage(`result: ${safeString(message.subtype, "done")}`),
+      detail,
     };
   }
-  return { message: `${type} message`, detail: safeJson(message) };
+  const rawDetail = safeJson(message);
+  return {
+    message: sanitizeErrorMessage(`${type} message`),
+    detail: rawDetail !== undefined ? sanitizeErrorMessage(rawDetail) : undefined,
+  };
 }
 
 export function extractText(message: ClaudeSdkMessage): string | undefined {
   const content = message.message;
-  if (!isRecord(content)) return undefined;
+  if (!isPlainObject(content)) return undefined;
   const rawContent = content.content;
   if (typeof rawContent === "string") return rawContent;
   if (!Array.isArray(rawContent)) return undefined;
   const parts: string[] = [];
   for (const block of rawContent) {
-    if (!isRecord(block)) continue;
+    if (!isPlainObject(block)) continue;
     if (typeof block.text === "string") parts.push(block.text);
     else if (typeof block.name === "string") {
       parts.push(`[tool:${block.name}] ${safeJson(block.input) ?? ""}`.trim());
@@ -356,4 +400,17 @@ export function extractText(message: ClaudeSdkMessage): string | undefined {
     }
   }
   return parts.length > 0 ? parts.join("\n") : undefined;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && !Array.isArray(value);
+}
+
+function safeString(value: unknown, fallback: string): string {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
+    return String(value);
+  }
+  return safeJson(value) ?? Object.prototype.toString.call(value);
 }
