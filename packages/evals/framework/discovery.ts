@@ -83,6 +83,18 @@ const EXTRA_CATEGORIES: Record<string, string[]> = {
   get_by_prompt_multi_scroll_page: ["regression", "get_by_prompt_stress"],
   get_by_prompt_file_upload: ["regression", "get_by_prompt_stress"],
   get_by_prompt_wikipedia_baseball: ["get_by_prompt_stress"],
+  get_by_prompt_ambiguity_absent: ["get_by_prompt_ambiguity"],
+  get_by_prompt_ambiguity_anchor: ["get_by_prompt_ambiguity"],
+  get_by_prompt_ambiguity_bare_save: ["get_by_prompt_ambiguity"],
+  get_by_prompt_ambiguity_color: ["get_by_prompt_ambiguity"],
+  get_by_prompt_ambiguity_landmark: ["get_by_prompt_ambiguity"],
+  get_by_prompt_ambiguity_ordinal: ["get_by_prompt_ambiguity"],
+  get_by_prompt_ambiguity_ordinal_reordered: ["get_by_prompt_ambiguity"],
+  get_by_prompt_ambiguity_position: ["get_by_prompt_ambiguity"],
+  get_by_prompt_ambiguity_row: ["get_by_prompt_ambiguity"],
+  get_by_prompt_ambiguity_scenario: ["get_by_prompt_ambiguity"],
+  get_by_prompt_ambiguity_section: ["get_by_prompt_ambiguity"],
+  get_by_prompt_ambiguity_unique_text: ["get_by_prompt_ambiguity"],
 };
 
 const CATEGORY_OVERRIDES: Record<string, string[]> = {
