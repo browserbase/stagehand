@@ -303,7 +303,43 @@ export class Frame implements FrameManager {
       };
       params.clip = clip;
     } else if (normalizedScale !== undefined && normalizedScale !== 1) {
-      params.scale = normalizedScale;
+      // CDP only honours scale inside clip, a top level scale is ignored and the
+      // capture comes back at device pixel size. Synthesize the clip the caller
+      // would have got without a scale: the visible viewport at the current
+      // scroll position, or the whole content for a full page capture.
+      const metrics = await this.session
+        .send<Protocol.Page.GetLayoutMetricsResponse>("Page.getLayoutMetrics")
+        .catch(() => {
+          progress.throwIfStopped();
+          return undefined;
+        });
+      progress.throwIfStopped();
+      const viewport = metrics?.cssLayoutViewport;
+      const content = metrics?.cssContentSize;
+      if (options?.fullPage && content && content.width > 0 && content.height > 0) {
+        params.clip = {
+          x: 0,
+          y: 0,
+          width: content.width,
+          height: content.height,
+          scale: normalizedScale,
+        };
+      } else if (
+        !options?.fullPage &&
+        viewport &&
+        viewport.clientWidth > 0 &&
+        viewport.clientHeight > 0
+      ) {
+        params.clip = {
+          x: viewport.pageX,
+          y: viewport.pageY,
+          width: viewport.clientWidth,
+          height: viewport.clientHeight,
+          scale: normalizedScale,
+        };
+      } else {
+        params.scale = normalizedScale;
+      }
     }
 
     if (format === "jpeg" && typeof options?.quality === "number") {
