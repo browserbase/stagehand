@@ -101,7 +101,7 @@ Keep one MCP connection open throughout the task. Starting a new server for each
 
 ## Security boundary
 
-`run` executes agent-authored JavaScript in the Stagehand browser extension's service worker. It can control the browser and access data available in that session.
+`run` executes agent-authored JavaScript in a sandboxed Stagehand browser extension page. It can control the browser and access data available in that session.
 
 Use Browserbase for untrusted browser tasks, and configure tool permissions in your CLI agent. Treat authenticated browser sessions as privileged. The adapter does not change the permissions of the agent's other tools.
 
