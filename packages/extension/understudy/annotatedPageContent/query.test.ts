@@ -209,7 +209,7 @@ describe("scoped APC candidates", () => {
       ].join("\n"),
     );
     expect([...result.targetsById.values()].map((target) => target.backendNodeId)).toEqual([1, 2]);
-    expect(result.candidates.every(({ id }) => /^[1-9]\d*$/.test(id))).toBe(true);
+    expect(result.candidates.every(({ id }) => /^(0|[1-9]\d*)$/.test(id))).toBe(true);
     const scoped = await query([elementScope(main, 20)]);
     expect(scoped.tree).toContain('text: "Billing"');
     expect(scoped.tree).not.toContain("Profile");
@@ -306,7 +306,7 @@ describe("scoped APC candidates", () => {
     };
     const result = await query([documentScope()]);
     expect(result.tree).toBe(
-      ["root", "  paragraph", '    text: "Latest commit"', '  [1] button_button: "Control 1"'].join(
+      ["root", "  paragraph", '    text: "Latest commit"', '  [0] button_button: "Control 1"'].join(
         "\n",
       ),
     );
@@ -394,7 +394,7 @@ describe("scoped APC candidates", () => {
           "form",
           "paragraph",
           'text: "Card on file ends in 4242"',
-          '[1] button_button: "Control 1"',
+          '[0] button_button: "Control 1"',
           "paragraph",
           'text: "You are charged monthly"',
         ].join("\n"),
@@ -524,7 +524,7 @@ describe("scoped APC candidates", () => {
       const { tree } = await cut(150);
       expect(tree.length).toBeLessThanOrEqual(150);
       expect(tree).toContain('text: "Delivery"');
-      expect(tree).toContain('[1] button_button: "Control 1"');
+      expect(tree).toContain('[0] button_button: "Control 1"');
       expect(tree).not.toContain("Intro paragraph");
     });
   });
@@ -608,7 +608,7 @@ describe("scoped APC candidates", () => {
       expect(tree.length).toBeLessThanOrEqual(20_000);
       expect(tree).toContain('text: "Orders"');
       expect(tree).toContain('text: "Customer"');
-      expect(tree).toContain(`text: "ORD-${Number(second[0]) / 2 + 0.5}"`);
+      expect(tree).toContain(`text: "ORD-${Number(second[0]) / 2 + 1}"`);
       expect(tree).not.toContain('text: "ORD-1"');
       expect(tree.match(/button_button/gu)).toHaveLength(second.length);
     });
@@ -629,7 +629,7 @@ describe("scoped APC candidates", () => {
     it("prints a tree for candidates picked from different groups", async () => {
       content.rootNode = ordersTable(300);
       const { split } = await divided(255, 20_000);
-      const finalists = ["3", "301", "598"];
+      const finalists = ["2", "300", "597"];
       const tree = split!.treeFor(finalists);
       expect(printedIds(tree)).toEqual(finalists);
       for (const order of ["ORD-2", "ORD-151", "ORD-299"]) expect(tree).toContain(`"${order}"`);
@@ -643,7 +643,7 @@ describe("scoped APC candidates", () => {
         const tree = split!.treeFor(group);
         expect(tree.length).toBeLessThanOrEqual(6000);
         for (const id of [group[0]!, group.at(-1)!])
-          expect(tree).toContain(`"ORD-${Math.ceil(Number(id) / 2)}"`);
+          expect(tree).toContain(`"ORD-${Math.floor(Number(id) / 2) + 1}"`);
       }
     });
 
@@ -674,7 +674,7 @@ describe("scoped APC candidates", () => {
     it("gives a candidate too large for the size its own group", async () => {
       content.rootNode = ordersTable(3);
       const { split } = await divided(255, 10);
-      expect(split!.groups).toEqual([["1"], ["2"], ["3"], ["4"], ["5"], ["6"]]);
+      expect(split!.groups).toEqual([["0"], ["1"], ["2"], ["3"], ["4"], ["5"]]);
     });
   });
 
@@ -722,7 +722,7 @@ describe("scoped APC candidates", () => {
     };
     const result = await query([documentScope()]);
     expect(result.tree).toBe(
-      'root\n  [1] input_checkbox: "Accept the terms" [unchecked]\n  [2] button_button: "Control 3"',
+      'root\n  [0] input_checkbox: "Accept the terms" [unchecked]\n  [1] button_button: "Control 3"',
     );
     expect([...result.targetsById.values()].map(({ backendNodeId }) => backendNodeId)).toEqual([
       2, 3,
@@ -774,11 +774,11 @@ describe("scoped APC candidates", () => {
       expect(result.tree).toBe(
         [
           "root",
-          '  [1] input_checkbox: "Accept the terms" [name=""; unchecked]',
-          '  [2] input_radio: "Pro plan" [name=""; checked]',
+          '  [0] input_checkbox: "Accept the terms" [name=""; unchecked]',
+          '  [1] input_radio: "Pro plan" [name=""; checked]',
           "  label",
           '    text: "Hidden text field"',
-          '  [3] button_button: "Control 4"',
+          '  [2] button_button: "Control 4"',
         ].join("\n"),
       );
       expect([...result.targetsById.values()].map(({ backendNodeId }) => backendNodeId)).toEqual([
@@ -797,7 +797,7 @@ describe("scoped APC candidates", () => {
       card.childrenNodes = [label(1, 91, "Large size")];
       content.rootNode!.childrenNodes = [card];
       const result = await query([documentScope()]);
-      expect(result.tree).toContain('[2] input_checkbox: "Large size" [name=""; unchecked]');
+      expect(result.tree).toContain('[1] input_checkbox: "Large size" [name=""; unchecked]');
       expect(result.tree.match(/Large size/g)).toHaveLength(1);
       expect(result.candidates).toHaveLength(2);
     });
@@ -1000,19 +1000,19 @@ describe("scoped APC candidates", () => {
     };
     const result = await query([elementScope(main, 10), documentScope()]);
     expect([...result.targetsById].map(([id, target]) => [id, target.backendNodeId])).toEqual([
-      ["2", 2],
-      ["3", 3],
-      ["1", 1],
+      ["1", 2],
+      ["2", 3],
+      ["0", 1],
     ]);
-    expect(result.candidates.map(({ id }) => id)).toEqual(["2", "3", "1"]);
+    expect(result.candidates.map(({ id }) => id)).toEqual(["1", "2", "0"]);
     expect(
       [...result.tree.matchAll(/^\s*\[(\d+)\] button_button: "Control (\d)"/gm)].map(
         ([, id, control]) => [id, control],
       ),
     ).toEqual([
-      ["1", "1"],
-      ["2", "2"],
-      ["3", "3"],
+      ["0", "1"],
+      ["1", "2"],
+      ["2", "3"],
     ]);
   });
 

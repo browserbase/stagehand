@@ -536,17 +536,17 @@ describe("scoped APC candidates in Chrome", () => {
         .filter((line) => /\[\d+\]/.test(line))
         .map((line) => line.trim()),
     ).toEqual([
-      expect.stringMatching(/^\[1\] input_checkbox: ".* Accept the terms" \[name=""; unchecked\]$/),
-      '[2] input_checkbox: "Send me news" [name=""; checked]',
-      '[3] input_radio: "Basic plan" [name="plan"; checked]',
-      '[4] input_radio: "Pro plan" [name="plan"; unchecked]',
-      '[5] input_checkbox: "Remember me" [name=""; unchecked]',
-      '[6] input_checkbox: "Dark mode" [name=""; unchecked]',
-      '[7] input_radio: "Large size" [name="size"; unchecked]',
-      '[8] input_checkbox: "Beta features" [name=""; unchecked]',
-      '[9] input_checkbox: "Keep me signed in" [name=""; unchecked]',
-      expect.stringMatching(/^\[10\] /),
-      '[11] input_radio: "Extra large size" [name="size"; unchecked]',
+      expect.stringMatching(/^\[0\] input_checkbox: ".* Accept the terms" \[name=""; unchecked\]$/),
+      '[1] input_checkbox: "Send me news" [name=""; checked]',
+      '[2] input_radio: "Basic plan" [name="plan"; checked]',
+      '[3] input_radio: "Pro plan" [name="plan"; unchecked]',
+      '[4] input_checkbox: "Remember me" [name=""; unchecked]',
+      '[5] input_checkbox: "Dark mode" [name=""; unchecked]',
+      '[6] input_radio: "Large size" [name="size"; unchecked]',
+      '[7] input_checkbox: "Beta features" [name=""; unchecked]',
+      '[8] input_checkbox: "Keep me signed in" [name=""; unchecked]',
+      expect.stringMatching(/^\[9\] /),
+      '[10] input_radio: "Extra large size" [name="size"; unchecked]',
     ]);
     expect(result.tree.match(/Extra large size/g)).toHaveLength(1);
     expect(result.tree.match(/Accept the terms/g)).toHaveLength(1);
@@ -565,9 +565,9 @@ describe("scoped APC candidates in Chrome", () => {
     expect(await ids(result)).toEqual(["info", "named"]);
     const lines = result.tree.split("\n").filter((line) => /\[\d+\]/.test(line));
     expect(lines[0]).toMatch(
-      /^\s*\[1\] button_button: "Show product details for the wireless keyboard, including/,
+      /^\s*\[0\] button_button: "Show product details for the wireless keyboard, including/,
     );
-    expect(lines[1]).toMatch(/^\s*\[2\] anchor: "Wireless keyboard"$/);
+    expect(lines[1]).toMatch(/^\s*\[1\] anchor: "Wireless keyboard"$/);
   });
 
   it("offers captured file controls while leaving omitted hidden inputs undiscovered", async () => {
