@@ -577,6 +577,7 @@ export function rpcResponseTimeoutMs(method: string, params: unknown): number | 
     if (
       (method === StagehandMethods.pagePDF.name ||
         method === StagehandMethods.pageSnapshot.name ||
+        method === StagehandMethods.pageScreenshot.name ||
         method === StagehandMethods.pageWaitForSelector.name ||
         method === StagehandMethods.pageWaitForFunction.name) &&
       operationTimeoutMs === 0
