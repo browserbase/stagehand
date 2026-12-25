@@ -266,6 +266,55 @@ describe("act service", () => {
     );
   });
 
+  it.each(["inferred", "supplied"] as const)(
+    "keeps the locator scope when self-healing %s actions",
+    async (route) => {
+      const frame = {};
+      const captureSnapshot = vi.fn(async () => snapshot("0-12", "/html/body/main/button"));
+      const page = actPage(frame, captureSnapshot);
+      const clientLLMGenerate = vi.fn(async (): Promise<LLMGenerateResult> =>
+        actGeneration({
+          elementId: "0-12",
+          description: "Send button",
+          method: "click",
+          arguments: [],
+        }),
+      );
+      performAction.mockRejectedValueOnce(new Error("Element detached")).mockResolvedValueOnce();
+
+      await actService.act({
+        params: {
+          pageId: "page-1",
+          instruction:
+            route === "inferred"
+              ? "Click send"
+              : {
+                  selector: "xpath=/html/body/main/button",
+                  description: "Send button",
+                  method: "click",
+                  arguments: [],
+                },
+          options: {
+            locator: { selector: "main" },
+            ignoreLocators: [{ selector: ".promo" }],
+          },
+        },
+        page,
+        model: { source: "client" },
+        clientLLMGenerate,
+        logger: testLogger(),
+        selfHeal: true,
+      });
+
+      expect(performAction).toHaveBeenCalledTimes(2);
+      expect(captureSnapshot).toHaveBeenCalledTimes(route === "inferred" ? 2 : 1);
+      expect(captureSnapshot).toHaveBeenLastCalledWith(
+        { focusLocator: { selector: "main" }, ignoreLocators: [{ selector: ".promo" }] },
+        expect.any(Progress),
+      );
+    },
+  );
+
   it("plans actions from the locator-filtered snapshot context", async () => {
     const frame = {};
     const captureSnapshot = vi.fn(async (options) => {
