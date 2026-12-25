@@ -51,6 +51,12 @@ export class Locator {
     this.nthIndex = normalized < 0 ? -1 : normalized;
   }
 
+  private notFocusableError(): Error {
+    return new Error(
+      `Element could not be focused for text input (it may be disabled or hidden): ${this.description}`,
+    );
+  }
+
   /** How this locator is named in error messages. */
   protected get description(): string {
     return this.selector;
@@ -537,6 +543,7 @@ export class Locator {
         if (valueToType.length === 0) {
           // Clearing sends a bare key press, so it needs the target to have been focused.
           if (prepareError !== undefined) throw prepareError;
+          if (!prepared) throw this.notFocusableError();
           await runLocatorStep(progress, "dispatching keyboard events", () =>
             session.send<never>("Input.dispatchKeyEvent", {
               type: "keyDown",
@@ -587,13 +594,15 @@ export class Locator {
     const { objectId } = await this.resolveNode(progress);
 
     try {
-      await runLocatorStep(progress, "focusing element", () =>
+      const focusRes = await runLocatorStep(progress, "focusing element", () =>
         session.send<Protocol.Runtime.CallFunctionOnResponse>("Runtime.callFunctionOn", {
           objectId,
           functionDeclaration: focusElement.toString(),
           returnByValue: true,
         }),
       );
+      // Keyboard input goes to whatever has focus, so typing now would edit another field.
+      if (focusRes.result.value === false) throw this.notFocusableError();
 
       if (!options?.delay) {
         await runLocatorStep(progress, "inserting text", () =>

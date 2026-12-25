@@ -275,11 +275,26 @@ export function prepareElementForTyping(this: Element): boolean {
     const doc = element.ownerDocument || document;
     const win = doc.defaultView || window;
 
+    let received = false;
+    const onFocus = () => {
+      received = true;
+    };
+    element.addEventListener("focus", onFocus, { capture: true });
     try {
-      if (typeof element.focus === "function") {
-        element.focus();
-      }
-    } catch {}
+      element.focus?.();
+    } catch {
+    } finally {
+      element.removeEventListener("focus", onFocus, { capture: true });
+    }
+    // Same rule as focusElement(), repeated because each script must be self-contained.
+    const hasFocus = (): boolean => {
+      if (received) return true;
+      const active = (element.getRootNode() as Document | ShadowRoot).activeElement;
+      if (!active) return false;
+      return element.contains(active) || (element.isContentEditable && active.contains(element));
+    };
+
+    if (!element.isContentEditable && !hasFocus()) return false;
 
     if (element instanceof win.HTMLInputElement || element instanceof win.HTMLTextAreaElement) {
       try {
@@ -310,7 +325,8 @@ export function prepareElementForTyping(this: Element): boolean {
           selection.addRange(range);
         } catch {}
       }
-      return true;
+      // Selecting inside an editor focuses its editing host, so check only now.
+      return hasFocus();
     }
 
     return false;
@@ -456,12 +472,31 @@ export function fillElementValue(this: Element, rawValue: string): FillElementRe
   }
 }
 
-export function focusElement(this: Element): void {
+/**
+ * Focus the element and report whether keyboard input will reach it.
+ *
+ * A widget may hand focus to another field when it receives it, so a `focus`
+ * event on the element counts even if the active element is elsewhere. Must
+ * stay self-contained: it is sent to the page as `toString()`.
+ */
+export function focusElement(this: Element): boolean {
+  const element = this as HTMLElement;
+  let received = false;
+  const onFocus = () => {
+    received = true;
+  };
+  element.addEventListener("focus", onFocus, { capture: true });
   try {
-    if (typeof (this as HTMLElement).focus === "function") {
-      (this as HTMLElement).focus();
-    }
-  } catch {}
+    element.focus?.();
+  } catch {
+  } finally {
+    element.removeEventListener("focus", onFocus, { capture: true });
+  }
+  if (received) return true;
+
+  const active = (element.getRootNode() as Document | ShadowRoot).activeElement;
+  if (!active) return false;
+  return element.contains(active) || (element.isContentEditable && active.contains(element));
 }
 
 export function selectElementOptions(this: Element, rawValues: string | string[]): string[] {
