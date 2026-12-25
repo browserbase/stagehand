@@ -47,6 +47,7 @@ export const integrationTestGroups = {
     "locatorContentMethods",
     "locatorCount",
     "locatorNth",
+    "locatorTextInputLabels",
     "locatorXPathTextPredicates",
     "textSelectorInnermost",
   ],
