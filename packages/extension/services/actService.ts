@@ -20,6 +20,7 @@ import type { GatewayContext } from "../llm/gatewayClient.js";
 import type { StagehandLogger } from "../logger.js";
 import { buildActPrompt, buildStepTwoPrompt } from "../prompt.js";
 import type { EncodedId } from "../types/private/internal.js";
+import type { SnapshotOptions } from "../types/private/snapshot.js";
 import { SupportedUnderstudyAction } from "../types/private/handlers.js";
 import { diffCombinedTrees } from "../understudy/a11y/snapshot/index.js";
 import type { Page } from "../understudy/page.js";
@@ -34,6 +35,7 @@ type ActInferenceElement = NonNullable<ActInferenceResponse["element"]>;
 
 type ActContext = {
   page: Page;
+  snapshotOptions: Pick<SnapshotOptions, "focusLocator" | "ignoreLocators">;
   model: ModelConfig | ClientModelReference | undefined;
   clientLLMGenerate: ClientLlmRequest;
   logger: StagehandLogger;
@@ -87,8 +89,13 @@ async function actWithProgress(
   const recordUsage = (response: ActInferenceResponse): void => {
     operationUsage = aggregateUsage(operationUsage, usageFromInference(response));
   };
+  const snapshotOptions = {
+    focusLocator: options?.locator,
+    ignoreLocators: options?.ignoreLocators,
+  };
   const context: ActContext = {
     page,
+    snapshotOptions,
     model,
     clientLLMGenerate,
     logger,
@@ -113,10 +120,6 @@ async function actWithProgress(
   }
 
   const instruction = actInstruction;
-  const snapshotOptions = {
-    focusLocator: options?.locator,
-    ignoreLocators: options?.ignoreLocators,
-  };
   await waitForDomNetworkQuiet(page.mainFrame(), logger, domSettleTimeoutMs, progress);
   progress.throwIfStopped();
 
@@ -413,7 +416,7 @@ async function selfHealAction({
   try {
     context.progress.throwIfStopped();
     const { combinedTree, combinedXpathMap } = await context.page.captureSnapshot(
-      {},
+      context.snapshotOptions,
       context.progress,
     );
     const inferenceResult = await getActionFromLLM({
