@@ -61,6 +61,7 @@ export const integrationTestGroups = {
     "pageAddInitScript",
     "pageExtraHttpHeaders",
     "pageGotoResponse",
+    "pageGotoWaitUntil",
     "pageOnConsole",
     "pageOnRequest",
     "pageOnResponse",

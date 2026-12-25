@@ -75,8 +75,8 @@ describe("context.setDomainPolicy", () => {
     const allowedResponse = await page.goto(allowedUrl);
     expect(allowedResponse?.ok()).toBe(true);
     const blockedPage = await stagehand.browser.context.newPage();
-    await blockedPage.goto(alternateHostUrl);
-    await expect(blockedPage.url()).resolves.toMatch(/^chrome-error:/);
+    await expect(blockedPage.goto(alternateHostUrl)).rejects.toThrow("net::ERR_BLOCKED_BY_CLIENT");
+    await expect.poll(() => blockedPage.url()).toMatch(/^chrome-error:/);
   });
 
   it("blocked domains take precedence over allowed domains", async () => {
@@ -250,7 +250,11 @@ describe("DNR domain policy regressions", () => {
 
       await stagehand.browser.context.setDomainPolicy({ blockedDomains: ["blocked.test"] });
       const blocked = fixture.target("blocked", "blocked.test", true);
-      await navigateFromPage(kind, blocked);
+      if (kind === "goto" || kind === "redirect") {
+        await expect(navigateFromPage(kind, blocked)).rejects.toThrow("net::ERR_BLOCKED_BY_CLIENT");
+      } else {
+        await navigateFromPage(kind, blocked);
+      }
       await expect.poll(() => page.url()).toMatch(/^chrome-error:/);
       expect(fixture.received(blocked)).toEqual([]);
     },
@@ -270,8 +274,8 @@ describe("DNR domain policy regressions", () => {
         blockedDomains: [hostname.startsWith("sub.") ? "*.blocked.test" : "blocked.test"],
       });
       const blocked = fixture.target("blocked", hostname, true);
-      await page.goto(blocked);
-      await expect(page.url()).resolves.toMatch(/^chrome-error:/);
+      await expect(page.goto(blocked)).rejects.toThrow("net::ERR_BLOCKED_BY_CLIENT");
+      await expect.poll(() => page.url()).toMatch(/^chrome-error:/);
       expect(fixture.received(blocked)).toEqual([]);
     },
   );
