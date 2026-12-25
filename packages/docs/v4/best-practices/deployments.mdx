@@ -164,6 +164,15 @@ The command waits for the invocation and prints its result. You can also invoke 
 
 </Steps>
 
+## Delete or recover a Function
+
+```bash
+browse functions delete <functionId>
+browse functions recover <functionId>
+```
+
+Deleting a Function immediately retires its deployments, and the command prints `{ "deleted": true }`. You can recover a deleted Function for up to seven days. After that, recovery is unavailable. `recover` prints the restored Function. It fails when an active Function already uses the same name.
+
 ## Troubleshooting
 
 - **`function or secret not found` when you attach a secret**: an ID is incorrect. Use `browse cloud secrets list` to verify your secret IDs and the Functions dashboard to verify your Function ID.
