@@ -290,20 +290,45 @@ function composedDescendants(
   return out;
 }
 
+const TAG_AND_INDEX_XPATH = /^(?:\/[a-zA-Z][\w.-]*\[\d+\])+$/;
+const UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const LOWER = "abcdefghijklmnopqrstuvwxyz";
+
+/**
+ * Native XPath never matches an unprefixed name test against an SVG or MathML
+ * element, so the `/tag[n]` paths the snapshot emits miss those nodes. Only
+ * that exact form is rewritten: it has nothing but positions to preserve, so
+ * the namespace is the only thing the rewrite can change.
+ */
+export function toNamespaceAgnosticXPath(xp: string): string | null {
+  if (!TAG_AND_INDEX_XPATH.test(xp)) return null;
+  return xp.replace(
+    /\/([^/[]+)\[(\d+)\]/g,
+    // The snapshot lowercases tag names, but SVG local names keep their case (foreignObject).
+    (_step, tag: string, index: string) =>
+      `/*[translate(local-name(),'${UPPER}','${LOWER}')='${tag.toLowerCase()}'][${index}]`,
+  );
+}
+
+function evaluateNativeSnapshot(xp: string, scope: Document | Element): XPathResult {
+  const ownerDocument = scope instanceof Document ? scope : scope.ownerDocument;
+  const evaluate = (expression: string): XPathResult =>
+    ownerDocument.evaluate(expression, scope, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+
+  const snapshot = evaluate(xp);
+  if (snapshot.snapshotLength > 0) return snapshot;
+
+  const agnostic = toNamespaceAgnosticXPath(xp);
+  return agnostic ? evaluate(agnostic) : snapshot;
+}
+
 function collectNativeMatchesWithError(
   xp: string,
   scope: Document | Element,
   limit: number,
 ): { value: Element[]; error: boolean } {
   try {
-    const ownerDocument = scope instanceof Document ? scope : scope.ownerDocument;
-    const snapshot = ownerDocument.evaluate(
-      xp,
-      scope,
-      null,
-      XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
-      null,
-    );
+    const snapshot = evaluateNativeSnapshot(xp, scope);
     const value: Element[] = [];
     for (let i = 0; i < snapshot.snapshotLength && value.length < limit; i += 1) {
       const node = snapshot.snapshotItem(i);
@@ -328,8 +353,7 @@ function resolveNativeCountWithError(
   error: boolean;
 } {
   try {
-    const snapshot = scope.evaluate(xp, scope, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
-    return { count: snapshot.snapshotLength, error: false };
+    return { count: evaluateNativeSnapshot(xp, scope).snapshotLength, error: false };
   } catch {
     return { count: 0, error: true };
   }
