@@ -98,7 +98,7 @@ async function generateStructured<Schema extends z.ZodType>(
   systemPrompt: string,
   userPrompt: string | LLMMessage,
 ): Promise<{ data: z.output<Schema>; usage?: LLMUsage; durationMs: number }> {
-  const startedAt = Date.now();
+  const startedAt = performance.now();
   const response = await generate({
     systemPrompt,
     messages: [
@@ -120,7 +120,7 @@ async function generateStructured<Schema extends z.ZodType>(
   return {
     data: schema.parse(response.structuredContent),
     usage: response.usage,
-    durationMs: Date.now() - startedAt,
+    durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
   };
 }
 

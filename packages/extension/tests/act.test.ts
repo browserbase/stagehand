@@ -450,7 +450,7 @@ describe("act service", () => {
       );
 
     const now = vi
-      .spyOn(Date, "now")
+      .spyOn(performance, "now")
       .mockReturnValueOnce(0)
       .mockReturnValueOnce(7)
       .mockReturnValueOnce(10)
