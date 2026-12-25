@@ -14,6 +14,7 @@ import type {
 } from "@browserbasehq/stagehand-protocol/types";
 import { assertBridgeAllows } from "./bridgePolicy.js";
 import type { HandlerContext, RPCRouter } from "./rpcRouter.js";
+import type { RoleMatchQuery } from "./understudy/roleMatchEvaluation.js";
 
 export type { CallbackBatchFunction, CallbackStagehand } from "./callbackRealm.js";
 
@@ -26,6 +27,11 @@ export type CallbackBatchBridge = {
   /** Routes one JSON-RPC request and returns its result in wire casing. */
   request(request: unknown): Promise<unknown>;
   evaluateWithShadowRoots(pageId: string, functionSource: string): Promise<unknown>;
+  evaluateWithRoleMatches(
+    pageId: string,
+    queries: RoleMatchQuery[],
+    functionSource: string,
+  ): Promise<unknown>;
 };
 
 export type CallbackBatchJob = {
@@ -60,6 +66,7 @@ export function createCallbackBatchController(
     const { input, options } = params;
     const controller = new AbortController();
     const { signal } = controller;
+    const deadline = Date.now() + options.timeout;
     const timeoutId = setTimeout(() => {
       controller.abort(new Error(`Stagehand callback batch timed out after ${options.timeout}ms`));
     }, options.timeout);
@@ -90,6 +97,30 @@ export function createCallbackBatchController(
           throw new TypeError("evaluateWithShadowRoots expects a page id and a function source");
         }
         const result = await router.runtime.evaluateWithShadowRoots(pageId, functionSource);
+        throwIfAborted();
+        return result;
+      },
+      async evaluateWithRoleMatches(pageId, queries, functionSource) {
+        throwIfAborted();
+        // Runs page code with the same reach as page.evaluate, so it follows that method's policy.
+        assertBridgeAllows(StagehandMethods.pageEvaluate.name);
+        if (
+          typeof pageId !== "string" ||
+          !Array.isArray(queries) ||
+          typeof functionSource !== "string"
+        ) {
+          throw new TypeError(
+            "evaluateWithRoleMatches expects a page id, a query list and a function source",
+          );
+        }
+        // Bounded by the batch's own deadline, so a stalled CDP call ends with the batch and
+        // releases its handles.
+        const result = await router.runtime.evaluateWithRoleMatches(
+          pageId,
+          queries,
+          functionSource,
+          Math.max(1, deadline - Date.now()),
+        );
         throwIfAborted();
         return result;
       },

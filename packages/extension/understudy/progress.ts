@@ -119,6 +119,17 @@ export class Progress {
     }
   }
 
+  /**
+   * Stops the operation now, with `reason`, as its deadline would. A reason
+   * from an earlier stop (such as the deadline) is kept. Only abort a Progress
+   * owned by the call being stopped: a shared one stops the caller's whole
+   * operation.
+   */
+  abort(reason: unknown): void {
+    this.dispose();
+    this.controller.abort(reason);
+  }
+
   dispose(): void {
     clearTimeout(this.timer);
     this.timer = undefined;

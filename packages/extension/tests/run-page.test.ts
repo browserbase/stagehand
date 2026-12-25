@@ -113,6 +113,61 @@ describe("sandboxed run page", () => {
     });
   });
 
+  it("sends role-match evaluation to the host with its queries", async () => {
+    const port = handPort();
+    const fromPage = messages(port);
+    start(
+      port,
+      `async (stagehand) =>
+        stagehand.evaluateWithRoleMatches("page-1", [{ role: "button", name: "Save" }], "(r, m) => m")`,
+    );
+    await answerActivePage(port, fromPage);
+    const call = await fromPage.next();
+    expect(call).toEqual({
+      type: "call",
+      callId: 2,
+      call: {
+        kind: "evaluateWithRoleMatches",
+        pageId: "page-1",
+        queries: [{ role: "button", name: "Save" }],
+        functionSource: "(r, m) => m",
+      },
+    });
+    port.postMessage({ type: "reply", callId: 2, ok: true, value: { count: 1 } });
+    await expect(fromPage.next()).resolves.toMatchObject({
+      type: "done",
+      ok: true,
+      result: { value: { count: 1 } },
+    });
+  });
+
+  it("keeps a role-match failure's phase inside the callback", async () => {
+    const port = handPort();
+    const fromPage = messages(port);
+    start(
+      port,
+      `async (stagehand) => {
+        try {
+          await stagehand.evaluateWithRoleMatches("page-1", [{ role: "button" }], "() => 1");
+        } catch (error) {
+          return error.name + ":" + error.phase;
+        }
+      }`,
+    );
+    await answerActivePage(port, fromPage);
+    await fromPage.next();
+    port.postMessage({
+      type: "reply",
+      callId: 2,
+      ok: false,
+      error: { name: "RoleMatchEvaluationError", message: "lost", phase: "resolve" },
+    });
+    await expect(fromPage.next()).resolves.toMatchObject({
+      ok: true,
+      result: { value: "RoleMatchEvaluationError:resolve" },
+    });
+  });
+
   it("throws a rejected call's error inside the callback", async () => {
     const port = handPort();
     const fromPage = messages(port);

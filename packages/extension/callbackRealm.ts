@@ -33,12 +33,18 @@ import { serializeClientLocatorOptions } from "@browserbasehq/stagehand-browser-
 import type { StagehandCommandClient } from "@browserbasehq/stagehand-browser-api/commandClient";
 import { Page } from "@browserbasehq/stagehand-browser-api/page";
 import { browserPlatform } from "@browserbasehq/stagehand-browser-api/platform";
+import type { RoleMatchQuery } from "./understudy/roleMatchEvaluation.js";
 
 export type CallbackBatchFunction = (batch: CallbackStagehand, input: unknown) => unknown;
 
 export type CallbackStagehand = {
   page: Page;
   evaluateWithShadowRoots(pageId: string, functionSource: string): Promise<unknown>;
+  evaluateWithRoleMatches(
+    pageId: string,
+    queries: RoleMatchQuery[],
+    functionSource: string,
+  ): Promise<unknown>;
   context: ExperimentalBatchBrowserContext;
   act(instruction: string | Action, options?: StagehandClientActOptions): Promise<unknown>;
   observe(instruction?: string, options?: StagehandClientObserveOptions): Promise<unknown>;
@@ -54,6 +60,11 @@ export type CallbackStagehand = {
 export type CallbackRealmTransport = {
   request(request: StagehandRpcRequest): Promise<unknown>;
   evaluateWithShadowRoots(pageId: string, functionSource: string): Promise<unknown>;
+  evaluateWithRoleMatches(
+    pageId: string,
+    queries: RoleMatchQuery[],
+    functionSource: string,
+  ): Promise<unknown>;
 };
 
 class TransportCommandClient implements StagehandCommandClient {
@@ -132,6 +143,13 @@ export async function runCallbackInRealm(job: {
       evaluateWithShadowRoots: async (pageId, functionSource) => {
         if (operationSignal.aborted) throw operationSignal.reason;
         const result = await transport.evaluateWithShadowRoots(pageId, functionSource);
+        if (operationSignal.aborted) throw operationSignal.reason;
+        return result;
+      },
+      evaluateWithRoleMatches: async (pageId, queries, functionSource) => {
+        if (operationSignal.aborted) throw operationSignal.reason;
+        // The service worker bounds the call by the batch's deadline.
+        const result = await transport.evaluateWithRoleMatches(pageId, queries, functionSource);
         if (operationSignal.aborted) throw operationSignal.reason;
         return result;
       },

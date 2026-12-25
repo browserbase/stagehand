@@ -49,6 +49,7 @@ function job(overrides: Partial<CallbackBatchJob> = {}) {
   const bridge = {
     request: vi.fn<CallbackBatchBridge["request"]>(async () => ({ ok: true })),
     evaluateWithShadowRoots: vi.fn<CallbackBatchBridge["evaluateWithShadowRoots"]>(async () => 2),
+    evaluateWithRoleMatches: vi.fn<CallbackBatchBridge["evaluateWithRoleMatches"]>(async () => 4),
   };
   return {
     bridge,
@@ -111,10 +112,34 @@ describe("offscreen callback executor", () => {
       callId: 8,
       call: { kind: "evaluateWithShadowRoots", pageId: "page-1", functionSource: "r => r" },
     });
+    host.emit({
+      type: "call",
+      runId: secondRunId,
+      callId: 9,
+      call: {
+        kind: "evaluateWithRoleMatches",
+        pageId: "page-1",
+        queries: [{ role: "button" }],
+        functionSource: "(r, m) => m",
+      },
+    });
     await flush();
     expect(first.bridge.request).not.toHaveBeenCalled();
     expect(second.bridge.request).toHaveBeenCalledWith(request);
     expect(second.bridge.evaluateWithShadowRoots).toHaveBeenCalledWith("page-1", "r => r");
+    expect(second.bridge.evaluateWithRoleMatches).toHaveBeenCalledWith(
+      "page-1",
+      [{ role: "button" }],
+      "(r, m) => m",
+    );
+    expect(first.bridge.evaluateWithRoleMatches).not.toHaveBeenCalled();
+    expect(host.sent).toContainEqual({
+      type: "reply",
+      runId: secondRunId,
+      callId: 9,
+      ok: true,
+      value: 4,
+    });
     expect(host.sent).toContainEqual({
       type: "reply",
       runId: secondRunId,

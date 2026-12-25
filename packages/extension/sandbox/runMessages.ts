@@ -10,6 +10,7 @@ import type {
   CallbackBatchResult,
 } from "@browserbasehq/stagehand-protocol/types";
 import { z } from "zod/v4";
+import type { RoleMatchQuery } from "../understudy/roleMatchEvaluation.js";
 
 export const RUN_HOST_PORT_NAME = "StagehandRunHost";
 export const RUN_PAGE_PATH = "sandbox/run.html";
@@ -21,11 +22,22 @@ export type SerializedError = {
   stack?: string;
   /** Validation issues, kept so a ZodError still reaches the SDK as invalid params. */
   issues?: z.core.$ZodIssue[];
+  /**
+   * Where role matching failed (see RoleMatchEvaluationError). The facade retries only a
+   * "resolve" failure, so the phase must survive the hops for that retry to happen.
+   */
+  phase?: "resolve" | "invoke";
 };
 
 export type RunCall =
   | { kind: "request"; request: unknown }
-  | { kind: "evaluateWithShadowRoots"; pageId: string; functionSource: string };
+  | { kind: "evaluateWithShadowRoots"; pageId: string; functionSource: string }
+  | {
+      kind: "evaluateWithRoleMatches";
+      pageId: string;
+      queries: RoleMatchQuery[];
+      functionSource: string;
+    };
 
 /** Sent to a run page once its channel is open. */
 export type RunStart = {
@@ -72,6 +84,11 @@ function copyIssues(issues: z.core.$ZodIssue[]): Pick<SerializedError, "issues">
   }
 }
 
+function rolePhase(error: Error): Pick<SerializedError, "phase"> {
+  const { phase } = error as { phase?: unknown };
+  return phase === "resolve" || phase === "invoke" ? { phase } : {};
+}
+
 export function serializeError(error: unknown): SerializedError {
   if (error instanceof Error) {
     return {
@@ -79,6 +96,7 @@ export function serializeError(error: unknown): SerializedError {
       message: error.message,
       ...(error.stack === undefined ? {} : { stack: error.stack }),
       ...(error instanceof z.ZodError ? copyIssues(error.issues) : {}),
+      ...rolePhase(error),
     };
   }
   return { name: "Error", message: String(error) };
@@ -88,5 +106,6 @@ export function deserializeError(error: SerializedError): Error {
   const result = error.issues ? new z.ZodError(error.issues) : new Error(error.message);
   result.name = error.name;
   if (error.stack !== undefined) result.stack = error.stack;
+  if (error.phase !== undefined) Object.assign(result, { phase: error.phase });
   return result;
 }

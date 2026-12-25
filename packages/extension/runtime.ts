@@ -168,6 +168,7 @@ import { createStagehandTracing, type StagehandTracing } from "./tracing.js";
 import type { HybridSnapshot, SnapshotOptions } from "./types/private/snapshot.js";
 import type { SetInputFilesArgument } from "./types/private/fileUpload.js";
 import { Page, type WebMCPToolsEvent } from "./understudy/page.js";
+import type { RoleMatchQuery } from "./understudy/roleMatchEvaluation.js";
 import type { Request } from "./understudy/request.js";
 import { Response } from "./understudy/response.js";
 import { StagehandMetricsAccumulator } from "./metrics.js";
@@ -207,6 +208,11 @@ export type UnderstudyRuntimePage = {
   keyPress(key: string, options?: PageKeyPressParams["options"]): Promise<void>;
   evaluate(expression: string): Promise<unknown>;
   evaluateWithShadowRoots?(functionSource: string): Promise<unknown>;
+  evaluateWithRoleMatches?(
+    queries: RoleMatchQuery[],
+    functionSource: string,
+    timeoutMs?: number,
+  ): Promise<unknown>;
   addInitScript(source: string): Promise<void>;
   setExtraHTTPHeaders(headers: PageSetExtraHTTPHeadersParams["headers"]): Promise<void>;
   setViewportSize(
@@ -909,6 +915,18 @@ export class StagehandRuntime {
     this.logger.debug("page.evaluateWithShadowRoots", { pageId });
     if (!page.evaluateWithShadowRoots) throw new ShadowRootEvaluationUnavailableError();
     return page.evaluateWithShadowRoots(functionSource);
+  }
+
+  async evaluateWithRoleMatches(
+    pageId: string,
+    queries: RoleMatchQuery[],
+    functionSource: string,
+    timeoutMs?: number,
+  ): Promise<unknown> {
+    const page = this.resolvePage(pageId);
+    this.logger.debug("page.evaluateWithRoleMatches", { pageId, queries: queries.length });
+    if (!page.evaluateWithRoleMatches) throw new Error("Role matching is unavailable");
+    return page.evaluateWithRoleMatches(queries, functionSource, timeoutMs);
   }
 
   async pageEvaluate(params: PageEvaluateParams): Promise<PageEvaluateResult> {

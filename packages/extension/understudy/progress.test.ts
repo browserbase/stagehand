@@ -66,6 +66,27 @@ describe("progress", () => {
     },
   );
 
+  it("aborts with the given reason, clears its deadline timer and rejects pending runs", async () => {
+    const progress = createProgress(100);
+    const pending = deferred<string>();
+    const run = progress.run("waiting", () => pending.promise);
+    expect(vi.getTimerCount()).toBe(1);
+    const reason = new Error("context lost");
+    progress.abort(reason);
+    await expect(run).rejects.toBe(reason);
+    expect(progress.signal.reason).toBe(reason);
+    expect(() => progress.throwIfStopped()).toThrow(reason);
+    expect(vi.getTimerCount()).toBe(0);
+    pending.resolve("late");
+  });
+
+  it("keeps a deadline that already expired when aborted afterwards", async () => {
+    const progress = createProgress(10);
+    await vi.advanceTimersByTimeAsync(10);
+    progress.abort(new Error("context lost"));
+    expect(progress.signal.reason).toBeInstanceOf(TimeoutError);
+  });
+
   it("keeps concurrent operations independent", async () => {
     const short = createProgress(10);
     const long = createProgress(100);

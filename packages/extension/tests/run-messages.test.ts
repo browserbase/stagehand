@@ -31,6 +31,19 @@ describe("run message error serialization", () => {
     expect((restored as { code?: unknown }).code).toBeUndefined();
   });
 
+  it("keeps a role-match failure's phase, which decides whether the facade retries", () => {
+    const original = Object.assign(new Error("Role matching failed: context destroyed"), {
+      name: "RoleMatchEvaluationError",
+      phase: "resolve",
+    });
+    expect(roundTrip(original)).toMatchObject({
+      name: "RoleMatchEvaluationError",
+      phase: "resolve",
+    });
+    const invalid = Object.assign(new Error("x"), { phase: "elsewhere" });
+    expect((roundTrip(invalid) as { phase?: unknown }).phase).toBeUndefined();
+  });
+
   it("serializes non-Error throws as messages", () => {
     expect(roundTrip("plain")).toMatchObject({ name: "Error", message: "plain" });
   });

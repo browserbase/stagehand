@@ -243,6 +243,63 @@ describe("callback batch runner", () => {
     expect(evaluateWithShadowRoots).not.toHaveBeenCalled();
   });
 
+  it("gates role-match evaluation on the page.evaluate policy and bounds it by the batch deadline", async () => {
+    const evaluateWithRoleMatches = vi.fn(async () => 5);
+    const router = { runtime: { evaluateWithRoleMatches } } as unknown as RPCRouter;
+    const executor: CallbackBatchExecutor = async ({ bridge }) => ({
+      value: (await bridge.evaluateWithRoleMatches(
+        "page-1",
+        [{ role: "button" }],
+        "(roots, matches) => matches[0].length",
+      )) as never,
+    });
+    const run = () =>
+      createCallbackBatchController(router, executor).run(
+        { callbackSource: "async () => 1", options: { timeout: 1_000 } },
+        {} as HandlerContext,
+      );
+    const gate = vi.mocked(assertBridgeAllows);
+    gate.mockClear();
+    await expect(run()).resolves.toEqual({ value: 5 });
+    expect(gate).toHaveBeenCalledWith("page.evaluate");
+    expect(evaluateWithRoleMatches).toHaveBeenCalledTimes(1);
+    const [pageId, queries, source, timeoutMs] = evaluateWithRoleMatches.mock.calls[0] as unknown[];
+    expect([pageId, queries, source]).toEqual([
+      "page-1",
+      [{ role: "button" }],
+      "(roots, matches) => matches[0].length",
+    ]);
+    // What is left of the batch's 1s timeout, never more and never zero.
+    expect(timeoutMs).toBeGreaterThanOrEqual(1);
+    expect(timeoutMs).toBeLessThanOrEqual(1_000);
+
+    gate.mockImplementationOnce(() => {
+      throw new Error("page.evaluate is not available inside callback batches");
+    });
+    evaluateWithRoleMatches.mockClear();
+    await expect(run()).rejects.toThrow("page.evaluate is not available");
+    expect(evaluateWithRoleMatches).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed role-match calls before they reach the runtime", async () => {
+    const evaluateWithRoleMatches = vi.fn(async () => 5);
+    const router = { runtime: { evaluateWithRoleMatches } } as unknown as RPCRouter;
+    const executor: CallbackBatchExecutor = async ({ bridge }) => ({
+      value: (await bridge.evaluateWithRoleMatches(
+        "page-1",
+        "button" as never,
+        "() => 1",
+      )) as never,
+    });
+    await expect(
+      createCallbackBatchController(router, executor).run(
+        { callbackSource: "async () => 1", options: { timeout: 1_000 } },
+        {} as HandlerContext,
+      ),
+    ).rejects.toThrow(TypeError);
+    expect(evaluateWithRoleMatches).not.toHaveBeenCalled();
+  });
+
   it("rejects bridge calls once the batch has finished", async () => {
     const handle = vi.fn(async () => ({ pageId: "page-1", url: "about:blank" }));
     const router = { handle } as unknown as RPCRouter;

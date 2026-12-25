@@ -36,6 +36,19 @@ type ActiveRun = {
   reject(error: Error): void;
 };
 
+async function dispatchCall(bridge: CallbackBatchBridge, call: RunCall): Promise<unknown> {
+  switch (call.kind) {
+    case "request":
+      return await bridge.request(call.request);
+    case "evaluateWithShadowRoots":
+      return await bridge.evaluateWithShadowRoots(call.pageId, call.functionSource);
+    case "evaluateWithRoleMatches":
+      return await bridge.evaluateWithRoleMatches(call.pageId, call.queries, call.functionSource);
+    default:
+      throw new Error(`Unknown run call: ${String((call as { kind?: unknown }).kind)}`);
+  }
+}
+
 export function createOffscreenCallbackExecutor(
   dependencies: OffscreenExecutorDependencies,
 ): CallbackBatchExecutor {
@@ -49,10 +62,7 @@ export function createOffscreenCallbackExecutor(
     const run = runs.get(runId);
     try {
       if (!run) throw new Error("Stagehand callback batch has completed");
-      const value =
-        call.kind === "request"
-          ? await run.bridge.request(call.request)
-          : await run.bridge.evaluateWithShadowRoots(call.pageId, call.functionSource);
+      const value = await dispatchCall(run.bridge, call);
       send(port, { type: "reply", runId, callId, ok: true, value });
     } catch (error) {
       send(port, { type: "reply", runId, callId, ok: false, error: serializeError(error) });

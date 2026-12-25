@@ -51,6 +51,8 @@ function serve(port: MessagePort): void {
     request: (request) => call({ kind: "request", request }),
     evaluateWithShadowRoots: (pageId, functionSource) =>
       call({ kind: "evaluateWithShadowRoots", pageId, functionSource }),
+    evaluateWithRoleMatches: (pageId, queries, functionSource) =>
+      call({ kind: "evaluateWithRoleMatches", pageId, queries, functionSource }),
   };
 
   port.onmessage = (event: MessageEvent<RunHostToPageMessage>) => {
