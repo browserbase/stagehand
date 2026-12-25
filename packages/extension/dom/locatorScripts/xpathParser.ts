@@ -74,6 +74,9 @@ export function parseXPathSteps(input: string): XPathStep[] {
     }
     const rawStep = path.slice(start, i).trim();
     if (!rawStep) continue;
+    // `.` is the context node itself, the document or the scope element, and traversal
+    // already stands there, so the step selects nothing new.
+    if (rawStep === "." && axis === "child") continue;
 
     const { tag, predicates } = parseStep(rawStep);
     steps.push({ axis, tag, predicates });
