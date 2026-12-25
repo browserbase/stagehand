@@ -35,7 +35,7 @@ function parseBrowserEntry(entry: string, url: string): { command: string; args:
 
   const hasPlaceholder = templateArgs.some((arg) => arg.includes("%s"));
   const args = hasPlaceholder
-    ? templateArgs.map((arg) => arg.replace(/%s/g, url))
+    ? templateArgs.map((arg) => arg.replace(/%s/g, () => url))
     : [...templateArgs, url];
 
   return { command, args };

@@ -199,6 +199,13 @@ describe("platformDetection helpers", () => {
 });
 
 describe("parseBrowserEnv", () => {
+  it("preserves dollar signs in URLs inserted into a placeholder", () => {
+    const target = "https://example.com/$$?currency=$&lang=en";
+    expect(parseBrowserEnv("firefox --new-window %s", target)).toEqual([
+      { command: "firefox", args: ["--new-window", target] },
+    ]);
+  });
+
   it.each([
     { browser: "firefox", expected: [{ command: "firefox", args: [url] }] },
     {
