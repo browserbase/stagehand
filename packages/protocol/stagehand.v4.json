@@ -1375,6 +1375,9 @@
             },
             "observe": {
               "type": "boolean"
+            },
+            "tools": {
+              "type": "boolean"
             }
           },
           "additionalProperties": false
