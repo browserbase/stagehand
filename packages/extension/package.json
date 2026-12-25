@@ -17,6 +17,7 @@
     "@ai-sdk/google": "catalog:",
     "@ai-sdk/groq": "catalog:",
     "@ai-sdk/openai": "catalog:",
+    "@ai-sdk/perplexity": "catalog:",
     "@ai-sdk/provider": "catalog:",
     "@ai-sdk/typesafe-ai": "catalog:",
     "@bufbuild/protobuf": "catalog:",

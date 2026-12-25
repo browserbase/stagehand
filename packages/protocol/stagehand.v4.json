@@ -1397,6 +1397,11 @@
         "model_name": {
           "example": "openai/gpt-6-luna",
           "$ref": "#/$defs/DecisionModelName"
+        },
+        "account_id": {
+          "description": "Cloudflare account id; required for cloudflare/ models",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
         }
       },
       "required": ["model_name"],
@@ -1418,6 +1423,14 @@
       "type": "string",
       "pattern": "^typesafe-ai\\/\\S+$"
     },
+    "PerplexityModelName": {
+      "type": "string",
+      "pattern": "^perplexity\\/\\S+$"
+    },
+    "CloudflareModelName": {
+      "type": "string",
+      "pattern": "^cloudflare\\/\\S+$"
+    },
     "DecisionModelName": {
       "anyOf": [
         {
@@ -1431,6 +1444,12 @@
         },
         {
           "$ref": "#/$defs/TypeSafeAiModelName"
+        },
+        {
+          "$ref": "#/$defs/PerplexityModelName"
+        },
+        {
+          "$ref": "#/$defs/CloudflareModelName"
         }
       ],
       "description": "A decision model name with a supported provider prefix"

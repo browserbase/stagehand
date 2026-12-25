@@ -310,8 +310,10 @@ describe("AI SDK decision model creation", () => {
     ["google/gemini-decision-1", "gemini-decision-1"],
     ["anthropic/claude-haiku-4-5-20251001", "claude-haiku-4-5-20251001"],
     ["typesafe-ai/jev-latest", "jev-latest"],
+    ["perplexity/pplx-decider-v1-27b", "pplx-decider-v1-27b"],
+    ["cloudflare/clef", "clef"],
   ] as const)("builds a decision model for %s", (modelName, modelId) => {
-    const model = createAiSdkDecisionModel({ modelName, apiKey: "test-key" });
+    const model = createAiSdkDecisionModel({ modelName, apiKey: "test-key", accountId: "acct" });
     expect(model.modelId).toBe(modelId);
     expect(model.specificationVersion).toBe("v4");
     expect(supportedDecisionQuestionTypes(model)).toEqual(["choice", "boolean"]);
@@ -328,6 +330,13 @@ describe("AI SDK decision model creation", () => {
     ["google/gemini-decision-1", "generativelanguage.googleapis.com", "x-goog-api-key", "test-key"],
     ["anthropic/claude-haiku-4-5-20251001", "api.anthropic.com", "x-api-key", "test-key"],
     ["typesafe-ai/jev-latest", "typesafe", "authorization", "Bearer test-key"],
+    ["perplexity/pplx-decider-v1-27b", "api.perplexity.ai", "authorization", "Bearer test-key"],
+    [
+      "cloudflare/clef",
+      "api.cloudflare.com/client/v4/accounts/acct/ai/run/@cf/cloudflare/clef",
+      "authorization",
+      "Bearer test-key",
+    ],
   ] as const)(
     "calls %s through the runtime's fetch, with the configured key & headers",
     async (modelName, host, authHeader, authValue) => {
@@ -336,6 +345,7 @@ describe("AI SDK decision model creation", () => {
       const model = createAiSdkDecisionModel({
         modelName,
         apiKey: "test-key",
+        accountId: "acct",
         headers: { "X-Trace": "abc", "anthropic-dangerous-direct-browser-access": "false" },
       });
       await expect(decideWithAiSdk(model, request, new AbortController().signal)).rejects.toThrow();
