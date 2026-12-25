@@ -191,6 +191,38 @@ describe("facade DOM compatibility against native Playwright", () => {
       await page.close();
     }
   });
+  it("matches labels case-insensitively with Turkish casing", async () => {
+    const page = await browser.newPage();
+    try {
+      await page.setContent(
+        '<label for="age">Child 1 age</label><input id="age"><input type="RADIO">',
+      );
+      await page.evaluate(() => {
+        const original = Reflect.get(
+          String.prototype,
+          "toLocaleLowerCase",
+        ) as typeof String.prototype.toLocaleLowerCase;
+        String.prototype.toLocaleLowerCase = function (this: string, locales?: string | string[]) {
+          return original.call(this, locales ?? "tr-TR");
+        };
+      });
+      assert.equal(await page.evaluate(() => "CHILD 1".toLocaleLowerCase()), "chıld 1");
+
+      const runtime = await createPlaywrightCompatRuntime({
+        page,
+        context: { pages: async () => [page], activePage: async () => page },
+      } as unknown as Parameters<typeof createPlaywrightCompatRuntime>[0]);
+      const facade = runtime.page as Pick<Page, "getByLabel" | "getByRole">;
+      const nativeCount = await page.getByLabel("CHILD 1").count();
+      assert.equal(nativeCount, 1);
+      assert.equal(await facade.getByLabel("CHILD 1").count(), nativeCount);
+      assert.equal(await page.getByRole("radio").count(), 1);
+      assert.equal(await facade.getByRole("radio").count(), 1);
+    } finally {
+      await page.close();
+    }
+  });
+
   it("resolves nested role filters before applying hasNot or invoking callbacks", async () => {
     const page = await browser.newPage();
     try {
