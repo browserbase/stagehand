@@ -1,4 +1,8 @@
-import { Output, generateText } from "ai";
+import { createAnthropic } from "@ai-sdk/anthropic";
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { createOpenAI } from "@ai-sdk/openai";
+import { Output, generateText, type LanguageModelUsage } from "ai";
+import { MockLanguageModelV4 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createAiSdkLanguageModel, generateWithAiSdk } from "../llm/aiSdkClient.js";
 import * as llmService from "../services/llmService.js";
@@ -14,6 +18,30 @@ vi.mock("ai", () => ({
 beforeEach(() => {
   vi.clearAllMocks();
 });
+
+// The usage shape AI SDK 7 returns from generateText: cache and reasoning
+// counts live only in the nested detail objects.
+function aiSdkUsage(counts: {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number;
+  reasoningTokens?: number;
+}): LanguageModelUsage {
+  return {
+    inputTokens: counts.inputTokens,
+    inputTokenDetails: {
+      noCacheTokens: counts.inputTokens - (counts.cacheReadTokens ?? 0),
+      cacheReadTokens: counts.cacheReadTokens,
+      cacheWriteTokens: undefined,
+    },
+    outputTokens: counts.outputTokens,
+    outputTokenDetails: {
+      textTokens: counts.outputTokens - (counts.reasoningTokens ?? 0),
+      reasoningTokens: counts.reasoningTokens,
+    },
+    totalTokens: counts.inputTokens + counts.outputTokens,
+  };
+}
 
 describe("AI SDK language models", () => {
   it.each([
@@ -94,11 +122,7 @@ describe("AI SDK language models", () => {
       text: "Four",
       output: undefined,
       finishReason: "stop",
-      usage: {
-        inputTokens: 12,
-        outputTokens: 3,
-        totalTokens: 15,
-      },
+      usage: aiSdkUsage({ inputTokens: 12, outputTokens: 3 }),
     } as never);
 
     await llmService.generate(
@@ -140,11 +164,7 @@ describe("AI SDK language models", () => {
       text: "Done",
       output: undefined,
       finishReason: "stop",
-      usage: {
-        inputTokens: 3,
-        outputTokens: 1,
-        totalTokens: 4,
-      },
+      usage: aiSdkUsage({ inputTokens: 3, outputTokens: 1 }),
     } as never);
 
     await llmService.generate(
@@ -174,11 +194,7 @@ describe("generateWithAiSdk", () => {
       text: "Four",
       output: undefined,
       finishReason: "stop",
-      usage: {
-        inputTokens: 12,
-        outputTokens: 3,
-        totalTokens: 15,
-      },
+      usage: aiSdkUsage({ inputTokens: 12, outputTokens: 3 }),
     } as never);
 
     await expect(
@@ -221,11 +237,7 @@ describe("generateWithAiSdk", () => {
           input: { city: "Zurich" },
         },
       ],
-      usage: {
-        inputTokens: 12,
-        outputTokens: 3,
-        totalTokens: 15,
-      },
+      usage: aiSdkUsage({ inputTokens: 12, outputTokens: 3 }),
     } as never);
 
     const result = await generateWithAiSdk({} as never, {
@@ -270,11 +282,7 @@ describe("generateWithAiSdk", () => {
       text: "Screenshot heading",
       output: undefined,
       finishReason: "stop",
-      usage: {
-        inputTokens: 12,
-        outputTokens: 3,
-        totalTokens: 15,
-      },
+      usage: aiSdkUsage({ inputTokens: 12, outputTokens: 3 }),
     } as never);
 
     await generateWithAiSdk({} as never, {
@@ -317,11 +325,7 @@ describe("generateWithAiSdk", () => {
       text: "",
       output: { answer: "Four" },
       finishReason: "stop",
-      usage: {
-        inputTokens: 12,
-        outputTokens: 3,
-        totalTokens: 15,
-      },
+      usage: aiSdkUsage({ inputTokens: 12, outputTokens: 3 }),
     } as never);
 
     await expect(
@@ -350,11 +354,7 @@ describe("generateWithAiSdk", () => {
       text: "",
       output: { answer: 4 },
       finishReason: "stop",
-      usage: {
-        inputTokens: 12,
-        outputTokens: 3,
-        totalTokens: 15,
-      },
+      usage: aiSdkUsage({ inputTokens: 12, outputTokens: 3 }),
     } as never);
 
     await expect(
@@ -371,6 +371,181 @@ describe("generateWithAiSdk", () => {
         },
       }),
     ).rejects.toThrow();
+  });
+
+  it("reports reasoning and cached input tokens from a real AI SDK 7 result", async () => {
+    const ai = await vi.importActual<typeof import("ai")>("ai");
+    vi.mocked(generateText).mockImplementation(ai.generateText);
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => ({
+        content: [{ type: "text", text: "Four" }],
+        finishReason: { unified: "stop", raw: "stop" },
+        usage: {
+          inputTokens: { total: 1000, noCache: 200, cacheRead: 800, cacheWrite: 0 },
+          outputTokens: { total: 300, text: 50, reasoning: 250 },
+        },
+        warnings: [],
+      }),
+    });
+
+    const result = await generateWithAiSdk(model, {
+      messages: [{ role: "user", content: { type: "text", text: "What is 2 + 2?" } }],
+    });
+
+    expect(result.usage).toEqual({
+      inputTokens: 1000,
+      outputTokens: 300,
+      totalTokens: 1300,
+      reasoningTokens: 250,
+      cachedInputTokens: 800,
+    });
+  });
+
+  it("maps zero reasoning and cached input token counts instead of dropping them", async () => {
+    vi.mocked(generateText).mockResolvedValue({
+      text: "Four",
+      output: undefined,
+      finishReason: "stop",
+      usage: aiSdkUsage({
+        inputTokens: 12,
+        outputTokens: 3,
+        cacheReadTokens: 0,
+        reasoningTokens: 0,
+      }),
+    } as never);
+
+    const result = await generateWithAiSdk({} as never, {
+      messages: [{ role: "user", content: { type: "text", text: "What is 2 + 2?" } }],
+    });
+
+    expect(result.usage).toEqual({
+      inputTokens: 12,
+      outputTokens: 3,
+      totalTokens: 15,
+      reasoningTokens: 0,
+      cachedInputTokens: 0,
+    });
+  });
+
+  it.each([
+    ["missing", {}],
+    ["undefined", { inputTokenDetails: undefined, outputTokenDetails: undefined }],
+    ["null", { inputTokenDetails: null, outputTokenDetails: null }],
+    [
+      "holding null counts",
+      {
+        inputTokenDetails: { noCacheTokens: null, cacheReadTokens: null, cacheWriteTokens: null },
+        outputTokenDetails: { textTokens: null, reasoningTokens: null },
+      },
+    ],
+  ])(
+    "omits reasoning and cached input tokens when the detail objects are %s",
+    async (_, details) => {
+      vi.mocked(generateText).mockResolvedValue({
+        text: "Four",
+        output: undefined,
+        finishReason: "stop",
+        usage: { inputTokens: 12, outputTokens: 3, totalTokens: 15, ...details },
+      } as never);
+
+      const result = await generateWithAiSdk({} as never, {
+        messages: [{ role: "user", content: { type: "text", text: "What is 2 + 2?" } }],
+      });
+
+      expect(result.usage).toEqual({ inputTokens: 12, outputTokens: 3, totalTokens: 15 });
+    },
+  );
+
+  it.each([
+    {
+      name: "OpenAI Chat Completions",
+      model: (fetch: typeof globalThis.fetch) =>
+        createOpenAI({ apiKey: "k", fetch }).chat("gpt-5.4-mini"),
+      body: {
+        id: "chatcmpl-1",
+        object: "chat.completion",
+        created: 1700000000,
+        model: "gpt-5.4-mini",
+        choices: [
+          { index: 0, message: { role: "assistant", content: "Four" }, finish_reason: "stop" },
+        ],
+        usage: {
+          prompt_tokens: 1000,
+          completion_tokens: 300,
+          total_tokens: 1300,
+          prompt_tokens_details: { cached_tokens: 800 },
+          completion_tokens_details: { reasoning_tokens: 250 },
+        },
+      },
+      expected: {
+        inputTokens: 1000,
+        outputTokens: 300,
+        reasoningTokens: 250,
+        cachedInputTokens: 800,
+      },
+    },
+    {
+      name: "Anthropic",
+      model: (fetch: typeof globalThis.fetch) =>
+        createAnthropic({ apiKey: "k", fetch })("claude-sonnet-4-6"),
+      body: {
+        id: "msg_1",
+        type: "message",
+        role: "assistant",
+        model: "claude-sonnet-4-6",
+        content: [{ type: "text", text: "Four" }],
+        stop_reason: "end_turn",
+        stop_sequence: null,
+        usage: {
+          input_tokens: 150,
+          output_tokens: 300,
+          cache_read_input_tokens: 800,
+          cache_creation_input_tokens: 50,
+        },
+      },
+      // Anthropic reports no reasoning count; its input total includes cache reads and writes.
+      expected: { inputTokens: 1000, outputTokens: 300, cachedInputTokens: 800 },
+    },
+    {
+      name: "Google",
+      model: (fetch: typeof globalThis.fetch) =>
+        createGoogleGenerativeAI({ apiKey: "k", fetch })("gemini-3-flash-preview"),
+      body: {
+        candidates: [
+          { content: { role: "model", parts: [{ text: "Four" }] }, finishReason: "STOP" },
+        ],
+        usageMetadata: {
+          promptTokenCount: 1000,
+          candidatesTokenCount: 50,
+          thoughtsTokenCount: 250,
+          cachedContentTokenCount: 800,
+          totalTokenCount: 1300,
+        },
+      },
+      expected: {
+        inputTokens: 1000,
+        outputTokens: 300,
+        reasoningTokens: 250,
+        cachedInputTokens: 800,
+      },
+    },
+  ])("maps $name provider usage through the real AI SDK", async ({ model, body, expected }) => {
+    const ai = await vi.importActual<typeof import("ai")>("ai");
+    vi.mocked(generateText).mockImplementation(ai.generateText);
+    const fetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+
+    const result = await generateWithAiSdk(model(fetch), {
+      messages: [{ role: "user", content: { type: "text", text: "What is 2 + 2?" } }],
+    });
+
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(result.usage).toEqual({ ...expected, totalTokens: 1300 });
   });
 
   it("propagates AI SDK errors without wrapping them", async () => {
