@@ -67,7 +67,7 @@ export function reduceLogs(raw: RawLog[], opts: ReduceLogsOptions = {}): unknown
       ["error", "warning", "assert"].includes(p.type)
     ) {
       const text = (Array.isArray(p.args) ? p.args : [])
-        .map((a) => (a && typeof a === "object" ? a.description || a.value || "" : ""))
+        .map((a) => (a && typeof a === "object" ? a.description || (a.value === undefined ? "" : String(a.value)) : ""))
         .filter(Boolean)
         .join(" ");
       if (text && !/^%[os]/.test(text))

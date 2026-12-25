@@ -42,6 +42,24 @@ describe("reduceLogs", () => {
     ]);
   });
 
+  it("preserves falsy console argument values", () => {
+    expect(
+      reduceLogs([
+        cdpEvent("Runtime.consoleAPICalled", {
+          args: [{ value: 0 }, { value: false }, { value: null }],
+          type: "error",
+        }),
+      ]),
+    ).toEqual([
+      {
+        kind: "console.error",
+        domain: "Runtime",
+        severity: "error",
+        text: "0 false null",
+      },
+    ]);
+  });
+
   it("projects supported log entries", () => {
     expect(
       reduceLogs([
