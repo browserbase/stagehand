@@ -90,6 +90,13 @@ export type StagehandFacadeToolsOptions = {
    * New files are owner-only; a replaced file keeps its permissions.
    */
   artifactRoot?: string;
+  /**
+   * Receives validated `page.screenshot({ path })` artifacts instead of writing
+   * them to local disk (useful for stateless or multi-tenant remote hosts).
+   */
+  onScreenshotArtifacts?: (
+    artifacts: readonly StagehandFacadeScreenshotArtifact[],
+  ) => void | Promise<void>;
   /** Observes every completed `run` batch (including ones whose code threw). */
   onRunReport?: (report: StagehandFacadeRunReport) => void;
   /** Fires once, the first time a call proves the browser session is gone. */
@@ -102,8 +109,10 @@ export type StagehandFacadeToolsOptions = {
    * "Browser session lost". With the keeper, the browser survives and the next
    * call gets a fresh page instead. The keeper is invisible to agent code
    * (`context.pages()` / `waitForEvent("page")` never list it).
+   * Set `"reuse"` to discover and reuse an existing `FACADE_REUSABLE_KEEPER_PAGE_URL`
+   * tab across stateless per-request instances without spawning duplicates.
    */
-  keeperPage?: boolean;
+  keeperPage?: boolean | "reuse";
   /**
    * Experimental, off by default: page.waitForTimeout(ms) longer than 400 ms
    * in run code returns once the main document is quiet, capped at ms (see
@@ -129,6 +138,12 @@ export type StagehandFacadeScreenshot = {
   mimeType: "image/png" | "image/jpeg";
 };
 
+export type StagehandFacadeScreenshotArtifact = {
+  path: string;
+  data: string;
+  mimeType: "image/png" | "image/jpeg";
+};
+
 const ARTIFACT_EXTENSION = /\.(?:png|jpe?g)$/iu;
 /** NAME_MAX on Linux and macOS, in bytes. */
 const MAX_NAME_BYTES = 255;
@@ -136,11 +151,14 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 const JPEG_SIGNATURE = Buffer.from([0xff, 0xd8, 0xff]);
 
 /** Either signature is accepted under any image extension, as Playwright's `type` wins over the path. */
+function detectImageMimeType(bytes: Buffer): "image/png" | "image/jpeg" | undefined {
+  if (bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) return "image/png";
+  if (bytes.subarray(0, JPEG_SIGNATURE.length).equals(JPEG_SIGNATURE)) return "image/jpeg";
+  return undefined;
+}
+
 function isImage(bytes: Buffer): boolean {
-  return (
-    bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE) ||
-    bytes.subarray(0, JPEG_SIGNATURE.length).equals(JPEG_SIGNATURE)
-  );
+  return detectImageMimeType(bytes) !== undefined;
 }
 
 async function checkDestination(root: string, components: string[]): Promise<void> {
@@ -209,6 +227,7 @@ function checkArtifact(
 }
 
 export const FACADE_KEEPER_PAGE_URL = "about:blank";
+export const FACADE_REUSABLE_KEEPER_PAGE_URL = "about:blank#stagehand-keeper";
 
 export class StagehandFacadeTools {
   private readonly snapshotsByPage = new Map<string, SnapshotState>();
@@ -423,6 +442,23 @@ export class StagehandFacadeTools {
         throw new StagehandFacadeInputError(SCREENSHOT_ARTIFACT_TOTAL_SIZE_ERROR);
       }
     }
+    if (this.options.onScreenshotArtifacts) {
+      const resolved: StagehandFacadeScreenshotArtifact[] = artifacts.map((artifact) => {
+        if (!artifact.path || artifact.path.includes("\0")) {
+          throw new StagehandFacadeInputError(SCREENSHOT_ARTIFACT_PATH_ERROR);
+        }
+        if (!ARTIFACT_EXTENSION.test(artifact.path)) {
+          throw new StagehandFacadeInputError(SCREENSHOT_ARTIFACT_TYPE_ERROR);
+        }
+        const mimeType = detectImageMimeType(Buffer.from(artifact.base64, "base64"));
+        if (!mimeType) {
+          throw new StagehandFacadeInputError(SCREENSHOT_ARTIFACT_CONTENT_ERROR);
+        }
+        return { path: artifact.path, data: artifact.base64, mimeType };
+      });
+      await this.options.onScreenshotArtifacts(resolved);
+      return;
+    }
     try {
       await this.writeArtifactFiles(artifacts);
     } catch (error) {
@@ -545,9 +581,39 @@ export class StagehandFacadeTools {
     }
   }
 
+  private async findReusableKeeperPages(): Promise<Page[]> {
+    const pages = await this.stagehand.browser.context.pages();
+    const matches: Page[] = [];
+    for (const candidate of pages) {
+      const url = await candidate.url().catch(() => undefined);
+      if (url === FACADE_REUSABLE_KEEPER_PAGE_URL) {
+        matches.push(candidate);
+      }
+    }
+    return matches.sort((left, right) => left.pageId.localeCompare(right.pageId));
+  }
+
   private async openKeeperPage(): Promise<string | undefined> {
     if (this.options.keeperPage === false) return undefined;
     const context = this.stagehand.browser.context;
+    if (this.options.keeperPage === "reuse") {
+      const existing = await this.findReusableKeeperPages();
+      if (existing.length > 0) {
+        for (const duplicate of existing.slice(1)) {
+          await duplicate.close().catch(() => undefined);
+        }
+        return existing[0]!.pageId;
+      }
+      const before = await context.activePage();
+      const keeper = await context.newPage(FACADE_REUSABLE_KEEPER_PAGE_URL);
+      const after = await this.findReusableKeeperPages();
+      const canonical = after[0] ?? keeper;
+      for (const duplicate of after.slice(1)) {
+        await duplicate.close().catch(() => undefined);
+      }
+      if (before) await context.setActivePage(before).catch(() => undefined);
+      return canonical.pageId;
+    }
     const before = await context.activePage();
     const keeper = await context.newPage(FACADE_KEEPER_PAGE_URL);
     if (before) await context.setActivePage(before);
