@@ -201,6 +201,25 @@ describe("domain policy DNR compiler", () => {
     }
   });
 
+  it("rejects non-object and array top-level domain policies", () => {
+    for (const invalid of [undefined, "example.com", 42, true, [], ["example.com"]]) {
+      expect(() => normalizeDomainPolicy(invalid as unknown as DomainPolicy)).toThrow(TypeError);
+    }
+  });
+
+  it("blocks dot-only HTTP(S) hostnames under an allowlist", () => {
+    const normalized = normalizeDomainPolicy({ allowedDomains: ["example.test"] });
+    const rules = toDomainPolicyDnrRules(normalized);
+
+    for (const url of ["http://./", "https://../", "https://user@./path"]) {
+      expect(getDomainPolicyDecision(url, normalized)).toEqual({
+        action: "block",
+        reason: "allowedDomains",
+      });
+      expect(compiledDecision(rules, url)).toBe("block");
+    }
+  });
+
   it("agrees with hostname-based policy decisions across URL and policy combinations", () => {
     const policies: DomainPolicy[] = [
       { blockedDomains: ["example.test"] },
