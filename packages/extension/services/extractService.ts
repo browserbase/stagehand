@@ -26,17 +26,6 @@ export function transformUrlStringsToNumericIds<Schema extends z.ZodType>(
   return [finalSchema, urlPaths];
 }
 
-interface ExtractionResponseBase {
-  metadata: { completed: boolean };
-  prompt_tokens: number;
-  completion_tokens: number;
-  reasoning_tokens: number;
-  cached_input_tokens: number;
-  inference_time_ms: number;
-}
-
-type ExtractionResponse<Schema extends z.ZodObject> = ExtractionResponseBase & z.infer<Schema>;
-
 type ExtractServiceOptions = {
   params: StagehandExtractParams;
   page: Pick<Page, "captureSnapshot" | "screenshot">;
@@ -136,30 +125,29 @@ async function extractWithProgress(
       : undefined;
 
     progress.throwIfStopped();
-    const extractionResponse: ExtractionResponse<z.ZodObject> =
-      await inference.extract<z.ZodObject>({
-        instruction,
-        domElements: combinedTree,
-        schema: transformedSchema as z.ZodObject,
-        generate: (input) =>
-          progress.run("waiting for extract inference", () =>
-            llmService.generate(model, input, clientLLMGenerate, gateway),
-          ),
-        userProvidedInstructions: systemPrompt,
-        screenshot: screenshotContent,
-      });
+    const extractionResponse = await inference.extract<z.ZodObject>({
+      instruction,
+      domElements: combinedTree,
+      schema: transformedSchema as z.ZodObject,
+      generate: (input) =>
+        progress.run("waiting for extract inference", () =>
+          llmService.generate(model, input, clientLLMGenerate, gateway),
+        ),
+      userProvidedInstructions: systemPrompt,
+      screenshot: screenshotContent,
+    });
     progress.throwIfStopped();
 
     const {
+      data,
       metadata: { completed },
       prompt_tokens,
       completion_tokens,
       reasoning_tokens,
       cached_input_tokens,
       inference_time_ms,
-      ...rest
     } = extractionResponse;
-    let output = rest as z.infer<z.ZodObject>;
+    let output = data;
 
     const idToUrl: Record<EncodedId, string> = (combinedUrlMap ?? {}) as Record<EncodedId, string>;
     for (const { segments } of urlFieldPaths) {

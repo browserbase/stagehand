@@ -51,7 +51,7 @@ describe("extract inference", () => {
     });
 
     expect(result).toMatchObject({
-      heading: "Example Domain",
+      data: { heading: "Example Domain" },
       metadata: {
         progress: "The heading was extracted",
         completed: true,
@@ -304,6 +304,60 @@ describe("extract service", () => {
         },
       },
     });
+  });
+
+  it("preserves answer fields that share names with inference metadata and usage", async () => {
+    const answer = {
+      metadata: "None",
+      prompt_tokens: "public prompt label",
+      completion_tokens: "public completion label",
+      reasoning_tokens: "public reasoning label",
+      cached_input_tokens: "public cache label",
+      inference_time_ms: "public timing label",
+      data: "ordinary answer field",
+    };
+    const schema = z.object({
+      metadata: z.string(),
+      prompt_tokens: z.string(),
+      completion_tokens: z.string(),
+      reasoning_tokens: z.string(),
+      cached_input_tokens: z.string(),
+      inference_time_ms: z.string(),
+      data: z.string(),
+    });
+    const generate = vi.fn(async (params: LLMGenerateParams): Promise<LLMGenerateResult> => ({
+      role: "assistant",
+      content: { type: "text", text: "synthetic response" },
+      outputFormat: "json_schema",
+      structuredContent:
+        params.responseFormat?.type === "json_schema" && params.responseFormat.name === "Extraction"
+          ? answer
+          : { progress: "Extracted all requested fields", completed: true },
+      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+    }));
+
+    const result = await extractService.extract({
+      params: {
+        pageId: "page-1",
+        instruction: "Copy the source fields exactly",
+        schema: z.json().parse(z.toJSONSchema(schema)),
+      },
+      page: {
+        captureSnapshot: async () => ({
+          combinedTree: "[0-1] text: synthetic source fields",
+          combinedXpathMap: {},
+          combinedUrlMap: {},
+        }),
+        screenshot: async () => new Uint8Array(),
+      },
+      model: { source: "client" },
+      clientLLMGenerate: generate,
+      logger: new StagehandLogger({ tracer: trace.getTracer("extract-service-test") }, () => {}),
+    });
+
+    expect(result.data).toStrictEqual(answer);
+    expect(result.metadata.usage).toMatchObject({ inputTokens: 2, outputTokens: 2 });
+    expect(generate).toHaveBeenCalledTimes(2);
   });
 
   it("zeroes usage when a cached result avoids inference", async () => {
