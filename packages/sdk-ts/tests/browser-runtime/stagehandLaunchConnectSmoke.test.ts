@@ -330,6 +330,44 @@ describe("Stagehand TS SDK launch/connect smoke", () => {
     expect(snapshot.urlMap).toBeTypeOf("object");
   });
 
+  it("emulates mobile layout and controls touch independently across resizes", async () => {
+    const context = requireStagehand(stagehand).browser.context;
+    // This fixture has no meta viewport, so Chrome lays it out wider on mobile.
+    const page = await context.newPage(
+      new URL("/second", requireFixtureServer(fixtureServer).url).href,
+    );
+    const readViewport = () =>
+      page.evaluate(() => ({
+        width: window.innerWidth,
+        dpr: window.devicePixelRatio,
+        touchPoints: navigator.maxTouchPoints,
+      }));
+
+    try {
+      await page.setViewportSize(390, 844, { deviceScaleFactor: 3 });
+      const desktop = await readViewport();
+      expect(desktop.width).toBe(390);
+
+      await page.setViewportSize(390, 844, {
+        deviceScaleFactor: 3,
+        isMobile: true,
+        hasTouch: true,
+      });
+      const mobile = await readViewport();
+      expect(mobile.width).toBeGreaterThan(desktop.width);
+      expect(mobile.dpr).toBe(3);
+      expect(mobile.touchPoints).toBeGreaterThan(0);
+
+      await page.setViewportSize(390, 844);
+      expect(await readViewport()).toMatchObject({ width: 390, touchPoints: mobile.touchPoints });
+
+      await page.setViewportSize(390, 844, { isMobile: false, hasTouch: false });
+      expect(await readViewport()).toMatchObject({ width: 390, touchPoints: desktop.touchPoints });
+    } finally {
+      await page.close();
+    }
+  });
+
   it("captures distinct viewport screenshots concurrently across background tabs", async () => {
     const context = requireStagehand(stagehand).browser.context;
     const url = requireFixtureServer(fixtureServer).url;

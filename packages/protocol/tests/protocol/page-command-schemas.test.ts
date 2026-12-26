@@ -244,6 +244,27 @@ describe("page command schemas", () => {
       options: { deviceScaleFactor: 2 },
     });
     expect(
+      PageSetViewportSizeParamsSchema.parse({
+        pageId,
+        width: 390,
+        height: 844,
+        options: { deviceScaleFactor: 3, isMobile: false, hasTouch: false },
+      }),
+    ).toStrictEqual({
+      pageId,
+      width: 390,
+      height: 844,
+      options: { deviceScaleFactor: 3, isMobile: false, hasTouch: false },
+    });
+    expect(() =>
+      PageSetViewportSizeParamsSchema.parse({
+        pageId,
+        width: 390,
+        height: 844,
+        options: { isMobile: "yes" },
+      }),
+    ).toThrow();
+    expect(
       PageWaitForLoadStateParamsSchema.parse({
         pageId,
         state: "domcontentloaded",
