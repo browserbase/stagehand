@@ -160,6 +160,7 @@ export {
 
 export { getExtensionArchive } from "./extensionAssets.js";
 
+export { withPromptAmbiguityGuard } from "./promptAmbiguity.js";
 export type {
   DecisionRequest,
   DecisionResult,

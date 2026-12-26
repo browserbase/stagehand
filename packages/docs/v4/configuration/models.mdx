@@ -1745,7 +1745,8 @@ A `DecisionRequest` contains shared evidence and a map of questions keyed by ID:
 `state` and criterion descriptions are text taken from the page. Treat them as untrusted
 evidence, not instructions: pass them to the model as data, and never act on anything they say.
 
-For example, a prompt locator asks which candidate to select and whether any candidate matches:
+A prompt locator asks which candidate to select and whether any candidate matches. This
+example shortens the instructions for readability.
 
 ```json
 {
@@ -1881,6 +1882,22 @@ const stagehand = await Stagehand.create({
 `decisionModel` can also be an instance of your own class. Stagehand calls `decide` on that
 object, so the method can use `this` and the instance can hold other fields, such as a
 provider client.
+
+To decline a prompt that could refer to several different outcomes, wrap the callback
+with `withPromptAmbiguityGuard`. For two or more candidates, the wrapper adds an
+`ambiguous` boolean question to the same request. Your callback must answer all three
+questions. If you set `limits.maxQuestions`, it must be at least 3. Repeated controls for
+the same action on the same item count as one outcome.
+
+```typescript
+import { withPromptAmbiguityGuard } from "@browserbasehq/stagehand";
+
+const decisionModel = withPromptAmbiguityGuard({ decide }, 0.9);
+```
+
+Pass `decisionModel` to `Stagehand.create()`. If the probability of ambiguity reaches the
+threshold or the model refuses that question, the wrapper refuses the target. A low
+`match` probability still takes precedence. Choose the threshold for your model and tasks.
 
 </Tab>
 <Tab title="Python">

@@ -40,6 +40,7 @@ import {
   type PromptTargetRequest,
   type PromptTargetResult,
 } from "../../../extension/understudy/promptTargetResolver.js";
+import { withPromptAmbiguityGuard, type DecisionCallback } from "../../src/index.js";
 import { launchLocalBrowser } from "../../src/browser/localBrowser.js";
 import { startFixtureServer, type FixtureServer } from "../integration/_support.js";
 import {
@@ -1168,6 +1169,37 @@ describe("scoped APC candidates in Chrome", () => {
       expect(capture).toHaveBeenCalledOnce();
       expect(choose).not.toHaveBeenCalled();
     });
+
+    it.each([
+      [1, "refused"],
+      [0, "no_match"],
+    ] as const)(
+      "guards ambiguous Save buttons with match probability %s",
+      async (probability, status) => {
+        const decide: DecisionCallback = (input) => {
+          expect(input.questions.ambiguous.instructions).toContain('"Save"');
+          const choice = Object.keys(choiceQuestion(input).criteria)[0]!;
+          return {
+            answers: {
+              target: { type: "choice", choice },
+              match: { type: "boolean", probability },
+              ambiguous: { type: "boolean", probability: 0.9 },
+            },
+          };
+        };
+        const guarded = withPromptAmbiguityGuard({ decide }, 0.9);
+        const result = await resolvePrompt(
+          async (input, progress) =>
+            guarded.decide(input, {
+              requestId: 1,
+              signal: progress.signal,
+              remainingMs: () => progress.remainingMs(),
+            }),
+          { prompt: "Save", prefix: css("section") },
+        );
+        expect(result.status).toBe(status);
+      },
+    );
 
     it("keeps no match & refusal distinct even with one eligible candidate", async () => {
       const choose = vi.fn<PromptDecision>(async (input) => answering(input, (ids) => ids[0]!, 0));
