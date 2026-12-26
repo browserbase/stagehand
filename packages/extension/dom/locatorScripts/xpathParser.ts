@@ -8,6 +8,7 @@
 export type XPathTextSource = "self" | "text";
 
 export type XPathPredicate =
+  | { type: "unsupported" }
   | { type: "index"; index: number }
   | { type: "attrEquals"; name: string; value: string; normalize?: boolean }
   | { type: "attrExists"; name: string }
@@ -128,7 +129,7 @@ function parseStep(raw: string): {
 
   for (const inner of extractPredicates(predicateStr)) {
     const parsed = parsePredicateExpression(inner);
-    if (parsed) predicates.push(parsed);
+    predicates.push(parsed ?? { type: "unsupported" });
   }
 
   return { tag, predicates };
@@ -171,7 +172,7 @@ function parseAtomicPredicate(input: string): XPathPredicate | null {
   const quoted = "(?:'([^']*)'|\"([^\"]*)\")";
 
   if (/^\d+$/.test(input)) {
-    return { type: "index", index: Math.max(1, Number(input)) };
+    return { type: "index", index: Number(input) };
   }
 
   const normalizeAttrMatch = input.match(
@@ -378,6 +379,8 @@ function normalizeMaybe(value: string, normalize?: boolean): string {
 
 export function evaluatePredicate(element: Element, predicate: XPathPredicate): boolean {
   switch (predicate.type) {
+    case "unsupported":
+      return false;
     case "and":
       return predicate.predicates.every((p) => evaluatePredicate(element, p));
     case "or":
