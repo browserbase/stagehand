@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from typing import cast
 
 import pytest
@@ -120,6 +121,20 @@ async def test_response_decodes_body_text_and_json_through_independent_rpc_calls
         "response.body",
         "response.body",
     ]
+
+
+@pytest.mark.asyncio
+async def test_response_decodes_a_leading_utf8_bom_without_changing_the_bytes() -> None:
+    text = '{"name":"a\ufeffb"}'
+    body = text.encode("utf-8-sig")
+    recording = RecordingRPCClient({
+        "response.body": {"body": base64.b64encode(body).decode("ascii"), "base64_encoded": True}
+    })
+    response = Response(cast(RPCClient, recording), descriptor())
+
+    assert await response.json() == {"name": "a\ufeffb"}
+    assert await response.text() == text
+    assert await response.body() == body
 
 
 @pytest.mark.asyncio
