@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import {
   HarnessAdapterError,
   harnessEventLogLevel,
@@ -8,25 +9,24 @@ import type {
   AgentToolResult,
   AgentSession,
   CreateAgentSessionOptions,
-  ResourceLoader,
+  ExtensionAPI,
+  McpServerConfig,
   ToolDefinition,
+  ToolResultEvent,
 } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
-import { connectPiMcpServers } from "./mcp.js";
+import { isPiMcpToolName } from "./mcp.js";
 
 export type PiEvent = Record<string, unknown>;
 export type PiToolDefinition = ToolDefinition<any, any, any>;
-export type PiMcpServerSpec = {
-  command: string;
-  args?: string[];
-  env?: Record<string, string>;
-  cwd?: string;
-};
+export type PiMcpServerSpec = Pick<
+  Extract<McpServerConfig, { command: string }>,
+  "command" | "args" | "env" | "cwd" | "description" | "timeout"
+>;
 export type PiAgentSessionLike = {
   subscribe(listener: (event: PiEvent) => void): () => void;
   prompt(text: string): Promise<void>;
   abort(): Promise<void>;
-  dispose(): void;
+  dispose(): void | Promise<void>;
   agent: {
     finishTurn?: AgentSession["agent"]["finishTurn"];
     state: { errorMessage?: string };
@@ -37,11 +37,13 @@ export const DEFAULT_PI_THINKING_LEVEL = "medium";
 export type PiSdk = {
   createSession(options: {
     model: string;
+    signal?: AbortSignal;
     cwd?: string;
     systemPrompt?: string;
     appendSystemPrompt?: string;
     thinkingLevel?: string;
-    customTools: PiToolDefinition[];
+    customTools?: PiToolDefinition[];
+    mcpServers?: Record<string, PiMcpServerSpec>;
   }): Promise<PiAgentSessionLike>;
 };
 export type PiSessionConfig = {
@@ -97,6 +99,7 @@ export async function loadPiSdk(options: { logger?: HarnessLogger } = {}): Promi
   return {
     async createSession(sessionOptions) {
       try {
+        sessionOptions.signal?.throwIfAborted();
         const cwd = sessionOptions.cwd ?? process.cwd();
         const modelRuntime = await pi.ModelRuntime.create();
         const resolved = pi.resolveCliModel({
@@ -116,25 +119,38 @@ export async function loadPiSdk(options: { logger?: HarnessLogger } = {}): Promi
         const settingsManager = pi.SettingsManager.inMemory({
           compaction: { enabled: false },
         });
-        const resourceLoader: ResourceLoader = {
-          getExtensions: () => ({
-            extensions: [],
-            errors: [],
-            runtime: pi.createExtensionRuntime(),
-          }),
-          getSkills: () => ({ skills: [], diagnostics: [] }),
-          getPrompts: () => ({ prompts: [], diagnostics: [] }),
-          getThemes: () => ({ themes: [], diagnostics: [] }),
-          getAgentsFiles: () => ({ agentsFiles: [] }),
-          // undefined keeps pi's stock system prompt; a custom prompt replaces it.
-          getSystemPrompt: () => sessionOptions.systemPrompt,
-          getSystemPromptSource: () => undefined,
-          getAppendSystemPrompt: () =>
+        const mcpServers = sessionOptions.mcpServers ?? {};
+        const resourceLoader = new pi.DefaultResourceLoader({
+          cwd,
+          // Keep user and project extensions out of eval sessions. Model auth stays global.
+          agentDir: cwd,
+          settingsManager,
+          noExtensions: true,
+          noSkills: true,
+          noPromptTemplates: true,
+          noThemes: true,
+          noContextFiles: true,
+          systemPromptOverride: () => sessionOptions.systemPrompt,
+          appendSystemPromptOverride: () =>
             sessionOptions.appendSystemPrompt ? [sessionOptions.appendSystemPrompt] : [],
-          getAppendSystemPromptSources: () => [],
-          extendResources: () => {},
-          reload: async () => {},
-        };
+          extensionFactories: Object.keys(mcpServers).length
+            ? [
+                pi.createMcpExtension({ loadConfig: () => ({ servers: [], errors: [] }) }),
+                (extension: ExtensionAPI) => {
+                  extension.on("tool_result", restoreMcpContent);
+                  for (const [name, spec] of Object.entries(mcpServers)) {
+                    extension.registerMcpServer(name, {
+                      ...spec,
+                      timeout: spec.timeout ?? 120,
+                      exposure: "direct",
+                      description: spec.description ?? "Stagehand browser tools",
+                    });
+                  }
+                },
+              ]
+            : [],
+        });
+        await resourceLoader.reload();
         const { session } = await pi.createAgentSession({
           cwd,
           modelRuntime,
@@ -145,10 +161,40 @@ export async function loadPiSdk(options: { logger?: HarnessLogger } = {}): Promi
           resourceLoader,
           sessionManager: pi.SessionManager.inMemory(cwd),
           settingsManager,
-          customTools: sessionOptions.customTools,
-          tools: sessionOptions.customTools.map((tool) => tool.name),
+          customTools: sessionOptions.customTools ?? [],
+          // Keep custom and MCP browser tools, but disable Pi's file and shell tools.
+          noTools: "builtin",
         });
-        return session as unknown as PiAgentSessionLike;
+        session.agent.toolExecution = "sequential";
+        let disposal: Promise<void> | undefined;
+        const dispose = (): Promise<void> => {
+          disposal ??= (async () => {
+            try {
+              // Pi's dispose() does not emit the shutdown event that closes MCP children.
+              await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+            } finally {
+              session.dispose();
+            }
+          })();
+          return disposal;
+        };
+        try {
+          // SDK sessions require explicit binding to start native MCP connections.
+          sessionOptions.signal?.throwIfAborted();
+          await session.bindExtensions({});
+          await waitForMcpTools(session, Object.keys(mcpServers), sessionOptions.signal);
+        } catch (error) {
+          await dispose();
+          throw error;
+        }
+        return {
+          agent: session.agent,
+          subscribe: (listener) =>
+            session.subscribe(listener as Parameters<typeof session.subscribe>[0]),
+          prompt: (text) => session.prompt(text),
+          abort: () => session.abort(),
+          dispose,
+        };
       } catch (error) {
         if (error instanceof HarnessAdapterError) throw error;
         throw new HarnessAdapterError(
@@ -158,6 +204,48 @@ export async function loadPiSdk(options: { logger?: HarnessLogger } = {}): Promi
       }
     },
   };
+}
+
+function restoreMcpContent(event: ToolResultEvent) {
+  // Pi points long results at a temp file, but browser sessions have no read tool.
+  if (!isRecord(event.details) || !event.details.fullOutputPath || !isPiMcpToolName(event.toolName))
+    return;
+  const wire = event.structuredContent;
+  if (!isRecord(wire) || !Array.isArray(wire.content) || !wire.content.length) return;
+  const content: AgentToolResult<unknown>["content"] = [];
+  for (const block of wire.content) {
+    if (!isRecord(block)) return;
+    if (block.type === "text" && typeof block.text === "string") {
+      content.push({ type: "text", text: block.text });
+    } else if (
+      block.type === "image" &&
+      typeof block.data === "string" &&
+      typeof block.mimeType === "string"
+    ) {
+      content.push({ type: "image", data: block.data, mimeType: block.mimeType });
+    } else return;
+  }
+  return { content, structuredContent: event.structuredContent };
+}
+
+async function waitForMcpTools(session: AgentSession, servers: string[], signal?: AbortSignal) {
+  // Pi connects in the background and its first-prompt wait fails open after 10 seconds.
+  const deadline = performance.now() + 10_000;
+  while (servers.length) {
+    signal?.throwIfAborted();
+    const mounted = new Set(
+      session
+        .getActiveToolNames()
+        .filter((name) => isPiMcpToolName(name))
+        .flatMap((name) => session.getToolDefinition(name)?.namespace?.aliases ?? []),
+    );
+    const missing = servers.filter((server) => !mounted.has(server));
+    if (!missing.length) return;
+    if (performance.now() >= deadline) {
+      throw new HarnessAdapterError(`No active tools from pi MCP server(s): ${missing.join(", ")}`);
+    }
+    await delay(50, undefined, { signal });
+  }
 }
 
 export function normalizePiModel(model: string): string {
@@ -180,25 +268,17 @@ export async function runPiSession(input: {
   let stopReason: string | undefined;
   let piSession: PiAgentSessionLike | undefined;
   let unsubscribe: (() => void) | undefined;
-  let disposed = false;
   let turns = 0;
-  let notifications = Promise.resolve();
+  const notifications: Promise<void>[] = [];
   const maxTurns = positiveInteger(input.session.maxTurns, 50);
-  let mcp: Awaited<ReturnType<typeof connectPiMcpServers>> | undefined;
   const forwardAbort = (): void => {
     if (piSession) void piSession.abort();
   };
 
   try {
-    if (Object.keys(input.session.mcpServers ?? {}).length > 0) {
-      mcp = await connectPiMcpServers(input.session.mcpServers!, {
-        logger: input.logger,
-        signal: input.signal,
-      });
-    }
-    const customTools = [...(input.session.customTools ?? []), ...(mcp?.tools ?? [])];
     piSession = await sdk.createSession({
       model: input.model,
+      signal: input.signal,
       ...(input.session.cwd && { cwd: input.session.cwd }),
       ...(input.session.systemPrompt && { systemPrompt: input.session.systemPrompt }),
       ...(input.session.appendSystemPrompt && {
@@ -207,7 +287,8 @@ export async function runPiSession(input: {
       ...(input.session.thinkingLevel !== undefined && {
         thinkingLevel: input.session.thinkingLevel,
       }),
-      customTools,
+      customTools: input.session.customTools ?? [],
+      ...(input.session.mcpServers && { mcpServers: input.session.mcpServers }),
     });
     const finishTurn = piSession.agent.finishTurn;
     piSession.agent.finishTurn = async (turn, signal) => {
@@ -220,8 +301,15 @@ export async function runPiSession(input: {
       events.push(compactPiEvent(event, imageBudget));
       logPiEvent(input.logger, event);
       if (event.type === "turn_end") turns += 1;
-      if (event.type === "tool_execution_end" && typeof event.toolName === "string") {
-        notifications = notifications.then(() => input.onToolResult?.(event.toolName as string));
+      if (
+        event.type === "tool_execution_end" &&
+        typeof event.toolName === "string" &&
+        input.onToolResult
+      ) {
+        const notification = Promise.resolve(input.onToolResult(event.toolName));
+        // Start each callback immediately and handle early rejections until the prompt settles.
+        void notification.catch(() => {});
+        notifications.push(notification);
       }
     });
     input.signal?.addEventListener("abort", forwardAbort, { once: true });
@@ -232,7 +320,7 @@ export async function runPiSession(input: {
     } else {
       await piSession.prompt(input.prompt);
     }
-    await notifications;
+    await Promise.all(notifications);
 
     const lastAssistant = findLastAssistantMessage(events);
     if (input.signal?.aborted) {
@@ -268,11 +356,7 @@ export async function runPiSession(input: {
   } finally {
     input.signal?.removeEventListener("abort", forwardAbort);
     unsubscribe?.();
-    if (piSession && !disposed) {
-      disposed = true;
-      piSession.dispose();
-    }
-    await mcp?.close();
+    await piSession?.dispose();
   }
 
   const lastAssistant = findLastAssistantMessage(events);
@@ -378,26 +462,30 @@ const MAX_EVENT_DETAIL_CHARS = 20_000;
 export const MAX_PI_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_PI_SESSION_IMAGE_BYTES = 64 * 1024 * 1024;
 
-/**
- * Reduce a retained pi event to what the trajectory adapter and usage
- * accounting read. pi emits every message (including tool results carrying
- * screenshots) both as its own `message_end` and inside `tool_execution_end`,
- * so screenshots are decoded to a single Buffer on the tool event and dropped
- * from non-assistant messages, which nothing downstream reads.
- */
+/** Keep screenshot bytes only on the tool event used by the trajectory adapter. */
 export function compactPiEvent(
   event: PiEvent,
   imageBudget: { remainingBytes: number } = { remainingBytes: MAX_PI_SESSION_IMAGE_BYTES },
 ): PiEvent {
   if (event.type === "tool_execution_end") {
-    return { ...event, result: decodeImageBlocks(event.result, imageBudget) };
+    const result = decodeImageBlocks(event.result, imageBudget);
+    // Native MCP retains a second copy of the wire content alongside the model-facing content.
+    return {
+      ...event,
+      result:
+        isRecord(result) && result.structuredContent !== undefined
+          ? { ...result, structuredContent: withoutImageData(result.structuredContent) }
+          : result,
+    };
   }
   if (
-    event.type === "message_end" &&
-    isRecord(event.message) &&
-    event.message.role !== "assistant"
+    event.type === "message_start" ||
+    event.type === "message_end" ||
+    event.type === "turn_end" ||
+    event.type === "agent_end" ||
+    event.type === "tool_execution_update"
   ) {
-    return { ...event, message: withoutImageData(event.message) };
+    return withoutImageData(event);
   }
   return event;
 }
@@ -475,9 +563,13 @@ export function definePiCodeRunTool(spec: {
   codeParamDescription: string;
   execute: (code: string, signal?: AbortSignal) => Promise<string>;
 }): PiToolDefinition {
-  const parameters = Type.Object({
-    code: Type.String({ description: spec.codeParamDescription }),
-  });
+  const parameters = {
+    type: "object",
+    properties: {
+      code: { type: "string", description: spec.codeParamDescription },
+    },
+    required: ["code"],
+  };
   return {
     name: spec.name,
     label: spec.label ?? spec.name,
