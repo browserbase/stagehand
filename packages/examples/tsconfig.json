@@ -6,6 +6,6 @@
     "strict": true,
     "skipLibCheck": true
   },
-  "include": ["showcase/**/*.ts"],
+  "include": ["showcase/**/*.ts", "local/**/*.ts"],
   "exclude": ["node_modules", "**/.out", "cookbooks/**"]
 }
