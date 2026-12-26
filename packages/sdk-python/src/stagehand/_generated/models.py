@@ -3135,7 +3135,9 @@ class StagehandInitParams(StagehandInitParamsValidation):
         Optional[StrictInt], Field(gt=0, le=9007199254740991)
     ] = None
     cache: Optional[Caching] = None
-    """Server-side caching of act/observe/extract results for this instance: a boolean toggle, or an object with an optional hit-count threshold. Requires client Browserbase transport and a browser sessionId. Can be overridden per request via options.cache."""
+    """Caching of act/observe/extract results for this instance: a boolean toggle, or an object with an optional hit-count threshold. Requires client Browserbase transport and a browser sessionId, or cacheStore. Can be overridden per request via options.cache."""
+    cache_store: Optional[Literal["client"]] = None
+    """The connected client stores cache entries itself and answers the cache.get and cache.set operations of browserbase.request. Enables caching without Browserbase transport or a browser sessionId."""
 
 
 class StagehandInitResult(WireModel):

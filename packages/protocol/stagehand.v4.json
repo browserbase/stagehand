@@ -1332,8 +1332,13 @@
           "maximum": 9007199254740991
         },
         "cache": {
-          "description": "Server-side caching of act/observe/extract results for this instance: a boolean toggle, or an object with an optional hit-count threshold. Requires client Browserbase transport and a browser sessionId. Can be overridden per request via options.cache.",
+          "description": "Caching of act/observe/extract results for this instance: a boolean toggle, or an object with an optional hit-count threshold. Requires client Browserbase transport and a browser sessionId, or cacheStore. Can be overridden per request via options.cache.",
           "$ref": "#/$defs/Caching"
+        },
+        "cache_store": {
+          "description": "The connected client stores cache entries itself and answers the cache.get and cache.set operations of browserbase.request. Enables caching without Browserbase transport or a browser sessionId.",
+          "type": "string",
+          "const": "client"
         }
       },
       "required": ["protocol_version", "client_info"],

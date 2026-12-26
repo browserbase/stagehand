@@ -18,7 +18,7 @@ Browserbase Cache is a managed, server-side caching layer inside the Stagehand A
 Browserbase builds the cache key from the instruction, page content, and the options you pass. It deliberately leaves out model configuration, so switching models does not invalidate your cache. On a cache hit, the server returns the response directly with no LLM inference and no token cost. Check out the [Browserbase blog](https://www.browserbase.com/blog/stagehand-caching) for more details on how it works under the hood.
 
 <Note>
-Caching requires a Browserbase browser and the Browserbase API key you passed to `browserbase.launch()`. With a local browser there is no Browserbase session to key against, so the `cache` option has no effect and every call runs inference.
+Server-side caching requires a Browserbase browser and the Browserbase API key you passed to `browserbase.launch()`. With a local browser there is no Browserbase session to key against, so the `cache` option has no effect unless you set a [client cache store](#client-cache-store).
 </Note>
 
 ### Enable caching for your project
@@ -661,3 +661,118 @@ defer func() { err = errors.Join(err, client.Close(ctx)) }()
 </Accordion>
 
 </AccordionGroup>
+
+## Client cache store
+
+Pass `cacheStore` (`cache_store` in Python) to `Stagehand.create()` to keep cache entries yourself instead of on Browserbase's servers. The store works with local and Browserbase browsers, needs no change to your Browserbase project, and replaces the server-side cache for that instance. The `cache` option, per-call overrides, thresholds, and `metadata.cache` work the same way.
+
+Stagehand ships two stores:
+
+- `FileCacheStore` keeps one JSON file per entry in a directory, so entries survive across runs.
+- `MemoryCacheStore` keeps entries in memory for the life of the process.
+
+<Tabs>
+<Tab title="TypeScript">
+```typescript
+import { FileCacheStore, localBrowser, Stagehand } from "@browserbasehq/stagehand";
+
+const browser = await localBrowser.launch();
+
+const stagehand = await Stagehand.create({
+  browser,
+  model: { modelName: "openai/gpt-5", apiKey: process.env.OPENAI_API_KEY },
+  cacheStore: new FileCacheStore(".stagehand-cache"),
+});
+
+const page = await browser.context.activePage();
+await page.goto("https://example.com");
+
+// The first run calls the LLM and writes .stagehand-cache/<key>.json
+// Later runs replay the cached action without LLM calls
+const result = await stagehand.act("click the login button");
+console.log(result.metadata.cache.status);
+```
+</Tab>
+
+<Tab title="Python">
+```python
+import os
+
+from stagehand import FileCacheStore, Stagehand, local_browser
+
+browser = await local_browser.launch()
+
+stagehand = await Stagehand.create(
+    browser=browser,
+    model="openai/gpt-5",
+    model_api_key=os.environ["OPENAI_API_KEY"],
+    cache_store=FileCacheStore(".stagehand-cache"),
+)
+
+page = await browser.context.active_page()
+await page.goto("https://example.com")
+
+# The first run calls the LLM and writes .stagehand-cache/<key>.json
+# Later runs replay the cached action without LLM calls
+result = await stagehand.act("click the login button")
+print(result.metadata.cache.status)
+```
+</Tab>
+</Tabs>
+
+To share a cache between machines, implement the `CacheStore` interface on top of your own storage. Keys are SHA-256 hex digests, and entries are plain JSON. Both SDKs compute the same keys and write the same entries, so TypeScript and Python runs can share one store.
+
+<Tabs>
+<Tab title="TypeScript">
+```typescript
+import type { CacheStoreEntry } from "@browserbasehq/stagehand";
+import { createClient } from "redis";
+
+const redis = await createClient({ url: process.env.REDIS_URL }).connect();
+
+const stagehand = await Stagehand.create({
+  browser,
+  cacheStore: {
+    async get(key) {
+      const json = await redis.get(`stagehand:${key}`);
+      return json === null ? undefined : (JSON.parse(json) as CacheStoreEntry);
+    },
+    async set(key, entry) {
+      await redis.set(`stagehand:${key}`, JSON.stringify(entry), { EX: 7 * 24 * 60 * 60 });
+    },
+  },
+});
+```
+</Tab>
+
+<Tab title="Python">
+```python
+import json
+import os
+
+import redis.asyncio as redis
+
+from stagehand import CacheStoreEntry, Stagehand
+
+client = redis.from_url(os.environ["REDIS_URL"])
+
+
+class RedisCacheStore:
+    async def get(self, key: str) -> CacheStoreEntry | None:
+        value = await client.get(f"stagehand:{key}")
+        return None if value is None else json.loads(value)
+
+    async def set(self, key: str, entry: CacheStoreEntry) -> None:
+        await client.set(f"stagehand:{key}", json.dumps(entry), ex=7 * 24 * 60 * 60)
+
+
+stagehand = await Stagehand.create(browser=browser, cache_store=RedisCacheStore())
+```
+</Tab>
+</Tabs>
+
+The client cache store builds its key from the method, the page URL, the instruction, and the options that the server-side cache also uses. `observe()` and `extract()` keys also cover the text of the page's accessibility tree, so a changed page does not return stale data. `act()` keys leave the page content out: Stagehand replays the cached action on the live page and runs inference again if the replay fails. A store that throws or takes longer than five seconds counts as a cache miss, and the call runs normally.
+
+<Warning>
+Cache entries hold extracted data and the variables you pass to each call. Do not use a shared store for calls that handle credentials or personal data.
+</Warning>

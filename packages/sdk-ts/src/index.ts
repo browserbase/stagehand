@@ -56,6 +56,13 @@ export { CDPConnectionClosedError } from "./cdpClient.js";
 export { RPCResponseTimeoutError } from "./rpcErrors.js";
 export type { InitScriptSource } from "@browserbasehq/stagehand-browser-api/pageScripts";
 export { Stagehand, type ExtractResult } from "./stagehand.js";
+export {
+  FileCacheStore,
+  MemoryCacheStore,
+  type CacheStore,
+  type CacheStoreEntry,
+  type CacheStoreMethod,
+} from "./cacheStore.js";
 export { StagehandRuntimeIncompatibleError } from "./cdpClient.js";
 export type {
   ReportedRuntimeDescriptor,

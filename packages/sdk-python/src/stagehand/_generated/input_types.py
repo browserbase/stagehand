@@ -1597,6 +1597,7 @@ class StagehandInitParams(TypedDict):
     self_heal: NotRequired[bool]
     dom_settle_timeout_ms: NotRequired[int]
     cache: NotRequired[Caching]
+    cache_store: NotRequired[Literal["client"]]
 
 
 VariablePrimitive: TypeAlias = str | float | bool

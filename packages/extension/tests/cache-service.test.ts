@@ -164,6 +164,37 @@ describe("cache service", () => {
     expect(result.metadata).toStrictEqual({ cache: { status: "DISABLED" } });
   });
 
+  it("uses a client cache store without Browserbase transport or a session", () => {
+    const request = vi.fn();
+    const context = cacheService.buildCacheContext(
+      { cacheStore: "client" } as StagehandInitParams,
+      request,
+    );
+
+    expect(context).toMatchObject({
+      sessionId: cacheService.CLIENT_CACHE_STORE_SESSION_ID,
+      defaultCaching: true,
+    });
+    expect(context?.client.transport).toEqual({ request });
+  });
+
+  it("keeps the browser session ID when a client cache store serves a Browserbase browser", () => {
+    const context = cacheService.buildCacheContext({
+      cacheStore: "client",
+      browser: { sessionId: "session-id" },
+    } as StagehandInitParams);
+
+    expect(context?.sessionId).toBe("session-id");
+  });
+
+  it("has no cache without Browserbase transport or a client cache store", () => {
+    expect(
+      cacheService.buildCacheContext({
+        browser: { sessionId: "session-id" },
+      } as StagehandInitParams),
+    ).toBeUndefined();
+  });
+
   it("enables caching by default when init params omit `cache`", () => {
     const context = cacheService.buildCacheContext({
       browserbase: "client",

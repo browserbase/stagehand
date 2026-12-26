@@ -2105,7 +2105,11 @@ export const StagehandInitParamsSchema = z
     domSettleTimeoutMs: z.number().int().positive().optional(),
     cache: CachingSchema.optional().meta({
       description:
-        "Server-side caching of act/observe/extract results for this instance: a boolean toggle, or an object with an optional hit-count threshold. Requires client Browserbase transport and a browser sessionId. Can be overridden per request via options.cache.",
+        "Caching of act/observe/extract results for this instance: a boolean toggle, or an object with an optional hit-count threshold. Requires client Browserbase transport and a browser sessionId, or cacheStore. Can be overridden per request via options.cache.",
+    }),
+    cacheStore: z.literal("client").optional().meta({
+      description:
+        "The connected client stores cache entries itself and answers the cache.get and cache.set operations of browserbase.request. Enables caching without Browserbase transport or a browser sessionId.",
     }),
   })
   .refine((params) => params.browserbase === undefined || params.browser !== undefined, {

@@ -31,12 +31,17 @@ export interface CacheContext {
   defaultCaching: Caching;
 }
 
+/** Session ID sent with cache requests when a client cache store serves a browser without one. */
+export const CLIENT_CACHE_STORE_SESSION_ID = "client-cache-store";
+
 export function buildCacheContext(
   initParams: StagehandInitParams,
   request?: ClientBrowserbaseRequest,
 ): CacheContext | undefined {
-  const sessionId = initParams.browser?.sessionId;
-  if (!sessionId || initParams.browserbase !== "client") return undefined;
+  const clientStore = initParams.cacheStore === "client";
+  const sessionId =
+    initParams.browser?.sessionId ?? (clientStore ? CLIENT_CACHE_STORE_SESSION_ID : undefined);
+  if (!sessionId || (!clientStore && initParams.browserbase !== "client")) return undefined;
   const client = new CacheClient({ request });
   return {
     sessionId,
