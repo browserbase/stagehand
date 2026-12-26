@@ -60,7 +60,9 @@ Configure a stdio MCP server with these values, replacing the path with your che
 Use the linked agent guide for the exact configuration format and permissions. Let the CLI agent start the server and keep the connection open for the session.
   </Step>
   <Step title="Choose a browser">
-Set `STAGEHAND_BROWSER=local` in the MCP server's environment to use local Chrome. To use Browserbase, set `STAGEHAND_BROWSER=browserbase` and `BROWSERBASE_API_KEY`; `BROWSERBASE_PROJECT_ID` is optional.
+Set `STAGEHAND_BROWSER=local` in the MCP server's environment to use local Chrome. Chrome runs headless by default. Set `STAGEHAND_HEADLESS=false` to show the browser window.
+
+To use Browserbase, set `STAGEHAND_BROWSER=browserbase` and `BROWSERBASE_API_KEY`; `BROWSERBASE_PROJECT_ID` is optional.
 
 When `STAGEHAND_BROWSER` is unset, the adapter selects Browserbase if `BROWSERBASE_API_KEY` is present, otherwise local Chrome. Follow the agent guide to pass environment variables to its MCP child process.
   </Step>
