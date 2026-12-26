@@ -10,6 +10,7 @@ import type {
   CallbackBatchResult,
 } from "@browserbasehq/stagehand-protocol/types";
 import { z } from "zod/v4";
+import type { CallbackDragTransport } from "../callbackDrag.js";
 
 export const RUN_HOST_PORT_NAME = "StagehandRunHost";
 export const RUN_PAGE_PATH = "sandbox/run.html";
@@ -25,7 +26,9 @@ export type SerializedError = {
 
 export type RunCall =
   | { kind: "request"; request: unknown }
-  | { kind: "evaluateWithShadowRoots"; pageId: string; functionSource: string };
+  | { kind: "evaluateWithShadowRoots"; pageId: string; functionSource: string }
+  | { kind: "dispatchMouseEvent"; args: Parameters<CallbackDragTransport["dispatchMouseEvent"]> }
+  | { kind: "frameDragPoint"; args: Parameters<CallbackDragTransport["frameDragPoint"]> };
 
 /** Sent to a run page once its channel is open. */
 export type RunStart = {

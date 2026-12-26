@@ -49,10 +49,23 @@ export function createOffscreenCallbackExecutor(
     const run = runs.get(runId);
     try {
       if (!run) throw new Error("Stagehand callback batch has completed");
-      const value =
-        call.kind === "request"
-          ? await run.bridge.request(call.request)
-          : await run.bridge.evaluateWithShadowRoots(call.pageId, call.functionSource);
+      let value: unknown;
+      switch (call.kind) {
+        case "request":
+          value = await run.bridge.request(call.request);
+          break;
+        case "evaluateWithShadowRoots":
+          value = await run.bridge.evaluateWithShadowRoots(call.pageId, call.functionSource);
+          break;
+        case "dispatchMouseEvent":
+          await run.bridge.dispatchMouseEvent(...call.args);
+          break;
+        case "frameDragPoint":
+          value = await run.bridge.frameDragPoint(...call.args);
+          break;
+        default:
+          throw new Error("Unknown callback bridge operation");
+      }
       send(port, { type: "reply", runId, callId, ok: true, value });
     } catch (error) {
       send(port, { type: "reply", runId, callId, ok: false, error: serializeError(error) });
