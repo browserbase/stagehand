@@ -12,6 +12,9 @@
     "url": "git+https://github.com/browserbase/stagehand.git",
     "directory": "packages/integrations/middleware"
   },
+  "bin": {
+    "stagehand-mcp": "./dist/mcp.mjs"
+  },
   "files": [
     "dist",
     "README.md"
@@ -33,6 +36,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

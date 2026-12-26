@@ -18,8 +18,7 @@ vi.mock("@browserbasehq/stagehand", () => ({
 }));
 vi.mock("@modelcontextprotocol/sdk/server/mcp.js", () => ({
   McpServer: class {
-    server = { removeRequestHandler: vi.fn(), setRequestHandler: mocks.setRequestHandler };
-    registerTool = vi.fn();
+    server = { registerCapabilities: vi.fn(), setRequestHandler: mocks.setRequestHandler };
     connect = vi.fn(async () => undefined);
   },
 }));
