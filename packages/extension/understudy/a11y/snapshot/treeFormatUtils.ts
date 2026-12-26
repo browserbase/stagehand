@@ -90,17 +90,19 @@ export function diffCombinedTrees(prevTree: string, nextTree: string): string {
   return out.join("\n");
 }
 
+const SPACE_CODES = new Set([0x00a0, 0x202f, 0x2007, 0xfeff, 0x0a, 0x0d, 0x85, 0x2028, 0x2029]);
+
 export function cleanText(input: string): string {
   const PUA_START = 0xe000;
   const PUA_END = 0xf8ff;
-  const NBSP = new Set<number>([0x00a0, 0x202f, 0x2007, 0xfeff]);
 
   let out = "";
   let prevSpace = false;
   for (let i = 0; i < input.length; i++) {
     const code = input.charCodeAt(i);
     if (code >= PUA_START && code <= PUA_END) continue;
-    if (NBSP.has(code)) {
+    // Only the formatter may start a new node line. Names can contain ID-like text.
+    if (SPACE_CODES.has(code)) {
       if (!prevSpace) {
         out += " ";
         prevSpace = true;

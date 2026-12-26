@@ -113,6 +113,51 @@ describe("built Stagehand facade stdio server with --surface=legacy", () => {
   });
 });
 
+describe("built facade post-run capability", () => {
+  it.each([
+    { args: [], enabled: false },
+    { args: ["--post-run"], enabled: true },
+    { args: ["--surface=legacy", "--post-run"], enabled: false },
+  ])("advertises and accepts observe consistently for $args", async ({ args, enabled }) => {
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [entrypoint, ...args],
+      env: { PATH: process.env.PATH ?? "", STAGEHAND_BROWSER: "invalid" },
+      stderr: "pipe",
+    });
+    const client = new Client({ name: "facade-flag-test", version: "1.0.0" });
+    try {
+      await client.connect(transport);
+      const { tools } = await client.listTools();
+      expect(tools.map((t) => t.name)).toEqual(["run", "snapshot", "screenshot"]);
+      expect(tools.slice(1)).toStrictEqual(FACADE_TOOLS.slice(1));
+      const observe = tools[0]!.inputSchema.properties?.observe;
+      if (enabled)
+        expect(observe).toMatchObject({ type: "string", enum: ["snapshot", "screenshot"] });
+      else expect(observe).toBeUndefined();
+      for (const payload of [{ code: "return 1" }, { actions: [{ op: "click", id: "0-1" }] }]) {
+        const result = await client.callTool({
+          name: "run",
+          arguments: { ...payload, observe: "snapshot" },
+        });
+        expect(result.isError).toBe(true);
+        // An accepted call reaches browser initialization. Rejected flags and
+        // malformed combinations must fail before the browser is launched.
+        expect(textContent(result).includes("STAGEHAND_BROWSER")).toBe(enabled);
+      }
+      if (!enabled) return;
+      const invalid = await client.callTool({
+        name: "run",
+        arguments: { code: "return 1", observe: "both" },
+      });
+      expect(invalid.isError).toBe(true);
+      expect(textContent(invalid)).not.toContain("STAGEHAND_BROWSER");
+    } finally {
+      await client.close();
+    }
+  });
+});
+
 function textContent(result: Awaited<ReturnType<Client["callTool"]>>): string {
   const block = result.content[0];
   return block && block.type === "text" ? block.text : "";

@@ -31,6 +31,27 @@ it does not introduce another implementation or change the legacy description.
 The runner-only `session_info` call reports browser identity and is absent from
 the model-facing tool list.
 
+### Inspect the page after a run
+
+Start the TypeScript stdio server with `stagehand-facade --post-run` on the
+Playwright surface. When `run` advertises `observe`, pass it with either code or
+actions to get the usual result followed by a view of the active tab in one call.
+
+```json
+{ "code": "await page.goto('https://example.com')", "observe": "snapshot" }
+```
+
+Use `"observe": "screenshot"` for a viewport JPEG. A snapshot may omit rows
+to fit its 6,000-byte budget. Use only the full IDs shown in the latest snapshot
+and refresh after the UI changes. For exhaustive reads, omit `observe` and
+filter records in code, checking each page after its rows finish loading.
+If capture fails, the server preserves the completed result. Very large
+results may arrive alone. Inspect separately without repeating the action.
+The server stops waiting for capture after 55 seconds from request handling.
+Cancellation skips queued work but cannot undo a batch already in progress.
+
+### Shared host contract
+
 The build also writes `dist/facade-bundle.json` for facade hosts in other
 languages: the exact callback sources the facade sends to `experimentalBatch`,
 the tools/list and agent instructions of each tool set, and the error and
