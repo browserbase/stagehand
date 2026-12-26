@@ -213,11 +213,11 @@ async def test_chain_requests_preserve_options_masks_and_ai_scopes() -> None:
             {"type": "frame", "selector": {"kind": "css", "value": "button"}},
         ]
     }
-    await locator.click(button="right", timeout=0)
+    await locator.click(button="right", position={"x": 0, "y": 8.5}, timeout=0)
     assert recording.calls[-1][1].model_dump(exclude_unset=True) == {
         "page_id": "p",
         "chain": chain,
-        "options": {"button": "right", "timeout": 0},
+        "options": {"button": "right", "position": {"x": 0, "y": 8.5}, "timeout": 0},
     }
     assert await locator.count(timeout=1000) == 2
     assert recording.calls[-1][1].model_dump(exclude_unset=True) == {

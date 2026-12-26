@@ -42,6 +42,7 @@ export type {
 
 export type {
   LocatorClickOptions,
+  LocatorClickPosition,
   LocatorHighlightOptions,
   LocatorSendClickEventOptions,
   LocatorTypeOptions,

@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from ._generated.input_types import LocatorClickPosition
 from ._generated.models import (
     LocatorClickOptions,
     LocatorClickParams,
@@ -45,6 +46,7 @@ class LocatorActions:
         *,
         button: MouseButton | Literal["left", "right", "middle"] | None = None,
         click_count: int | None = None,
+        position: LocatorClickPosition | None = None,
         timeout: float | None = None,
     ) -> None:
         values = self._params(timeout)
@@ -53,6 +55,7 @@ class LocatorActions:
             for name, value in (
                 ("button", button),
                 ("click_count", click_count),
+                ("position", position),
                 ("timeout", timeout),
             )
             if value is not None

@@ -595,3 +595,25 @@ export function readElementInnerText(this: Element): string {
     return "";
   }
 }
+
+export function readElementPaddingBox(this: Element) {
+  if (this instanceof SVGGraphicsElement && !(this instanceof SVGSVGElement)) {
+    const { width, height } = this.getBBox();
+    return { width, height };
+  }
+  const style = getComputedStyle(this);
+  const borderX = parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
+  const borderY = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+  const paddingX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+  const paddingY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+  const width = parseFloat(style.width);
+  const height = parseFloat(style.height);
+  return {
+    width: Number.isFinite(width)
+      ? width + (style.boxSizing === "border-box" ? -borderX : paddingX)
+      : (this as HTMLElement).offsetWidth - borderX,
+    height: Number.isFinite(height)
+      ? height + (style.boxSizing === "border-box" ? -borderY : paddingY)
+      : (this as HTMLElement).offsetHeight - borderY,
+  };
+}

@@ -1,3 +1,4 @@
+import type { LocatorClickOptions } from "@browserbasehq/stagehand-browser-api/locator";
 import type { Protocol } from "devtools-protocol";
 import { isCdpClosedError } from "./cdp.js";
 import { Locator } from "./locator.js";
@@ -85,10 +86,7 @@ class LocatorDelegate {
     return locator.nth(this.nthIndex);
   }
 
-  async click(
-    options?: { button?: "left" | "right" | "middle"; clickCount?: number },
-    progress?: Progress,
-  ) {
+  async click(options?: LocatorClickOptions, progress?: Progress) {
     return (await this.real(progress)).click(options, progress);
   }
   async hover(progress?: Progress) {
