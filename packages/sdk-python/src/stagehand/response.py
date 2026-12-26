@@ -131,7 +131,7 @@ class Response:
         return decoded
 
     async def text(self) -> str:
-        return (await self.body()).decode("utf-8")
+        return (await self.body()).decode("utf-8-sig")
 
     async def json(self) -> JsonValue:
         return cast(JsonValue, json.loads(await self.text()))

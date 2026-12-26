@@ -104,6 +104,19 @@ async def test_request_post_data_json_parses_forms_and_json() -> None:
 
 
 @pytest.mark.asyncio
+async def test_request_decodes_a_leading_utf8_bom_without_changing_the_bytes() -> None:
+    text = '{"name":"a\ufeffb"}'
+    body = text.encode("utf-8-sig")
+    request, _ = request_with_body(body, content_type="application/json")
+    assert await request.post_data_json() == {"name": "a\ufeffb"}
+    assert await request.post_data() == text
+    assert await request.post_data_buffer() == body
+
+    form, _ = request_with_body("a=two+words".encode("utf-8-sig"))
+    assert await form.post_data_json() == {"a": "two words"}
+
+
+@pytest.mark.asyncio
 async def test_request_post_data_json_matches_the_media_type_case_insensitively() -> None:
     mixed_case, _ = request_with_body(
         b"a=1", content_type=" Application/X-WWW-Form-Urlencoded ; charset=UTF-8"

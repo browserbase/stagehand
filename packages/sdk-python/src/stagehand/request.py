@@ -51,7 +51,7 @@ class Request:
 
     async def post_data(self) -> str | None:
         post_data = await self.post_data_buffer()
-        return post_data.decode("utf-8") if post_data is not None else None
+        return post_data.decode("utf-8-sig") if post_data is not None else None
 
     async def post_data_json(self) -> JsonValue:
         post_data = await self.post_data()
