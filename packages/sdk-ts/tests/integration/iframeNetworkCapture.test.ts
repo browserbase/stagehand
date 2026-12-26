@@ -10,7 +10,7 @@ import { BrowserContext } from "../../../extension/understudy/context.js";
 import type { Request } from "../../../extension/understudy/request.js";
 import type { Response } from "../../../extension/understudy/response.js";
 import { launchLocalBrowser } from "../../src/browser/localBrowser.js";
-import { startFixtureServer, type FixtureServer } from "./_support.js";
+import { firstContextPage, startFixtureServer, type FixtureServer } from "./_support.js";
 
 function frameTreeGate() {
   let mainSessionId: string | null = null;
@@ -148,7 +148,7 @@ describe("iframe network capture in Chrome", () => {
           "off",
         ),
       });
-      const page = context.pages()[0]!;
+      const page = await firstContextPage(context);
       await page.goto(fixture.url);
       gate.holdChildrenOf(page.mainSession.id);
       const events: Array<{ kind: string; info: NetworkRequestInfo }> = [];

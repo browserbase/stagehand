@@ -10,6 +10,7 @@ import type {
   CookieParam,
   DomainPolicy,
   LocalBrowserLaunchOptions,
+  PageRef,
 } from "@browserbasehq/stagehand-protocol/types";
 import { InitScriptSource } from "../types/private/index.js";
 import { normalizeInitScriptSource } from "./initScripts.js";
@@ -95,8 +96,12 @@ export class BrowserContext {
   typeByTarget = new Map<TargetId, TargetType>();
   pendingCreatedTargetUrl = new Map<TargetId, string>();
   pageCreationFailures = new Map<TargetId, Error>();
-  pendingInitialTopLevelTargets = new Set<TargetId>();
+  pendingInitialTopLevelTargets = new Map<
+    TargetId,
+    { url: string; registered: PromiseWithResolvers<void> }
+  >();
   pendingNewPageTargets = new Set<TargetId>();
+  private fallbackPage?: Promise<Page>;
   // Popup close attempts can race targetCreated, targetInfoChanged, and attached.
   // In-flight promises let attach wait for a close result before deciding whether
   // to skip normal setup. Successful closes stay deduped for the context lifetime
@@ -169,9 +174,7 @@ export class BrowserContext {
       );
       const bootstrap = async () => {
         await ctx.bootstrap();
-        if (!ctx.hasTopLevelPage()) {
-          await ctx.newPage();
-        }
+        await ctx.ensureTopLevelPage();
       };
       try {
         if (opts.bootstrapLogger) {
@@ -209,41 +212,49 @@ export class BrowserContext {
     return false;
   }
 
-  async waitForInitialTopLevelTargets(targetIds: TargetId[]): Promise<void> {
-    if (!targetIds.length) return;
-    const pending = new Set(targetIds);
-    for (const targetId of targetIds) this.pendingInitialTopLevelTargets.add(targetId);
-    try {
-      while (pending.size) {
-        if (!this.conn.connected) {
-          throw new Error(
-            `CDP connection closed while waiting for initial top-level targets: ${Array.from(
-              pending,
-            ).join(", ")}`,
-          );
-        }
-        for (const tid of Array.from(pending)) {
-          if (this.pagesByTarget.has(tid) || this.pageCreationFailures.has(tid)) {
-            this.pageCreationFailures.delete(tid);
-            pending.delete(tid);
-          }
-        }
-        if (!pending.size) return;
-        await new Promise((r) => setTimeout(r, 25));
-      }
-    } finally {
-      for (const targetId of targetIds) this.pendingInitialTopLevelTargets.delete(targetId);
-    }
+  pendingPages(): PageRef[] {
+    return Array.from(this.pendingInitialTopLevelTargets, ([pageId, { url }]) => ({ pageId, url }));
+  }
+
+  async waitForPage(targetId: TargetId): Promise<void> {
+    await this.pendingInitialTopLevelTargets.get(targetId)?.registered.promise;
+  }
+
+  private settleInitialTopLevelTarget(targetId: TargetId): void {
+    const pending = this.pendingInitialTopLevelTargets.get(targetId);
+    if (!pending) return;
+    this.pendingInitialTopLevelTargets.delete(targetId);
+    pending.registered.resolve();
+    void this.ensureTopLevelPage().catch((error: unknown) => {
+      if (this.closing) return;
+      this.logger.error("Failed to open a blank page after no initial tab registered", {
+        category: "ctx",
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+  }
+
+  // Tabs open at connect register in the background, so the last one can fail setup or
+  // close after `create` has returned. Both callers share one blank page.
+  async ensureTopLevelPage(): Promise<void> {
+    if (this.closing || !this.conn.connected) return;
+    if (this.hasTopLevelPage() || this.pendingInitialTopLevelTargets.size) return;
+    await (this.fallbackPage ??= this.newPage());
   }
 
   public async activePage(): Promise<Page | undefined> {
-    const deadline = Date.now() + DEFAULT_ACTIVE_PAGE_TIMEOUT_MS;
+    let deadline = Date.now() + DEFAULT_ACTIVE_PAGE_TIMEOUT_MS;
     let targetId: string | undefined;
 
     while (Date.now() < deadline) {
       targetId = await this.chromeTabs.activeTargetId();
       if (targetId === undefined) return undefined;
 
+      if (this.pendingInitialTopLevelTargets.has(targetId)) {
+        await this.waitForPage(targetId);
+        // That wait has no deadline of its own, so it must not use up the poll below.
+        deadline = Date.now() + DEFAULT_ACTIVE_PAGE_TIMEOUT_MS;
+      }
       const page = this.pagesByTarget.get(targetId);
       if (page) return page;
 
@@ -381,15 +392,10 @@ export class BrowserContext {
     return rows.map((r) => r.page);
   }
 
-  async applyInitScriptsToPage(page: Page, opts?: { seedOnly?: boolean }): Promise<void> {
-    if (opts?.seedOnly) {
-      for (const source of this.initScripts) {
-        page.seedInitScript(source);
-      }
-      return;
-    }
+  async applyInitScriptsToPage(page: Page, installed: readonly string[]): Promise<void> {
     for (const source of this.initScripts) {
-      await page.registerInitScript(source);
+      if (installed.includes(source)) page.seedInitScript(source);
+      else await page.registerInitScript(source);
     }
   }
 
@@ -442,6 +448,8 @@ export class BrowserContext {
   close(): Promise<void> {
     if (this.closePromise) return this.closePromise;
     this.closing = true;
+    for (const { registered } of this.pendingInitialTopLevelTargets.values()) registered.resolve();
+    this.pendingInitialTopLevelTargets.clear();
     for (const { capture } of this.pendingNetworkCaptures.values()) capture.dispose();
     this.pendingNetworkCaptures.clear();
     const closing = Promise.resolve().then(async () => {
@@ -464,7 +472,6 @@ export class BrowserContext {
           this.typeByTarget.clear();
           this.pendingCreatedTargetUrl.clear();
           this.pageCreationFailures.clear();
-          this.pendingInitialTopLevelTargets.clear();
           this.pendingNewPageTargets.clear();
           this.domainPolicyClosingTargets.clear();
           this.domainPolicyClosePromises.clear();
@@ -502,13 +509,18 @@ export class BrowserContext {
       void this.closePopupIfBlockedByDomainPolicy(evt.targetInfo, "targetInfoChanged");
     });
 
-    // Register the targets that bootstrap must account for before enabling
-    // auto-attach. Chrome can replay, detach, or destroy an existing target as
-    // part of Target.setAutoAttach; those terminal events must remain visible to
-    // the waiter below instead of being discarded before the target is pending.
+    // Track existing tabs as pending before enabling auto-attach. Chrome can
+    // replay, detach, or destroy an existing target as part of
+    // Target.setAutoAttach, and those terminal events must settle the pending
+    // tab. Bootstrap does not wait for registration. Each tab joins when its own
+    // setup finishes, so one unresponsive tab cannot block connecting.
     const targets = await this.conn.getTargets();
-    const topLevelTargetIds = targets.filter((t) => isTopLevelPage(t)).map((t) => t.targetId);
-    for (const targetId of topLevelTargetIds) this.pendingInitialTopLevelTargets.add(targetId);
+    for (const target of targets.filter((t) => isTopLevelPage(t))) {
+      this.pendingInitialTopLevelTargets.set(target.targetId, {
+        url: target.url,
+        registered: Promise.withResolvers<void>(),
+      });
+    }
 
     await this.conn.enableAutoAttach();
 
@@ -532,8 +544,6 @@ export class BrowserContext {
         this.recordPageCreationFailure(t.targetId, error, "Failed to attach initial target");
       }
     }
-
-    await this.waitForInitialTopLevelTargets(topLevelTargetIds);
   }
 
   async onAttachedToTarget(info: Protocol.Target.TargetInfo, sessionId: SessionId): Promise<void> {
@@ -631,8 +641,9 @@ export class BrowserContext {
       if (!networkCapture) headerPreResumeOps.push(queuePreResume("Network.enable"));
       headerPreResumeOps.push(queuePreResume("Network.setExtraHTTPHeaders", { headers }));
     }
-    if (this.initScripts.length) {
-      for (const source of this.initScripts) {
+    const queuedInitScripts = [...this.initScripts];
+    if (queuedInitScripts.length) {
+      for (const source of queuedInitScripts) {
         initScriptOps.push(
           queuePreResume(
             "Page.addScriptToEvaluateOnNewDocument",
@@ -734,9 +745,8 @@ export class BrowserContext {
         page.seedCurrentUrl(pendingSeedUrl ?? info.url ?? "");
         this.installFrameEventBridges(sessionId, page);
         this.adoptPendingOopifsByParent();
-        await this.applyInitScriptsToPage(page, {
-          seedOnly: scriptsInstalled,
-        });
+        this.settleInitialTopLevelTarget(info.targetId);
+        await this.applyInitScriptsToPage(page, scriptsInstalled ? queuedInitScripts : []);
         return;
       }
 
@@ -991,12 +1001,8 @@ export class BrowserContext {
     cause: unknown,
     fallbackMessage: string,
   ): void {
-    if (
-      !this.pendingInitialTopLevelTargets.has(targetId) &&
-      !this.pendingNewPageTargets.has(targetId)
-    ) {
-      return;
-    }
+    this.settleInitialTopLevelTarget(targetId);
+    if (!this.pendingNewPageTargets.has(targetId)) return;
     if (this.pageCreationFailures.has(targetId)) return;
     this.pageCreationFailures.set(
       targetId,

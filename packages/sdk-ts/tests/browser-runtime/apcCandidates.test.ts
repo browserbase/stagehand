@@ -41,7 +41,11 @@ import {
   type PromptTargetResult,
 } from "../../../extension/understudy/promptTargetResolver.js";
 import { launchLocalBrowser } from "../../src/browser/localBrowser.js";
-import { startFixtureServer, type FixtureServer } from "../integration/_support.js";
+import {
+  firstContextPage,
+  startFixtureServer,
+  type FixtureServer,
+} from "../integration/_support.js";
 import {
   candidatePage,
   controlsPage,
@@ -151,7 +155,7 @@ describe("scoped APC candidates in Chrome", () => {
     await context.conn.send("Extensions.loadUnpacked", {
       path: fileURLToPath(new URL("../../../extension/dist", import.meta.url)),
     });
-    page = context.pages()[0]!;
+    page = await firstContextPage(context);
   }, 60_000);
 
   beforeEach(async () => {
