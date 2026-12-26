@@ -35,7 +35,7 @@ describe("Locator content methods (textContent, innerHtml, innerText, inputValue
     expect(content).toContain("World");
   });
 
-  it("Locator.innerText() returns visible text only", async () => {
+  it("Locator.innerText() excludes hidden descendants of a rendered element", async () => {
     const page = await firstPage(stagehand);
 
     await page.goto(
@@ -55,6 +55,24 @@ describe("Locator content methods (textContent, innerHtml, innerText, inputValue
     expect(text).toContain("Visible");
     expect(text).toContain("Text");
     expect(text).not.toContain("Hidden");
+  });
+
+  it("Locator.innerText() distinguishes hidden text from an unrendered target", async () => {
+    const page = await firstPage(stagehand);
+
+    await page.goto(
+      "data:text/html," +
+        encodeURIComponent(
+          `<!doctype html><html><body>
+            <div id="parent"><span id="child" style="display:none">Hidden</span></div>
+            <div id="visibility-hidden" style="visibility:hidden">Hidden</div>
+          </body></html>`,
+        ),
+    );
+
+    expect(await page.locator("#parent").innerText()).toBe("");
+    expect(await page.locator("#child").innerText()).toBe("Hidden");
+    expect(await page.locator("#visibility-hidden").innerText()).toBe("");
   });
 
   it("Locator.innerHtml() returns HTML markup", async () => {
