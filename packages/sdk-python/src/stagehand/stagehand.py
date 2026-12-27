@@ -517,8 +517,10 @@ class Stagehand:
         result = await self._connected_rpc_client.send(
             "stagehand.extract", params, _ExtractWireResult
         )
+        # RPC has decoded the JSON. Strict models still need JSON validation for
+        # fields such as dates, whose wire representation is a string.
         return ExtractResult(
-            data=schema.model_validate(result.data),
+            data=schema.model_validate_json(json.dumps(result.data)),
             metadata=result.metadata,
         )
 

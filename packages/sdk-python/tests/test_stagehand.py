@@ -5,10 +5,11 @@ import importlib
 import inspect
 import json
 from collections.abc import Awaitable, Callable
+from datetime import date
 from typing import Any, Literal, TypeVar, assert_type, cast, overload
 
 import pytest
-from pydantic import BaseModel, RootModel, StrictInt, ValidationError
+from pydantic import BaseModel, ConfigDict, RootModel, StrictInt, ValidationError
 from typing_extensions import override
 
 from stagehand import (
@@ -1457,6 +1458,47 @@ async def test_stagehand_act_observe_and_extract_reject_cross_page_locators(
             page=page,
             ignore_locators=[other_page.locator("nav")],
         )
+
+
+@pytest.mark.asyncio
+async def test_stagehand_extract_validates_strict_models_as_json(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Invoice(BaseModel):
+        model_config = ConfigDict(strict=True)
+
+        issued: date
+        cents: int
+
+    data: dict[str, object] = {"issued": "2026-04-15", "cents": 1250}
+    recording = _recording({
+        "context.active_page": PageRef(page_id="invoice"),
+        "stagehand.extract": {
+            "data": data,
+            "metadata": StagehandResultMetadata(
+                cache=CacheMetadata(status=CacheStatus.disabled),
+                usage=StagehandResultUsage(input_tokens=1, output_tokens=2, reasoning_tokens=0),
+            ),
+        },
+    })
+    _install_rpc_client(monkeypatch, recording)
+    browser, _ = _browser_handle()
+    stagehand = await Stagehand.create(browser=browser)
+
+    try:
+        result = await stagehand.extract("Read the invoice", Invoice)
+        assert result.data == Invoice(issued=date(2026, 4, 15), cents=1250)
+
+        data["issued"] = "2026-02-30"
+        with pytest.raises(ValidationError, match="issued"):
+            await stagehand.extract("Read the invoice", Invoice)
+
+        data.update(issued="2026-04-15", cents="1250")
+        with pytest.raises(ValidationError, match="cents"):
+            await stagehand.extract("Read the invoice", Invoice)
+    finally:
+        await stagehand.close()
+        await browser.close()
 
 
 @pytest.mark.asyncio
