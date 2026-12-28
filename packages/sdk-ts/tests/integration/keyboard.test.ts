@@ -122,6 +122,84 @@ describe("v4 keyboard shortcuts and typing", () => {
     expect(value).toBe("aA ");
   });
 
+  it("printable keyPress reports key and code on keydown", async () => {
+    const html = `<!doctype html>
+      <input id="t" autofocus />
+      <script>
+        window.events = [];
+        document.addEventListener("keydown", (event) => {
+          window.events.push({
+            key: event.key,
+            code: event.code,
+            keyCode: event.keyCode,
+          });
+        });
+      </script>`;
+    const page = await firstPage(stagehand);
+    await page.goto(dataUrl(html), {
+      waitUntil: "domcontentloaded",
+      timeout: 15000,
+    });
+
+    await page.locator("#t").click();
+    await page.keyPress("w");
+    await page.keyPress("1");
+
+    const result = await page.evaluate(() => ({
+      value: (document.querySelector("#t") as HTMLInputElement).value,
+      events: (
+        window as Window & {
+          events: Array<{ key: string; code: string; keyCode: number }>;
+        }
+      ).events,
+    }));
+    expect(result.value).toBe("w1");
+    expect(result.events).toEqual([
+      { key: "w", code: "KeyW", keyCode: 87 },
+      { key: "1", code: "Digit1", keyCode: 49 },
+    ]);
+  });
+
+  it("printable punctuation keyPress inserts text instead of editing", async () => {
+    const html = `<!doctype html>
+      <input id="t" value="ab" autofocus />`;
+    const page = await firstPage(stagehand);
+    await page.goto(dataUrl(html), {
+      waitUntil: "domcontentloaded",
+      timeout: 15000,
+    });
+
+    await page.locator("#t").click();
+    await page.evaluate(() => {
+      const input = document.querySelector("#t") as HTMLInputElement;
+      input.setSelectionRange(input.value.length, input.value.length);
+      window.events = [];
+      document.addEventListener("keydown", (event) => {
+        window.events.push({ key: event.key, code: event.code, keyCode: event.keyCode });
+      });
+    });
+    await page.keyPress(".");
+    await page.keyPress(",");
+    await page.keyPress("-");
+    await page.keyPress("/");
+
+    const result = await page.evaluate(() => ({
+      value: (document.querySelector("#t") as HTMLInputElement).value,
+      events: (
+        window as Window & {
+          events: Array<{ key: string; code: string; keyCode: number }>;
+        }
+      ).events,
+    }));
+    expect(result.value).toBe("ab.,-/");
+    expect(result.events).toEqual([
+      { key: ".", code: "", keyCode: 190 },
+      { key: ",", code: "", keyCode: 188 },
+      { key: "-", code: "", keyCode: 189 },
+      { key: "/", code: "", keyCode: 191 },
+    ]);
+  });
+
   it("Backspace removes last char", async () => {
     const html = `<!doctype html>
       <input id="t" />`;
