@@ -377,6 +377,31 @@ describe("runClaudeCuaSession", () => {
     expect(String(lastMessages.at(-1)!.content)).toMatch(/cut off/);
   });
 
+  it("reports a reply cut off by a full context window as sdk_error", async () => {
+    const tools = recordingExecutor();
+    const client = scriptedClient([
+      {
+        content: [{ type: "text", text: "The cheapest flight on the page is" }],
+        stop_reason: "model_context_window_exceeded",
+        usage: { input_tokens: 999_000, output_tokens: 1_000 },
+      },
+    ]);
+    const result = await runClaudeCuaSession({
+      prompt: "p",
+      model: "claude-sonnet-5",
+      logger,
+      maxTurns: 5,
+      tools,
+      client,
+    });
+    expect(result.status).toBe("sdk_error");
+    expect(result.stopReason).toMatch(/model_context_window_exceeded/);
+    expect(result.finalMessage).toBe("");
+    expect(tools.calls).toHaveLength(0);
+    expect(client.requests).toHaveLength(1);
+    expect(result.tokenUsage.input).toBe(999_000);
+  });
+
   it("keeps passwords and tokenized URLs out of diagnostic tool logs", async () => {
     const log = vi.fn();
     const result = await runClaudeCuaSession({
