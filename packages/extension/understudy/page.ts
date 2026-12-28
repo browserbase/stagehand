@@ -2294,11 +2294,15 @@ export class Page {
         } as Protocol.Input.DispatchKeyEventRequest;
         await this.mainSession.send("Input.dispatchKeyEvent", req);
       } else {
+        const desc = this.describePrintableKey(normalizedKey);
         await this.mainSession.send("Input.dispatchKeyEvent", {
           type: "keyDown",
+          key: desc.key,
           text: normalizedKey,
           unmodifiedText: normalizedKey,
           modifiers,
+          ...(desc.code ? { code: desc.code } : {}),
+          ...(typeof desc.vk === "number" ? { windowsVirtualKeyCode: desc.vk } : {}),
         } as Protocol.Input.DispatchKeyEventRequest);
       }
       return;
@@ -2511,9 +2515,36 @@ export class Page {
       return { key: " ", code: "Space", vk: 32 };
     }
 
+    // Use the Windows OEM key code. The character code of "." is 46, which
+    // Chrome treats as Delete when it is sent as windowsVirtualKeyCode.
+    const punctuationVk: Record<string, number> = {
+      ";": 186,
+      ":": 186,
+      "=": 187,
+      "+": 187,
+      ",": 188,
+      "<": 188,
+      "-": 189,
+      _: 189,
+      ".": 190,
+      ">": 190,
+      "/": 191,
+      "?": 191,
+      "`": 192,
+      "~": 192,
+      "[": 219,
+      "{": 219,
+      "\\": 220,
+      "|": 220,
+      "]": 221,
+      "}": 221,
+      "'": 222,
+      '"': 222,
+    };
+
     return {
       key: shiftDown ? ch.toUpperCase() : ch,
-      vk: ch.toUpperCase().charCodeAt(0),
+      ...(punctuationVk[ch] ? { vk: punctuationVk[ch] } : {}),
     };
   }
 
