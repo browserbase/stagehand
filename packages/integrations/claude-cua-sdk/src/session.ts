@@ -128,6 +128,8 @@ const MAX_TOKENS_CONTINUATIONS = 2;
 const MAX_TOKENS_NUDGE =
   "Your previous response was cut off because it reached the output token limit. Continue the task from where you left off; keep any text brief and prefer tool calls.";
 const IMAGE_PLACEHOLDER = "[earlier screenshot omitted]";
+// Stops this loop handles: a finished turn, tool calls to run, and the max_tokens nudge.
+const FINISHED_STOP_REASONS = new Set(["end_turn", "stop_sequence", "tool_use", "max_tokens"]);
 
 export function normalizeClaudeCuaModel(model: string): string {
   return model.includes("/") ? model.slice(model.indexOf("/") + 1) : model;
@@ -223,6 +225,14 @@ export async function runClaudeCuaSession(
           `Model refused to continue${category ? ` (category: ${category})` : ""}${
             response.stop_details?.explanation ? `: ${response.stop_details.explanation}` : ""
           }`,
+        );
+      }
+
+      // Any other stop did not finish the turn: model_context_window_exceeded means the context
+      // window filled mid-reply. gemini-cua-sdk treats a non-STOP finishReason the same way.
+      if (response.stop_reason && !FINISHED_STOP_REASONS.has(response.stop_reason)) {
+        throw new HarnessAdapterError(
+          `Model response ended with stop_reason ${sanitizeErrorMessage(response.stop_reason)}`,
         );
       }
 
