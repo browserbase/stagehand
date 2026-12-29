@@ -7,7 +7,7 @@ import inspect
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Literal, TypeVar, cast, overload
+from typing import Literal, TypeVar, cast, get_origin, overload
 from uuid import uuid4
 
 from pydantic import JsonValue, TypeAdapter
@@ -403,6 +403,8 @@ class Page:
         value = None if result.value is None else result.value.model_dump()
         if result_type is None:
             return cast(JsonValue, value)
+        if isinstance(value, list) and (result_type is tuple or get_origin(result_type) is tuple):
+            value = tuple(value)
         return TypeAdapter(result_type).validate_python(value, strict=True)
 
     async def add_init_script(self, source: str | Path) -> None:

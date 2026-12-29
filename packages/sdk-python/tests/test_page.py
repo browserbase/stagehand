@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 from collections.abc import Awaitable, Callable
+from datetime import date
 from pathlib import Path
 from typing import TypeVar, cast, overload
 
@@ -873,6 +874,32 @@ async def test_page_evaluate_returns_json_or_a_requested_typed_result() -> None:
 
     assert raw == {"answer": True}
     assert typed == EvaluationResult(answer=True)
+
+
+@pytest.mark.asyncio
+async def test_page_evaluate_accepts_json_arrays_for_tuples_without_coercing_items() -> None:
+    recording = RecordingRPCClient({"page.evaluate": {"value": [1280, 720]}})
+    page = Page(cast(RPCClient, recording), PageRef(page_id="page-1"))
+    expression = "[window.innerWidth, window.innerHeight]"
+
+    assert await page.evaluate(expression) == [1280, 720]
+    assert await page.evaluate(expression, result_type=tuple) == (1280, 720)
+    assert await page.evaluate(expression, result_type=tuple[int, int]) == (1280, 720)
+
+    recording.responses["page.evaluate"] = {"value": ["1280", 720]}
+    with pytest.raises(ValidationError):
+        await page.evaluate(expression, result_type=tuple[int, int])
+
+
+@pytest.mark.asyncio
+async def test_page_evaluate_preserves_strings_in_date_unions() -> None:
+    class Result(BaseModel):
+        value: date | str
+
+    recording = RecordingRPCClient({"page.evaluate": {"value": {"value": "2024-12-01"}}})
+    page = Page(cast(RPCClient, recording), PageRef(page_id="page-1"))
+    result = await page.evaluate("({value: '2024-12-01'})", result_type=Result)
+    assert result.value == "2024-12-01"
 
 
 @pytest.mark.asyncio
