@@ -8,7 +8,7 @@ import { extract } from "../inference.js";
 import { StagehandLogger } from "../logger.js";
 import * as cacheService from "../services/cacheService.js";
 import * as extractService from "../services/extractService.js";
-import { injectUrls } from "../utils.js";
+import { injectUrls, transformSchema } from "../utils.js";
 
 describe("extract inference", () => {
   it("runs extraction and completion metadata through structured LLM calls", async () => {
@@ -389,9 +389,12 @@ describe("extract service", () => {
     expect((await runExtract(directDefaultSchema, { link: "0-18" })).data).toStrictEqual({
       link: "https://docs.stagehand.dev",
     });
-    await expect(
-      runExtract(directDefaultSchema, { link: "https://unexpected.example/" }),
-    ).rejects.toThrow();
+    expect(
+      (await runExtract(directDefaultSchema, { link: "https://other.example/" })).data,
+    ).toStrictEqual({
+      link: "https://other.example/",
+    });
+    await expect(runExtract(directDefaultSchema, { link: "not-a-url" })).rejects.toThrow();
 
     const nestedDefaultSchema = z.json().parse(
       z.toJSONSchema(
@@ -500,7 +503,7 @@ describe("extract service", () => {
           type: "string",
           description: expect.stringContaining("element-ID"),
         }),
-        { type: "string", const: "https://example.com" },
+        { type: "string", format: "uri" },
       ]);
     }
 
@@ -513,8 +516,14 @@ describe("extract service", () => {
     const idDefaultJson = roundTripTransformJson(
       z.object({ link: z.url().default("0-1").describe("ID default link") }),
     );
-    expect(idDefaultJson.properties?.link?.description).toContain("element-ID");
-    expect(idDefaultJson.properties?.link?.description).toContain("ID default link");
+    expect(idDefaultJson.properties?.link?.description).toBe("ID default link");
+    expect(idDefaultJson.properties?.link?.anyOf).toEqual([
+      expect.objectContaining({
+        type: "string",
+        description: expect.stringContaining("element-ID"),
+      }),
+      { type: "string", format: "uri" },
+    ]);
 
     const tupleJson = roundTripTransformJson(
       z.object({
@@ -615,6 +624,193 @@ describe("extract service", () => {
       link: "https://example.com",
       pair: ["Docs", "https://docs.stagehand.dev"],
     });
+  });
+
+  it("accepts full URLs on URL fields defaulting to null while keeping null defaults and ID injection", async () => {
+    const runExtract = async (
+      schema: Parameters<typeof extractService.extract>[0]["params"]["schema"],
+      structuredContent: Extract<
+        LLMGenerateResult,
+        { outputFormat: "json_schema" }
+      >["structuredContent"],
+    ) => {
+      const clientLLMGenerate = vi.fn(
+        async (params: LLMGenerateParams): Promise<LLMGenerateResult> =>
+          structuredResult(
+            params.responseFormat?.type === "json_schema" &&
+              params.responseFormat.name === "Extraction"
+              ? structuredContent
+              : { progress: "Extracted", completed: true },
+          ),
+      );
+
+      return await extractService.extract({
+        params: {
+          pageId: "page-1",
+          instruction: "Extract nullable link",
+          schema,
+        },
+        page: {
+          captureSnapshot: async () => ({
+            combinedTree: "[0-18] link: Docs",
+            combinedXpathMap: {},
+            combinedUrlMap: { "0-18": "https://docs.stagehand.dev" },
+          }),
+          screenshot: async () => new Uint8Array(),
+        },
+        model: { source: "client" },
+        clientLLMGenerate,
+        logger: testLogger(),
+      });
+    };
+
+    const schemas = [
+      z.json().parse(z.toJSONSchema(z.object({ link: z.url().nullable().default(null) }))),
+      z.json().parse({
+        type: "object",
+        properties: {
+          link: {
+            anyOf: [{ type: "string", format: "uri" }, { type: "null" }],
+            default: null,
+          },
+        },
+      }),
+      z.json().parse({
+        type: "object",
+        properties: {
+          link: {
+            type: ["string", "null"],
+            format: "uri",
+            default: null,
+          },
+        },
+      }),
+    ];
+
+    for (const schema of schemas) {
+      expect((await runExtract(schema, { link: "https://example.com/full" })).data).toStrictEqual({
+        link: "https://example.com/full",
+      });
+      expect((await runExtract(schema, { link: "0-18" })).data).toStrictEqual({
+        link: "https://docs.stagehand.dev",
+      });
+      expect((await runExtract(schema, {})).data).toStrictEqual({ link: null });
+      expect((await runExtract(schema, { link: null })).data).toStrictEqual({ link: null });
+      await expect(runExtract(schema, { link: "not-a-url" })).rejects.toThrow();
+    }
+  });
+
+  it("preserves refinements and checks on rebuilt tuples and sibling schemas when transformSchema is called directly", () => {
+    const [transformedTuple] = transformSchema(
+      z.tuple([z.string(), z.url()]).refine(([label]) => label.startsWith("ok")),
+      [],
+    );
+    expect(transformedTuple.safeParse(["bad", "0-18"]).success).toBe(false);
+    expect(transformedTuple.safeParse(["ok-item", "0-18"]).success).toBe(true);
+
+    const [transformedObject] = transformSchema(
+      z.object({ label: z.string(), link: z.url() }).refine((v) => v.label === "ok"),
+      [],
+    );
+    expect(transformedObject.safeParse({ label: "bad", link: "0-18" }).success).toBe(false);
+    expect(transformedObject.safeParse({ label: "ok", link: "0-18" }).success).toBe(true);
+
+    const [transformedArray] = transformSchema(
+      z
+        .array(z.url())
+        .min(2)
+        .refine((items) => items.length % 2 === 0),
+      [],
+    );
+    expect(transformedArray.safeParse(["0-18"]).success).toBe(false);
+    expect(transformedArray.safeParse(["0-18", "0-19", "0-20"]).success).toBe(false);
+    expect(transformedArray.safeParse(["0-18", "0-19"]).success).toBe(true);
+
+    const [transformedUnion] = transformSchema(
+      z.union([z.url(), z.number()]).refine((v) => v !== 0),
+      [],
+    );
+    expect(transformedUnion.safeParse(0).success).toBe(false);
+    expect(transformedUnion.safeParse("0-18").success).toBe(true);
+
+    const [transformedIntersection] = transformSchema(
+      z
+        .intersection(z.object({ link: z.url() }), z.object({ count: z.number() }))
+        .refine((v) => v.count > 0),
+      [],
+    );
+    expect(transformedIntersection.safeParse({ link: "0-18", count: 0 }).success).toBe(false);
+    expect(transformedIntersection.safeParse({ link: "0-18", count: 1 }).success).toBe(true);
+
+    const [transformedOptional] = transformSchema(
+      z
+        .url()
+        .optional()
+        .refine((v) => v !== "0-99"),
+      [],
+    );
+    expect(transformedOptional.safeParse("0-99").success).toBe(false);
+    expect(transformedOptional.safeParse("0-18").success).toBe(true);
+
+    const [transformedNullable] = transformSchema(
+      z
+        .url()
+        .nullable()
+        .refine((v) => v !== "0-99"),
+      [],
+    );
+    expect(transformedNullable.safeParse("0-99").success).toBe(false);
+    expect(transformedNullable.safeParse("0-18").success).toBe(true);
+
+    const [transformedDefault] = transformSchema(
+      z
+        .url()
+        .default("https://example.com")
+        .refine((v) => v !== "0-99"),
+      [],
+    );
+    expect(transformedDefault.safeParse("0-99").success).toBe(false);
+    expect(transformedDefault.safeParse("0-18").success).toBe(true);
+
+    const [transformedPipe] = transformSchema(
+      z
+        .string()
+        .pipe(z.url())
+        .refine((v) => v !== "0-99"),
+      [],
+    );
+    expect(transformedPipe.safeParse("0-99").success).toBe(false);
+    expect(transformedPipe.safeParse("0-18").success).toBe(true);
+  });
+
+  it("keeps function defaults lazy during transformSchema and idempotent when parsed twice", () => {
+    let calls = 0;
+    const schema = z.object({
+      link: z.url().default(() => `https://example.com/${++calls}`),
+    });
+
+    const [transformed, urlPaths] = transformSchema(schema, []);
+    expect(urlPaths).toStrictEqual([{ segments: ["link"] }]);
+    expect(calls).toBe(0);
+
+    const first = transformed.parse({});
+    expect(first).toStrictEqual({ link: "https://example.com/1" });
+    expect(calls).toBe(1);
+
+    const second = transformed.parse(first);
+    expect(second).toStrictEqual({ link: "https://example.com/1" });
+    expect(calls).toBe(1);
+
+    const next = transformed.parse({});
+    expect(next).toStrictEqual({ link: "https://example.com/2" });
+    expect(transformed.parse(next)).toStrictEqual({ link: "https://example.com/2" });
+    expect(calls).toBe(2);
+
+    const withId = transformed.parse({ link: "0-18" }) as Record<string, unknown>;
+    for (const { segments } of urlPaths) {
+      injectUrls(withId, segments, { "0-18": "https://docs.stagehand.dev" });
+    }
+    expect(withId).toStrictEqual({ link: "https://docs.stagehand.dev" });
   });
 
   it("captures and forwards a screenshot through a client-provided LLM", async () => {

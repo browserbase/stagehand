@@ -84,9 +84,9 @@ function getIntersectionSides(schema: z.ZodType): {
   };
 }
 
-function getStringChecks(schema: z.ZodType): unknown[] {
+function getSchemaChecks(schema: z.ZodType): z.core.$ZodCheck<unknown>[] {
   const checks = getZodDef(schema)?.checks;
-  return Array.isArray(checks) ? checks : [];
+  return Array.isArray(checks) ? (checks as z.core.$ZodCheck<unknown>[]) : [];
 }
 
 function getStringFormat(schema: z.ZodType): string | undefined {
@@ -149,16 +149,8 @@ export function transformSchema(
   schema: z.ZodType,
   currentPath: Array<string | number>,
 ): [z.ZodType, ZodPathSegments[]] {
-  return transformSchemaWithDefaults(schema, currentPath, []);
-}
-
-function transformSchemaWithDefaults(
-  schema: z.ZodType,
-  currentPath: Array<string | number>,
-  defaultValues: unknown[],
-): [z.ZodType, ZodPathSegments[]] {
   if (isKind(schema, "string")) {
-    const checks = getStringChecks(schema);
+    const checks = getSchemaChecks(schema);
     const format = getStringFormat(schema);
     const hasUrlCheck =
       checks.some((check) => {
@@ -176,7 +168,7 @@ function transformSchemaWithDefaults(
       }) || format === "url";
 
     if (hasUrlCheck) {
-      return [makeUrlIdOrDefaultSchema(schema, defaultValues), [{ segments: [] }]];
+      return [makeIdStringSchema(schema), [{ segments: [] }]];
     }
     return [schema, []];
   }
@@ -192,22 +184,7 @@ function transformSchemaWithDefaults(
 
     for (const key of Object.keys(shape)) {
       const child = shape[key];
-      const childDefaults: unknown[] = [];
-      for (const value of defaultValues) {
-        if (
-          value &&
-          typeof value === "object" &&
-          !Array.isArray(value) &&
-          Object.prototype.hasOwnProperty.call(value, key)
-        ) {
-          childDefaults.push((value as Record<string, unknown>)[key]);
-        }
-      }
-      const [transformedChild, childPaths] = transformSchemaWithDefaults(
-        child,
-        [...currentPath, key],
-        childDefaults,
-      );
+      const [transformedChild, childPaths] = transformSchema(child, [...currentPath, key]);
       if (transformedChild !== child) {
         changed = true;
       }
@@ -218,7 +195,7 @@ function transformSchemaWithDefaults(
     }
 
     if (changed) {
-      return [preserveDescription(schema, z.object(newShape)), urlPaths];
+      return [preserveMetadata(schema, z.object(newShape)), urlPaths];
     }
     return [schema, urlPaths];
   }
@@ -228,22 +205,12 @@ function transformSchemaWithDefaults(
     if (!itemType) {
       return [schema, []];
     }
-    const itemDefaults: unknown[] = [];
-    for (const value of defaultValues) {
-      if (Array.isArray(value)) {
-        itemDefaults.push(...value);
-      }
-    }
-    const [transformedItem, childPaths] = transformSchemaWithDefaults(
-      itemType,
-      [...currentPath, "*"],
-      itemDefaults,
-    );
+    const [transformedItem, childPaths] = transformSchema(itemType, [...currentPath, "*"]);
     const arrayPaths: ZodPathSegments[] = childPaths.map((cp) => ({
       segments: ["*", ...cp.segments],
     }));
     if (transformedItem !== itemType) {
-      return [preserveDescription(schema, z.array(transformedItem)), arrayPaths];
+      return [preserveMetadata(schema, z.array(transformedItem)), arrayPaths];
     }
     return [schema, arrayPaths];
   }
@@ -258,17 +225,7 @@ function transformSchemaWithDefaults(
     let changed = false;
 
     items.forEach((item, idx) => {
-      const itemDefaults: unknown[] = [];
-      for (const value of defaultValues) {
-        if (Array.isArray(value) && idx < value.length) {
-          itemDefaults.push(value[idx]);
-        }
-      }
-      const [transformedItem, childPaths] = transformSchemaWithDefaults(
-        item,
-        [...currentPath, idx],
-        itemDefaults,
-      );
+      const [transformedItem, childPaths] = transformSchema(item, [...currentPath, idx]);
       if (transformedItem !== item) {
         changed = true;
       }
@@ -281,17 +238,7 @@ function transformSchemaWithDefaults(
     let transformedRest: z.ZodType | null = rest ?? null;
     if (rest) {
       const restSegment = `*:${items.length}`;
-      const restDefaults: unknown[] = [];
-      for (const value of defaultValues) {
-        if (Array.isArray(value) && value.length > items.length) {
-          restDefaults.push(...value.slice(items.length));
-        }
-      }
-      const [newRest, restPaths] = transformSchemaWithDefaults(
-        rest,
-        [...currentPath, restSegment],
-        restDefaults,
-      );
+      const [newRest, restPaths] = transformSchema(rest, [...currentPath, restSegment]);
       if (newRest !== rest) {
         changed = true;
       }
@@ -304,7 +251,7 @@ function transformSchemaWithDefaults(
     if (changed) {
       const tupleItems = newItems as unknown as [z.ZodType, ...z.ZodType[]];
       const rebuilt = transformedRest ? z.tuple(tupleItems, transformedRest) : z.tuple(tupleItems);
-      return [preserveDescription(schema, rebuilt), tuplePaths];
+      return [preserveMetadata(schema, rebuilt), tuplePaths];
     }
     return [schema, tuplePaths];
   }
@@ -319,11 +266,7 @@ function transformSchemaWithDefaults(
     let allPaths: ZodPathSegments[] = [];
 
     unionOptions.forEach((option, idx) => {
-      const [newOption, childPaths] = transformSchemaWithDefaults(
-        option,
-        [...currentPath, `union_${idx}`],
-        defaultValues,
-      );
+      const [newOption, childPaths] = transformSchema(option, [...currentPath, `union_${idx}`]);
       if (newOption !== option) {
         changed = true;
       }
@@ -333,7 +276,7 @@ function transformSchemaWithDefaults(
 
     if (changed) {
       return [
-        preserveDescription(
+        preserveMetadata(
           schema,
           z.union(newOptions as unknown as [z.ZodType, z.ZodType, ...z.ZodType[]]),
         ),
@@ -348,20 +291,12 @@ function transformSchemaWithDefaults(
     if (!left || !right) {
       return [schema, []];
     }
-    const [newLeft, leftPaths] = transformSchemaWithDefaults(
-      left,
-      [...currentPath, "intersection_left"],
-      defaultValues,
-    );
-    const [newRight, rightPaths] = transformSchemaWithDefaults(
-      right,
-      [...currentPath, "intersection_right"],
-      defaultValues,
-    );
+    const [newLeft, leftPaths] = transformSchema(left, [...currentPath, "intersection_left"]);
+    const [newRight, rightPaths] = transformSchema(right, [...currentPath, "intersection_right"]);
     const changed = newLeft !== left || newRight !== right;
     const allPaths = [...leftPaths, ...rightPaths];
     if (changed) {
-      return [preserveDescription(schema, z.intersection(newLeft, newRight)), allPaths];
+      return [preserveMetadata(schema, z.intersection(newLeft, newRight)), allPaths];
     }
     return [schema, allPaths];
   }
@@ -371,9 +306,9 @@ function transformSchemaWithDefaults(
     if (!innerType) {
       return [schema, []];
     }
-    const [inner, innerPaths] = transformSchemaWithDefaults(innerType, currentPath, defaultValues);
+    const [inner, innerPaths] = transformSchema(innerType, currentPath);
     if (inner !== innerType) {
-      return [preserveDescription(schema, inner.optional()), innerPaths];
+      return [preserveMetadata(schema, inner.optional()), innerPaths];
     }
     return [schema, innerPaths];
   }
@@ -383,9 +318,9 @@ function transformSchemaWithDefaults(
     if (!innerType) {
       return [schema, []];
     }
-    const [inner, innerPaths] = transformSchemaWithDefaults(innerType, currentPath, defaultValues);
+    const [inner, innerPaths] = transformSchema(innerType, currentPath);
     if (inner !== innerType) {
-      return [preserveDescription(schema, inner.nullable()), innerPaths];
+      return [preserveMetadata(schema, inner.nullable()), innerPaths];
     }
     return [schema, innerPaths];
   }
@@ -395,10 +330,12 @@ function transformSchemaWithDefaults(
     if (!innerType || !defaultValue) {
       return [schema, []];
     }
-    const nextDefaults = [...defaultValues, defaultValue()];
-    const [inner, innerPaths] = transformSchemaWithDefaults(innerType, currentPath, nextDefaults);
+    const [inner, innerPaths] = transformSchema(innerType, currentPath);
     if (inner !== innerType) {
-      return [preserveDescription(schema, inner.default(defaultValue)), innerPaths];
+      return [
+        preserveMetadata(schema, z.union([inner, innerType]).default(defaultValue)),
+        innerPaths,
+      ];
     }
     return [schema, innerPaths];
   }
@@ -409,13 +346,13 @@ function transformSchemaWithDefaults(
       return [schema, []];
     }
 
-    const [newIn, inPaths] = transformSchemaWithDefaults(inSchema, currentPath, defaultValues);
-    const [newOut, outPaths] = transformSchemaWithDefaults(outSchema, currentPath, defaultValues);
+    const [newIn, inPaths] = transformSchema(inSchema, currentPath);
+    const [newOut, outPaths] = transformSchema(outSchema, currentPath);
     const allPaths = [...inPaths, ...outPaths];
 
     if (newIn !== inSchema || newOut !== outSchema) {
       const result = z.pipe(newIn as z.ZodType, newOut as z.ZodType) as z.ZodType;
-      return [preserveDescription(schema, result), allPaths];
+      return [preserveMetadata(schema, result), allPaths];
     }
     return [schema, allPaths];
   }
@@ -499,21 +436,6 @@ function injectTupleRestUrls(
   return true;
 }
 
-function makeUrlIdOrDefaultSchema(orig: z.ZodType, defaultValues: unknown[]): z.ZodType {
-  const idSchema = makeIdStringSchema(orig);
-  const allowedDefaults = Array.from(
-    new Set(
-      defaultValues.filter(
-        (value): value is string => typeof value === "string" && !ID_PATTERN.test(value),
-      ),
-    ),
-  );
-  if (allowedDefaults.length === 0) {
-    return idSchema;
-  }
-  return z.union([idSchema, z.literal(allowedDefaults)]);
-}
-
 function composeIdDescription(userDesc: string): string {
   return userDesc.trim().length > 0
     ? `${ID_DESCRIPTION_BASE} that follows this user-defined description: ${userDesc}`
@@ -538,12 +460,16 @@ function hasFlattenedIdDescription(schema: z.ZodType): boolean {
   return false;
 }
 
-function preserveDescription(orig: z.ZodType, next: z.ZodType): z.ZodType {
+function preserveMetadata(orig: z.ZodType, next: z.ZodType): z.ZodType {
+  const checks = getSchemaChecks(orig);
+  const withChecks = checks.length > 0 ? next.check(...checks) : next;
   const desc = orig.description;
   if (desc === undefined) {
-    return next;
+    return withChecks;
   }
-  return next.describe(hasFlattenedIdDescription(next) ? composeIdDescription(desc) : desc);
+  return withChecks.describe(
+    hasFlattenedIdDescription(withChecks) ? composeIdDescription(desc) : desc,
+  );
 }
 
 function makeIdStringSchema(orig: z.ZodType): z.ZodType {
