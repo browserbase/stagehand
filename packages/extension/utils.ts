@@ -3,6 +3,8 @@ import { ZodPathSegments } from "./types/private/internal.js";
 
 const ID_PATTERN = /^\d+-\d+$/;
 const TUPLE_REST_SEGMENT_PATTERN = /^\*:(\d+)$/;
+const ID_DESCRIPTION_BASE =
+  "This field must be the element-ID in the form 'frameId-backendId' " + '(e.g. "0-432").';
 
 const TYPE_NAME_MAP: Record<string, string> = {
   string: "string",
@@ -216,7 +218,7 @@ function transformSchemaWithDefaults(
     }
 
     if (changed) {
-      return [z.object(newShape), urlPaths];
+      return [preserveDescription(schema, z.object(newShape)), urlPaths];
     }
     return [schema, urlPaths];
   }
@@ -241,7 +243,7 @@ function transformSchemaWithDefaults(
       segments: ["*", ...cp.segments],
     }));
     if (transformedItem !== itemType) {
-      return [z.array(transformedItem), arrayPaths];
+      return [preserveDescription(schema, z.array(transformedItem)), arrayPaths];
     }
     return [schema, arrayPaths];
   }
@@ -301,10 +303,8 @@ function transformSchemaWithDefaults(
 
     if (changed) {
       const tupleItems = newItems as unknown as [z.ZodType, ...z.ZodType[]];
-      return [
-        transformedRest ? z.tuple(tupleItems, transformedRest) : z.tuple(tupleItems),
-        tuplePaths,
-      ];
+      const rebuilt = transformedRest ? z.tuple(tupleItems, transformedRest) : z.tuple(tupleItems);
+      return [preserveDescription(schema, rebuilt), tuplePaths];
     }
     return [schema, tuplePaths];
   }
@@ -332,7 +332,13 @@ function transformSchemaWithDefaults(
     });
 
     if (changed) {
-      return [z.union(newOptions as unknown as [z.ZodType, z.ZodType, ...z.ZodType[]]), allPaths];
+      return [
+        preserveDescription(
+          schema,
+          z.union(newOptions as unknown as [z.ZodType, z.ZodType, ...z.ZodType[]]),
+        ),
+        allPaths,
+      ];
     }
     return [schema, allPaths];
   }
@@ -355,7 +361,7 @@ function transformSchemaWithDefaults(
     const changed = newLeft !== left || newRight !== right;
     const allPaths = [...leftPaths, ...rightPaths];
     if (changed) {
-      return [z.intersection(newLeft, newRight), allPaths];
+      return [preserveDescription(schema, z.intersection(newLeft, newRight)), allPaths];
     }
     return [schema, allPaths];
   }
@@ -367,7 +373,7 @@ function transformSchemaWithDefaults(
     }
     const [inner, innerPaths] = transformSchemaWithDefaults(innerType, currentPath, defaultValues);
     if (inner !== innerType) {
-      return [inner.optional(), innerPaths];
+      return [preserveDescription(schema, inner.optional()), innerPaths];
     }
     return [schema, innerPaths];
   }
@@ -379,7 +385,7 @@ function transformSchemaWithDefaults(
     }
     const [inner, innerPaths] = transformSchemaWithDefaults(innerType, currentPath, defaultValues);
     if (inner !== innerType) {
-      return [inner.nullable(), innerPaths];
+      return [preserveDescription(schema, inner.nullable()), innerPaths];
     }
     return [schema, innerPaths];
   }
@@ -392,7 +398,7 @@ function transformSchemaWithDefaults(
     const nextDefaults = [...defaultValues, defaultValue()];
     const [inner, innerPaths] = transformSchemaWithDefaults(innerType, currentPath, nextDefaults);
     if (inner !== innerType) {
-      return [inner.default(defaultValue), innerPaths];
+      return [preserveDescription(schema, inner.default(defaultValue)), innerPaths];
     }
     return [schema, innerPaths];
   }
@@ -409,7 +415,7 @@ function transformSchemaWithDefaults(
 
     if (newIn !== inSchema || newOut !== outSchema) {
       const result = z.pipe(newIn as z.ZodType, newOut as z.ZodType) as z.ZodType;
-      return [result, allPaths];
+      return [preserveDescription(schema, result), allPaths];
     }
     return [schema, allPaths];
   }
@@ -423,6 +429,7 @@ export function injectUrls(
   idToUrlMapping: Record<string, string>,
 ): void {
   if (path.length === 0) return;
+  if (injectTupleRestUrls(obj, path, idToUrlMapping)) return;
   const toId = (value: unknown): string | undefined => {
     if (typeof value === "number") {
       return String(value);
@@ -433,26 +440,6 @@ export function injectUrls(
     return undefined;
   };
   const [key, ...rest] = path;
-
-  if (typeof key === "string" && Array.isArray(obj)) {
-    const tupleRestMatch = TUPLE_REST_SEGMENT_PATTERN.exec(key);
-    if (tupleRestMatch) {
-      const startIndex = Number(tupleRestMatch[1]);
-      if (rest.length === 0) {
-        for (let i = startIndex; i < obj.length; i += 1) {
-          const id = toId(obj[i]);
-          if (id !== undefined) {
-            obj[i] = idToUrlMapping[id] ?? "";
-          }
-        }
-      } else {
-        for (let i = startIndex; i < obj.length; i += 1) {
-          injectUrls(obj[i], rest, idToUrlMapping);
-        }
-      }
-      return;
-    }
-  }
 
   if (key === "*") {
     if (Array.isArray(obj)) {
@@ -492,6 +479,26 @@ function isKind(s: z.ZodType, kind: string): boolean {
   }
 }
 
+function injectTupleRestUrls(
+  obj: unknown,
+  path: ZodPathSegments["segments"],
+  idToUrlMapping: Record<string, string>,
+): boolean {
+  const [key, ...rest] = path;
+  if (typeof key !== "string" || !Array.isArray(obj)) {
+    return false;
+  }
+  const tupleRestMatch = TUPLE_REST_SEGMENT_PATTERN.exec(key);
+  if (!tupleRestMatch) {
+    return false;
+  }
+  const startIndex = Number(tupleRestMatch[1]);
+  for (let i = startIndex; i < obj.length; i += 1) {
+    injectUrls(obj, [i, ...rest], idToUrlMapping);
+  }
+  return true;
+}
+
 function makeUrlIdOrDefaultSchema(orig: z.ZodType, defaultValues: unknown[]): z.ZodType {
   const idSchema = makeIdStringSchema(orig);
   const allowedDefaults = Array.from(
@@ -507,17 +514,41 @@ function makeUrlIdOrDefaultSchema(orig: z.ZodType, defaultValues: unknown[]): z.
   return z.union([idSchema, z.literal(allowedDefaults)]);
 }
 
+function composeIdDescription(userDesc: string): string {
+  return userDesc.trim().length > 0
+    ? `${ID_DESCRIPTION_BASE} that follows this user-defined description: ${userDesc}`
+    : ID_DESCRIPTION_BASE;
+}
+
+function hasFlattenedIdDescription(schema: z.ZodType): boolean {
+  let current: z.ZodType | undefined = schema;
+  while (current) {
+    if (isKind(current, "optional") || isKind(current, "default")) {
+      current = getInnerType(current);
+      continue;
+    }
+    if (isKind(current, "pipe")) {
+      current = getPipeEndpoints(current).out;
+      continue;
+    }
+    return (
+      isKind(current, "string") && Boolean(current.description?.startsWith(ID_DESCRIPTION_BASE))
+    );
+  }
+  return false;
+}
+
+function preserveDescription(orig: z.ZodType, next: z.ZodType): z.ZodType {
+  const desc = orig.description;
+  if (desc === undefined) {
+    return next;
+  }
+  return next.describe(hasFlattenedIdDescription(next) ? composeIdDescription(desc) : desc);
+}
+
 function makeIdStringSchema(orig: z.ZodType): z.ZodType {
-  const userDesc = (orig as unknown as { description?: string }).description ?? "";
-
-  const base =
-    "This field must be the element-ID in the form 'frameId-backendId' " + '(e.g. "0-432").';
-  const composed =
-    userDesc.trim().length > 0
-      ? `${base} that follows this user-defined description: ${userDesc}`
-      : base;
-
-  return z.string().regex(ID_PATTERN).describe(composed);
+  const userDesc = orig.description ?? "";
+  return z.string().regex(ID_PATTERN).describe(composeIdDescription(userDesc));
 }
 
 export function hasModelProviderAuth(clientOptions: unknown): boolean {

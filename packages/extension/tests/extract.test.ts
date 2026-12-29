@@ -459,6 +459,162 @@ describe("extract service", () => {
     const obj: Record<string, unknown> = { "*:2": "0-18" };
     injectUrls(obj, ["*:2"], idToUrl);
     expect(obj).toStrictEqual({ "*:2": "https://docs.stagehand.dev" });
+
+    const nestedTuple: unknown[] = ["0-18", { url: "0-18" }, { url: "0-18" }];
+    injectUrls(nestedTuple, ["*:1", "url"], idToUrl);
+    expect(nestedTuple).toStrictEqual([
+      "0-18",
+      { url: "https://docs.stagehand.dev" },
+      { url: "https://docs.stagehand.dev" },
+    ]);
+  });
+
+  it("preserves descriptions on default, tuple, and wrapper schemas in the model-facing JSON Schema", async () => {
+    const roundTripTransformJson = (schema: z.ZodType) => {
+      const roundTripped = z.fromJSONSchema(
+        z.json().parse(z.toJSONSchema(schema)) as Parameters<typeof z.fromJSONSchema>[0],
+      );
+      const [transformed] = extractService.transformUrlStringsToNumericIds(roundTripped);
+      return z.toJSONSchema(transformed) as {
+        properties?: Record<string, Record<string, unknown>>;
+      };
+    };
+
+    const directTransformJson = (schema: z.ZodType) => {
+      const [transformed] = extractService.transformUrlStringsToNumericIds(schema);
+      return z.toJSONSchema(transformed) as {
+        properties?: Record<string, Record<string, unknown>>;
+      };
+    };
+
+    const defaultSchemas = [
+      z.object({ link: z.url().default("https://example.com").describe("Primary link") }),
+      z.object({ link: z.url().describe("Primary link").default("https://example.com") }),
+    ];
+    for (const schema of defaultSchemas) {
+      const json = roundTripTransformJson(schema);
+      expect(json.properties?.link?.description).toBe("Primary link");
+      expect(json.properties?.link?.default).toBe("https://example.com");
+      expect(json.properties?.link?.anyOf).toEqual([
+        expect.objectContaining({
+          type: "string",
+          description: expect.stringContaining("element-ID"),
+        }),
+        { type: "string", const: "https://example.com" },
+      ]);
+    }
+
+    const nullableDefaultJson = roundTripTransformJson(
+      z.object({ link: z.url().nullable().default(null).describe("Nullable link") }),
+    );
+    expect(nullableDefaultJson.properties?.link?.description).toBe("Nullable link");
+    expect(nullableDefaultJson.properties?.link?.default).toBeNull();
+
+    const idDefaultJson = roundTripTransformJson(
+      z.object({ link: z.url().default("0-1").describe("ID default link") }),
+    );
+    expect(idDefaultJson.properties?.link?.description).toContain("element-ID");
+    expect(idDefaultJson.properties?.link?.description).toContain("ID default link");
+
+    const tupleJson = roundTripTransformJson(
+      z.object({
+        pair: z
+          .tuple([z.string().describe("The label"), z.url().describe("The link")])
+          .describe("Label and URL pair"),
+        items: z.tuple([z.string()], z.url().describe("Extra link")).describe("Items tuple"),
+        defaultPair: z
+          .tuple([z.string(), z.url()])
+          .default(["a", "https://example.com"])
+          .describe("Default tuple"),
+      }),
+    );
+    expect(tupleJson.properties?.pair).toMatchObject({
+      description: "Label and URL pair",
+      prefixItems: [
+        expect.objectContaining({ description: "The label" }),
+        expect.objectContaining({
+          description: expect.stringContaining("The link"),
+        }),
+      ],
+    });
+    expect(tupleJson.properties?.items).toMatchObject({
+      description: "Items tuple",
+      items: expect.objectContaining({
+        description: expect.stringContaining("Extra link"),
+      }),
+    });
+    expect(tupleJson.properties?.defaultPair).toMatchObject({
+      description: "Default tuple",
+      default: ["a", "https://example.com"],
+    });
+
+    const siblingJson = directTransformJson(
+      z.object({
+        optionalLink: z.url().optional().describe("Optional link"),
+        nullableLink: z.url().nullable().describe("Nullable link"),
+        info: z.object({ link: z.url() }).describe("Info object"),
+        links: z.array(z.url()).describe("List of links"),
+        choice: z.union([z.url(), z.number()]).describe("URL or number"),
+        combined: z
+          .intersection(z.object({ link: z.url() }), z.object({ name: z.string() }))
+          .describe("Combined object"),
+        pipedLink: z.string().pipe(z.url()).describe("Piped link"),
+      }),
+    );
+    expect(siblingJson.properties?.optionalLink?.description).toContain("element-ID");
+    expect(siblingJson.properties?.optionalLink?.description).toContain("Optional link");
+    expect(siblingJson.properties?.nullableLink?.description).toBe("Nullable link");
+    expect(siblingJson.properties?.info?.description).toBe("Info object");
+    expect(siblingJson.properties?.links?.description).toBe("List of links");
+    expect(siblingJson.properties?.choice?.description).toBe("URL or number");
+    expect(siblingJson.properties?.combined?.description).toBe("Combined object");
+    expect(siblingJson.properties?.pipedLink?.description).toContain("element-ID");
+    expect(siblingJson.properties?.pipedLink?.description).toContain("Piped link");
+
+    const clientLLMGenerate = vi.fn(async (params: LLMGenerateParams): Promise<LLMGenerateResult> =>
+      structuredResult(
+        params.responseFormat?.type === "json_schema" && params.responseFormat.name === "Extraction"
+          ? { pair: ["Docs", "0-18"] }
+          : { progress: "Extracted", completed: true },
+      ),
+    );
+    const result = await extractService.extract({
+      params: {
+        pageId: "page-1",
+        instruction: "Extract described fields",
+        schema: z.json().parse(
+          z.toJSONSchema(
+            z.object({
+              link: z.url().default("https://example.com").describe("Primary link"),
+              pair: z.tuple([z.string(), z.url()]).describe("Label and URL pair"),
+            }),
+          ),
+        ),
+      },
+      page: {
+        captureSnapshot: async () => ({
+          combinedTree: "[0-18] link: Docs",
+          combinedXpathMap: {},
+          combinedUrlMap: { "0-18": "https://docs.stagehand.dev" },
+        }),
+        screenshot: async () => new Uint8Array(),
+      },
+      model: { source: "client" },
+      clientLLMGenerate,
+      logger: testLogger(),
+    });
+
+    const extractionResponseFormat = clientLLMGenerate.mock.calls[0]?.[0].responseFormat;
+    expect(extractionResponseFormat?.type).toBe("json_schema");
+    const sentSchema = (
+      extractionResponseFormat?.type === "json_schema" ? extractionResponseFormat.schema : undefined
+    ) as { properties?: Record<string, Record<string, unknown>> } | undefined;
+    expect(sentSchema?.properties?.link?.description).toBe("Primary link");
+    expect(sentSchema?.properties?.pair?.description).toBe("Label and URL pair");
+    expect(result.data).toStrictEqual({
+      link: "https://example.com",
+      pair: ["Docs", "https://docs.stagehand.dev"],
+    });
   });
 
   it("captures and forwards a screenshot through a client-provided LLM", async () => {
