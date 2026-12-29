@@ -165,6 +165,19 @@ export function transformSchema(
       });
     }
 
+    // SDK dictionaries arrive as objects with an additionalProperties schema.
+    const catchall = getZodDef(schema)?.catchall as z.ZodType | undefined;
+    if (catchall) {
+      const [value, paths] = transformSchema(catchall, [...currentPath, "*"]);
+      if (value !== catchall) {
+        const additional = { except: new Set(Object.keys(shape)) };
+        for (const { segments } of paths) {
+          urlPaths.push({ segments: [additional, ...segments] });
+        }
+        return [z.object(newShape).catchall(value), urlPaths];
+      }
+    }
+
     if (changed) {
       return [z.object(newShape), urlPaths];
     }
@@ -271,7 +284,7 @@ export function transformSchema(
 
 export function injectUrls(
   obj: unknown,
-  path: Array<string | number>,
+  path: ZodPathSegments["segments"],
   idToUrlMapping: Record<string, string>,
 ): void {
   if (path.length === 0) return;
@@ -286,33 +299,28 @@ export function injectUrls(
   };
   const [key, ...rest] = path;
 
-  if (key === "*") {
-    if (Array.isArray(obj)) {
-      if (rest.length === 0) {
-        for (let i = 0; i < obj.length; i += 1) {
-          const id = toId(obj[i]);
-          if (id !== undefined) {
-            obj[i] = idToUrlMapping[id] ?? "";
-          }
-        }
-      } else {
-        for (const item of obj) injectUrls(item, rest, idToUrlMapping);
-      }
-    }
-    return;
-  }
-
-  if (obj && typeof obj === "object") {
-    const record = obj as Record<string | number, unknown>;
-    if (path.length === 1) {
-      const fieldValue = record[key];
-      const id = toId(fieldValue);
+  if (!obj || typeof obj !== "object") return;
+  const record = obj as Record<string | number, unknown>;
+  const visit = (name: string | number) => {
+    if (rest.length === 0) {
+      const id = toId(record[name]);
       if (id !== undefined) {
-        record[key] = idToUrlMapping[id] ?? "";
+        record[name] = idToUrlMapping[id] ?? "";
       }
     } else {
-      injectUrls(record[key], rest, idToUrlMapping);
+      injectUrls(record[name], rest, idToUrlMapping);
     }
+  };
+
+  if (key === "*") {
+    if (Array.isArray(obj)) obj.forEach((_, index) => visit(index));
+  } else if (typeof key === "object") {
+    if (Array.isArray(obj)) return;
+    for (const name of Object.keys(record)) {
+      if (!key.except.has(name)) visit(name);
+    }
+  } else {
+    visit(key);
   }
 }
 
