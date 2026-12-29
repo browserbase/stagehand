@@ -144,6 +144,44 @@ describe("extract inference", () => {
 });
 
 describe("extract service", () => {
+  it("resolves link IDs in records without rewriting declared string fields", async () => {
+    const schema = z.object({
+      links: z.record(z.string(), z.url()),
+      products: z
+        .object({ example: z.object({ url: z.string() }) })
+        .catchall(z.object({ url: z.url() })),
+    });
+    const result = await extractService.extract({
+      params: {
+        pageId: "page-1",
+        instruction: "Extract links by name and product",
+        schema: z.json().parse(z.toJSONSchema(schema)),
+      },
+      page: {
+        captureSnapshot: async () => ({
+          combinedTree: "[0-1] link: Home\n[0-2] link: Mug",
+          combinedXpathMap: {},
+          combinedUrlMap: { "0-1": "https://example.com/", "0-2": "https://example.com/mug" },
+        }),
+        screenshot: async () => new Uint8Array(),
+      },
+      model: { source: "client" },
+      clientLLMGenerate: async (params) =>
+        structuredResult(
+          params.responseFormat?.type === "json_schema" &&
+            params.responseFormat.name === "Extraction"
+            ? { links: { home: "0-1" }, products: { example: { url: "0-2" }, mug: { url: "0-2" } } }
+            : { progress: "Extracted links", completed: true },
+        ),
+      logger: testLogger(),
+    });
+
+    expect(result.data).toStrictEqual({
+      links: { home: "https://example.com/" },
+      products: { example: { url: "0-2" }, mug: { url: "https://example.com/mug" } },
+    });
+  });
+
   it("accepts recursive JSON Schemas sent by SDKs", () => {
     const schema = z.fromJSONSchema({
       $schema: "https://json-schema.org/draft/2020-12/schema",
