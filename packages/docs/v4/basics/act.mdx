@@ -580,7 +580,7 @@ if len(observed.Data) > 0 && observed.Data[0].Method != nil && *observed.Data[0]
 </Tabs>
 
 <Note>
-Replaying an `Action` skips model inference, the page snapshot, and the DOM-settle wait, and it does not consult the server-side cache. If the recorded selector no longer resolves and `selfHeal` is on, Stagehand re-infers the action and retries once.
+Replaying an `Action` skips model inference, the page snapshot, and the DOM-settle wait, and it does not consult the server-side cache. If the recorded selector no longer resolves and `selfHeal` is on, Stagehand re-infers the action and retries once. When the retry lands on a newly inferred element, `data.message` names the original selector, the new one, and the element the model matched.
 </Note>
 
 <Card title="Analyze pages with observe()" icon="magnifying-glass" iconType="sharp-solid" href="/v4/basics/observe">

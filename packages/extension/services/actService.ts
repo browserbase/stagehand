@@ -444,7 +444,11 @@ async function selfHealAction({
       context.progress,
       context.domSettleTimeoutMs,
     );
-    return successfulActionResult(action, method, selector, placeholderArgs);
+    const result = successfulActionResult(action, method, selector, placeholderArgs);
+    if (inferenceResult.action) {
+      result.message = `Action [${method}] performed successfully after self-heal on selector: ${selector} (original selector: ${action.selector}, matched element: ${inferenceResult.action.description})`;
+    }
+    return result;
   } catch (error) {
     context.progress.throwIfStopped();
     if (error instanceof TimeoutError) throw error;

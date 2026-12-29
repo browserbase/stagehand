@@ -420,6 +420,44 @@ describe("act service", () => {
     });
   });
 
+  it("reports the original selector and the matched element after self-healing", async () => {
+    const page = actPage(
+      {},
+      vi.fn(async () => snapshot("0-20", "/html/body/button[2]")),
+    );
+    performAction.mockRejectedValueOnce(new Error("Element not found")).mockResolvedValueOnce();
+
+    const result = await actService.act({
+      params: {
+        pageId: "page-1",
+        instruction: {
+          selector: "#place-order",
+          description: "Place order button",
+          method: "click",
+          arguments: [],
+        },
+      },
+      page,
+      model: { source: "client" },
+      clientLLMGenerate: vi.fn(async (): Promise<LLMGenerateResult> =>
+        actGeneration({
+          elementId: "0-20",
+          description: "Cancel order button",
+          method: "click",
+          arguments: [],
+        }),
+      ),
+      logger: testLogger(),
+      selfHeal: true,
+    });
+
+    expect(result.data).toMatchObject({
+      success: true,
+      message:
+        "Action [click] performed successfully after self-heal on selector: xpath=/html/body/button[2] (original selector: #place-order, matched element: Cancel order button)",
+    });
+  });
+
   it("aggregates usage across a two-step action", async () => {
     const frame = {};
     const captureSnapshot = vi
