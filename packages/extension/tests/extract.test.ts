@@ -8,6 +8,7 @@ import { extract } from "../inference.js";
 import { StagehandLogger } from "../logger.js";
 import * as cacheService from "../services/cacheService.js";
 import * as extractService from "../services/extractService.js";
+import { injectUrls } from "../utils.js";
 
 describe("extract inference", () => {
   it("runs extraction and completion metadata through structured LLM calls", async () => {
@@ -182,6 +183,163 @@ describe("extract service", () => {
         children: { items: { $ref: "#" } },
       },
     });
+  });
+
+  it("transforms nullable URL fields defaulting to null after a JSON Schema round trip", () => {
+    const schema = z.fromJSONSchema(
+      z
+        .json()
+        .parse(z.toJSONSchema(z.object({ link: z.url().nullable().default(null) }))) as Parameters<
+        typeof z.fromJSONSchema
+      >[0],
+    );
+
+    const [transformed, urlPaths] = extractService.transformUrlStringsToNumericIds(schema);
+    const idToUrl = { "0-18": "https://docs.stagehand.dev" };
+
+    expect(urlPaths).toStrictEqual([{ segments: ["link"] }]);
+
+    const withId = transformed.parse({ link: "0-18" }) as Record<string, unknown>;
+    for (const { segments } of urlPaths) {
+      injectUrls(withId, segments, idToUrl);
+    }
+    expect(withId).toStrictEqual({ link: "https://docs.stagehand.dev" });
+
+    const withNull = transformed.parse({ link: null }) as Record<string, unknown>;
+    for (const { segments } of urlPaths) {
+      injectUrls(withNull, segments, idToUrl);
+    }
+    expect(withNull).toStrictEqual({ link: null });
+
+    const omitted = transformed.parse({}) as Record<string, unknown>;
+    for (const { segments } of urlPaths) {
+      injectUrls(omitted, segments, idToUrl);
+    }
+    expect(omitted).toStrictEqual({ link: null });
+
+    const pydanticOptionalSchema = z.fromJSONSchema({
+      type: "object",
+      properties: {
+        link: {
+          anyOf: [{ type: "string", format: "uri" }, { type: "null" }],
+          default: null,
+        },
+      },
+    });
+    const [pydanticTransformed, pydanticPaths] =
+      extractService.transformUrlStringsToNumericIds(pydanticOptionalSchema);
+    expect(pydanticPaths).toStrictEqual([{ segments: ["link"] }]);
+    const pydanticWithId = pydanticTransformed.parse({ link: "0-18" }) as Record<string, unknown>;
+    for (const { segments } of pydanticPaths) {
+      injectUrls(pydanticWithId, segments, idToUrl);
+    }
+    expect(pydanticWithId).toStrictEqual({ link: "https://docs.stagehand.dev" });
+    expect(pydanticTransformed.parse({})).toStrictEqual({ link: null });
+  });
+
+  it("transforms URL fields with a URL string default while preserving the default when omitted", () => {
+    const schema = z.fromJSONSchema(
+      z
+        .json()
+        .parse(
+          z.toJSONSchema(z.object({ link: z.url().default("https://example.com") })),
+        ) as Parameters<typeof z.fromJSONSchema>[0],
+    );
+
+    const [transformed, urlPaths] = extractService.transformUrlStringsToNumericIds(schema);
+    const idToUrl = { "0-18": "https://docs.stagehand.dev" };
+
+    expect(urlPaths).toStrictEqual([{ segments: ["link"] }]);
+
+    const withId = transformed.parse({ link: "0-18" }) as Record<string, unknown>;
+    for (const { segments } of urlPaths) {
+      injectUrls(withId, segments, idToUrl);
+    }
+    expect(withId).toStrictEqual({ link: "https://docs.stagehand.dev" });
+
+    const omitted = transformed.parse({}) as Record<string, unknown>;
+    for (const { segments } of urlPaths) {
+      injectUrls(omitted, segments, idToUrl);
+    }
+    expect(omitted).toStrictEqual({ link: "https://example.com" });
+  });
+
+  it("transforms URL elements inside tuples without modifying non-URL tuple items", () => {
+    const schema = z.fromJSONSchema(
+      z
+        .json()
+        .parse(z.toJSONSchema(z.object({ pair: z.tuple([z.string(), z.url()]) }))) as Parameters<
+        typeof z.fromJSONSchema
+      >[0],
+    );
+
+    const [transformed, urlPaths] = extractService.transformUrlStringsToNumericIds(schema);
+    const idToUrl = {
+      "0-2": "https://should-not-replace.example.com",
+      "0-18": "https://docs.stagehand.dev",
+    };
+
+    expect(urlPaths).toStrictEqual([{ segments: ["pair", 1] }]);
+
+    const parsed = transformed.parse({ pair: ["0-2", "0-18"] }) as Record<string, unknown>;
+    for (const { segments } of urlPaths) {
+      injectUrls(parsed, segments, idToUrl);
+    }
+    expect(parsed).toStrictEqual({ pair: ["0-2", "https://docs.stagehand.dev"] });
+  });
+
+  it("transforms URL rest elements in tuples without clobbering fixed non-URL items", () => {
+    const schema = z.fromJSONSchema(
+      z
+        .json()
+        .parse(
+          z.toJSONSchema(z.object({ items: z.tuple([z.string(), z.url()], z.url()) })),
+        ) as Parameters<typeof z.fromJSONSchema>[0],
+    );
+
+    const [transformed, urlPaths] = extractService.transformUrlStringsToNumericIds(schema);
+    const idToUrl = {
+      "0-2": "https://should-not-replace.example.com",
+      "0-18": "https://first.example.com",
+      "0-19": "https://second.example.com",
+      "0-20": "https://third.example.com",
+    };
+
+    expect(urlPaths).toStrictEqual([{ segments: ["items", 1] }, { segments: ["items", "*:2"] }]);
+
+    const parsed = transformed.parse({
+      items: ["0-2", "0-18", "0-19", "0-20"],
+    }) as Record<string, unknown>;
+    for (const { segments } of urlPaths) {
+      injectUrls(parsed, segments, idToUrl);
+    }
+    expect(parsed).toStrictEqual({
+      items: [
+        "0-2",
+        "https://first.example.com",
+        "https://second.example.com",
+        "https://third.example.com",
+      ],
+    });
+  });
+
+  it("leaves non-URL default fields untouched and does not inject ID-like values", () => {
+    const schema = z.fromJSONSchema(
+      z.json().parse(z.toJSONSchema(z.object({ label: z.string().default("0-18") }))) as Parameters<
+        typeof z.fromJSONSchema
+      >[0],
+    );
+
+    const [transformed, urlPaths] = extractService.transformUrlStringsToNumericIds(schema);
+    const idToUrl = { "0-18": "https://should-not-replace.example.com" };
+
+    expect(urlPaths).toStrictEqual([]);
+
+    const omitted = transformed.parse({}) as Record<string, unknown>;
+    for (const { segments } of urlPaths) {
+      injectUrls(omitted, segments, idToUrl);
+    }
+    expect(omitted).toStrictEqual({ label: "0-18" });
   });
 
   it("captures and forwards a screenshot through a client-provided LLM", async () => {

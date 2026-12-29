@@ -2,6 +2,7 @@ import { z } from "zod/v4";
 import { ZodPathSegments } from "./types/private/internal.js";
 
 const ID_PATTERN = /^\d+-\d+$/;
+const TUPLE_REST_SEGMENT_PATTERN = /^\*:(\d+)$/;
 
 const TYPE_NAME_MAP: Record<string, string> = {
   string: "string",
@@ -9,6 +10,7 @@ const TYPE_NAME_MAP: Record<string, string> = {
   boolean: "boolean",
   object: "object",
   array: "array",
+  tuple: "tuple",
   union: "union",
   intersection: "intersection",
   optional: "optional",
@@ -33,6 +35,31 @@ function getObjectShape(schema: z.ZodType): Record<string, z.ZodType> | undefine
 
 function getArrayElement(schema: z.ZodType): z.ZodType | undefined {
   return getZodDef(schema)?.element as z.ZodType | undefined;
+}
+
+function getTupleDef(schema: z.ZodType): {
+  items?: z.ZodType[];
+  rest?: z.ZodType | null;
+} {
+  const def = getZodDef(schema);
+  return {
+    items: Array.isArray(def?.items) ? (def.items as z.ZodType[]) : undefined,
+    rest: (def?.rest as z.ZodType | null | undefined) ?? null,
+  };
+}
+
+function getDefaultDef(schema: z.ZodType): {
+  innerType?: z.ZodType;
+  defaultValue?: () => unknown;
+} {
+  const def = getZodDef(schema);
+  if (!def) {
+    return {};
+  }
+  return {
+    innerType: def.innerType as z.ZodType | undefined,
+    defaultValue: "defaultValue" in def ? () => def.defaultValue : undefined,
+  };
 }
 
 function getInnerType(schema: z.ZodType): z.ZodType | undefined {
@@ -186,6 +213,49 @@ export function transformSchema(
     return [schema, arrayPaths];
   }
 
+  if (isKind(schema, "tuple")) {
+    const { items, rest } = getTupleDef(schema);
+    if (!items) {
+      return [schema, []];
+    }
+    const newItems: z.ZodType[] = [];
+    const tuplePaths: ZodPathSegments[] = [];
+    let changed = false;
+
+    items.forEach((item, idx) => {
+      const [transformedItem, childPaths] = transformSchema(item, [...currentPath, idx]);
+      if (transformedItem !== item) {
+        changed = true;
+      }
+      newItems.push(transformedItem);
+      childPaths.forEach((cp) => {
+        tuplePaths.push({ segments: [idx, ...cp.segments] });
+      });
+    });
+
+    let transformedRest: z.ZodType | null = rest ?? null;
+    if (rest) {
+      const restSegment = `*:${items.length}`;
+      const [newRest, restPaths] = transformSchema(rest, [...currentPath, restSegment]);
+      if (newRest !== rest) {
+        changed = true;
+      }
+      transformedRest = newRest;
+      restPaths.forEach((cp) => {
+        tuplePaths.push({ segments: [restSegment, ...cp.segments] });
+      });
+    }
+
+    if (changed) {
+      const tupleItems = newItems as unknown as [z.ZodType, ...z.ZodType[]];
+      return [
+        transformedRest ? z.tuple(tupleItems, transformedRest) : z.tuple(tupleItems),
+        tuplePaths,
+      ];
+    }
+    return [schema, tuplePaths];
+  }
+
   if (isKind(schema, "union")) {
     const unionOptions = getUnionOptions(schema);
     if (!unionOptions || unionOptions.length === 0) {
@@ -249,6 +319,18 @@ export function transformSchema(
     return [schema, innerPaths];
   }
 
+  if (isKind(schema, "default")) {
+    const { innerType, defaultValue } = getDefaultDef(schema);
+    if (!innerType || !defaultValue) {
+      return [schema, []];
+    }
+    const [inner, innerPaths] = transformSchema(innerType, currentPath);
+    if (inner !== innerType) {
+      return [inner.default(defaultValue), innerPaths];
+    }
+    return [schema, innerPaths];
+  }
+
   if (isKind(schema, "pipe")) {
     const { in: inSchema, out: outSchema } = getPipeEndpoints(schema);
     if (!inSchema || !outSchema) {
@@ -286,17 +368,23 @@ export function injectUrls(
   };
   const [key, ...rest] = path;
 
-  if (key === "*") {
+  const tupleRestMatch =
+    typeof key === "string" && Array.isArray(obj) ? TUPLE_REST_SEGMENT_PATTERN.exec(key) : null;
+
+  if (key === "*" || tupleRestMatch) {
     if (Array.isArray(obj)) {
+      const startIndex = tupleRestMatch ? Number(tupleRestMatch[1]) : 0;
       if (rest.length === 0) {
-        for (let i = 0; i < obj.length; i += 1) {
+        for (let i = startIndex; i < obj.length; i += 1) {
           const id = toId(obj[i]);
           if (id !== undefined) {
             obj[i] = idToUrlMapping[id] ?? "";
           }
         }
       } else {
-        for (const item of obj) injectUrls(item, rest, idToUrlMapping);
+        for (let i = startIndex; i < obj.length; i += 1) {
+          injectUrls(obj[i], rest, idToUrlMapping);
+        }
       }
     }
     return;
