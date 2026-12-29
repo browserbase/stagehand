@@ -63,10 +63,14 @@ Read the values in your own app code and pass them explicitly to the browser fac
 ```typescript
 // Optional: install dotenv first (pnpm add dotenv), then load an env file yourself
 import "dotenv/config";
+import { browserbase, Stagehand } from "@browserbasehq/stagehand";
 
-const browser = await browserbase.launch({
-  apiKey: process.env.BROWSERBASE_API_KEY,
-});
+const apiKey = process.env.BROWSERBASE_API_KEY;
+if (!apiKey) {
+  throw new Error("Set BROWSERBASE_API_KEY before launching the browser.");
+}
+
+const browser = await browserbase.launch({ apiKey });
 const stagehand = await Stagehand.create({ browser });
 ```
 </Tab>
@@ -109,9 +113,12 @@ import { browserbase, Stagehand } from "@browserbasehq/stagehand";
 import { z } from "zod/v4";
 
 async function main() {
-  const browser = await browserbase.launch({
-    apiKey: process.env.BROWSERBASE_API_KEY,
-  });
+  const apiKey = process.env.BROWSERBASE_API_KEY;
+  if (!apiKey) {
+    throw new Error("Set BROWSERBASE_API_KEY before launching the browser.");
+  }
+
+  const browser = await browserbase.launch({ apiKey });
   try {
     const stagehand = await Stagehand.create({ browser });
     try {
