@@ -78,7 +78,7 @@ Most of the work is mechanical, so consider handing it to a coding assistant wit
 
 1. Port one script end to end, keeping selectors exactly as they are. Get it launching, navigating, and closing on v4 first.
 2. Add explicit waits wherever you relied on Playwright's auto-waiting.
-3. Replace `getBy*` locators and assertions, which have no direct equivalent.
+3. Replace unsupported `getBy*` locators (`getByTestId()`, `getByLabel()`, `getByPlaceholder()`, `getByAltText()`, `getByTitle()`) and assertions. `getByRole()` and `getByText()` are available on both `page` and `locator`.
 4. Swap the selectors that break most often for `act()` and `extract()`.
 5. Turn on `cache` once the flow is stable.
 
@@ -181,7 +181,7 @@ A Stagehand browser has exactly one context, so there's no isolation-per-context
 
 `page.locator()` takes CSS, XPath (`xpath=` or a leading `/`), or `text=`. CSS selectors pierce shadow DOM, including closed roots, and `>>` hops through iframes, so `page.locator("iframe#checkout >> button.submit")` reaches the button inside the frame. That replaces `frameLocator()`.
 
-The `getBy*` family has no equivalent. In order of preference:
+`getByRole()` and `getByText()` are built in on both `page` and `locator` (see the [Page reference](/v4/reference/page) and [Locator reference](/v4/reference/locator)). The remaining `getBy*` helpers (`getByTestId()`, `getByLabel()`, `getByPlaceholder()`, `getByAltText()`, `getByTitle()`) have no built-in equivalent. In order of preference:
 
 **Rewrite as CSS**, when the app gives you something stable:
 
@@ -209,7 +209,7 @@ Passing that action straight to `act()` replays it with no further inference. Se
 
 **Rebuild it**, when you want the original semantics with no model in the loop. Role, accessible name, and label lookups are DOM logic, and [Rebuilding the missing APIs](#rebuilding-the-missing-apis) implements them.
 
-Chaining and filtering are gone: no `locator.locator()`, `filter()`, `and()`, or `or()`. Write one selector, narrow with `observe()`, or [filter in the page](#filter-and-strict-mode). `first()` and `nth()` work; build `last()` and `all()` from `count()`:
+General chaining and filtering are gone: no `locator.locator()`, `filter()`, `and()`, or `or()`. You can still scope `getByRole()`, `getByText()`, and `getByPrompt()` to an existing `locator`. Otherwise write one selector, narrow with `observe()`, or [filter in the page](#filter-and-strict-mode). `first()` and `nth()` work; build `last()` and `all()` from `count()`:
 
 ```diff
 - const titles = await page.locator(".titleline > a").allTextContents();
@@ -609,11 +609,12 @@ Reach for `page.locator()` everywhere a selector is stable. A model call per ste
 | `page.locator(css)` | Same, and it pierces shadow DOM |
 | `page.locator("xpath=...")` | Same, or a leading `/` |
 | `page.locator("text=...")` | Same, matches a case-insensitive substring |
-| `page.getByRole()`, `getByLabel()` | `observe()`, or [rebuild the query](#the-tag-and-locate-pattern) |
+| `page.getByRole()` | Same name on `page` and `locator` (see [Page reference](/v4/reference/page#getbyrole)) |
+| `page.getByLabel()` | `observe()`, or [rebuild the query](#the-tag-and-locate-pattern) |
 | `page.getByPlaceholder()`, `getByAltText()`, `getByTitle()` | `page.locator('[placeholder*="..."]')`, and the same for `alt` and `title` |
-| `page.getByText()` | `page.locator("text=...")`, plus the [leaf rule](#getbytext-and-the-smallest-match-rule) |
+| `page.getByText()` | Same name on `page` and `locator` (see [Page reference](/v4/reference/page#getbytext)), or `page.locator("text=...")` |
 | `page.getByTestId()` | `page.locator("[data-testid=...]")` |
-| `locator.locator()`, `filter()`, `and()`, `or()` | One selector, `observe()`, or [a count and nth loop](#filter-and-strict-mode) |
+| `locator.locator()`, `filter()`, `and()`, `or()` | Scope with `locator.getByRole()` / `locator.getByText()` / `locator.getByPrompt()`, or use one selector, `observe()`, or [a count and nth loop](#filter-and-strict-mode) |
 | `locator.first()`, `nth()` | Same names |
 | `locator.last()` | `nth(count - 1)` |
 | `locator.all()`, `allTextContents()` | `count()` plus `nth()`, or `extract()` |
@@ -993,7 +994,7 @@ DEBUGGING WHAT YOU PORTED
 
 **`page.click()` clicks the wrong thing, or nothing.** You passed a selector to the coordinate API. Use `page.locator(selector).click()`.
 
-**`Property 'getByRole' does not exist on type 'Page'`.** The `getBy*` family has no equivalent. Rewrite as CSS, use `text=`, or resolve the element with `observe()`.
+**`Property 'getByRole' does not exist on type 'Page'`.** `getByRole()` and `getByText()` are supported on current v4 `Page` and `Locator` (upgrade `@browserbasehq/stagehand` if they are missing). For other `getBy*` helpers, rewrite as CSS, use `text=`, or resolve the element with `observe()`.
 
 **A Playwright page won't type-check as `act()`'s `page` option.** v4 has no page interop, so that option only accepts a page from `browser.context`.
 
