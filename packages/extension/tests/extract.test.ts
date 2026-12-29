@@ -342,6 +342,125 @@ describe("extract service", () => {
     expect(omitted).toStrictEqual({ label: "0-18" });
   });
 
+  it("extract() preserves URL defaults across multi-pass validation when fields are omitted", async () => {
+    const runExtract = async (
+      schema: Parameters<typeof extractService.extract>[0]["params"]["schema"],
+      structuredContent: Extract<
+        LLMGenerateResult,
+        { outputFormat: "json_schema" }
+      >["structuredContent"],
+    ) => {
+      const clientLLMGenerate = vi.fn(
+        async (params: LLMGenerateParams): Promise<LLMGenerateResult> =>
+          structuredResult(
+            params.responseFormat?.type === "json_schema" &&
+              params.responseFormat.name === "Extraction"
+              ? structuredContent
+              : { progress: "Extracted", completed: true },
+          ),
+      );
+
+      return await extractService.extract({
+        params: {
+          pageId: "page-1",
+          instruction: "Extract links",
+          schema,
+        },
+        page: {
+          captureSnapshot: async () => ({
+            combinedTree: "[0-18] link: Docs",
+            combinedXpathMap: {},
+            combinedUrlMap: { "0-18": "https://docs.stagehand.dev" },
+          }),
+          screenshot: async () => new Uint8Array(),
+        },
+        model: { source: "client" },
+        clientLLMGenerate,
+        logger: testLogger(),
+      });
+    };
+
+    const directDefaultSchema = z
+      .json()
+      .parse(z.toJSONSchema(z.object({ link: z.url().default("https://d.example/") })));
+    expect((await runExtract(directDefaultSchema, {})).data).toStrictEqual({
+      link: "https://d.example/",
+    });
+    expect((await runExtract(directDefaultSchema, { link: "0-18" })).data).toStrictEqual({
+      link: "https://docs.stagehand.dev",
+    });
+    await expect(
+      runExtract(directDefaultSchema, { link: "https://unexpected.example/" }),
+    ).rejects.toThrow();
+
+    const nestedDefaultSchema = z.json().parse(
+      z.toJSONSchema(
+        z.object({
+          info: z.object({ link: z.url() }).default({ link: "https://obj.example/" }),
+          links: z.array(z.url()).default(["https://a.example/", "https://b.example/"]),
+          items: z.array(z.object({ url: z.url() })).default([{ url: "https://item.example/" }]),
+          pair: z.tuple([z.string(), z.url()]).default(["label", "https://tuple.example/"]),
+          nullableLink: z.url().nullable().default(null),
+        }),
+      ),
+    );
+    expect((await runExtract(nestedDefaultSchema, {})).data).toStrictEqual({
+      info: { link: "https://obj.example/" },
+      links: ["https://a.example/", "https://b.example/"],
+      items: [{ url: "https://item.example/" }],
+      pair: ["label", "https://tuple.example/"],
+      nullableLink: null,
+    });
+    expect(
+      (
+        await runExtract(nestedDefaultSchema, {
+          info: { link: "0-18" },
+          links: ["0-18"],
+          items: [{ url: "0-18" }],
+          pair: ["label", "0-18"],
+          nullableLink: "0-18",
+        })
+      ).data,
+    ).toStrictEqual({
+      info: { link: "https://docs.stagehand.dev" },
+      links: ["https://docs.stagehand.dev"],
+      items: [{ url: "https://docs.stagehand.dev" }],
+      pair: ["label", "https://docs.stagehand.dev"],
+      nullableLink: "https://docs.stagehand.dev",
+    });
+
+    const rootDefaultSchema = z.json().parse(z.toJSONSchema(z.url().default("https://d.example/")));
+    expect((await runExtract(rootDefaultSchema, {})).data).toBe("https://d.example/");
+
+    const pydanticDefaultSchema = z.json().parse({
+      type: "object",
+      properties: {
+        link: { type: "string", format: "uri", default: "https://d.example/" },
+        nullableLink: {
+          anyOf: [{ type: "string", format: "uri" }, { type: "null" }],
+          default: null,
+        },
+      },
+    });
+    expect((await runExtract(pydanticDefaultSchema, {})).data).toStrictEqual({
+      link: "https://d.example/",
+      nullableLink: null,
+    });
+    expect(
+      (await runExtract(pydanticDefaultSchema, { link: "0-18", nullableLink: "0-18" })).data,
+    ).toStrictEqual({
+      link: "https://docs.stagehand.dev",
+      nullableLink: "https://docs.stagehand.dev",
+    });
+  });
+
+  it("only interprets tuple rest segments on arrays in injectUrls", () => {
+    const idToUrl = { "0-18": "https://docs.stagehand.dev" };
+    const obj: Record<string, unknown> = { "*:2": "0-18" };
+    injectUrls(obj, ["*:2"], idToUrl);
+    expect(obj).toStrictEqual({ "*:2": "https://docs.stagehand.dev" });
+  });
+
   it("captures and forwards a screenshot through a client-provided LLM", async () => {
     const withCache = vi.spyOn(cacheService, "withCache");
     const captureSnapshot = vi.fn(async () => ({
