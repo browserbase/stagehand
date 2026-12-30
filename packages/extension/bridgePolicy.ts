@@ -25,7 +25,8 @@ const BRIDGE_METHOD_POLICY = {
   contextAddInitScript: "allow",
   contextSetExtraHTTPHeaders: "allow",
   contextGetDomainPolicy: "allow",
-  contextSetDomainPolicy: "allow",
+  // The domain policy is the SDK user's limit on where a batch may go, so a batch cannot change it.
+  contextSetDomainPolicy: "deny",
   contextCookies: "allow",
   contextAddCookies: "allow",
   contextClearCookies: "allow",
@@ -89,6 +90,8 @@ const BRIDGE_METHOD_POLICY = {
   responseSecurityDetails: "allow",
   responseServerAddr: "allow",
   responseFinished: "allow",
+  requestPostData: "allow",
+  responseRequest: "allow",
 } as const satisfies Record<keyof typeof StagehandMethods, BridgePolicy>;
 
 const BRIDGE_ALLOWED_METHODS: ReadonlySet<string> = new Set(

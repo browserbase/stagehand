@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -7,8 +8,13 @@ import { closeStagehand, createStagehand, firstPage } from "./_support.js";
 describe("dedicated response callbacks", () => {
   let stagehand: Stagehand;
   let origin: string;
+  const largeBody = randomBytes(5 * 1024 * 1024 + 1);
+  const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
   const server = createServer((request, response) => {
-    if (request.url === "/api") {
+    if (request.url === "/large") {
+      response.writeHead(200, { "Content-Type": "application/octet-stream" });
+      response.end(largeBody);
+    } else if (request.url === "/api") {
       response.writeHead(200, { "Content-Type": "application/json", "X-Request-ID": "abc" });
       response.flushHeaders();
       setTimeout(() => response.end('{"ok":true}'), 100);
@@ -50,6 +56,24 @@ describe("dedicated response callbacks", () => {
       await page.evaluate('fetch("/api").then(r => r.text())');
       expect(responses).toHaveLength(count);
       await expect(apiResponse.json()).resolves.toEqual({ ok: true });
+    } finally {
+      await subscription.unsubscribe();
+    }
+  });
+
+  it("reads a response body larger than 4 MiB", async () => {
+    const page = await firstPage(stagehand);
+    const bodies: Promise<Uint8Array>[] = [];
+    const subscription = await page.onResponse((response) => {
+      if (response.url().endsWith("/large")) bodies.push(response.body());
+    });
+    try {
+      await page.goto(origin, { waitUntil: "load" });
+      await page.evaluate('fetch("/large").then(r => r.arrayBuffer()).then(b => b.byteLength)');
+      await expect.poll(() => bodies.length).toBe(1);
+      const body = await bodies[0]!;
+      expect(body.byteLength).toBe(largeBody.byteLength);
+      expect(sha256(body)).toBe(sha256(largeBody));
     } finally {
       await subscription.unsubscribe();
     }
