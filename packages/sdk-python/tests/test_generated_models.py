@@ -183,7 +183,7 @@ def test_generated_webmcp_models_apply_defaults_and_preserve_user_keys() -> None
     }
 
 
-@pytest.mark.parametrize("provider", ["openai", "anthropic", "google", "groq", "cerebras"])
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "google"])
 def test_unknown_model_ids_round_trip(provider: str) -> None:
     model_name = f"{provider}/vendor/future-model-v1"
     model = models.ModelConfig.model_validate({"model_name": model_name})
@@ -193,7 +193,16 @@ def test_unknown_model_ids_round_trip(provider: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "model_name", ["unknown/model", "openai/", "openai/model id", "openai/model\n", "model"]
+    "model_name",
+    [
+        "unknown/model",
+        "groq/openai/gpt-oss-120b",
+        "cerebras/gpt-oss-120b",
+        "openai/",
+        "openai/model id",
+        "openai/model\n",
+        "model",
+    ],
 )
 def test_invalid_model_names_are_rejected(model_name: str) -> None:
     with pytest.raises(ValidationError):
