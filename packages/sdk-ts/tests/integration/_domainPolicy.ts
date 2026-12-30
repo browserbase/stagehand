@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import type { Duplex } from "node:stream";
 import type { Page, Stagehand } from "../../src/index.js";
 import { CDPClient, openCDPWebSocket, resolveBrowserWebSocketUrl } from "../../src/cdpClient.js";
 import { startFixtureServer, type FixtureResponse } from "./_support.js";
@@ -11,8 +13,19 @@ type RecordedRequest = {
   purpose: string;
 };
 
+const WS_ACCEPT_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
 const fetchReply = [
   "async function reply(url, port) {",
+  "  if (url.startsWith('ws://') || url.startsWith('wss://')) {",
+  "    await new Promise((resolve) => {",
+  "      const socket = new WebSocket(url);",
+  "      const done = (status) => { try { socket.close(); } catch {} port.postMessage(status); resolve(); };",
+  "      socket.addEventListener('open', () => done('opened'), { once: true });",
+  "      socket.addEventListener('error', () => done('blocked'), { once: true });",
+  "    });",
+  "    return;",
+  "  }",
   "  try {",
   "    await fetch(url, {cache: 'no-store'});",
   "    port.postMessage('loaded');",
@@ -33,6 +46,13 @@ const serviceWorkerScript = [
 const frameHtml = [
   "<!doctype html><title>cross-site frame</title><script>",
   "addEventListener('message', async e => {",
+  "  if (typeof e.data === 'string' && (e.data.startsWith('ws://') || e.data.startsWith('wss://'))) {",
+  "    const socket = new WebSocket(e.data);",
+  "    const done = (status) => { try { socket.close(); } catch {} e.source.postMessage(status, '*'); };",
+  "    socket.addEventListener('open', () => done('opened'), { once: true });",
+  "    socket.addEventListener('error', () => done('blocked'), { once: true });",
+  "    return;",
+  "  }",
   "  try {",
   "    await fetch(e.data, {cache: 'no-store'});",
   "    e.source.postMessage('loaded', '*');",
@@ -88,6 +108,36 @@ export async function startDomainPolicyFixture() {
         body,
       };
     },
+    {
+      onUpgrade: (request: IncomingMessage, socket: Duplex) => {
+        const url = new URL(request.url ?? "/", "http://" + request.headers.host);
+        requests.push({
+          hostname: url.hostname,
+          path: url.pathname + url.search,
+          method: "UPGRADE",
+          body: "",
+          purpose: "websocket",
+        });
+        const key = request.headers["sec-websocket-key"];
+        if (typeof key !== "string" || !key) {
+          socket.destroy();
+          return;
+        }
+        const accept = createHash("sha1")
+          .update(key + WS_ACCEPT_GUID)
+          .digest("base64");
+        socket.write(
+          [
+            "HTTP/1.1 101 Switching Protocols",
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            `Sec-WebSocket-Accept: ${accept}`,
+            "",
+            "",
+          ].join("\r\n"),
+        );
+      },
+    },
   );
   return {
     ...fixture,
@@ -101,6 +151,13 @@ export async function startDomainPolicyFixture() {
         url.username = "user";
         url.password = "pass";
       }
+      return url.href;
+    },
+    wsTarget(run: string, hostname = "blocked.test") {
+      const url = new URL("/ws", fixture.url);
+      url.protocol = "ws:";
+      url.hostname = hostname;
+      url.searchParams.set("run", run);
       return url.href;
     },
     received(target: string) {

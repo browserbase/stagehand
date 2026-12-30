@@ -79,15 +79,20 @@ describe("domain policy DNR compiler", () => {
   it.each([
     "http://blocked.test/",
     "https://blocked.test/",
+    "ws://blocked.test/",
+    "wss://blocked.test/",
     "http://user@blocked.test/",
     "http://user:pass@blocked.test/",
     "http://user:p%40ss@blocked.test/",
     "http://@blocked.test/",
     "https://user:pass@BLOCKED.TEST:8443/path?query=value#fragment",
+    "wss://user:pass@BLOCKED.TEST:8443/socket?token=1",
     "http://blocked.test./",
+    "ws://blocked.test.:8080/socket",
     "http://blocked.test../",
     "http://user:pass@blocked.test...:8080/path",
     "http://%62locked.test/",
+    "ws://%62locked.test/socket",
   ])("blocks an exact host regardless of URL spelling: %s", (url) => {
     expect(compiledDecision(compile({ blockedDomains: ["blocked.test"] }), url)).toBe("block");
   });
@@ -103,16 +108,22 @@ describe("domain policy DNR compiler", () => {
     "http://example.com/blocked.test/",
     "http://example.com/?next=http://x@blocked.test/",
     "http://example.com/#http://blocked.test/",
+    "ws://sub.blocked.test/socket",
+    "wss://blocked.test@example.com/socket",
+    "wss://example.com/blocked.test",
   ])("does not block an exact-host lookalike: %s", (url) => {
     expect(compiledDecision(compile({ blockedDomains: ["blocked.test"] }), url)).toBe("continue");
   });
 
   it.each([
     ["http://sub.blocked.test/", "block"],
+    ["ws://sub.blocked.test/socket", "block"],
+    ["wss://deep.sub.blocked.test:8443/socket", "block"],
     ["http://.blocked.test/", "block"],
     ["http://sub..blocked.test/", "block"],
     ["https://user:pass@deep.sub.blocked.test..:8443/path", "block"],
     ["http://blocked.test/", "continue"],
+    ["wss://blocked.test/socket", "continue"],
     ["http://user:pass@blocked.test../", "continue"],
     ["http://sub.blocked.test.other.test/", "continue"],
     ["http://sub.blocked.test@example.com/", "continue"],
@@ -124,9 +135,14 @@ describe("domain policy DNR compiler", () => {
 
   it.each([
     ["http://allowed.test/", "continue"],
+    ["ws://allowed.test/socket", "continue"],
+    ["wss://allowed.test:8443/socket", "continue"],
     ["https://user:pass@allowed.test..:8443/path", "continue"],
     ["http://sub.allowed.test/", "block"],
+    ["ws://sub.allowed.test/socket", "block"],
     ["http://other.test/", "block"],
+    ["ws://other.test/socket", "block"],
+    ["wss://other.test/socket", "block"],
     ["http://allowed.test.other.test/", "block"],
     ["http://allowed.test@other.test/", "block"],
     ["http://other.test/?next=http://user@allowed.test/", "block"],
@@ -189,10 +205,8 @@ describe("domain policy DNR compiler", () => {
     "data:text/html,blocked.test",
     "file:///blocked.test",
     "ftp://blocked.test/",
-    "ws://blocked.test/",
-    "wss://blocked.test/",
     "blob:https://blocked.test/id",
-  ])("leaves non-HTTP(S) URLs outside the policy: %s", (url) => {
+  ])("leaves non-HTTP(S)/WS(S) URLs outside the policy: %s", (url) => {
     for (const policy of [
       { blockedDomains: ["blocked.test"] },
       { allowedDomains: ["allowed.test"] },
@@ -215,7 +229,7 @@ describe("domain policy DNR compiler", () => {
     for (const policy of policies) {
       const normalized = normalizeDomainPolicy(policy);
       const rules = toDomainPolicyDnrRules(normalized);
-      for (const scheme of ["http", "https"]) {
+      for (const scheme of ["http", "https", "ws", "wss"]) {
         for (const userinfo of ["", "user@", "user:pass@", "user:p%40ss@"]) {
           for (const hostname of [
             "example.test",

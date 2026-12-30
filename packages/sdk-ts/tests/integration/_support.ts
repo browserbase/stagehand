@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { Duplex } from "node:stream";
 import type { LLMGenerateResult } from "@browserbasehq/stagehand-protocol/types";
 import {
   localBrowser,
@@ -73,6 +74,9 @@ export async function firstPage(stagehand: Stagehand) {
 
 export async function startFixtureServer(
   routesOrHtml: FixtureRoutes | FixtureHandler | string,
+  options?: {
+    onUpgrade?: (request: IncomingMessage, socket: Duplex, head: Buffer) => void;
+  },
 ): Promise<FixtureServer> {
   const routes =
     typeof routesOrHtml === "string"
@@ -90,6 +94,15 @@ export async function startFixtureServer(
       response.end(error instanceof Error ? error.message : String(error));
     });
   });
+  const upgradedSockets = new Set<Duplex>();
+  if (options?.onUpgrade) {
+    server.on("upgrade", (request, socket, head) => {
+      upgradedSockets.add(socket);
+      socket.once("close", () => upgradedSockets.delete(socket));
+      socket.on("error", () => {});
+      options.onUpgrade!(request, socket, head);
+    });
+  }
 
   await listen(server);
   const address = server.address();
@@ -101,7 +114,11 @@ export async function startFixtureServer(
   return {
     url: `http://127.0.0.1:${address.port}/`,
     close: () => {
-      closePromise ??= closeServer(server);
+      closePromise ??= (() => {
+        for (const socket of upgradedSockets) socket.destroy();
+        upgradedSockets.clear();
+        return closeServer(server);
+      })();
       return closePromise;
     },
   };
