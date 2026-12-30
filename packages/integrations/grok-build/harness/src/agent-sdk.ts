@@ -65,7 +65,7 @@ export interface CursorSdkSessionResult {
 
 const defaultCreateAgent: CursorSdkAgentFactory = async (options) => {
   if (typeof options.apiKey !== "string" || !options.apiKey.trim()) {
-    throw new Error("CURSOR_API_KEY is required for the Cursor SDK harness.");
+    throw new Error("CURSOR_API_KEY is required for the Grok Build SDK harness.");
   }
   return (await Agent.create(options)) as unknown as CursorSdkAgent;
 };
@@ -74,7 +74,7 @@ export async function runCursorSdkAgentSession(
   input: CursorSdkSessionInput,
 ): Promise<CursorSdkSessionResult> {
   if (Object.keys(input.mcpServers).length === 0) {
-    throw new Error("Cursor SDK requires a supplied shared MCP mount.");
+    throw new Error("Grok Build SDK requires a supplied shared MCP mount.");
   }
   const createAgent = input.createAgent ?? defaultCreateAgent;
   const options = {
@@ -98,7 +98,7 @@ export async function runCursorSdkAgentSession(
   let completedTools = 0;
   const warn = (error: unknown): void => {
     input.logger.warn({
-      category: "cursor",
+      category: "grok_build",
       level: 1,
       message: sanitizeErrorMessage(stringify(error)),
     });
@@ -110,7 +110,7 @@ export async function runCursorSdkAgentSession(
     );
     if (input.signal?.aborted) throw abortReason(input.signal);
     const send = agent.send ?? agent.run;
-    if (!send) throw new Error("Cursor SDK agent does not expose send().");
+    if (!send) throw new Error("Grok Build SDK agent does not expose send().");
     const sendingAgent = agent;
     run = await acquireAbortably(
       Promise.resolve(send.call(sendingAgent, input.prompt)),
@@ -171,7 +171,7 @@ export async function runCursorSdkAgentSession(
     (input.signal?.aborted ? stringify(abortReason(input.signal)) : undefined) ??
     (iterationError !== undefined ? stringify(iterationError) : undefined) ??
     (raw.error !== undefined ? stringify(raw.error) : undefined) ??
-    (raw.status === "cancelled" ? "Cursor SDK run cancelled" : undefined);
+    (raw.status === "cancelled" ? "Grok Build SDK run cancelled" : undefined);
   const status = budgetStopReason
     ? "max_turns"
     : stopReason || raw.status === "error"
@@ -192,7 +192,7 @@ export async function runCursorSdkAgentSession(
 }
 
 function abortReason(signal: AbortSignal): unknown {
-  return signal.reason ?? new Error("Cursor SDK session aborted");
+  return signal.reason ?? new Error("Grok Build SDK session aborted");
 }
 
 /** SDK bootstrap has no AbortSignal API; release resources that arrive after abort. */
@@ -283,7 +283,7 @@ function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
 function within<T>(promise: Promise<T>, timeoutMs: number, operation: string): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
-      () => reject(new Error(`Cursor SDK ${operation} timed out after ${timeoutMs}ms`)),
+      () => reject(new Error(`Grok Build SDK ${operation} timed out after ${timeoutMs}ms`)),
       timeoutMs,
     );
     promise.then(
@@ -358,7 +358,7 @@ function normalizeSdkEvent(event: Record<string, unknown>): CursorSdkEvent {
   const name = typeof event.name === "string" ? event.name : "mcp.tool";
   const result =
     event.status === "error"
-      ? { error: event.result ?? "Cursor SDK tool call failed" }
+      ? { error: event.result ?? "Grok Build SDK tool call failed" }
       : event.result !== undefined
         ? { success: event.result }
         : undefined;
@@ -408,5 +408,9 @@ function logSdkEvent(event: CursorSdkEvent, logger: HarnessLogger): void {
     hasContent: call?.subtype === "completed",
   });
   if (level !== undefined)
-    logger.log({ category: "cursor", level, message: sanitizeErrorMessage(JSON.stringify(event)) });
+    logger.log({
+      category: "grok_build",
+      level,
+      message: sanitizeErrorMessage(JSON.stringify(event)),
+    });
 }

@@ -96,7 +96,7 @@
       "inputs": ["$TURBO_DEFAULT$", "!dist/**"],
       "outputs": ["dist/**"]
     },
-    "@browserbasehq/stagehand-integrations-cursor#build": {
+    "@browserbasehq/stagehand-integrations-grok-build-harness#build": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", "!dist/**"],
       "outputs": ["dist/**"]
@@ -234,8 +234,8 @@
         "$TURBO_ROOT$/vitest.config.ts"
       ]
     },
-    "@browserbasehq/stagehand-integrations-cursor#test:unit": {
-      "dependsOn": ["^build", "@browserbasehq/stagehand-integrations-cursor#build"],
+    "@browserbasehq/stagehand-integrations-grok-build-harness#test:unit": {
+      "dependsOn": ["^build", "@browserbasehq/stagehand-integrations-grok-build-harness#build"],
       "inputs": ["$TURBO_DEFAULT$", "tests/**", "src/**", "**/*.test.ts"]
     },
     "@browserbasehq/eve#typecheck": {
@@ -295,8 +295,11 @@
     "@browserbasehq/stagehand-integrations-fx#typecheck": {
       "dependsOn": ["^build"]
     },
-    "@browserbasehq/stagehand-integrations-cursor#typecheck": {
-      "dependsOn": ["^build", "@browserbasehq/stagehand-integrations-cursor#build"]
+    "@browserbasehq/stagehand-integrations-grok-build#typecheck": {
+      "dependsOn": ["^build"]
+    },
+    "@browserbasehq/stagehand-integrations-grok-build-harness#typecheck": {
+      "dependsOn": ["^build", "@browserbasehq/stagehand-integrations-grok-build-harness#build"]
     },
     "@browserbasehq/stagehand-docs#typecheck": {},
     "test:unit": {

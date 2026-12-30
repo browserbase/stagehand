@@ -326,7 +326,7 @@ jobs:
             packages/integrations/eve/harness/dist/**
             packages/integrations/deepagents-sdk/dist/**
             packages/integrations/fx/dist/**
-            packages/integrations/cursor/dist/**
+            packages/integrations/grok-build/harness/dist/**
             packages/evals/dist/**
           retention-days: 1
 

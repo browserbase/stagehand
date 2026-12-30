@@ -45,7 +45,11 @@ const DIRECT_PROVIDER_HARNESSES: ReadonlySet<string> = new Set([
   "pi",
 ]);
 
-const SUBSCRIPTION_HARNESSES: ReadonlySet<string> = new Set(["cursor", "claude_code"]);
+const SUBSCRIPTION_HARNESSES: ReadonlySet<string> = new Set([
+  "grok_build",
+  "cursor",
+  "claude_code",
+]);
 
 export interface ResolveBilledCostInput {
   harness: string;

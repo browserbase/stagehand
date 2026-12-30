@@ -1,4 +1,4 @@
-import { extractCursorToolCall } from "@browserbasehq/stagehand-integrations-cursor";
+import { extractCursorToolCall } from "@browserbasehq/stagehand-integrations-grok-build-harness";
 import type { ProbeEvidence, TaskSpec, Trajectory } from "stagehand-v3";
 import type { StepObservation } from "../observationRecorder.js";
 import {
