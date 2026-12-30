@@ -272,6 +272,37 @@ describe("fx CLI session", () => {
     expect(result.stopReason).toContain("1 steps");
   });
 
+  it("preserves UTF-8 characters split across fx output chunks", async () => {
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+    });
+    const runner = createFxProcessRunner({
+      spawnProcess: (() => child) as unknown as typeof import("node:child_process").spawn,
+      processHooks: new EventEmitter() as unknown as Pick<NodeJS.Process, "on">,
+    });
+    const lines: string[] = [];
+    const result = runner({
+      bin: "fx",
+      args: ["ask"],
+      cwd: "/fake",
+      env: {},
+      stdin: "task",
+      signal: new AbortController().signal,
+      onStderrLine: (line) => lines.push(line),
+    });
+
+    const stdout = JSON.stringify({ final_output: "你好 🌏" });
+    const stderr = "進捗\r\ncafé";
+    for (const byte of Buffer.from(stdout)) child.stdout.write(Buffer.from([byte]));
+    for (const byte of Buffer.from(stderr)) child.stderr.write(Buffer.from([byte]));
+    child.emit("close", 0, null);
+
+    expect(await result).toMatchObject({ stdout, stderr });
+    expect(lines).toEqual(["進捗", "café"]);
+  });
+
   it("tracks spawned process groups for abort and process shutdown", async () => {
     const hooks = new EventEmitter();
     const killProcess = vi.fn(() => true);
