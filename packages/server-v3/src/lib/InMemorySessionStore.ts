@@ -25,6 +25,14 @@ interface LruNode {
   next: LruNode | null;
 }
 
+function isStagehandUsable(stagehand: V3): boolean {
+  try {
+    return Boolean(stagehand.context);
+  } catch {
+    return false;
+  }
+}
+
 function hasProviderAuth(model: Api.ModelConfig): boolean {
   return "auth" in model && model.auth !== undefined;
 }
@@ -65,9 +73,15 @@ export class InMemorySessionStore implements SessionStore {
   private ttlMs: number;
   private cleanupInterval: NodeJS.Timeout | null = null;
 
-  constructor(config?: SessionCacheConfig) {
+  private readonly createStagehand: (options: V3Options) => V3;
+
+  constructor(
+    config?: SessionCacheConfig,
+    createStagehand: (options: V3Options) => V3 = (options) => new V3(options),
+  ) {
     this.maxCapacity = config?.maxCapacity ?? DEFAULT_MAX_CAPACITY;
     this.ttlMs = config?.ttlMs ?? DEFAULT_TTL_MS;
+    this.createStagehand = createStagehand;
     this.startCleanupInterval();
   }
 
@@ -193,14 +207,18 @@ export class InMemorySessionStore implements SessionStore {
       node.loggerRef.current = ctx.logger;
     }
 
-    // If V3 instance exists, return it
+    // If a usable V3 instance exists, return it; if a dropped CDP transport
+    // closed it and cleared its context, evict the stale handle and rebuild.
     if (node.stagehand) {
-      return node.stagehand;
+      if (isStagehandUsable(node.stagehand)) {
+        return node.stagehand;
+      }
+      node.stagehand = null;
     }
 
     // Create V3 instance (lazy initialization)
     const options = this.buildV3Options(node.params, ctx, node.loggerRef);
-    const stagehand = new V3(options);
+    const stagehand = this.createStagehand(options);
     try {
       await stagehand.init();
     } catch (error) {
@@ -210,6 +228,22 @@ export class InMemorySessionStore implements SessionStore {
         // best-effort cleanup for failed init attempts
       }
       throw error;
+    }
+    if (this.items.get(sessionId) !== node) {
+      try {
+        await stagehand.close();
+      } catch {
+        // best-effort cleanup for evicted session
+      }
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+    if (node.stagehand && isStagehandUsable(node.stagehand)) {
+      try {
+        await stagehand.close();
+      } catch {
+        // best-effort cleanup for superseded concurrent init
+      }
+      return node.stagehand;
     }
     node.stagehand = stagehand;
     return stagehand;
