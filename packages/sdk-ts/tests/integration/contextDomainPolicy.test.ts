@@ -554,4 +554,121 @@ describe("DNR domain policy regressions", () => {
     expect(await fetchFromPage(cleared)).toBe(true);
     expect(fixture.received(cleared)).toHaveLength(1);
   });
+
+  async function openWebSocketFromPage(url: string) {
+    return page.evaluate(
+      (targetUrl) =>
+        new Promise<string>((resolve) => {
+          const socket = new WebSocket(targetUrl);
+          const finish = (status: string) => {
+            try {
+              socket.close();
+            } catch {}
+            resolve(status);
+          };
+          socket.addEventListener("open", () => finish("opened"), { once: true });
+          socket.addEventListener("error", () => finish("blocked"), { once: true });
+        }),
+      url,
+    );
+  }
+
+  it("blocks WebSocket connections under blockedDomains and allowedDomains without reaching the server", async () => {
+    const control = fixture.wsTarget("ws-control", "blocked.test");
+    expect(await openWebSocketFromPage(control)).toBe("opened");
+    expect(fixture.received(control)).toHaveLength(1);
+
+    await stagehand.browser.context.setDomainPolicy({ blockedDomains: ["blocked.test"] });
+    const blocked = fixture.wsTarget("ws-blocked", "blocked.test");
+    expect(await openWebSocketFromPage(blocked)).toBe("blocked");
+    expect(fixture.received(blocked)).toEqual([]);
+
+    const blockedTrailingDot = fixture.wsTarget("ws-blocked-dot", "blocked.test.");
+    expect(await openWebSocketFromPage(blockedTrailingDot)).toBe("blocked");
+    expect(fixture.received(blockedTrailingDot)).toEqual([]);
+
+    const allowedDuringBlocklist = fixture.wsTarget("ws-allowed-blocklist", "127.0.0.1");
+    expect(await openWebSocketFromPage(allowedDuringBlocklist)).toBe("opened");
+    expect(fixture.received(allowedDuringBlocklist)).toHaveLength(1);
+
+    await stagehand.browser.context.setDomainPolicy({ blockedDomains: ["*.blocked.test"] });
+    const blockedWildcard = fixture.wsTarget("ws-blocked-wildcard", "sub.blocked.test");
+    expect(await openWebSocketFromPage(blockedWildcard)).toBe("blocked");
+    expect(fixture.received(blockedWildcard)).toEqual([]);
+
+    await stagehand.browser.context.setDomainPolicy({ allowedDomains: ["127.0.0.1"] });
+    const blockedByAllowlist = fixture.wsTarget("ws-blocked-allowlist", "blocked.test");
+    expect(await openWebSocketFromPage(blockedByAllowlist)).toBe("blocked");
+    expect(fixture.received(blockedByAllowlist)).toEqual([]);
+
+    const allowedByAllowlist = fixture.wsTarget("ws-allowed-allowlist", "127.0.0.1");
+    expect(await openWebSocketFromPage(allowedByAllowlist)).toBe("opened");
+    expect(fixture.received(allowedByAllowlist)).toHaveLength(1);
+
+    await stagehand.browser.context.setDomainPolicy(null);
+    const cleared = fixture.wsTarget("ws-cleared", "blocked.test");
+    expect(await openWebSocketFromPage(cleared)).toBe("opened");
+    expect(fixture.received(cleared)).toHaveLength(1);
+  });
+
+  it("blocks WebSocket connections from a dedicated worker", async () => {
+    const control = fixture.wsTarget("ws-dedicated-control");
+    expect(await workerFetch("dedicated", control)).toBe("opened");
+    expect(fixture.received(control)).toHaveLength(1);
+
+    await stagehand.browser.context.setDomainPolicy({ blockedDomains: ["blocked.test"] });
+    const blocked = fixture.wsTarget("ws-dedicated-blocked");
+    expect(await workerFetch("dedicated", blocked)).toBe("blocked");
+    expect(fixture.received(blocked)).toEqual([]);
+
+    await stagehand.browser.context.setDomainPolicy(null);
+    const cleared = fixture.wsTarget("ws-dedicated-cleared");
+    expect(await workerFetch("dedicated", cleared)).toBe("opened");
+    expect(fixture.received(cleared)).toHaveLength(1);
+  });
+
+  it("blocks WebSocket connections from a cross-site iframe", async () => {
+    const frameUrl = new URL("/frame", fixture.url);
+    frameUrl.hostname = "frame.test";
+    await page.evaluate(
+      (url) =>
+        new Promise<void>((resolve) => {
+          const frame = document.createElement("iframe");
+          frame.id = "cross-site-ws-frame";
+          frame.onload = () => resolve();
+          frame.src = url;
+          document.body.append(frame);
+        }),
+      frameUrl.href,
+    );
+    const frameWs = (url: string) =>
+      page.evaluate(
+        (targetUrl) =>
+          new Promise<string>((resolve) => {
+            const frame = document.querySelector<HTMLIFrameElement>("#cross-site-ws-frame")!;
+            const listener = (event: MessageEvent) => {
+              if (event.source !== frame.contentWindow) return;
+              window.removeEventListener("message", listener);
+              resolve(event.data);
+            };
+            window.addEventListener("message", listener);
+            frame.contentWindow!.postMessage(targetUrl, "*");
+          }),
+        url,
+      );
+
+    const control = fixture.wsTarget("ws-frame-control");
+    expect(await frameWs(control)).toBe("opened");
+    expect(fixture.received(control)).toHaveLength(1);
+
+    await stagehand.browser.context.setDomainPolicy({ blockedDomains: ["blocked.test"] });
+    const blocked = fixture.wsTarget("ws-frame-blocked");
+    expect(await frameWs(blocked)).toBe("blocked");
+    expect(fixture.received(blocked)).toEqual([]);
+
+    await stagehand.browser.context.setDomainPolicy(null);
+    const cleared = fixture.wsTarget("ws-frame-cleared");
+    expect(await frameWs(cleared)).toBe("opened");
+    expect(fixture.received(cleared)).toHaveLength(1);
+  });
 });

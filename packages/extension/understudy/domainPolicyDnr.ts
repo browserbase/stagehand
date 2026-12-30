@@ -1,4 +1,8 @@
-import { toDomainPolicyDnrRules, type NormalizedDomainPolicy } from "./domainPolicy.js";
+import {
+  DOMAIN_POLICY_SCHEME_REGEX,
+  toDomainPolicyDnrRules,
+  type NormalizedDomainPolicy,
+} from "./domainPolicy.js";
 
 export type DomainPolicyRuleSession = {
   replace(policy: NormalizedDomainPolicy | null): Promise<void>;
@@ -66,7 +70,7 @@ export class DomainPolicyDnrManager {
       priority: 4,
       action: { type: "allow" },
       condition: {
-        regexFilter: "^https?://",
+        regexFilter: DOMAIN_POLICY_SCHEME_REGEX,
         isUrlFilterCaseSensitive: false,
         excludedResourceTypes: [],
         initiatorDomains: [this.extensionId],

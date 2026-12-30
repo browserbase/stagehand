@@ -14,6 +14,7 @@ export type DomainPolicyDecision =
   | { action: "block"; reason: "allowedDomains" | "blockedDomains" };
 
 const DOMAIN_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+export const DOMAIN_POLICY_SCHEME_REGEX = "^(https?|wss?)://";
 type DomainPolicyKey = "allowedDomains" | "blockedDomains";
 
 function canonicalizeHostname(hostname: string): string {
@@ -139,10 +140,15 @@ export function normalizeDomainPolicy(
   };
 }
 
-function hostnameFromHttpUrl(url: string): string | null {
+function hostnameFromPolicyUrl(url: string): string | null {
   try {
     const parsed = new URL(url);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    if (
+      parsed.protocol !== "http:" &&
+      parsed.protocol !== "https:" &&
+      parsed.protocol !== "ws:" &&
+      parsed.protocol !== "wss:"
+    ) {
       return null;
     }
     return canonicalizeHostname(parsed.hostname);
@@ -166,7 +172,7 @@ export function getDomainPolicyDecision(
 ): DomainPolicyDecision {
   if (!policy) return { action: "continue" };
 
-  const hostname = hostnameFromHttpUrl(url);
+  const hostname = hostnameFromPolicyUrl(url);
   if (!hostname) return { action: "continue" };
 
   if (matchesDomainRules(hostname, policy.blockedDomainRules)) {
@@ -223,7 +229,7 @@ export function toDomainPolicyDnrRules(
   // Allow rules only exempt their matching request, not the frame's future requests.
   // Explicit blocks must outrank allows, which outrank the allowlist's default block.
   if (policy.allowedDomainRules.length) {
-    addRule("block", 1, "^https?://");
+    addRule("block", 1, DOMAIN_POLICY_SCHEME_REGEX);
     for (const rule of policy.allowedDomainRules) {
       addRule("allow", 2, domainRuleDnrRegex(rule));
     }
@@ -238,5 +244,5 @@ export function toDomainPolicyDnrRules(
 function domainRuleDnrRegex(rule: DomainRule): string {
   const hostname = rule.hostname.replace(/\./g, "\\.");
   const subdomain = rule.type === "wildcard" ? "[^/?#@:]*\\." : "";
-  return `^https?://([^/?#@]*@)?${subdomain}${hostname}\\.*(:[0-9]+)?(/|$)`;
+  return `${DOMAIN_POLICY_SCHEME_REGEX}([^/?#@]*@)?${subdomain}${hostname}\\.*(:[0-9]+)?(/|$)`;
 }

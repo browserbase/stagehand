@@ -89,7 +89,7 @@ describe("DomainPolicyDnrManager", () => {
       priority: 4,
       action: { type: "allow" },
       condition: {
-        regexFilter: "^https?://",
+        regexFilter: "^(https?|wss?)://",
         isUrlFilterCaseSensitive: false,
         excludedResourceTypes: [],
         initiatorDomains: [extensionId],
@@ -118,7 +118,7 @@ describe("DomainPolicyDnrManager", () => {
     await session.replace(allowed);
     expect(f.installed()).not.toEqual(previous);
     expect(f.api.isRegexSupported).toHaveBeenCalledWith({
-      regex: "^https?://",
+      regex: "^(https?|wss?)://",
       isCaseSensitive: false,
       requireCapturing: false,
     });
