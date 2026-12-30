@@ -293,11 +293,10 @@ export function createFxProcessRunner(
           detached: process.platform !== "win32",
         });
         trackedChildren.add(child);
-        child.stdout.on("data", (chunk: Buffer | string) => {
-          stdout += String(chunk);
+        child.stdout.setEncoding("utf8").on("data", (text: string) => {
+          stdout += text;
         });
-        child.stderr.on("data", (chunk: Buffer | string) => {
-          const text = String(chunk);
+        child.stderr.setEncoding("utf8").on("data", (text: string) => {
           stderr += text;
           const lines = `${stderrRemainder}${text}`.split(/\r?\n/u);
           stderrRemainder = lines.pop() ?? "";
