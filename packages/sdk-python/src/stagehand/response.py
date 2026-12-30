@@ -7,6 +7,7 @@ from typing import cast
 
 from pydantic import JsonValue
 
+from ._cached_call import CachedCall
 from ._generated.models import (
     NavigationResponseDescriptor,
     NavigationSecurityDetails,
@@ -16,16 +17,36 @@ from ._generated.models import (
     ResponseFinishedResult,
     ResponseHeadersArrayResult,
     ResponseIdParams,
+    ResponseRequestResult,
     ResponseSecurityDetailsResult,
     ResponseServerAddrResult,
 )
-from .rpc_client import RPCClient
+from ._runtime_errors import is_older_runtime_rejection, older_runtime_error
+from .request import Request
+from .rpc_client import RPCClient, RPCError
 
 
 class Response:
     def __init__(self, rpc_client: RPCClient, descriptor: NavigationResponseDescriptor) -> None:
         self._rpc_client = rpc_client
         self._descriptor = descriptor.model_copy(deep=True)
+        self._request = CachedCall(self._load_request)
+
+    async def request(self) -> Request | None:
+        return await self._request()
+
+    async def _load_request(self) -> Request | None:
+        try:
+            result = await self._rpc_client.send(
+                "response.request",
+                self._params(),
+                ResponseRequestResult,
+            )
+        except RPCError as error:
+            if is_older_runtime_rejection(error):
+                raise older_runtime_error("response.request()") from None
+            raise
+        return Request(self._rpc_client, result.request) if result.request is not None else None
 
     @property
     def url(self) -> str:

@@ -417,6 +417,7 @@ describe("Stagehand object-model protocol", () => {
       "response.security_details",
       "response.server_addr",
       "response.finished",
+      "response.request",
     ]);
   });
 

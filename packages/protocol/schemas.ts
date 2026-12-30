@@ -1691,6 +1691,42 @@ export const NavigationFinishedErrorSchema = z
   })
   .meta({ id: "NavigationFinishedError" });
 
+export const RequestDescriptorSchema = z
+  .strictObject({
+    requestId: z.string().min(1),
+    url: z.string(),
+    method: z.string(),
+    headers: z.record(z.string(), z.string()).meta({
+      description:
+        "Request headers known when the request was issued, with lowercase names. Security-related headers such as cookie may be absent.",
+    }),
+    hasPostData: z.boolean().meta({
+      description:
+        "Whether the request has a body; the body itself is read lazily through the handle",
+    }),
+    resourceType: z.string().meta({
+      description:
+        "Lowercase resource type, such as document, stylesheet, image, script, xhr, fetch, or other",
+    }),
+    isNavigationRequest: z.boolean(),
+    frameId: z.string().min(1).nullable(),
+  })
+  .meta({ id: "RequestDescriptor" });
+
+export const RequestIdParamsSchema = z
+  .strictObject({
+    requestId: z.string().min(1),
+  })
+  .meta({ id: "RequestIdParams" });
+
+export const RequestPostDataResultSchema = z
+  .strictObject({
+    postData: z.string().nullable().meta({
+      description: "Request body encoded as base64, or null when the request has no body",
+    }),
+  })
+  .meta({ id: "RequestPostDataResult" });
+
 export const NavigationResponseDescriptorSchema = z
   .strictObject({
     responseId: z.string().min(1),
@@ -1746,6 +1782,15 @@ export const ResponseServerAddrResultSchema = z
   })
   .meta({ id: "ResponseServerAddrResult" });
 
+export const ResponseRequestResultSchema = z
+  .strictObject({
+    request: RequestDescriptorSchema.nullable().meta({
+      description:
+        "The request that produced this response, or null when it is unavailable: never reported, dropped after more than 5,000 requests were pending without headers, or not correlated unambiguously",
+    }),
+  })
+  .meta({ id: "ResponseRequestResult" });
+
 export const ResponseFinishedResultSchema = z
   .strictObject({
     error: NavigationFinishedErrorSchema.nullable(),
@@ -1755,7 +1800,7 @@ export const ResponseFinishedResultSchema = z
 export const PageEventNameSchema = z.enum(["console"]).meta({ id: "PageEventName" });
 
 export const PageSubscriptionEventNameSchema = z
-  .enum(["console", "toolsadded", "toolsremoved", "response"])
+  .enum(["console", "toolsadded", "toolsremoved", "response", "request"])
   .meta({ id: "PageSubscriptionEventName" });
 
 export const PageCDPEventParamsSchema = z
@@ -1843,11 +1888,20 @@ export const PageResponseNotificationSchema = z
   })
   .meta({ id: "PageResponseNotification" });
 
+export const PageRequestNotificationSchema = z
+  .strictObject({
+    ...pageEventRoutingShape,
+    event: z.literal("request"),
+    request: RequestDescriptorSchema,
+  })
+  .meta({ id: "PageRequestNotification" });
+
 export const PageEventNotificationSchema = z
   .discriminatedUnion("event", [
     PageToolsAddedNotificationSchema,
     PageToolsRemovedNotificationSchema,
     PageResponseNotificationSchema,
+    PageRequestNotificationSchema,
   ])
   .meta({ id: "PageEventNotification" });
 

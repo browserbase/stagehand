@@ -10,6 +10,7 @@ import {
 import type {
   DecisionAnswer,
   DecisionModelConfig,
+  DecisionModelProvider,
   DecisionQuestionType,
   DecisionRequestParams,
   DecisionRequestResult,
@@ -21,10 +22,15 @@ export type AiSdkDecisionModel = Extract<Experimental_DecisionModel, { doDecide:
 
 type DecisionRequest = Omit<DecisionRequestParams, "remainingTimeoutMs">;
 
+export function decisionModelProvider(config: DecisionModelConfig): DecisionModelProvider {
+  return DecisionModelProviderSchema.parse(
+    config.modelName.slice(0, config.modelName.indexOf("/")),
+  );
+}
+
 export function createAiSdkDecisionModel(config: DecisionModelConfig): AiSdkDecisionModel {
-  const separator = config.modelName.indexOf("/");
-  const provider = DecisionModelProviderSchema.parse(config.modelName.slice(0, separator));
-  const modelId = config.modelName.slice(separator + 1);
+  const provider = decisionModelProvider(config);
+  const modelId = config.modelName.slice(config.modelName.indexOf("/") + 1);
   const connection = {
     apiKey: config.apiKey,
     headers: config.headers,

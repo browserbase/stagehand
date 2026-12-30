@@ -7,9 +7,15 @@ import {
 import {
   createAiSdkDecisionModel,
   decideWithAiSdk,
+  decisionModelProvider,
   supportedDecisionQuestionTypes,
   type AiSdkDecisionModel,
 } from "./llm/aiSdkDecisionClient.js";
+import {
+  decisionLimitsForCallback,
+  decisionLimitsForProvider,
+  type DecisionRequestLimits,
+} from "./llm/decisionModelLimits.js";
 import { getStagehandMethod } from "@browserbasehq/stagehand-protocol/schema-registry";
 import { resolvePromptLocator } from "./understudy/promptLocator.js";
 import type { ApcLocatorOperation } from "./understudy/annotatedPageContent/query.js";
@@ -46,6 +52,7 @@ import type {
   DomainPolicy,
   DecisionModelConfig,
   DecisionModelLimits,
+  DecisionModelProvider,
   DecisionQuestion,
   DecisionQuestionType,
   DecisionRequestParams,
@@ -132,8 +139,12 @@ import type {
   ResponseAllHeadersResult,
   ResponseBodyResult,
   ResponseFinishedResult,
+  ResponseRequestResult,
   ResponseHeadersArrayResult,
   ResponseIdParams,
+  RequestDescriptor,
+  RequestIdParams,
+  RequestPostDataResult,
   ResponseSecurityDetailsResult,
   ResponseServerAddrResult,
   StagehandInitParams,
@@ -157,8 +168,10 @@ import { createStagehandTracing, type StagehandTracing } from "./tracing.js";
 import type { HybridSnapshot, SnapshotOptions } from "./types/private/snapshot.js";
 import type { SetInputFilesArgument } from "./types/private/fileUpload.js";
 import { Page, type WebMCPToolsEvent } from "./understudy/page.js";
+import type { Request } from "./understudy/request.js";
 import { Response } from "./understudy/response.js";
 import { StagehandMetricsAccumulator } from "./metrics.js";
+import { RequestHandleTable } from "./requestHandleTable.js";
 import { ResponseHandleTable } from "./responseHandleTable.js";
 import { DuplicatePageEventSubscriptionError } from "./errors.js";
 
@@ -238,6 +251,7 @@ export type UnderstudyRuntimePage = {
     listener: (response: Response) => void,
     signal?: AbortSignal,
   ): Promise<() => void>;
+  subscribeRequest(listener: (request: Request) => void, signal?: AbortSignal): Promise<() => void>;
   subscribeWebMCPToolsChanged(
     listener: (event: WebMCPToolsEvent) => void,
     signal?: AbortSignal,
@@ -383,6 +397,7 @@ export class StagehandRuntime {
   readonly logger: StagehandLogger;
   readonly metrics = new StagehandMetricsAccumulator();
   readonly responseHandles = new ResponseHandleTable();
+  readonly requestHandles = new RequestHandleTable();
   readonly state = createStore<StagehandRuntimeState>()(() =>
     StagehandRuntimeStateSchema.parse({ status: "idle" }),
   );
@@ -433,6 +448,7 @@ export class StagehandRuntime {
     this.disposeAllPageEventSubscriptions();
     this.pagesById.clear();
     this.responseHandles.clear();
+    this.requestHandles.clear();
     await this.runPendingSessionCleanup();
     if (generation !== this.browserConnectionGeneration) {
       throw new Error("Stagehand browser connection was dropped while connecting");
@@ -566,15 +582,15 @@ export class StagehandRuntime {
     progress: Progress,
     signal?: AbortSignal,
   ): Promise<DecisionRequestResult> {
-    const { limits, request } = this.requireDecisionCapabilities(input.questions);
+    const { rejectAbove, provider, request } = this.requireDecisionCapabilities(input.questions);
     for (const [id, question] of Object.entries(input.questions)) {
       if (
         question.type === "choice" &&
-        limits?.maxChoices !== undefined &&
-        Object.keys(question.criteria).length > limits.maxChoices
+        rejectAbove?.maxChoices !== undefined &&
+        Object.keys(question.criteria).length > rejectAbove.maxChoices
       ) {
         throw new DecisionModelConfigurationError(
-          `Decision question "${id}" has ${Object.keys(question.criteria).length} choices, exceeding the configured decision model maxChoices limit of ${limits.maxChoices}`,
+          `Decision question "${id}" has ${Object.keys(question.criteria).length} choices, exceeding ${provider ? `${provider}'s limit` : "the configured decision model maxChoices limit"} of ${rejectAbove.maxChoices}`,
         );
       }
     }
@@ -590,7 +606,14 @@ export class StagehandRuntime {
 
   private decisionModel(): {
     supports: readonly DecisionQuestionType[];
-    limits?: DecisionModelLimits;
+    limits: DecisionRequestLimits;
+    /**
+     * The counts a request is rejected for exceeding: a provider's, or those a callback
+     * declared. A callback that declared none is sent whatever the request holds.
+     */
+    rejectAbove?: DecisionModelLimits;
+    /** Set when the limits are a provider's, not ones the user declared. */
+    provider?: DecisionModelProvider;
     request: ClientDecisionRequest;
   } {
     const state = this.state.getState();
@@ -601,7 +624,8 @@ export class StagehandRuntime {
     if ("source" in configured)
       return {
         supports: configured.supports,
-        limits: configured.limits,
+        limits: decisionLimitsForCallback(configured.limits),
+        rejectAbove: configured.limits,
         request: this.adapters.clientDecisionRequest,
       };
     let model = this.configuredDecisionModels.get(configured);
@@ -610,8 +634,13 @@ export class StagehandRuntime {
       this.configuredDecisionModels.set(configured, model);
     }
     const decisionModel = model;
+    const provider = decisionModelProvider(configured);
+    const limits = decisionLimitsForProvider(provider);
     return {
       supports: supportedDecisionQuestionTypes(decisionModel),
+      limits,
+      rejectAbove: limits,
+      provider,
       request: (params, signal) => decideWithAiSdk(decisionModel, params, signal),
     };
   }
@@ -620,10 +649,13 @@ export class StagehandRuntime {
     questions: Readonly<Record<string, Pick<DecisionQuestion, "type">>>,
   ): ReturnType<StagehandRuntime["decisionModel"]> {
     const decisionModel = this.decisionModel();
-    const { supports, limits } = decisionModel;
-    if (limits?.maxQuestions !== undefined && Object.keys(questions).length > limits.maxQuestions) {
+    const { supports, rejectAbove, provider } = decisionModel;
+    if (
+      rejectAbove?.maxQuestions !== undefined &&
+      Object.keys(questions).length > rejectAbove.maxQuestions
+    ) {
       throw new DecisionModelConfigurationError(
-        `Decision request has ${Object.keys(questions).length} questions, exceeding the configured decision model maxQuestions limit of ${limits.maxQuestions}`,
+        `Decision request has ${Object.keys(questions).length} questions, exceeding ${provider ? `${provider}'s limit` : "the configured decision model maxQuestions limit"} of ${rejectAbove.maxQuestions}`,
       );
     }
     for (const [id, question] of Object.entries(questions)) {
@@ -788,6 +820,11 @@ export class StagehandRuntime {
     return this.pageNavigationResult(params.pageId, page, response);
   }
 
+  async requestPostData(params: RequestIdParams): Promise<RequestPostDataResult> {
+    const postData = await this.requestHandles.resolve(params.requestId).postData();
+    return { postData: postData === null ? null : bytesToBase64(postData) };
+  }
+
   async responseBody(params: ResponseIdParams): Promise<ResponseBodyResult> {
     const body = await this.responseHandles.resolve(params.responseId).body();
     return { body: bytesToBase64(body), base64Encoded: true };
@@ -819,6 +856,13 @@ export class StagehandRuntime {
 
   async responseServerAddr(params: ResponseIdParams): Promise<ResponseServerAddrResult> {
     return { value: await this.responseHandles.resolve(params.responseId).serverAddr() };
+  }
+
+  responseRequest(params: ResponseIdParams): ResponseRequestResult {
+    const { pageId, value: response } = this.responseHandles.resolveEntry(params.responseId);
+    return {
+      request: response.request ? this.requestDescriptor(pageId, response.request) : null,
+    };
   }
 
   async responseFinished(params: ResponseIdParams): Promise<ResponseFinishedResult> {
@@ -999,6 +1043,7 @@ export class StagehandRuntime {
     this.disposePageEventSubscriptions(params.pageId);
     this.pagesById.delete(params.pageId);
     this.responseHandles.deleteForPage(params.pageId);
+    this.requestHandles.deleteForPage(params.pageId);
     return { closed: true };
   }
 
@@ -1037,6 +1082,19 @@ export class StagehandRuntime {
               sessionId: response.session.id ?? params.pageId,
               targetId: response.page.conn.targetIdForSession(response.session.id) ?? params.pageId,
               response: this.responseDescriptor(params.pageId, response),
+            });
+          }, subscription.controller.signal);
+          break;
+        case "request":
+          subscription.dispose = await page.subscribeRequest((request) => {
+            if (!isActive()) return;
+            this.adapters.emitPageEvent({
+              subscriptionId: params.subscriptionId,
+              event: "request",
+              pageId: params.pageId,
+              sessionId: request.session.id ?? params.pageId,
+              targetId: request.page.conn.targetIdForSession(request.session.id) ?? params.pageId,
+              request: this.requestDescriptor(params.pageId, request),
             });
           }, subscription.controller.signal);
           break;
@@ -1222,7 +1280,7 @@ export class StagehandRuntime {
         if (!operation) throw new Error("Prompt locators only support terminal actions");
         // These requirements are known before scope resolution or page capture.
         // Candidate counts are checked against maxChoices when the request is ready.
-        this.requireDecisionCapabilities({
+        const { limits } = this.requireDecisionCapabilities({
           target: { type: "choice" },
           match: { type: "boolean" },
         });
@@ -1232,8 +1290,10 @@ export class StagehandRuntime {
           this.resolveUnderstudyPage(params.pageId),
           params,
           operation,
-          (input, context) => this.decide(input, context, started),
+          (input, context, signal) =>
+            this.decide(input, context, signal ? AbortSignal.any([started, signal]) : started),
           progress,
+          limits,
         );
         progress.throwIfStopped();
         return action(locator, progress);
@@ -1292,6 +1352,7 @@ export class StagehandRuntime {
     this.disposeAllPageEventSubscriptions();
     this.pagesById.clear();
     this.responseHandles.clear();
+    this.requestHandles.clear();
     this.metrics.reset();
     this.state.setState(StagehandRuntimeStateSchema.parse({ status: "idle" }), true);
   }
@@ -1365,6 +1426,7 @@ export class StagehandRuntime {
         this.disposePageEventSubscriptions(pageId);
         this.pagesById.delete(pageId);
         this.responseHandles.deleteForPage(pageId);
+        this.requestHandles.deleteForPage(pageId);
       }
     }
   }
@@ -1386,6 +1448,10 @@ export class StagehandRuntime {
     const pageId = page.targetId();
     this.pagesById.set(pageId, page);
     return pageId;
+  }
+
+  private requestDescriptor(pageId: string, request: Request): RequestDescriptor {
+    return { requestId: this.requestHandles.register(pageId, request), ...request.metadata() };
   }
 
   private responseDescriptor(pageId: string, response: Response) {
