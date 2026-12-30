@@ -72,7 +72,7 @@
                   "v4/integrations/cli-agents/overview",
                   "v4/integrations/cli-agents/claude-code",
                   "v4/integrations/cli-agents/codex",
-                  "v4/integrations/cli-agents/cursor",
+                  "v4/integrations/cli-agents/grok-build",
                   "v4/integrations/cli-agents/fx",
                   "v4/integrations/cli-agents/pi"
                 ]
@@ -410,6 +410,10 @@
   },
   "redirects": [
     {
+      "source": "/v4/integrations/cli-agents/cursor",
+      "destination": "/v4/integrations/cli-agents/grok-build"
+    },
+    {
       "source": "/introduction",
       "destination": "/v4/first-steps/introduction"
     },
@@ -491,7 +495,7 @@
     },
     {
       "source": "/integrations/cursor",
-      "destination": "/v4/integrations/cli-agents/cursor"
+      "destination": "/v4/integrations/cli-agents/grok-build"
     },
     {
       "source": "/integrations/cline",

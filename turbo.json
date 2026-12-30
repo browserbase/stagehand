@@ -295,6 +295,9 @@
     "@browserbasehq/stagehand-integrations-fx#typecheck": {
       "dependsOn": ["^build"]
     },
+    "@browserbasehq/stagehand-integrations-grok-build#typecheck": {
+      "dependsOn": ["^build"]
+    },
     "@browserbasehq/stagehand-integrations-cursor#typecheck": {
       "dependsOn": ["^build", "@browserbasehq/stagehand-integrations-cursor#build"]
     },
