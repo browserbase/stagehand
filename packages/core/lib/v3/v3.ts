@@ -97,7 +97,7 @@ import { FlowLogger, type FlowLoggerContext } from "./flowlogger/FlowLogger.js";
 import { EventEmitterWithWildcardSupport } from "./flowlogger/EventEmitter.js";
 import { EventStore } from "./flowlogger/EventStore.js";
 import { createTimeoutGuard } from "./handlers/handlerUtils/timeoutGuard.js";
-import { ActTimeoutError } from "./types/public/sdkErrors.js";
+import { ActTimeoutError, StagehandError } from "./types/public/sdkErrors.js";
 
 const AUTO_MODEL_API_ONLY_MESSAGE = `model: "${AUTO_MODEL_NAME}" is only supported when running through the Stagehand API (env: "BROWSERBASE" with disableAPI: false and experimental: false). Specify a concrete model (e.g. "openai/gpt-5") instead.`;
 const DEFAULT_MODEL_NAME = "openai/gpt-4.1-mini";
@@ -1629,6 +1629,13 @@ export class V3 {
 
   /** Expose the current CDP-backed context. */
   public get context(): V3Context {
+    if (!this.ctx) {
+      throw new StagehandError(
+        "`context` is unavailable: the Stagehand session is closed or was never " +
+          "initialized. If the CDP transport dropped mid-request, re-create the " +
+          "session before retrying.",
+      );
+    }
     return this.ctx;
   }
 
