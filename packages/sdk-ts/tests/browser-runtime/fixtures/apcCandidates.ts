@@ -36,7 +36,7 @@ export const fieldsetPage = `<!doctype html><title>Fieldset candidates</title>
 
 export const styledControlsPage = `<!doctype html><title>Styled controls</title>
   <form id="styled">
-    <label>Newsletter<input id="off-check" type="checkbox" style="position:absolute;left:-9999px"></label>
+    <label id="newsletter">Newsletter<input id="off-check" type="checkbox" style="position:absolute;left:-9999px"></label>
     <label>Resume<input id="off-file" type="file" style="position:absolute;left:-9999px"></label>
     <label>Size<select id="off-select" style="position:absolute;left:-9999px">
       <option value="s">Small</option><option value="l">Large</option></select></label>
@@ -46,6 +46,20 @@ export const styledControlsPage = `<!doctype html><title>Styled controls</title>
     <label>Date<input id="readonly-picker" type="date" readonly value="2026-01-01"></label>
     <label>Off<input id="disabled" disabled></label>
   </form>`;
+
+export const dropdownsPage = `<!doctype html><title>Dropdowns</title>
+  <label>Board<select id="board"><option value="a">Accountancy</option>
+    <option value="b">Acupuncture</option><option value="c">Architects</option></select></label>
+  <label>License type<select id="license">${Array.from(
+    { length: 300 },
+    (_, index) =>
+      `<option value="${index + 1}"${index === 199 ? " selected" : ""}>License ${index + 1}</option>`,
+  ).join("")}</select></label>`;
+
+export const tallPage = `<!doctype html><html id="doc"><title>Tall</title>
+  <div id="wrap"><div id="panel" style="height:80px;width:200px;overflow:auto">
+    <div style="height:800px">Log lines</div></div></div>
+  <div style="height:4000px">Long content</div></html>`;
 
 export const editablePage = `<!doctype html><title>Editable content</title>
   <h2>Compose</h2>
@@ -58,8 +72,33 @@ export const editablePage = `<!doctype html><title>Editable content</title>
 export const modalPage = `<!doctype html><title>Modal</title>
   <label>Background<input id="background" name="background"></label>
   <label>Background plan<select id="background-plan"><option>Free</option></select></label>
+  <label id="background-terms">Background terms<input id="background-check" type="checkbox" style="position:absolute;left:-9999px"></label>
   <dialog id="dialog"><label>Code<input id="in-dialog" name="code"></label></dialog>
   <script>document.getElementById('dialog').showModal();</script>`;
+
+export const togglesPage = `<!doctype html><title>Toggles</title>
+  <style>.off { position: absolute; left: -9999px; } label { display: block; padding: 4px; }</style>
+  <label id="terms"><input id="terms-input" type="checkbox" class="off"><span>&#9634;</span> Accept the terms</label>
+  <input id="news-input" type="checkbox" class="off" checked><label id="news" for="news-input">Send me news</label>
+  <label id="basic"><input id="basic-input" type="radio" name="plan" class="off" checked> Basic plan</label>
+  <label id="pro"><input id="pro-input" type="radio" name="plan" class="off"> Pro plan</label>
+  <label id="clipped">Remember me<input id="clipped-input" type="checkbox"
+    style="position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0)"></label>
+  <label id="dark"><input id="dark-input" type="checkbox" style="display:none"> Dark mode</label>
+  <input id="large-input" type="radio" name="size" style="display:none"><label id="large" for="large-input">Large size</label>
+  <label id="beta"><input id="beta-input" type="checkbox" style="visibility:hidden;position:absolute"> Beta features</label>
+  <label id="nickname">Nickname<input id="nickname-input" style="display:none"></label>
+  <label id="signed-in" onclick="void 0"><input id="signed-in-input" type="checkbox" class="off"> Keep me signed in</label>
+  <div id="card" onclick="void 0" style="cursor:pointer"><label id="xl"><input id="xl-input" type="radio" name="size" style="display:none"> Extra large size</label></div>
+  <fieldset disabled><label id="locked"><input id="locked-input" type="checkbox" style="display:none"> Locked option</label></fieldset>`;
+
+const longLabel = (subject: string) =>
+  `${subject}, including dimensions, weight, warranty ${"& more ".repeat(40)}`.trim();
+
+export const iconsPage = `<!doctype html><title>Icons</title>
+  <style>.icon::before { content: "i"; }</style>
+  <button id="info" type="button" class="icon" aria-label="${longLabel("Show product details for the wireless keyboard")}"></button>
+  <a id="named" href="/keyboard" title="${longLabel("A wireless keyboard")}">Wireless keyboard</a>`;
 
 export const childPage = `<!doctype html><title>Child candidate</title>
   <button id="child-button" onclick="document.body.dataset.clicked='yes'">Child action</button>`;

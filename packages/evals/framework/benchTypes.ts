@@ -5,7 +5,14 @@ export type Harness = string;
 
 export const DEFAULT_BENCH_HARNESS: Harness = "stagehand";
 
-export type BenchTaskKind = "act" | "extract" | "observe" | "agent" | "combination" | "suite";
+export type BenchTaskKind =
+  | "act"
+  | "extract"
+  | "observe"
+  | "get_by_prompt"
+  | "agent"
+  | "combination"
+  | "suite";
 
 export interface StagehandHarnessConfig {
   harness: "stagehand";

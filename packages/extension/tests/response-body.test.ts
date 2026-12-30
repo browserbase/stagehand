@@ -63,6 +63,7 @@ function createResponse(session: ResponseCDPSession): Response {
       securityState: "secure",
     },
     fromServiceWorker: false,
+    request: null,
   });
 }
 

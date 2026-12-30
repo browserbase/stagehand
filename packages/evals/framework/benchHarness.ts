@@ -227,7 +227,7 @@ function buildExternalHarnessTaskSpec(
 
 export const stagehandHarness: BenchHarness = {
   harness: "stagehand",
-  supportedTaskKinds: ["act", "extract", "observe"],
+  supportedTaskKinds: ["act", "extract", "observe", "get_by_prompt"],
   supportsApi: false,
   supportedToolSurfaces: [],
   async start({ task, input, row, logger }: BenchHarnessStartInput): Promise<StartedBenchHarness> {
@@ -237,14 +237,14 @@ export const stagehandHarness: BenchHarness = {
       );
     }
     const config = row.config;
-    if (!["act", "extract", "observe"].includes(task.primaryCategory)) {
+    if (!["act", "extract", "observe", "get_by_prompt"].includes(task.primaryCategory)) {
       const suiteHarnesses =
         listBenchHarnessesForTaskKind("suite").filter(isExecutableBenchHarness);
       const suiteGuidance = suiteHarnesses.length
         ? `Run agent suites with ${formatBenchHarnessFlags(suiteHarnesses)}`
         : "No registered harness runs agent suites";
       throw new EvalsError(
-        `The stagehand harness runs act/extract/observe tasks only. ${suiteGuidance}; received "${task.name}".`,
+        `The stagehand harness runs act/extract/observe/get_by_prompt tasks only. ${suiteGuidance}; received "${task.name}".`,
       );
     }
     if (input.agentMode) {
@@ -261,6 +261,7 @@ export const stagehandHarness: BenchHarness = {
     const v4Result = await initStagehand({
       logger,
       modelName: input.modelName,
+      modelRole: task.primaryCategory === "get_by_prompt" ? "decision" : "language",
       environment: config.environment,
     });
     return {
