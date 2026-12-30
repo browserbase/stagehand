@@ -51,6 +51,25 @@ describe("generateSummary", () => {
     expect(summary.failed[0].categories).toEqual(["observe", "regression"]);
   });
 
+  it("carries what a get_by_prompt task measured, & adds nothing for other tasks", async () => {
+    const prompt = makeResult("get_by_prompt/get_by_prompt_no_match", true);
+    prompt.output = { _success: true, outcome: "no_match", promptMs: 812, matchProbability: 0.02 };
+    await generateSummary([prompt, makeResult("observe/observe_github", true)], "get_by_prompt-1");
+
+    const { passed } = JSON.parse(fs.readFileSync(summaryPath, "utf8"));
+    expect(passed[0]).toMatchObject({ outcome: "no_match", promptMs: 812, matchProbability: 0.02 });
+    expect(Object.keys(passed[1])).toEqual(["eval", "model", "categories"]);
+  });
+
+  it("keeps the message of a task that threw", async () => {
+    const thrown = makeResult("act/login", false);
+    thrown.output = { _success: false, error: "page.goto timed out" };
+    await generateSummary([thrown], "act-1");
+
+    const { failed } = JSON.parse(fs.readFileSync(summaryPath, "utf8"));
+    expect(failed[0].error).toBe("page.goto timed out");
+  });
+
   it("includes Braintrust scores when provided", async () => {
     await generateSummary(
       [makeResult("observe/observe_github", true), makeResult("observe/observe_github", false)],

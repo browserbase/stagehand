@@ -5,6 +5,7 @@ import { RPCRouter } from "../rpcRouter.js";
 import { createStagehandRuntime, type UnderstudyRuntimePage } from "../runtime.js";
 import type { CDPSessionLike } from "../understudy/cdp.js";
 import type { Page } from "../understudy/page.js";
+import { Request } from "../understudy/request.js";
 import { Response } from "../understudy/response.js";
 
 class ResponseRPCSession implements CDPSessionLike {
@@ -33,9 +34,31 @@ class ResponseRPCSession implements CDPSessionLike {
   async close(): Promise<void> {}
 }
 
+function createRequest(session: CDPSessionLike): Request {
+  return new Request({
+    page: {} as Page,
+    session,
+    event: {
+      requestId: "cdp-request-1",
+      loaderId: "loader-1",
+      documentURL: "https://example.test/",
+      frameId: "frame-1",
+      type: "Fetch",
+      request: {
+        url: "https://example.test/final",
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        postData: '{"ok":true}',
+        hasPostData: true,
+      },
+    } as unknown as Protocol.Network.RequestWillBeSentEvent,
+  });
+}
+
 function createResponse(
   session = new ResponseRPCSession(),
   headers: Protocol.Network.Headers = { "Content-Type": "application/octet-stream" },
+  request: Request | null = createRequest(session),
 ): Response {
   return new Response({
     page: {} as Page,
@@ -66,6 +89,7 @@ function createResponse(
       } as Protocol.Network.SecurityDetails,
     },
     fromServiceWorker: true,
+    request,
   });
 }
 
@@ -110,6 +134,7 @@ describe("navigation response runtime", () => {
       });
       expect(result.response?.responseId).toBeTruthy();
       expect(result.response).not.toHaveProperty("requestId");
+      expect(result.response).not.toHaveProperty("request");
       expect(result.response).not.toHaveProperty("body");
     }
   });
@@ -214,6 +239,33 @@ describe("response RPC methods", () => {
     await expect(call(router, "response.finished", responseId)).resolves.toStrictEqual({
       error: null,
     });
+    const issued = (await call(router, "response.request", responseId)) as {
+      request: { requestId: string };
+    };
+    expect(issued.request).toMatchObject({
+      url: "https://example.test/final",
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      hasPostData: true,
+      resourceType: "fetch",
+      isNavigationRequest: false,
+      frameId: "frame-1",
+    });
+    expect(runtime.requestHandles.resolve(issued.request.requestId)).toBe(response.request);
+    await expect(
+      call(router, "request.post_data", issued.request.requestId, "request"),
+    ).resolves.toStrictEqual({ postData: btoa('{"ok":true}') });
+  });
+
+  it("reports a null request when the browser never reported one", async () => {
+    const runtime = createStagehandRuntime();
+    const responseId = runtime.responseHandles.register(
+      "page-1",
+      createResponse(undefined, undefined, null),
+    );
+    await expect(
+      call(new RPCRouter(runtime), "response.request", responseId),
+    ).resolves.toStrictEqual({ request: null });
   });
 
   it("keeps empty header values when Chrome sends no raw header text", async () => {
@@ -316,14 +368,17 @@ async function call(
     | "response.headers_array"
     | "response.security_details"
     | "response.server_addr"
-    | "response.finished",
-  responseId: string,
+    | "response.finished"
+    | "response.request"
+    | "request.post_data",
+  handle: string,
+  kind: "response" | "request" = "response",
 ): Promise<unknown> {
   const request = StagehandRpcRequestSchema.parse({
     jsonrpc: "2.0",
     id: 1,
     method,
-    params: { response_id: responseId },
+    params: kind === "response" ? { response_id: handle } : { request_id: handle },
   });
   return await router.handle(request);
 }

@@ -164,7 +164,9 @@ describe("typed page events", () => {
     }
     for (const event of ["toolsadded", "toolsremoved"]) {
       const parsed = PageEventNotificationSchema.parse({ ...routing, event, tools: [] });
-      if (parsed.event === "response") throw new Error("Expected a tool event");
+      if (parsed.event === "response" || parsed.event === "request") {
+        throw new Error("Expected a tool event");
+      }
       expect(parsed.tools).toEqual([]);
     }
   });
@@ -215,6 +217,17 @@ describe("typed page events", () => {
   });
 });
 
+const request = {
+  requestId: "request-1",
+  url: "https://example.test/api",
+  method: "POST",
+  headers: { "x-trace-id": "abc", customHeader: "preserved" },
+  hasPostData: true,
+  resourceType: "fetch",
+  isNavigationRequest: false,
+  frameId: "frame-1",
+};
+
 it("roundtrips response notifications without rewriting HTTP header names", () => {
   const event = {
     event: "response" as const,
@@ -241,4 +254,45 @@ it("roundtrips response notifications without rewriting HTTP header names", () =
   expect(() =>
     PageEventNotificationSchema.parse({ ...event, response: { status: 200 } }),
   ).toThrow();
+});
+
+it("roundtrips request notifications without rewriting header names", () => {
+  const event = {
+    event: "request" as const,
+    subscriptionId: "s",
+    pageId: "p",
+    sessionId: "child",
+    targetId: "child",
+    request,
+  };
+  expect(PageSubscriptionEventNameSchema.parse("request")).toBe("request");
+  expect(
+    PageOnParamsSchema.parse({ pageId: "p", subscriptionId: "s", event: "request" }).event,
+  ).toBe("request");
+  const wire = encodeWireValue(event, StagehandNotifications.pageEvent.paramsWire);
+  expect(wire).toMatchObject({
+    request: {
+      request_id: "request-1",
+      has_post_data: true,
+      resource_type: "fetch",
+      is_navigation_request: false,
+      frame_id: "frame-1",
+      headers: request.headers,
+    },
+  });
+  expect(
+    wireSchema(PageEventNotificationSchema, StagehandNotifications.pageEvent.paramsWire).parse(
+      wire,
+    ),
+  ).toEqual(event);
+  expect(
+    PageEventNotificationSchema.parse({ ...event, request: { ...request, frameId: null } }),
+  ).toMatchObject({ request: { frameId: null } });
+  for (const invalid of [
+    { ...event, request: { ...request, method: undefined } },
+    { ...event, request: { ...request, extra: true } },
+    { ...event, event: "response" },
+  ]) {
+    expect(PageEventNotificationSchema.safeParse(invalid).success).toBe(false);
+  }
 });

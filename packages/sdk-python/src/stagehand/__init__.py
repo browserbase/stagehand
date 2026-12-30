@@ -104,12 +104,14 @@ from .page import (
     ConsoleListener,
     Page,
     PageEventListener,
+    RequestListener,
     ResponseListener,
     ToolsAddedListener,
     ToolsRemovedListener,
     WebMCPToolIdentity,
 )
 from .prompt_locator import PromptLocator
+from .request import Request
 from .response import Response
 from .stagehand import Stagehand
 from .webmcp import (
@@ -194,6 +196,7 @@ __all__ = [
     "PageDragAndDropRoutePoint",
     "ConsoleListener",
     "PageEventListener",
+    "RequestListener",
     "ResponseListener",
     "ToolsAddedListener",
     "ToolsRemovedListener",
@@ -203,6 +206,7 @@ __all__ = [
     "PageScreenshotClip",
     "ProtocolLocator",
     "RgbaColor",
+    "Request",
     "Response",
     "Scale",
     "ScreenshotType",

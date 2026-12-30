@@ -113,6 +113,9 @@ import {
   ResponseAllHeadersResultSchema,
   ResponseBodyResultSchema,
   ResponseFinishedResultSchema,
+  RequestIdParamsSchema,
+  RequestPostDataResultSchema,
+  ResponseRequestResultSchema,
   ResponseHeadersArrayResultSchema,
   ResponseIdParamsSchema,
   ResponseSecurityDetailsResultSchema,
@@ -545,6 +548,17 @@ export const StagehandMethods = {
     name: "response.finished",
     params: ResponseIdParamsSchema,
     result: ResponseFinishedResultSchema,
+  },
+  requestPostData: {
+    name: "request.post_data",
+    params: RequestIdParamsSchema,
+    result: RequestPostDataResultSchema,
+  },
+  responseRequest: {
+    name: "response.request",
+    params: ResponseIdParamsSchema,
+    result: ResponseRequestResultSchema,
+    resultWire: { opaqueKeys: ["headers"] },
   },
 } as const satisfies Record<string, RPCMethod>;
 

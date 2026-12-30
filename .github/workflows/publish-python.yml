@@ -146,3 +146,15 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag "$TAG" "$GITHUB_SHA"
           git push origin "$TAG"
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        if: ${{ !inputs.alpha }}
+        with:
+          node-version: "24.22.1"
+
+      - name: Create Python SDK GitHub release
+        if: ${{ !inputs.alpha }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: node scripts/release/create-github-release.ts "stagehand-python@$VERSION"

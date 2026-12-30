@@ -27,6 +27,13 @@ export const STAGEHAND_EXTENSION_WORLD_HEALTH_EXPRESSION = `
   typeof globalThis.chrome?.runtime?.id === "string"
 `;
 
+export class LocatorWorldNotReadyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LocatorWorldNotReadyError";
+  }
+}
+
 export class ExecutionContextRegistry {
   readonly byFrame = new WeakMap<CDPSessionLike, Map<FrameId, ExecId>>();
   readonly byExec = new WeakMap<CDPSessionLike, Map<ExecId, FrameId>>();
@@ -167,7 +174,7 @@ export class ExecutionContextRegistry {
       else await new Promise((resolve) => setTimeout(resolve, 25));
     }
 
-    throw new Error(
+    throw new LocatorWorldNotReadyError(
       `Stagehand extension world not ready for frame ${frameId}; checked contexts: ${
         checkedContextIds.size ? [...checkedContextIds].join(", ") : "none"
       }; diagnostics: ${[...diagnostics.entries()]

@@ -22,6 +22,7 @@ import {
   remoteStagehandOptions,
   resolveExplicitRemoteTarget,
 } from "../src/lib/driver/remote.js";
+import { DriverError } from "../src/lib/driver/errors.js";
 
 describe("remote.ts (Browserbase capability)", () => {
   const previousApiKey = process.env.BROWSERBASE_API_KEY;
@@ -112,6 +113,18 @@ describe("remote.ts (Browserbase capability)", () => {
       proxies: true,
       userMetadata: expect.objectContaining({ browse_cli: "true" }),
     });
+  });
+
+  it("fails with the missing-key message when no API key is available", async () => {
+    delete process.env.BROWSERBASE_API_KEY;
+
+    const error = await remoteStagehandOptions({ kind: "remote" }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(DriverError);
+    expect(error).toMatchObject({ code: "missing_api_key" });
+    expect((error as Error).message).toContain("Set BROWSERBASE_API_KEY.");
+    expect((error as Error).message).toContain("https://browserbase.com/settings");
+    expect(stagehandMocks.launch).not.toHaveBeenCalled();
   });
 
   it("sanitizes Browserbase launch failures", async () => {
