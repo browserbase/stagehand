@@ -31,11 +31,16 @@ type ObserveServiceOptions = {
   cache?: cacheService.CacheContext;
   gateway?: GatewayContext;
   progress?: Progress;
+  signal?: AbortSignal;
 };
 
 export async function observe(options: ObserveServiceOptions): Promise<ObserveResult> {
   return runWithProgress(
-    options.progress ?? { name: "observe()", timeout: options.params.options?.timeout ?? 0 },
+    options.progress ?? {
+      name: "observe()",
+      timeout: options.params.options?.timeout ?? 0,
+      signal: options.signal,
+    },
     (progress) => observeWithProgress(options, progress),
   );
 }
@@ -102,7 +107,7 @@ async function observeWithProgress(
       domElements: combinedTree,
       generate: (input) =>
         progress.run("waiting for observe inference", () =>
-          llmService.generate(model, input, clientLLMGenerate, gateway),
+          llmService.generate(model, input, clientLLMGenerate, gateway, progress.signal),
         ),
       userProvidedInstructions: systemPrompt,
       supportedActions: Object.values(SupportedUnderstudyAction),

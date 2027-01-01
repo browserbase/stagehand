@@ -161,6 +161,7 @@ import { bytesToBase64 } from "./understudy/fileUploadUtils.js";
 import { createStore } from "zustand/vanilla";
 import type { StagehandLogEmitter } from "./logger.js";
 import { StagehandLogger } from "./logger.js";
+import type { ClientLlmRequest } from "./llm/clientLlmClient.js";
 import { buildGatewayContext } from "./llm/gatewayClient.js";
 import * as llmService from "./services/llmService.js";
 import { StagehandRuntimeStateSchema, type StagehandRuntimeState } from "./runtimeState.js";
@@ -346,7 +347,7 @@ export type StagehandRuntimeAdapters = {
   browserSessionFactory?: StagehandBrowserSessionFactory;
   emitLog?: StagehandLogEmitter;
   clientDecisionRequest?: ClientDecisionRequest;
-  clientLLMGenerate?: (params: LLMGenerateParams) => Promise<LLMGenerateResult>;
+  clientLLMGenerate?: ClientLlmRequest;
   clientBrowserbaseRequest?: ClientBrowserbaseRequest;
   emitPageCDPEvent?: (notification: PageCDPEventNotification) => void;
   emitPageEvent?: (notification: PageEventNotification) => void;
@@ -411,7 +412,7 @@ export class StagehandRuntime {
   >();
   private browserConnectionGeneration = 0;
   private initializationInProgress = false;
-  private decisionController = new AbortController();
+  private operationController = new AbortController();
   /** One model per configuration; building it makes no request. */
   private readonly configuredDecisionModels = new WeakMap<
     DecisionModelConfig,
@@ -437,7 +438,7 @@ export class StagehandRuntime {
     params: { cdpUrl: string },
     bootstrapLogger?: StagehandLogger,
   ): Promise<void> {
-    this.cancelDecisions("Browser connection replaced");
+    this.cancelOperations("Browser connection replaced");
     const { cdpUrl } = params;
     const generation = ++this.browserConnectionGeneration;
     if (this.browserSession && !this.pendingBrowserSessionCleanup.has(this.browserSession)) {
@@ -461,11 +462,11 @@ export class StagehandRuntime {
     }
     this.browserSession = session;
     this.browserSessionCdpUrl = cdpUrl;
-    this.decisionController = new AbortController();
+    this.operationController = new AbortController();
   }
 
   async disconnectBrowser(): Promise<void> {
-    this.cancelDecisions("Browser disconnected");
+    this.cancelOperations("Browser disconnected");
     this.browserConnectionGeneration += 1;
     if (this.browserSession && !this.pendingBrowserSessionCleanup.has(this.browserSession)) {
       this.pendingBrowserSessionCleanup.set(this.browserSession, undefined);
@@ -548,7 +549,7 @@ export class StagehandRuntime {
           },
         );
         await this.tracing.configure(params.telemetry, params.clientInfo);
-        this.decisionController = new AbortController();
+        this.operationController = new AbortController();
         this.state.setState(
           StagehandRuntimeStateSchema.parse({
             status: "initialized",
@@ -599,8 +600,8 @@ export class StagehandRuntime {
       input,
       progress,
       signal
-        ? AbortSignal.any([this.decisionController.signal, signal])
-        : this.decisionController.signal,
+        ? AbortSignal.any([this.operationController.signal, signal])
+        : this.operationController.signal,
     );
   }
 
@@ -668,12 +669,18 @@ export class StagehandRuntime {
     return decisionModel;
   }
 
+  /** Aborted when the Stagehand instance closes or its browser connection ends. */
+  get operationSignal(): AbortSignal {
+    return this.operationController.signal;
+  }
+
   /**
-   * Stops pending decisions. The signal stays aborted, so a request still in flight cannot
-   * start one; only initializing or connecting a browser makes decisions valid again.
+   * Stops pending decisions, and act, observe, and extract calls made outside a callback batch.
+   * The signal stays aborted, so a request still in flight cannot start one; only initializing
+   * or connecting a browser makes them valid again.
    */
-  private cancelDecisions(reason: string): void {
-    this.decisionController.abort(new Error(reason));
+  private cancelOperations(reason: string): void {
+    this.operationController.abort(new Error(reason));
   }
 
   async generateLlm(input: LLMGenerateParams): Promise<LLMGenerateResult> {
@@ -1285,7 +1292,7 @@ export class StagehandRuntime {
           match: { type: "boolean" },
         });
         // Bound to the signal this action started with, so a later reconnect cannot revive it.
-        const started = this.decisionController.signal;
+        const started = this.operationController.signal;
         const locator = await resolvePromptLocator(
           this.resolveUnderstudyPage(params.pageId),
           params,
@@ -1302,7 +1309,7 @@ export class StagehandRuntime {
   }
 
   async close(): Promise<void> {
-    this.cancelDecisions("Stagehand closed");
+    this.cancelOperations("Stagehand closed");
     await this.enqueueLifecycle(async () => {
       this.clearStagehandInstance();
       await this.disconnectBrowser();
@@ -1314,7 +1321,7 @@ export class StagehandRuntime {
     if (this.stagehandInstanceDisposal) return await this.stagehandInstanceDisposal;
 
     this.stagehandInstanceClosing = true;
-    this.cancelDecisions("Stagehand instance disposed");
+    this.cancelOperations("Stagehand instance disposed");
     const disposal = this.enqueueLifecycle(async () => {
       this.disposeAllPageEventSubscriptions();
       await this.waitForStagehandInstanceRequests();
@@ -1348,7 +1355,7 @@ export class StagehandRuntime {
   }
 
   private clearStagehandInstance(): void {
-    this.cancelDecisions("Stagehand instance cleared");
+    this.cancelOperations("Stagehand instance cleared");
     this.disposeAllPageEventSubscriptions();
     this.pagesById.clear();
     this.responseHandles.clear();

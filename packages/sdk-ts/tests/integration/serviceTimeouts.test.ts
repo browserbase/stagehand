@@ -130,6 +130,34 @@ describe("service timeout budgets", () => {
     },
   );
 
+  it("close() cancels an act that waits for the model, & a late answer is not clicked", async () => {
+    const clicked = vi.fn(() => "");
+    server = await startFixtureServer({
+      "/": "<button onclick=\"fetch('/clicked')\">Submit outside scope</button>",
+      "/clicked": clicked,
+    });
+    const requested = hold();
+    const response = hold();
+    const generate = vi.fn(async (params: LLMGenerateParams) => {
+      requested.release();
+      await response.ready;
+      return modelResult(params);
+    });
+    stagehand = await createStagehand({ model: { generate } });
+    const page = await firstPage(stagehand);
+    await page.goto(server.url);
+    const rejected = expect(stagehand.act("Click Submit outside scope", { page })).rejects.toThrow(
+      "Stagehand instance disposed",
+    );
+    await requested.ready;
+    await stagehand.close();
+    await rejected;
+    response.release();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(clicked).not.toHaveBeenCalled();
+  });
+
   it("can act on the full-page fallback while time remains", async () => {
     const { page, generate, run } = await fixture();
     const result = await run("act", 5_000);
