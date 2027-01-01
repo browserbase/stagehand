@@ -7,6 +7,8 @@ import type {
 import { StagehandMethods } from "@browserbasehq/stagehand-protocol/schema-registry";
 import { decodeBase64 } from "./base64.js";
 import type { StagehandCommandClient } from "./commandClient.js";
+import { Request } from "./request.js";
+import { isOlderRuntimeRejection, olderRuntimeError } from "./runtimeErrors.js";
 
 export type ResponseHeader = NavigationHeader;
 export type ResponseSecurityDetails = NavigationSecurityDetails;
@@ -15,6 +17,7 @@ export type ResponseServerAddr = NavigationServerAddr;
 export class Response {
   readonly #rpcClient: StagehandCommandClient;
   readonly #descriptor: NavigationResponseDescriptor;
+  #request: Promise<Request | null> | undefined;
 
   constructor(rpcClient: StagehandCommandClient, descriptor: NavigationResponseDescriptor) {
     this.#rpcClient = rpcClient;
@@ -22,6 +25,28 @@ export class Response {
       ...descriptor,
       headers: { ...descriptor.headers },
     };
+  }
+
+  request(): Promise<Request | null> {
+    this.#request ??= this.loadRequest().catch((error: unknown) => {
+      this.#request = undefined;
+      throw error;
+    });
+    return this.#request;
+  }
+
+  private async loadRequest(): Promise<Request | null> {
+    try {
+      const result = await this.#rpcClient.send(StagehandMethods.responseRequest, {
+        responseId: this.#descriptor.responseId,
+      });
+      return result.request === null ? null : new Request(this.#rpcClient, result.request);
+    } catch (error) {
+      if (isOlderRuntimeRejection(error)) {
+        throw olderRuntimeError("response.request()", error);
+      }
+      throw error;
+    }
   }
 
   url(): string {

@@ -213,6 +213,10 @@ import type {
   PageToolsAddedNotificationSchema,
   PageToolsRemovedNotificationSchema,
   PageResponseNotificationSchema,
+  PageRequestNotificationSchema,
+  RequestDescriptorSchema,
+  RequestIdParamsSchema,
+  RequestPostDataResultSchema,
   WebMCPToolIdentitySchema,
   PageLocatorSchema,
   PageNavigationResultSchema,
@@ -253,6 +257,7 @@ import type {
   ResponseAllHeadersResultSchema,
   ResponseBodyResultSchema,
   ResponseFinishedResultSchema,
+  ResponseRequestResultSchema,
   ResponseHeadersArrayResultSchema,
   ResponseIdParamsSchema,
   ResponseSecurityDetailsResultSchema,
@@ -402,6 +407,10 @@ export type PageSubscriptionEventName = z.infer<typeof PageSubscriptionEventName
 export type PageEventNotification = z.infer<typeof PageEventNotificationSchema>;
 export type PageToolsAddedNotification = z.infer<typeof PageToolsAddedNotificationSchema>;
 export type PageResponseNotification = z.infer<typeof PageResponseNotificationSchema>;
+export type PageRequestNotification = z.infer<typeof PageRequestNotificationSchema>;
+export type RequestDescriptor = z.infer<typeof RequestDescriptorSchema>;
+export type RequestIdParams = z.infer<typeof RequestIdParamsSchema>;
+export type RequestPostDataResult = z.infer<typeof RequestPostDataResultSchema>;
 export type PageToolsRemovedNotification = z.infer<typeof PageToolsRemovedNotificationSchema>;
 export type WebMCPToolIdentity = z.infer<typeof WebMCPToolIdentitySchema>;
 export type PageCDPEventParams = z.infer<typeof PageCDPEventParamsSchema>;
@@ -421,6 +430,7 @@ export type ResponseHeadersArrayResult = z.infer<typeof ResponseHeadersArrayResu
 export type ResponseSecurityDetailsResult = z.infer<typeof ResponseSecurityDetailsResultSchema>;
 export type ResponseServerAddrResult = z.infer<typeof ResponseServerAddrResultSchema>;
 export type ResponseFinishedResult = z.infer<typeof ResponseFinishedResultSchema>;
+export type ResponseRequestResult = z.infer<typeof ResponseRequestResultSchema>;
 export type PageVoidResult = z.infer<typeof PageVoidResultSchema>;
 export type PageScreenshotClip = z.infer<typeof PageScreenshotClipSchema>;
 export type PageSnapshotOptions = z.infer<typeof PageSnapshotOptionsSchema>;

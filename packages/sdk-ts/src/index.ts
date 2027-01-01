@@ -31,6 +31,7 @@ export {
   type PageDragAndDropOptions,
   type ConsoleListener,
   type PageEventListener,
+  type RequestListener,
   type ResponseListener,
   type ToolsAddedListener,
   type ToolsRemovedListener,
@@ -43,6 +44,7 @@ export {
   type PageWaitForFunctionOptions,
   type ScreenshotOptions,
 } from "@browserbasehq/stagehand-browser-api/page";
+export { Request } from "@browserbasehq/stagehand-browser-api/request";
 export {
   Response,
   type ResponseHeader,

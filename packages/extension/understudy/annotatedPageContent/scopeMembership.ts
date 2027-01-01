@@ -6,6 +6,8 @@ import type { Progress } from "../progress.js";
 export type FrameScopeMembership = {
   liveNodeIds: ReadonlySet<number>;
   nodeIdsByScope: readonly ReadonlySet<number>[];
+  /** The element that scrolls the document itself. */
+  scrollingElementId?: number;
 };
 
 export async function readFrameScopeMembership(
@@ -96,7 +98,8 @@ export async function readFrameScopeMembership(
             const matches = root === null ? nodes : query({ kind: "css", value: "*" }, [root]);
             return matches.map(node => nodeIndices.get(node));
           });
-          return [nodes, indicesByScope];
+          const scroller = nodeIndices.get(document.scrollingElement ?? document.documentElement);
+          return [nodes, indicesByScope, scroller ?? null];
         }`,
         serializationOptions: {
           serialization: "deep",
@@ -131,7 +134,7 @@ function decodeScopeMembership(
   value: Protocol.Runtime.DeepSerializedValue | undefined,
   scopeCount: number,
 ): FrameScopeMembership {
-  const [serializedNodes, serializedScopes] = readSerializedArray(value);
+  const [serializedNodes, serializedScopes, scroller] = readSerializedArray(value);
   const nodeIds = readSerializedArray(serializedNodes).map((node) => {
     const backendNodeId =
       node.type === "node" && node.value?.nodeType === 1 ? node.value?.backendNodeId : undefined;
@@ -161,7 +164,15 @@ function decodeScopeMembership(
     nodeIdsByScope.push(includedNodeIds);
   }
   if (nodeIdsByScope.length !== scopeCount) throw new Error("Invalid APC scope membership count");
-  return { liveNodeIds: new Set(nodeIds), nodeIdsByScope };
+  const scrollingElementId =
+    scroller?.type === "number" && Number.isSafeInteger(scroller.value)
+      ? nodeIds[scroller.value as number]
+      : undefined;
+  return {
+    liveNodeIds: new Set(nodeIds),
+    nodeIdsByScope,
+    ...(scrollingElementId === undefined ? {} : { scrollingElementId }),
+  };
 }
 
 function readSerializedArray(

@@ -51,6 +51,26 @@ the local tag is missing, recovery requires the original version-bump commit;
 it refuses to label a later main commit as the release. Retry the original
 Release workflow run in that case.
 
+## GitHub releases
+
+Each stable publish of the TypeScript SDK, the Python SDK, and Browse creates a
+GitHub release on its tag. `create-github-release.ts <tag>` takes the notes from
+the matching changelog section: `TypeScript SDK <version>` or `Python SDK <version>`
+in the root `CHANGELOG.md`, and `<version>` in `packages/cli/CHANGELOG.md`. Only the
+TypeScript SDK release is marked as the repository's latest. Alphas and other
+packages get no release.
+
+The Changesets action cannot create these releases itself: it reads each package's
+own `CHANGELOG.md`, and the SDK changelogs are consolidated into the root file.
+
+The release steps run only in the run that publishes. If one fails, or publication
+is recovered by a later run, create the release by hand; the script skips a release
+that already exists:
+
+```bash
+GH_TOKEN="$(gh auth token)" pnpm exec tsx scripts/release/create-github-release.ts browse@<version>
+```
+
 ## Browse alphas
 
 Every push to `main` that changes `packages/cli/` without changing the Browse

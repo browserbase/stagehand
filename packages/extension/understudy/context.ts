@@ -1047,6 +1047,17 @@ export class BrowserContext {
       owner.onFrameNavigated(evt.frame, session);
     });
 
+    session.on<Protocol.Page.FrameStartedLoadingEvent>("Page.frameStartedLoading", (evt) => {
+      owner.registry.onFrameLoading(evt.frameId, true);
+    });
+    session.on<Protocol.Page.FrameStoppedLoadingEvent>("Page.frameStoppedLoading", (evt) => {
+      owner.registry.onFrameLoading(evt.frameId, false);
+    });
+    // The load event can wait on an image or a request that never finishes.
+    session.on<Protocol.Page.LifecycleEventEvent>("Page.lifecycleEvent", (evt) => {
+      if (evt.name === "DOMContentLoaded") owner.registry.onFrameLoading(evt.frameId, false);
+    });
+
     session.on<Protocol.Page.NavigatedWithinDocumentEvent>(
       "Page.navigatedWithinDocument",
       (evt) => {
