@@ -209,6 +209,19 @@ describe("generateWithAiSdk", () => {
     });
   });
 
+  it("forwards the abort signal so a cancelled call stops the provider request", async () => {
+    vi.mocked(generateText).mockRejectedValue(new Error("aborted"));
+    const { signal } = new AbortController();
+    await expect(
+      generateWithAiSdk(
+        {} as never,
+        { messages: [{ role: "user", content: { type: "text", text: "Hi" } }] },
+        signal,
+      ),
+    ).rejects.toThrow("aborted");
+    expect(vi.mocked(generateText).mock.lastCall![0].abortSignal).toBe(signal);
+  });
+
   it("forwards tools and tool choice", async () => {
     vi.mocked(generateText).mockResolvedValue({
       text: "",

@@ -3,6 +3,8 @@ import { TimeoutError } from "../errors.js";
 type ProgressOptions = {
   name: string;
   timeout: number;
+  /** Stops the operation when its owner shuts down, before or without a timeout. */
+  signal?: AbortSignal;
 };
 
 const MAX_TIMER_MS = 2_147_483_647;
@@ -17,12 +19,17 @@ export class Progress {
   constructor(
     readonly name: string,
     private readonly timeout: number,
+    private readonly parent?: AbortSignal,
   ) {
     if (!Number.isFinite(timeout) || timeout < 0) {
       throw new RangeError("Timeout must be a finite, non-negative number");
     }
     this.deadline = timeout === 0 ? null : performance.now() + timeout;
-    if (this.deadline !== null) this.scheduleDeadline();
+    if (parent?.aborted) this.stopWithParent();
+    else {
+      parent?.addEventListener("abort", this.stopWithParent, { once: true });
+      if (this.deadline !== null) this.scheduleDeadline();
+    }
   }
 
   get signal(): AbortSignal {
@@ -122,7 +129,12 @@ export class Progress {
   dispose(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
+    this.parent?.removeEventListener("abort", this.stopWithParent);
   }
+
+  private readonly stopWithParent = (): void => {
+    this.controller.abort(this.parent?.reason);
+  };
 
   private expireIfNeeded(): void {
     if (!this.signal.aborted && this.remainingMs() === 0) {
@@ -151,7 +163,9 @@ export async function runWithProgress<T>(
 ): Promise<T> {
   const ownsProgress = !(options instanceof Progress);
   const progress =
-    options instanceof Progress ? options : new Progress(options.name, options.timeout);
+    options instanceof Progress
+      ? options
+      : new Progress(options.name, options.timeout, options.signal);
 
   try {
     return await progress.run(progress.name, () => work(progress));

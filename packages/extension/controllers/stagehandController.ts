@@ -92,6 +92,7 @@ export function createStagehandController(
           runtime.adapters.clientBrowserbaseRequest,
         ),
         gateway,
+        signal: context.signal,
       });
       runtime.metrics.record("act", result.metadata.usage);
       return result;
@@ -127,6 +128,7 @@ export function createStagehandController(
           runtime.adapters.clientBrowserbaseRequest,
         ),
         gateway,
+        signal: context.signal,
       });
       runtime.metrics.record("observe", result.metadata.usage);
       return result;
@@ -162,6 +164,7 @@ export function createStagehandController(
           runtime.adapters.clientBrowserbaseRequest,
         ),
         gateway,
+        signal: context.signal,
       });
       runtime.metrics.record("extract", result.metadata.usage);
       return result;

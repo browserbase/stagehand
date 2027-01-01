@@ -112,9 +112,9 @@ export function startStagehandServiceWorker(
         if (!rpcClient) throw new Error("Stagehand RPC client is not connected");
         return await requestDecision(rpcClient, params, signal);
       },
-      clientLLMGenerate: async (params) => {
+      clientLLMGenerate: async (params, signal) => {
         if (!rpcClient) throw new Error("Stagehand RPC client is not connected");
-        return await rpcClient.send(StagehandMethods.llmGenerate, params);
+        return await rpcClient.send(StagehandMethods.llmGenerate, params, { signal });
       },
     });
 

@@ -268,7 +268,11 @@ export class RPCClient {
       ) {
         releaseStagehandInstanceRequest = this.router.runtime.acquireStagehandInstanceRequest();
       }
-      const result = await this.router.handle(stagehandRequest.data, runtimeAttachments);
+      const result = await this.router.handle(
+        stagehandRequest.data,
+        runtimeAttachments,
+        this.router.runtime.operationSignal,
+      );
       const parsedResult = method.result.safeParse(result);
       if (!parsedResult.success) {
         await this.sendError(

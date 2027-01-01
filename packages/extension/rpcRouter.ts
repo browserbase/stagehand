@@ -40,6 +40,8 @@ export type HandlerContext = {
     tracestate?: string;
   };
   runtimeAttachments?: CallbackBatchRuntimeAttachments;
+  /** Stops act, observe, and extract. Unset inside a callback batch, which close() drains. */
+  signal?: AbortSignal;
 };
 
 export type RPCRouterOptions = {
@@ -80,6 +82,7 @@ export class RPCRouter {
   async handle(
     request: StagehandRpcRequest,
     runtimeAttachments?: CallbackBatchRuntimeAttachments,
+    signal?: AbortSignal,
   ): Promise<unknown> {
     const initParams: StagehandInitParams | undefined =
       request.method === StagehandMethods.stagehandInit.name
@@ -121,6 +124,7 @@ export class RPCRouter {
       telemetryScope: Symbol(`rpc:${String(request.id)}`),
       traceContext: traceContextFields,
       ...(runtimeAttachments ? { runtimeAttachments } : {}),
+      ...(signal ? { signal } : {}),
     };
 
     try {

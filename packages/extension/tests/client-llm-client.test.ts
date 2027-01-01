@@ -11,16 +11,20 @@ describe("client LLM generation", () => {
       content: { type: "text" as const, text: "Four" },
       outputFormat: "text" as const,
     }));
+    const { signal } = new AbortController();
     await expect(
-      generateWithClientLlm(request, {
-        messages: [{ role: "user", content: { type: "text", text: "What is 2 + 2?" } }],
-      }),
+      generateWithClientLlm(
+        request,
+        { messages: [{ role: "user", content: { type: "text", text: "What is 2 + 2?" } }] },
+        signal,
+      ),
     ).resolves.toMatchObject({
       content: { type: "text", text: "Four" },
     });
-    expect(request).toHaveBeenCalledWith({
-      messages: [{ role: "user", content: { type: "text", text: "What is 2 + 2?" } }],
-    });
+    expect(request).toHaveBeenCalledWith(
+      { messages: [{ role: "user", content: { type: "text", text: "What is 2 + 2?" } }] },
+      signal,
+    );
   });
 
   it("routes client-side generation through the LLM service", async () => {

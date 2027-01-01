@@ -44,6 +44,41 @@ describe("progress", () => {
     },
   );
 
+  it.each([0, 100])("stops a %s ms operation when its owner aborts", async (timeout) => {
+    const owner = new AbortController();
+    const late = deferred<string>();
+    const pending = runWithProgress(
+      { name: "act()", timeout, signal: owner.signal },
+      async (progress) => {
+        await progress.run("waiting for act inference", () => late.promise);
+        return "resumed";
+      },
+    );
+    const rejected = expect(pending).rejects.toThrow("owner closed");
+    await vi.advanceTimersByTimeAsync(10);
+    owner.abort(new Error("owner closed"));
+    await rejected;
+    late.resolve("late");
+  });
+
+  it("does not start work for an owner that has already aborted", async () => {
+    const work = vi.fn(async () => {});
+    const signal = AbortSignal.abort(new Error("owner closed"));
+    await expect(runWithProgress({ name: "act()", timeout: 100, signal }, work)).rejects.toThrow(
+      "owner closed",
+    );
+    expect(work).not.toHaveBeenCalled();
+  });
+
+  it("stops listening to its owner once the operation ends", async () => {
+    const owner = new AbortController();
+    const add = vi.spyOn(owner.signal, "addEventListener");
+    const remove = vi.spyOn(owner.signal, "removeEventListener");
+    await runWithProgress({ name: "act()", timeout: 0, signal: owner.signal }, async () => {});
+    expect(add).toHaveBeenCalledOnce();
+    expect(remove).toHaveBeenCalledWith("abort", add.mock.calls[0]![1]);
+  });
+
   it.each(["success", "failure"] as const)(
     "reuses the parent's remaining budget after nested %s",
     async (outcome) => {

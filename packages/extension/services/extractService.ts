@@ -47,11 +47,16 @@ type ExtractServiceOptions = {
   cache?: cacheService.CacheContext;
   gateway?: GatewayContext;
   progress?: Progress;
+  signal?: AbortSignal;
 };
 
 export async function extract(options: ExtractServiceOptions): Promise<ExtractResult> {
   return runWithProgress(
-    options.progress ?? { name: "extract()", timeout: options.params.options?.timeout ?? 0 },
+    options.progress ?? {
+      name: "extract()",
+      timeout: options.params.options?.timeout ?? 0,
+      signal: options.signal,
+    },
     (progress) => extractWithProgress(options, progress),
   );
 }
@@ -143,7 +148,7 @@ async function extractWithProgress(
         schema: transformedSchema as z.ZodObject,
         generate: (input) =>
           progress.run("waiting for extract inference", () =>
-            llmService.generate(model, input, clientLLMGenerate, gateway),
+            llmService.generate(model, input, clientLLMGenerate, gateway, progress.signal),
           ),
         userProvidedInstructions: systemPrompt,
         screenshot: screenshotContent,

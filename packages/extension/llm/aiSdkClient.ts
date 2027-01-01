@@ -174,6 +174,7 @@ export function createAiSdkLanguageModel(
 export async function generateWithAiSdk(
   model: LanguageModel,
   input: LLMGenerateParams,
+  signal?: AbortSignal,
 ): Promise<LLMGenerateResult> {
   const params = LLMGenerateParamsSchema.parse(input);
   const configuredTools = "tools" in params ? params.tools : undefined;
@@ -198,6 +199,7 @@ export async function generateWithAiSdk(
     messages: AiSdkMessagesSchema.parse(params.messages),
     temperature: params.temperature,
     stopSequences: params.stopSequences,
+    abortSignal: signal,
     tools,
     toolChoice: tools ? (configuredToolChoice?.mode ?? "auto") : undefined,
     ...(params.responseFormat?.type === "json_schema"

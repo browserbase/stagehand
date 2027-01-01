@@ -57,11 +57,16 @@ type ActServiceOptions = {
   cache?: cacheService.CacheContext;
   gateway?: GatewayContext;
   progress?: Progress;
+  signal?: AbortSignal;
 };
 
 export async function act(options: ActServiceOptions): Promise<ActResult> {
   return runWithProgress(
-    options.progress ?? { name: "act()", timeout: options.params.options?.timeout ?? 0 },
+    options.progress ?? {
+      name: "act()",
+      timeout: options.params.options?.timeout ?? 0,
+      signal: options.signal,
+    },
     (progress) => actWithProgress(options, progress),
   );
 }
@@ -297,6 +302,7 @@ async function getActionFromLLM({
           input,
           context.clientLLMGenerate,
           context.gateway,
+          context.progress.signal,
         );
       },
       userProvidedInstructions: context.systemPrompt,

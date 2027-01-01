@@ -14,11 +14,12 @@ export async function generate(
   input: LLMGenerateParams,
   clientRequest: ClientLlmRequest,
   gateway?: GatewayContext,
+  signal?: AbortSignal,
 ): Promise<LLMGenerateResult> {
   const params = LLMGenerateParamsSchema.parse(input);
 
   if (model && "source" in model) {
-    return await generateWithClientLlm(clientRequest, params);
+    return await generateWithClientLlm(clientRequest, params, signal);
   }
 
   if (!model?.apiKey) {
@@ -28,8 +29,8 @@ export async function generate(
     if (params.stopSequences && params.stopSequences.length > 0) {
       throw new Error("Browserbase Model Gateway does not support stop sequences");
     }
-    return await generateWithAiSdk(createGatewayLanguageModel(model, gateway), params);
+    return await generateWithAiSdk(createGatewayLanguageModel(model, gateway), params, signal);
   }
 
-  return await generateWithAiSdk(createAiSdkLanguageModel(model, params), params);
+  return await generateWithAiSdk(createAiSdkLanguageModel(model, params), params, signal);
 }
